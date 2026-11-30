@@ -58,6 +58,8 @@ export default function RequirementDetailPage() {
   const [statusModal, setStatusModal] = useState(null);
   const [overrideOpen, setOverrideOpen] = useState(false);
   const [seatModal, setSeatModal] = useState(null);
+  // Edit a seat (Sales / Admin): name, any status (also back from Closed / Dropped), joined date; a status change asks a reason.
+  const [seatEdit, setSeatEdit] = useState(null);
   const [reason, setReason] = useState('');
   const [joinedAt, setJoinedAt] = useState('');
   const [addSeatOpen, setAddSeatOpen] = useState(false);
@@ -121,6 +123,7 @@ export default function RequirementDetailPage() {
 
   const canEdit = canMutateRequirement(requirement, user);
   const canSeat = canChangeSeatStage(user);
+  const canEditSeat = Boolean(user && (['sales', 'admin'].includes(user.role) || user.is_superadmin || user.permissions?.['requirements.update']));
   const canOverrideStatus = canOverrideRequirementStatus(user);
   const locked = Boolean(requirement?.is_locked);
 
@@ -149,6 +152,23 @@ export default function RequirementDetailPage() {
       await load();
     } catch (err) {
       pushError(apiErrorMessage(err, 'Status change failed'), 'Something went wrong');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function saveSeatEdit() {
+    if (!seatEdit) return;
+    setBusy(true);
+    try {
+      const body = { seat_label: seatEdit.label };
+      if (seatEdit.status !== seatEdit.from) Object.assign(body, { seat_status: seatEdit.status, reason: seatEdit.reason.trim() });
+      if (seatEdit.status === 'closed' && seatEdit.joined) body.joined_at = seatEdit.joined;
+      await apiClient.patch(`/seats/${seatEdit.id}`, body);
+      setSeatEdit(null);
+      await load();
+    } catch (err) {
+      pushError(apiErrorMessage(err, 'Could not save the seat'), 'Not saved');
     } finally {
       setBusy(false);
     }
@@ -244,48 +264,63 @@ export default function RequirementDetailPage() {
       key: 'actions',
       header: 'Move stage',
       render: (s) => {
-        if (s.is_locked) {
-          return (
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="text-xs text-tertiary-400">Locked</span>
-              {user?.role === 'admin' && (
-                <UnlockButton entityType="seat" entityId={s.id} onUnlocked={load} label="Unlock seat" />
-              )}
-            </div>
-          );
-        }
-        if (!canSeat) {
-          return <span className="text-xs text-tertiary-400">—</span>;
-        }
-        const next = nextSeatStatuses(s.seat_status);
-        if (!next.length) return <span className="text-xs text-tertiary-400">—</span>;
-        return (
-          <div className="flex flex-wrap gap-1">
-            {next.map((to) => (
-              <Tooltip
-                key={to}
-                label={
-                  requiresDropReason(to)
-                    ? 'Requires a reason'
-                    : requiresJoinedAt(to)
-                      ? 'Requires a joined date'
-                      : `Move this seat to ${to.replace(/_/g, ' ')}`
-                }
-              >
-                <button
-                  type="button"
-                  className={`text-xs ${to === 'dropped' ? 'btn-danger px-2 py-1' : 'btn-secondary px-2 py-1'}`}
-                  onClick={() => openSeat(s, to)}
-                >
-                  → {to.replace(/_/g, ' ')}
-                </button>
-              </Tooltip>
-            ))}
-          </div>
-        );
+        const editBtn = canEditSeat ? (
+          <button
+            type="button"
+            className="btn-secondary px-2 py-1 text-xs"
+            data-testid="seat-edit"
+            onClick={() => setSeatEdit({ id: s.id, label: s.seat_label || '', from: s.seat_status, status: s.seat_status, joined: s.joined_at ? String(s.joined_at).slice(0, 10) : '', reason: '' })}
+          >
+            Edit
+          </button>
+        ) : null;
+        return <div className="flex flex-wrap items-center gap-2">{editBtn}{seatStageCell(s)}</div>;
       },
     },
   ];
+
+  /** The stage buttons of one seat (or Locked / Unlock for a closed one). */
+  function seatStageCell(s) {
+    if (s.is_locked) {
+      return (
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-xs text-tertiary-400">Locked</span>
+          {user?.role === 'admin' && (
+            <UnlockButton entityType="seat" entityId={s.id} onUnlocked={load} label="Unlock seat" />
+          )}
+        </div>
+      );
+    }
+    if (!canSeat) {
+      return <span className="text-xs text-tertiary-400">—</span>;
+    }
+    const next = nextSeatStatuses(s.seat_status);
+    if (!next.length) return <span className="text-xs text-tertiary-400">—</span>;
+    return (
+      <div className="flex flex-wrap gap-1">
+        {next.map((to) => (
+          <Tooltip
+            key={to}
+            label={
+              requiresDropReason(to)
+                ? 'Requires a reason'
+                : requiresJoinedAt(to)
+                  ? 'Requires a joined date'
+                  : `Move this seat to ${to.replace(/_/g, ' ')}`
+            }
+          >
+            <button
+              type="button"
+              className={`text-xs ${to === 'dropped' ? 'btn-danger px-2 py-1' : 'btn-secondary px-2 py-1'}`}
+              onClick={() => openSeat(s, to)}
+            >
+              → {to.replace(/_/g, ' ')}
+            </button>
+          </Tooltip>
+        ))}
+      </div>
+    );
+  }
 
   // Tagged profiles: change the seat a candidate is tagged to (another open seat of this requirement). A reason is asked and goes to the
   // submission's history. A closed (locked) candidate: admin / superadmin only; its old seat opens again and the new seat closes.
@@ -820,6 +855,59 @@ export default function RequirementDetailPage() {
         )}
         {!requiresDropReason(seatModal?.toStatus) && !requiresJoinedAt(seatModal?.toStatus) && (
           <p className="text-tertiary-600">Confirm this seat stage change.</p>
+        )}
+      </Modal>
+
+      {/* Edit a seat: name, status (any, also reopening), joined date */}
+      <Modal
+        open={Boolean(seatEdit)}
+        title={`Edit ${seatEdit?.label || 'seat'}`}
+        onClose={() => !busy && setSeatEdit(null)}
+        footer={
+          <>
+            <button type="button" className="btn-secondary" disabled={busy} onClick={() => setSeatEdit(null)}>
+              Cancel
+            </button>
+            <button
+              type="button"
+              className="btn-primary"
+              data-testid="seat-edit-save"
+              disabled={busy || (seatEdit && seatEdit.status !== seatEdit.from && !seatEdit.reason.trim()) || (seatEdit?.status === 'closed' && !seatEdit?.joined)}
+              onClick={saveSeatEdit}
+            >
+              Save
+            </button>
+          </>
+        }
+      >
+        {seatEdit && (
+          <div className="grid gap-3">
+            <label className="block text-xs font-medium text-tertiary-500">
+              Seat name
+              <input value={seatEdit.label} maxLength={80} onChange={(e) => setSeatEdit({ ...seatEdit, label: e.target.value })} className="mt-1 w-full rounded-md border px-3 py-2 text-sm" placeholder="e.g. Seat 1" />
+            </label>
+            <label className="block text-xs font-medium text-tertiary-500">
+              Status
+              <select value={seatEdit.status} onChange={(e) => setSeatEdit({ ...seatEdit, status: e.target.value })} className="mt-1 w-full rounded-md border px-3 py-2 text-sm" data-testid="seat-edit-status">
+                {['open', 'interviewing', 'offer', 'bgv', 'closed', 'dropped'].map((st) => <option key={st} value={st}>{st === 'bgv' ? 'BGV' : st.charAt(0).toUpperCase() + st.slice(1)}</option>)}
+              </select>
+            </label>
+            {seatEdit.status === 'closed' && (
+              <label className="block text-xs font-medium text-tertiary-500">
+                Joined date *
+                <input type="date" value={seatEdit.joined} onChange={(e) => setSeatEdit({ ...seatEdit, joined: e.target.value })} className="mt-1 w-full rounded-md border px-3 py-2 text-sm" />
+              </label>
+            )}
+            {seatEdit.status !== seatEdit.from && (
+              <label className="block text-xs font-medium text-tertiary-500">
+                Reason for the status change *
+                <textarea rows={2} value={seatEdit.reason} onChange={(e) => setSeatEdit({ ...seatEdit, reason: e.target.value })} className="mt-1 w-full rounded-md border px-3 py-2 text-sm" />
+              </label>
+            )}
+            {['closed', 'dropped'].includes(seatEdit.from) && !['closed', 'dropped'].includes(seatEdit.status) && (
+              <p className="text-xs text-tertiary-500">Reopening unlocks the seat and clears its joined date. A closed requirement opens again.</p>
+            )}
+          </div>
         )}
       </Modal>
 

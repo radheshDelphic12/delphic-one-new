@@ -169,6 +169,32 @@ describe('RD-103 detail page data + seat controls (API)', () => {
     expect(close.body.data.joined_at).toBeTruthy();
   });
 
+  test('a seat can be edited: renamed, any status (also reopening a closed one, which reopens the requirement), joined date; a reason is asked', async () => {
+    const req = await createRequirement(salesToken, account.id, { seats_total: 1 });
+    const seatId = (await authed(request(app).get(`/api/v1/requirements/${req.id}/seats`), salesToken)).body.data[0].id;
+    const edit = (body, token = salesToken) => authed(request(app).patch(`/api/v1/seats/${seatId}`), token).send(body);
+
+    expect((await edit({ seat_label: 'Seat 1 - React' })).body.data.seat_label).toBe('Seat 1 - React');
+    expect((await edit({ seat_status: 'offer' })).status).toBe(400); // a status change needs a reason
+    expect((await edit({ seat_status: 'closed', reason: 'Joined' })).status).toBe(400); // closing needs a joined date
+    const closed = await edit({ seat_status: 'closed', reason: 'Joined', joined_at: '2026-11-27' });
+    expect(closed.body.data).toMatchObject({ seat_status: 'closed', is_locked: true });
+    expect((await authed(request(app).get(`/api/v1/requirements/${req.id}`), salesToken)).body.data.status).toBe('closed');
+
+    // a locked, closed seat: the joined date can be corrected, and it can be reopened
+    const fixed = await edit({ joined_at: '2026-11-25' });
+    expect(fixed.status).toBe(200);
+    expect(String(fixed.body.data.joined_at).slice(0, 10)).toBe('2026-11-25');
+    const reopened = await edit({ seat_status: 'interviewing', reason: 'Candidate backed out' });
+    expect(reopened.body.data).toMatchObject({ seat_status: 'interviewing', is_locked: false, joined_at: null });
+    expect((await authed(request(app).get(`/api/v1/requirements/${req.id}`), salesToken)).body.data).toMatchObject({ status: 'open', is_locked: false });
+    const history = await prisma.stageHistory.findMany({ where: { entity_type: 'seat', entity_id: seatId }, orderBy: { changed_at: 'asc' } });
+    expect(history.map((h) => [h.from_stage, h.to_stage, h.reason])).toEqual([['open', 'closed', 'Joined'], ['closed', 'interviewing', 'Candidate backed out']]);
+
+    // a recruiter cannot edit a seat
+    expect((await edit({ seat_label: 'x' }, recruiterToken)).status).toBe(403);
+  });
+
   test('sales can move requirement open → in_progress from status control', async () => {
     const req = await createRequirement(salesToken, account.id);
     const res = await authed(request(app).post(`/api/v1/requirements/${req.id}/status`), salesToken).send({

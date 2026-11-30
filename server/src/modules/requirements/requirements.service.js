@@ -592,6 +592,46 @@ async function changeSeatStatus(seatId, { to_status, reason, joined_at }, userId
   });
 }
 
+/**
+ * Edit a seat (Sales / Admin): its name, its status (any status, also back from Closed or Dropped) and its joined date.
+ * Moving the status records a stage-history row with the reason. A seat moved back to an active status is unlocked and its
+ * joined date cleared; a closed requirement whose seat is reopened opens again. Closing still needs a joined date.
+ */
+async function editSeat(seatId, { seat_label: label, seat_status: to, joined_at: joinedAt, reason }, userId) {
+  return prisma.$transaction(async (tx) => {
+    const seat = await tx.requirementSeat.findUnique({ where: { id: seatId }, include: { requirement: { select: { id: true, status: true, deleted_at: true } } } });
+    if (!seat || seat.requirement.deleted_at) return { error: 'not_found' };
+    const moving = to !== undefined && to !== seat.seat_status;
+    const active = (s) => !['closed', 'dropped'].includes(s);
+    if (moving && !reason?.trim()) return { error: 'reason_required' };
+    if (moving && active(to) && seat.requirement.status === 'dropped') return { error: 'requirement_dropped' };
+    const status = moving ? to : seat.seat_status;
+    const patch = {};
+    if (label !== undefined) patch.seat_label = label.trim() || null;
+    if (status === 'closed') {
+      const date = joinedAt || (seat.joined_at ? seat.joined_at.toISOString().slice(0, 10) : null);
+      if (!date) return { error: 'joined_at_required' };
+      patch.joined_at = new Date(date);
+    }
+    if (moving) {
+      patch.seat_status = to;
+      if (active(to)) Object.assign(patch, { is_locked: false, closed_at: null, joined_at: null });
+      else Object.assign(patch, { is_locked: true, closed_at: new Date() });
+    }
+    const updated = await tx.requirementSeat.update({ where: { id: seatId }, data: patch });
+    if (moving) {
+      await tx.stageHistory.create({ data: { entity_type: 'seat', entity_id: seatId, from_stage: seat.seat_status, to_stage: to, changed_by: userId, reason: reason.trim() } });
+      const remainingOpen = await tx.requirementSeat.count({ where: { requirement_id: seat.requirement_id, seat_status: { notIn: ['closed', 'dropped'] } } });
+      if (active(to) && seat.requirement.status === 'closed') {
+        await tx.requirement.update({ where: { id: seat.requirement_id }, data: { status: 'open', is_locked: false, closed_at: null } });
+      } else if (remainingOpen === 0 && !['closed', 'dropped'].includes(seat.requirement.status)) {
+        await tx.requirement.update({ where: { id: seat.requirement_id }, data: { status: 'closed', is_locked: true, closed_at: new Date() } });
+      }
+    }
+    return { seat: updated };
+  });
+}
+
 /** Soft delete by the Sales team / admin: hidden from every list, kept in the database with who deleted it and why. */
 async function remove(id, reason, user) {
   const existing = await prisma.requirement.findUnique({ where: { id } });
@@ -651,5 +691,6 @@ module.exports = {
   getSeats,
   addSeat: addSeatLogged,
   changeSeatStatus,
+  editSeat,
   canMutateRequirement,
 };

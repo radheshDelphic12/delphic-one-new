@@ -13,6 +13,7 @@ const {
   unassignSchema,
   seatCreateSchema,
   seatStageSchema,
+  seatEditSchema,
   listQuerySchema,
 } = require('./requirements.validation');
 
@@ -33,6 +34,7 @@ const ERROR_STATUS = {
   role_mismatch: [400, 'Target user role does not match role_on_req'],
   already_assigned: [400, 'User already actively assigned with this role'],
   joined_at_required: [400, 'joined_at is required when closing a seat'],
+  requirement_dropped: [409, 'The requirement is dropped: reactivate it before reopening a seat'],
 };
 
 function mapError(res, error) {
@@ -176,6 +178,14 @@ const addSeat = asyncHandler(async (req, res) => {
   return created(res, result.seat);
 });
 
+const editSeat = asyncHandler(async (req, res) => {
+  const body = seatEditSchema.parse(req.body);
+  const result = await service.editSeat(req.params.id, body, req.user.id);
+  if (result.error) return mapError(res, result.error);
+  await websitePostings.followRequirement(result.seat.requirement_id, { background: true });
+  return ok(res, result.seat);
+});
+
 const changeSeatStatus = asyncHandler(async (req, res) => {
   const body = seatStageSchema.parse(req.body);
   const result = await service.changeSeatStatus(req.params.id, body, req.user.id);
@@ -203,4 +213,5 @@ module.exports = {
   getSeats,
   addSeat,
   changeSeatStatus,
+  editSeat,
 };

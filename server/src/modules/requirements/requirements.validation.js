@@ -91,6 +91,13 @@ const seatStageSchema = z.object({
   joined_at: z.string().optional(),
 });
 
+const seatEditSchema = z.object({
+  seat_label: z.string().max(80).optional(),
+  seat_status: z.enum(['open', 'interviewing', 'offer', 'bgv', 'closed', 'dropped']).optional(),
+  joined_at: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  reason: z.string().max(500).optional(),
+});
+
 const listQuerySchema = z.object({
   status: z.enum(['open', 'in_progress', 'on_hold', 'closed', 'dropped']).optional(),
   req_type: z.enum(['managed_services', 'recruitment', 'project', 'internal_hiring']).optional(),
@@ -127,5 +134,6 @@ module.exports = {
   unassignSchema,
   seatCreateSchema,
   seatStageSchema,
+  seatEditSchema,
   listQuerySchema,
 };
