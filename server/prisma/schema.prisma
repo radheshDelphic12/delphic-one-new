@@ -1626,6 +1626,8 @@ model VendorPurchase {
   payment_reference String?
   charge_id         String?             @unique @db.Uuid
   charge            GroupBillingCharge? @relation(fields: [charge_id], references: [id], onDelete: SetNull)
+  // false = left out of Financials: the purchase has no expense row (like a cancelled one) until it is switched back on
+  track_in_financials Boolean           @default(true)
   created_by        String              @db.Uuid
   creator           User                @relation("VendorPurchaseCreatedBy", fields: [created_by], references: [id])
   created_at        DateTime            @default(now())
@@ -2770,6 +2772,8 @@ model Account {
   // hourly-equivalent rate for those hours (1 = straight time, 1.5 = time and
   // a half).
   overtime_billable       Boolean                @default(false)
+  // Project tag: left out of the Team Capacity allocation counts (People > Capacity & Allocation)
+  exclude_from_capacity   Boolean                @default(false)
   // Group Dashboard > Map: where the client's office / the project is
   latitude                Decimal?               @db.Decimal(9, 6)
   longitude               Decimal?               @db.Decimal(9, 6)
@@ -8231,6 +8235,7 @@ model GroupInvoice {
   payment_instructions String?
   lut_note             String?
   cancelled_reason     String?
+  track_in_financials  Boolean     @default(true) // false = not counted in Financials > Revenue / Sales
   created_by           String?     @db.Uuid
   created_at           DateTime    @default(now())
   updated_at           DateTime    @default(now()) @updatedAt

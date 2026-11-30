@@ -56,6 +56,7 @@ function serialize(row, fileCount = 0, categoryName = null, locationName = null)
     payment_mode: row.payment_mode || null,
     payment_reference: row.payment_reference || null,
     expense_posted: Boolean(row.charge_id),
+    track_in_financials: row.track_in_financials !== false,
     file_count: fileCount,
     created_at: row.created_at,
   };
@@ -121,8 +122,10 @@ async function create(orgId, user, body) {
   if (!org) return { error: 'org_not_found' };
   const vendorName = vendor.name || 'Vendor';
 
+  const track = body.track_in_financials !== false;
   const row = await prisma.$transaction(async (tx) => {
-    const charge = await tx.groupBillingCharge.create({
+    // a purchase left out of Financials has no expense row
+    const charge = !track ? null : await tx.groupBillingCharge.create({
       data: {
         org_group_id: org.org_group_id,
         org_id: orgId,
@@ -156,7 +159,8 @@ async function create(orgId, user, body) {
         tds_amount: body.tds_amount || 0,
         adjustment_amount: body.adjustment_amount || 0,
         adjustment_note: body.adjustment_note || null,
-        charge_id: charge.id,
+        charge_id: charge ? charge.id : null,
+        track_in_financials: track,
         created_by: user.id,
       },
       include: INCLUDE,
@@ -212,7 +216,22 @@ async function update(orgId, user, id, patch) {
       amount: merged.amount,
       currency: merged.currency,
     };
-    if (existing.charge_id) await tx.groupBillingCharge.update({ where: { id: existing.charge_id }, data: chargeData });
+    // The Financials switch: off removes the expense row, on (again) posts it; otherwise the row follows the purchase.
+    const track = patch.track_in_financials !== undefined ? patch.track_in_financials : existing.track_in_financials !== false;
+    data.track_in_financials = track;
+    if (!track) {
+      if (existing.charge_id) {
+        data.charge_id = null;
+        await tx.vendorPurchase.update({ where: { id: existing.id }, data: { charge_id: null } });
+        await tx.groupBillingCharge.delete({ where: { id: existing.charge_id } });
+      }
+    } else if (existing.charge_id) {
+      await tx.groupBillingCharge.update({ where: { id: existing.charge_id }, data: chargeData });
+    } else {
+      const org = await tx.org.findUnique({ where: { id: orgId }, select: { org_group_id: true } });
+      const charge = await tx.groupBillingCharge.create({ data: { ...chargeData, org_group_id: org.org_group_id, org_id: orgId, raised_by: user.id } });
+      data.charge_id = charge.id;
+    }
     return tx.vendorPurchase.update({ where: { id: existing.id }, data, include: INCLUDE });
   });
   return { purchase: serialize(row) };

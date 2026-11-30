@@ -9,7 +9,7 @@ const money = (n, c = 'INR') => `${c} ${Number(n || 0).toLocaleString(undefined,
 const input = 'mt-1 w-full rounded-xl border px-3 py-2 text-sm';
 
 function emptyFields() {
-  return { vendor_account_id: '', bill_number: '', bill_date: today(), due_date: '', category_id: '', location_id: '', amount: '', currency: 'INR', gst_amount: '', tds_amount: '', adjustment_amount: '', adjustment_note: '', description: '' };
+  return { vendor_account_id: '', bill_number: '', bill_date: today(), due_date: '', category_id: '', location_id: '', amount: '', currency: 'INR', gst_amount: '', tds_amount: '', adjustment_amount: '', adjustment_note: '', description: '', track_in_financials: true };
 }
 
 function fieldsFrom(p) {
@@ -27,6 +27,7 @@ function fieldsFrom(p) {
     adjustment_amount: p.adjustment_amount ? String(p.adjustment_amount) : '',
     adjustment_note: p.adjustment_note || '',
     description: p.description || '',
+    track_in_financials: p.track_in_financials !== false,
   };
 }
 
@@ -64,6 +65,7 @@ export function PurchaseDrawer({ open, purchase, vendors, onClose, onSubmit }) {
         adjustment_amount: Number(f.adjustment_amount) || 0,
         adjustment_note: f.adjustment_note.trim() || null,
         description: f.description.trim() || null,
+        track_in_financials: f.track_in_financials !== false,
       });
       onClose();
     } catch {
@@ -137,6 +139,10 @@ export function PurchaseDrawer({ open, purchase, vendors, onClose, onSubmit }) {
           <span className="text-tertiary-600">Net payable to the vendor</span>
           <span className="font-semibold text-tertiary-900">{money(payable, f.currency)}</span>
         </div>
+        <label className="flex items-start gap-2 text-sm text-tertiary-700" data-testid="vendor-purchase-track-financials">
+          <input type="checkbox" className="mt-0.5" checked={f.track_in_financials !== false} onChange={(e) => set('track_in_financials', e.target.checked)} />
+          <span>Count in Financials (expenses)<span className="block text-xs text-tertiary-500">The amount before GST is posted as an expense of the bill month (Live Analytics, the lock and Financials). Untick to keep the bill here for payment and tax only.</span></span>
+        </label>
         <label className="block text-xs font-medium text-tertiary-600">Office <span className="font-normal text-tertiary-400">(optional)</span>
           <select value={f.location_id} onChange={(e) => set('location_id', e.target.value)} className={input}>
             <option value="">Company-wide</option>

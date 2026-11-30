@@ -359,6 +359,8 @@ const vendorPurchaseSchema = z.object({
   tds_amount: purchaseMoney.default(0),
   adjustment_amount: z.coerce.number().min(-1e12).max(1e12).default(0),
   adjustment_note: z.string().trim().max(500).nullish(),
+  // false = left out of Financials (no expense row); on by default
+  track_in_financials: z.boolean().optional(),
 });
 const updateVendorPurchaseSchema = vendorPurchaseSchema
   .partial()
@@ -418,6 +420,8 @@ const updateProjectProfileSchema = z
     // hourly-equivalent rate. Admin-only (the route is).
     overtime_billable: z.boolean().optional(),
     overtime_multiplier: z.coerce.number().min(1).max(5).optional(),
+    // Tag: not counted in Team Capacity (People > Capacity & Allocation)
+    exclude_from_capacity: z.boolean().optional(),
     // Hourly projects: the client's approximate hours per month (forecast only); null clears it.
     estimated_monthly_hours: z.coerce.number().positive().max(10000).nullable().optional(),
     // Hourly projects: the client's committed minimum hours per month; null clears it.

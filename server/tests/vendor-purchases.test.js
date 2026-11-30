@@ -99,6 +99,28 @@ describe('normal purchases (Finance > Vendor Invoices)', () => {
     expect(cancelAgain.status).toBe(409);
   });
 
+  test('a purchase left out of Financials has no expense row; switching it back on posts one again', async () => {
+    const res = await post('/vendor-purchases', bill({ bill_number: 'NT-1', track_in_financials: false }));
+    expect(res.status).toBe(201);
+    expect(res.body.data).toMatchObject({ track_in_financials: false, expense_posted: false, net_payable: 11700 });
+    expect(await prisma.groupBillingCharge.count({ where: { org_id: org.id } })).toBe(0);
+    expect((await records.expenseRecords(org.id, { period_month: 10, period_year: 2026 })).records).toEqual([]);
+
+    const on = await patch(`/vendor-purchases/${res.body.data.id}`, { track_in_financials: true });
+    expect(on.status).toBe(200);
+    expect(on.body.data).toMatchObject({ track_in_financials: true, expense_posted: true });
+    const charges = await prisma.groupBillingCharge.findMany({ where: { org_id: org.id } });
+    expect(charges).toHaveLength(1);
+    expect(Number(charges[0].amount)).toBe(10000);
+
+    const off = await patch(`/vendor-purchases/${res.body.data.id}`, { track_in_financials: false });
+    expect(off.body.data).toMatchObject({ track_in_financials: false, expense_posted: false });
+    expect(await prisma.groupBillingCharge.count({ where: { org_id: org.id } })).toBe(0);
+    // editing an untracked purchase keeps it out
+    expect((await patch(`/vendor-purchases/${res.body.data.id}`, { amount: 12000 })).body.data).toMatchObject({ amount: 12000, expense_posted: false });
+    expect(await prisma.groupBillingCharge.count({ where: { org_id: org.id } })).toBe(0);
+  });
+
   test('a month whose financials are locked refuses new, changed and cancelled purchases', async () => {
     const created = (await post('/vendor-purchases', bill())).body.data;
     await prisma.financialCalculation.create({ data: { org_id: org.id, kind: 'financials', scope_key: 'org', period_month: 10, period_year: 2026, status: 'locked', current_version: 1, locked_by: admin.id, locked_at: new Date() } });

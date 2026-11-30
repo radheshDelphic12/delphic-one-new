@@ -279,6 +279,45 @@ describe('Team capacity', () => {
     expect(soon[0]).toMatchObject({ days_remaining: daysToMonthEnd(), resource_count: 2, teams: [{ id: team.id, name: 'Data Smith' }] });
   });
 
+  test('a project tagged "not counted in capacity" is left out (and listed) unless asked for; the department filter keeps only those people', async () => {
+    const ctx = await seed();
+    const { assign, report, teamChange } = api(ctx);
+    const team = (await authed(request(app).post('/api/v1/teams'), ctx.adminToken).send({ name: 'Data Smith' })).body.data;
+    const sales = await prisma.department.create({ data: { name: 'Sales', org_id: ctx.org.id } });
+    const harshit = await person(ctx, 'Harshit');
+    const ankita = await person(ctx, 'Ankita');
+    await prisma.orgMembership.update({ where: { id: ankita.membership.id }, data: { department_id: sales.id } });
+    for (const p of [harshit, ankita]) expect((await teamChange({ org_membership_id: p.membership.id, team_id: team.id, effective_date: '2026-08-01' })).status).toBe(200);
+    const a = await project(ctx, 'Project A', { end: inDays(90) });
+    const support = await project(ctx, 'Internal Support', { end: inDays(90) });
+    await assign({ account_id: a.id, org_membership_id: ankita.membership.id });
+    await assign({ account_id: support.id, org_membership_id: harshit.membership.id });
+
+    const data = async (query = {}) => (await report('team-capacity', query)).body.data;
+    const row = async (query = {}) => (await data(query)).teams.find((t) => t.team?.id === team.id);
+    expect(await row()).toMatchObject({ members: 2, current_allocation: 2 });
+
+    // tag the support project (Finance > Projects)
+    const tagged = await authed(request(app).patch(`/api/v1/billing/projects/${support.id}`), ctx.adminToken).send({ exclude_from_capacity: true });
+    expect(tagged.status).toBe(200);
+    const d = await data();
+    expect(d.teams.find((t) => t.team?.id === team.id)).toMatchObject({ members: 2, current_allocation: 1 });
+    expect(d.excluded_projects.map((p) => p.name)).toEqual(['Internal Support']);
+    expect(d.include_excluded).toBe(false);
+    expect(await row({ include_excluded: '1' })).toMatchObject({ current_allocation: 2 });
+
+    // department filter: only IT (Harshit) - his only project is the tagged one
+    expect(await row({ department_ids: ctx.it.id })).toMatchObject({ members: 1, member_list: [expect.objectContaining({ name: 'Harshit' })], current_allocation: 0 });
+    expect(await row({ department_ids: sales.id })).toMatchObject({ members: 1, current_allocation: 1 });
+    expect(await row({ department_ids: [ctx.it.id, sales.id].join(',') })).toMatchObject({ members: 2 });
+    // the other reports take the same filter
+    const emp = (await report('employee-projects', { department_ids: sales.id })).body.data.rows.map((r) => r.name);
+    expect(emp).toEqual(['Ankita']);
+    const period = (await report('period-projects', { department_ids: ctx.it.id })).body.data.rows.map((r) => r.name);
+    expect(period).toEqual(['Harshit']);
+    expect((await report('team-capacity', { department_ids: 'not-a-uuid' })).status).toBe(422);
+  });
+
   test('someone serving notice counts as leaving on their notice end date (no left_at yet)', async () => {
     const ctx = await seed();
     const { report, teamChange } = api(ctx);

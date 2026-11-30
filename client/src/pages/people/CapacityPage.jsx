@@ -3,7 +3,7 @@ import { CalendarClock, Gauge, History, Save, Search, Users } from 'lucide-react
 import apiClient from '../../lib/apiClient.js';
 import { useAlerts } from '../../lib/alerts/alertContext.jsx';
 import { apiErrorMessage } from '../../lib/alerts/apiErrorMessage.js';
-import { useLeadClientOptions, useOrgMembershipOptions, useTeamOptions } from '../../lib/lookups.js';
+import { useDepartmentOptions, useLeadClientOptions, useOrgMembershipOptions, useTeamOptions } from '../../lib/lookups.js';
 import DataTable from '../../components/ui/DataTable.jsx';
 import Drawer from '../../components/ui/Drawer.jsx';
 import Pill from '../../components/ui/Pill.jsx';
@@ -54,6 +54,16 @@ function Filter({ label, children }) {
 }
 
 const dateInput = 'w-full rounded-xl border px-3 py-1.5 text-sm';
+
+/** Department multi-select shared by the reports: only the people of the picked departments (and their projects) are counted. */
+function DepartmentFilter({ value, onChange }) {
+  const departments = useDepartmentOptions(true);
+  return (
+    <Filter label="Departments">
+      <MultiSelectDropdown value={value} onChange={onChange} options={departments.map((d) => ({ id: d.value, label: d.label }))} placeholder="All departments" searchPlaceholder="Search departments…" emptyMessage="No departments yet" />
+    </Filter>
+  );
+}
 
 function useReport(path, params) {
   const { pushError } = useAlerts();
@@ -123,9 +133,9 @@ function TeamDetailDrawer({ row, date, onClose }) {
 function TeamCapacityReport() {
   const { pushError, pushInfo } = useAlerts();
   const teams = useTeamOptions(true);
-  const [filters, setFilters] = useState(() => ({ date: localToday(), team_ids: [], window_days: 30, billable: true, non_billable: true }));
+  const [filters, setFilters] = useState(() => ({ date: localToday(), team_ids: [], department_ids: [], window_days: 30, billable: true, non_billable: true, include_excluded: false }));
   // Several teams at once — sent as one comma-separated team_ids.
-  const query = useMemo(() => ({ ...filters, team_ids: filters.team_ids.join(','), billable: filters.billable ? '1' : '0', non_billable: filters.non_billable ? '1' : '0' }), [filters]);
+  const query = useMemo(() => ({ ...filters, team_ids: filters.team_ids.join(','), department_ids: filters.department_ids.join(','), billable: filters.billable ? '1' : '0', non_billable: filters.non_billable ? '1' : '0', include_excluded: filters.include_excluded ? '1' : '0' }), [filters]);
   const { data, loading, reload } = useReport('/allocations/reports/team-capacity', query);
   const [perResource, setPerResource] = useState('');
   const [open, setOpen] = useState(null);
@@ -187,10 +197,12 @@ function TeamCapacityReport() {
             <label className="inline-flex items-center gap-1.5"><input type="checkbox" checked={filters.billable} onChange={(e) => set('billable', e.target.checked)} />Billable</label>
             <label className="inline-flex items-center gap-1.5"><input type="checkbox" checked={filters.non_billable} onChange={(e) => set('non_billable', e.target.checked)} />Non-billable</label>
           </div>
+          <label className="mt-1 inline-flex items-center gap-1.5 text-sm text-tertiary-700" title="Projects tagged 'Not counted in capacity' in Finance > Projects" data-testid="capacity-include-excluded"><input type="checkbox" checked={filters.include_excluded} onChange={(e) => set('include_excluded', e.target.checked)} />Tagged &quot;not counted&quot;</label>
         </Filter>
         <Filter label="Teams">
           <MultiSelectDropdown value={filters.team_ids} onChange={(ids) => set('team_ids', ids)} options={teams.map((t) => ({ id: t.value, label: t.label }))} placeholder="All teams" searchPlaceholder="Search teams…" emptyMessage="No teams yet" />
         </Filter>
+        <DepartmentFilter value={filters.department_ids} onChange={(ids) => set('department_ids', ids)} />
         <Filter label="Ending soon window (days)"><input type="number" min="1" max="365" value={filters.window_days} onChange={(e) => set('window_days', e.target.value)} className={dateInput} /></Filter>
         <Filter label="Projects per resource (company default)">
           <div className="flex gap-2">
@@ -200,6 +212,12 @@ function TeamCapacityReport() {
         </Filter>
       </div>
       <DataTable columns={columns} rows={rows} loading={loading} onRowClick={setOpen} emptyLabel="No teams yet — add them under HR Settings → Teams." />
+      {data?.excluded_projects?.length > 0 && (
+        <p className="rounded-xl border border-tertiary-100 bg-tertiary-50 px-3 py-2 text-xs text-tertiary-600" data-testid="capacity-excluded-note">
+          {data.include_excluded ? 'Counted although tagged "not counted in capacity": ' : 'Not counted (tagged "not counted in capacity" in Finance > Projects): '}
+          {data.excluded_projects.map((p) => p.name).join(', ')}
+        </p>
+      )}
       {data && (
         <p className="text-xs text-tertiary-500">
           Max possible allocation = team members × projects per person (* = team override, set under HR Settings → Teams). Current allocation counts each running project once per team, however many of its members work on it. Current capability = max − current, rounded up to a whole number (0.5 → 1, 2.5 → 3), never below 0. Team members are counted by joining date and last working day on the as-of date. Can allocate = current capability + projects ending within {data.window_days} days, after adding people who join and removing people whose last working day falls in those days (Joining / leaving column).
@@ -251,10 +269,10 @@ function EmployeeProjectsDrawer({ row, date, onClose }) {
 function EmployeeProjectsReport() {
   const [openRow, setOpenRow] = useState(null);
   const teams = useTeamOptions(true);
-  const [filters, setFilters] = useState(() => ({ date: localToday(), team_ids: [] }));
+  const [filters, setFilters] = useState(() => ({ date: localToday(), team_ids: [], department_ids: [] }));
   const [assignment, setAssignment] = useState('all'); // all | with | without
   const [search, setSearch] = useState('');
-  const query = useMemo(() => ({ ...filters, team_ids: filters.team_ids.join(',') }), [filters]);
+  const query = useMemo(() => ({ ...filters, team_ids: filters.team_ids.join(','), department_ids: filters.department_ids.join(',') }), [filters]);
   const { data, loading } = useReport('/allocations/reports/employee-projects', query);
   const set = (key, value) => setFilters((f) => ({ ...f, [key]: value }));
 
@@ -291,6 +309,7 @@ function EmployeeProjectsReport() {
         <Filter label="Teams">
           <MultiSelectDropdown value={filters.team_ids} onChange={(ids) => set('team_ids', ids)} options={teams.map((t) => ({ id: t.value, label: t.label }))} placeholder="All teams" searchPlaceholder="Search teams…" emptyMessage="No teams yet" />
         </Filter>
+        <DepartmentFilter value={filters.department_ids} onChange={(ids) => set('department_ids', ids)} />
         <Filter label="Project status">
           <select value={assignment} onChange={(e) => setAssignment(e.target.value)} className={dateInput}>
             <option value="all">All employees</option>
@@ -317,12 +336,12 @@ const PERIODS = [['week', 'Week (Mon-Sun)'], ['month', 'Month'], ['quarter', 'Qu
 /** Allocation by period: which projects each person was on across a week, month or quarter, and who was on each project. */
 function PeriodReport() {
   const teams = useTeamOptions(true);
-  const [filters, setFilters] = useState(() => ({ date: localToday(), period: 'month', team_ids: [] }));
+  const [filters, setFilters] = useState(() => ({ date: localToday(), period: 'month', team_ids: [], department_ids: [] }));
   const [view, setView] = useState('people'); // people | projects
   const [search, setSearch] = useState('');
   const [openProject, setOpenProject] = useState(null);
   const [openPerson, setOpenPerson] = useState(null);
-  const query = useMemo(() => ({ ...filters, team_ids: filters.team_ids.join(',') }), [filters]);
+  const query = useMemo(() => ({ ...filters, team_ids: filters.team_ids.join(','), department_ids: filters.department_ids.join(',') }), [filters]);
   const { data, loading } = useReport('/allocations/reports/period-projects', query);
   const set = (key, value) => setFilters((f) => ({ ...f, [key]: value }));
   const q = search.trim().toLowerCase();
@@ -356,6 +375,7 @@ function PeriodReport() {
         <Filter label="Teams">
           <MultiSelectDropdown value={filters.team_ids} onChange={(ids) => set('team_ids', ids)} options={teams.map((t) => ({ id: t.value, label: t.label }))} placeholder="All teams" searchPlaceholder="Search teams…" emptyMessage="No teams" />
         </Filter>
+        <DepartmentFilter value={filters.department_ids} onChange={(ids) => set('department_ids', ids)} />
         <Filter label="Search">
           <div className="relative">
             <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-tertiary-400" />

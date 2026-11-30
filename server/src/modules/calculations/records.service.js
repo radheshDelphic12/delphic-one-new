@@ -301,6 +301,16 @@ async function paymentTotals(orgId, { period_year, from_month, to_month, state }
   return { ...(state === 'locked' ? locked : state === 'unlocked' ? unlocked : all), locked, unlocked };
 }
 
+/** Issued Book Keeping invoices of a month for this company (tagged to it, or issued by its legal entity), counted in Financials. */
+async function bookKeepingInvoices(orgId, { period_month, period_year }) {
+  const { start, end } = monthBounds(period_month, period_year);
+  return prisma.groupInvoice.findMany({
+    where: { status: 'issued', contract_id: null, track_in_financials: true, invoice_date: { gte: start, lte: end }, OR: [{ workspace_id: orgId }, { workspace_id: null, legal_entity: { workspace_id: orgId } }] },
+    select: { id: true, number: true, buyer_name: true, subtotal: true, currency: true },
+    orderBy: { invoice_date: 'asc' },
+  });
+}
+
 async function financialRecords(orgId, { period_year, from_month = 1, to_month = 12, state = 'locked' }, now = new Date()) {
   const wantLocked = state !== 'unlocked';
   const wantLive = state !== 'locked';
@@ -314,7 +324,7 @@ async function financialRecords(orgId, { period_year, from_month = 1, to_month =
   const today = todayIst(now);
   const nowIdx = monthIdx(today.getUTCFullYear(), today.getUTCMonth() + 1);
 
-  const L0 = () => ({ revenue: [], fixedRevenue: [], salaries: { it: [], nonIt: [] }, claims: [], charges: [], vendors: [], counts: { locked: { billing: 0, salary: 0, expense: 0, vendor: 0 }, unlocked: { billing: 0, salary: 0, expense: 0, vendor: 0 } } });
+  const L0 = () => ({ revenue: [], fixedRevenue: [], bookInvoices: [], salaries: { it: [], nonIt: [] }, claims: [], charges: [], vendors: [], counts: { locked: { billing: 0, salary: 0, expense: 0, vendor: 0 }, unlocked: { billing: 0, salary: 0, expense: 0, vendor: 0 } } });
   // Live projects are listed once, before the months fan out.
   const projects = wantLive ? await billingEngine.listProjects(orgId, {}) : null;
   // Each month is independent, so months run a few at a time (not one after another) and are merged in month order.
@@ -383,6 +393,11 @@ async function financialRecords(orgId, { period_year, from_month = 1, to_month =
         L.counts.locked.expense += 1;
         monthCounts.locked += 1;
       }
+      // Invoices issued from Group Dashboard > Book Keeping for this company, unless switched out of Financials. An issued invoice is final,
+      // so it counts with the locked records. Invoices linked to a project / contract are left out: that project's billing already counts.
+      for (const inv of await bookKeepingInvoices(orgId, period)) {
+        L.bookInvoices.push(leaf(`book_invoice:${inv.id}`, `${inv.number} · ${inv.buyer_name}`, toInr(inv.subtotal, inv.currency), true));
+      }
     }
 
     // Live (unlocked) records only for months that have started.
@@ -432,6 +447,7 @@ async function financialRecords(orgId, { period_year, from_month = 1, to_month =
   }
   const revenue = [];
   const fixedRevenue = [];
+  const bookInvoices = [];
   const salaries = { it: [], nonIt: [] };
   const claims = [];
   const charges = [];
@@ -441,6 +457,7 @@ async function financialRecords(orgId, { period_year, from_month = 1, to_month =
   for (const { L, month } of results) {
     revenue.push(...L.revenue);
     fixedRevenue.push(...L.fixedRevenue);
+    bookInvoices.push(...L.bookInvoices);
     salaries.it.push(...L.salaries.it);
     salaries.nonIt.push(...L.salaries.nonIt);
     claims.push(...L.claims);
@@ -450,7 +467,7 @@ async function financialRecords(orgId, { period_year, from_month = 1, to_month =
     months.push(month);
   }
 
-  const revenueNode = parent('revenue', 'Revenue / Sales', [group('managed_services', 'Managed Services Revenue', revenue), group('fixed_price', 'Project Revenue (fixed price)', fixedRevenue)]);
+  const revenueNode = parent('revenue', 'Revenue / Sales', [group('managed_services', 'Managed Services Revenue', revenue), group('fixed_price', 'Project Revenue (fixed price)', fixedRevenue), group('book_keeping_invoices', 'Book Keeping invoices', bookInvoices)]);
   const salariesNode = parent('salaries', 'Salaries', [group('it_salaries', 'IT Salaries', salaries.it), group('non_it_salaries', 'Non-IT Salaries', salaries.nonIt)]);
   const expensesNode = parent('expenses', 'Expenses', [
     group('group_charges', 'Group Charges', charges),

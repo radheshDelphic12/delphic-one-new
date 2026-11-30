@@ -92,7 +92,7 @@ async function actualsForMonth(orgId, win) {
     // Group Dashboard > Book Keeping invoices issued for this company (tagged to it, or by its own legal entity). Invoices that bill a
     // contract month are left out: the contract's recurring revenue already counts them.
     prisma.groupInvoice.findMany({
-      where: { status: 'issued', contract_id: null, invoice_date: range, OR: [{ workspace_id: orgId }, { workspace_id: null, legal_entity: { workspace_id: orgId } }] },
+      where: { status: 'issued', contract_id: null, track_in_financials: true, invoice_date: range, OR: [{ workspace_id: orgId }, { workspace_id: null, legal_entity: { workspace_id: orgId } }] },
       select: { subtotal: true, currency: true },
     }),
     require('../billing/exchangeRates.service').inrRates(orgId),

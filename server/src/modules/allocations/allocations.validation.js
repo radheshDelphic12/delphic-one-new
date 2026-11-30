@@ -20,6 +20,14 @@ const capacityQuerySchema = z.object({
   // Billable (a billing rate above 0 on the date) / non-billable projects; both on by default. '0' / 'false' switches one off.
   billable: z.enum(['1', '0', 'true', 'false']).optional().transform((v) => !(v === '0' || v === 'false')),
   non_billable: z.enum(['1', '0', 'true', 'false']).optional().transform((v) => !(v === '0' || v === 'false')),
+  // Only the people of these departments (comma-separated ids); empty = everyone.
+  department_ids: z
+    .string()
+    .optional()
+    .transform((v) => (v ? v.split(',').map((s) => s.trim()).filter(Boolean) : undefined))
+    .pipe(z.array(z.string().uuid()).optional()),
+  // Projects tagged "not counted in capacity" are left out unless this is '1'.
+  include_excluded: z.enum(['1', '0', 'true', 'false']).optional().transform((v) => v === '1' || v === 'true'),
 });
 
 const periodQuerySchema = capacityQuerySchema.extend({ period: z.enum(['week', 'month', 'quarter']).default('month') });

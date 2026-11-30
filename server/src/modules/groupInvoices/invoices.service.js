@@ -27,7 +27,7 @@ function view(inv, payments = []) {
     contract_id: inv.contract_id, contract_month: inv.contract_month, contract_year: inv.contract_year,
     seller: inv.seller, buyer_name: inv.buyer_name, buyer_gstin: inv.buyer_gstin, buyer_address: inv.buyer_address, buyer_state_code: inv.buyer_state_code, place_of_supply: inv.place_of_supply,
     lines: inv.lines, subtotal: money(inv.subtotal), cgst: money(inv.cgst), sgst: money(inv.sgst), igst: money(inv.igst), total: money(inv.total), tds_rate: Number(inv.tds_rate || 0), tds_amount: money(inv.tds_amount || 0), payable: money(D(inv.total).minus(D(inv.tds_amount || 0))),
-    receiving_wallet_id: inv.receiving_wallet_id, notes: inv.notes, payment_instructions: inv.payment_instructions, lut_note: inv.lut_note, cancelled_reason: inv.cancelled_reason,
+    receiving_wallet_id: inv.receiving_wallet_id, notes: inv.notes, payment_instructions: inv.payment_instructions, lut_note: inv.lut_note, cancelled_reason: inv.cancelled_reason, track_in_financials: inv.track_in_financials !== false,
     created_at: inv.created_at,
     ...invCalc.paymentState(inv, live),
     payments: live.map((p) => ({ id: p.id, date: ymd(p.date), amount: money(p.amount), mode: p.mode, notes: p.notes })),
@@ -111,6 +111,7 @@ async function build(entity, body, issuedSeller = null) {
       lines: totals.lines, subtotal: totals.subtotal, cgst: totals.cgst, sgst: totals.sgst, igst: totals.igst, total: totals.total, tds_rate: totals.tds_rate, tds_amount: totals.tds_amount,
       receiving_wallet_id: wallet.id, notes: body.notes ?? null, payment_instructions: instructions,
       lut_note: body.type === 'usd_export' ? body.lut_note || entity.lut_note || DEFAULT_LUT : null,
+      ...(body.track_in_financials !== undefined ? { track_in_financials: body.track_in_financials } : {}),
     },
   };
 }

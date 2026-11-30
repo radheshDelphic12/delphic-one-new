@@ -49,7 +49,7 @@ function preview(type, lines, intra) {
 
 function NewInvoiceDrawer({ open, options, entities, invoice, defaultEntityId, onClose, onSaved }) {
   const { pushSuccess, pushError } = useAlerts();
-  const empty = { legal_entity_id: defaultEntityId || '', type: 'gst', currency: 'USD', invoice_date: today(), due_date: '', workspace_id: '', number: '', seller_address: '', contract_id: '', contract_month: '', contract_year: '', buyer_name: '', buyer_gstin: '', buyer_address: '', buyer_state_code: '', receiving_wallet_id: '', notes: '', payment_instructions: '', tds_rate: '' };
+  const empty = { legal_entity_id: defaultEntityId || '', type: 'gst', currency: 'USD', invoice_date: today(), due_date: '', workspace_id: '', track_in_financials: true, number: '', seller_address: '', contract_id: '', contract_month: '', contract_year: '', buyer_name: '', buyer_gstin: '', buyer_address: '', buyer_state_code: '', receiving_wallet_id: '', notes: '', payment_instructions: '', tds_rate: '' };
   const [v, setV] = useState(empty);
   const [lines, setLines] = useState([blankLine()]);
   // Customers / vendors held in Accounts: pick one to fill the bill-to block, and optionally save edits back to it.
@@ -75,7 +75,7 @@ function NewInvoiceDrawer({ open, options, entities, invoice, defaultEntityId, o
   useEffect(() => {
     if (!open) return;
     if (invoice) {
-      setV({ legal_entity_id: invoice.legal_entity_id, type: invoice.type, currency: invoice.type === 'usd_export' ? invoice.currency : 'USD', invoice_date: invoice.invoice_date, due_date: invoice.due_date || '', workspace_id: invoice.workspace_id || '', number: invoice.number, seller_address: invoice.seller?.address || '', contract_id: invoice.contract_id || '', contract_month: invoice.contract_month || '', contract_year: invoice.contract_year || '', buyer_name: invoice.buyer_name, buyer_gstin: invoice.buyer_gstin || '', buyer_address: invoice.buyer_address || '', buyer_state_code: invoice.buyer_state_code || invoice.place_of_supply || '', receiving_wallet_id: invoice.receiving_wallet_id, notes: invoice.notes || '', payment_instructions: invoice.payment_instructions || '', tds_rate: Number(invoice.tds_rate) ? String(invoice.tds_rate) : '' });
+      setV({ legal_entity_id: invoice.legal_entity_id, type: invoice.type, currency: invoice.type === 'usd_export' ? invoice.currency : 'USD', invoice_date: invoice.invoice_date, due_date: invoice.due_date || '', workspace_id: invoice.workspace_id || '', track_in_financials: invoice.track_in_financials !== false, number: invoice.number, seller_address: invoice.seller?.address || '', contract_id: invoice.contract_id || '', contract_month: invoice.contract_month || '', contract_year: invoice.contract_year || '', buyer_name: invoice.buyer_name, buyer_gstin: invoice.buyer_gstin || '', buyer_address: invoice.buyer_address || '', buyer_state_code: invoice.buyer_state_code || invoice.place_of_supply || '', receiving_wallet_id: invoice.receiving_wallet_id, notes: invoice.notes || '', payment_instructions: invoice.payment_instructions || '', tds_rate: Number(invoice.tds_rate) ? String(invoice.tds_rate) : '' });
       setLines(invoice.lines.map((l) => ({ description: l.description, hsn_sac: l.hsn_sac || '', qty: String(l.qty), rate: String(l.rate), gst_rate: l.gst_rate })));
     } else { setV(empty); setLines([blankLine()]); }
   }, [open, invoice]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -203,6 +203,10 @@ function NewInvoiceDrawer({ open, options, entities, invoice, defaultEntityId, o
         {v.legal_entity_id && wallets.length > 0 && otherCurrency > 0 && <p className="text-xs text-tertiary-500">{otherCurrency} more wallet{otherCurrency === 1 ? '' : 's'} of this entity {otherCurrency === 1 ? 'is' : 'are'} not in {currency} and cannot receive this invoice.</p>}
         {v.type === 'usd_export' && <label className={labelCls}>Bank and SWIFT details (printed on the invoice; leave empty to use the bank account&apos;s)<textarea rows={3} className={inputCls} maxLength={1000} value={v.payment_instructions} onChange={set('payment_instructions')} placeholder={savedBank || ''} />{v.receiving_wallet_id && (savedBank ? <span className="text-[11px] font-normal text-tertiary-500">Empty = the saved details of this bank account (shown above). Change them under Book Keeping &gt; Setup &gt; Bank accounts.</span> : <span className="text-[11px] font-normal text-warning-700">This bank account has no payment details saved. Add them under Book Keeping &gt; Setup &gt; Bank accounts (Payment details printed on invoices), or type them here for this invoice only.</span>)}</label>}
         <label className={labelCls}>Notes<textarea rows={2} className={inputCls} maxLength={2000} value={v.notes} onChange={set('notes')} /></label>
+        <label className="flex items-start gap-2 text-sm text-tertiary-700" data-testid="invoice-track-financials">
+          <input type="checkbox" className="mt-0.5" checked={v.track_in_financials !== false} onChange={(e) => setV((c) => ({ ...c, track_in_financials: e.target.checked }))} />
+          <span>Count in Financials (sales)<span className="block text-xs text-tertiary-500">The amount before GST shows under Revenue / Sales of the company it is for. Untick for an invoice that should not count as sales (for example a reimbursement or a pass-through bill). An invoice linked to a project is counted through that project instead.</span></span>
+        </label>
         <div className="flex justify-end"><button type="submit" className="btn-primary" disabled={busy || !v.legal_entity_id || !v.receiving_wallet_id}>{busy ? 'Saving…' : invoice ? 'Save changes' : 'Issue invoice'}</button></div>
       </form>
     </Drawer>

@@ -46,6 +46,8 @@ const invoiceBody = z.object({
   notes: text(2000),
   payment_instructions: text(1000),
   lut_note: text(500),
+  // false = not counted in Financials > Revenue / Sales (on by default)
+  track_in_financials: z.boolean().optional(),
 });
 
 const paymentBody = z.object({ date: dateStr, amount, mode: z.enum(MODES), notes: text(2000) });

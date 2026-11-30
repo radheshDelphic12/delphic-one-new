@@ -354,6 +354,7 @@ const ACCOUNT_SELECT = {
   client_billing_currency: true,
   minimum_monthly_hours: true,
   benchmark_hours: true,
+  exclude_from_capacity: true,
 };
 
 function describeProject(a) {
@@ -402,7 +403,7 @@ async function loadPeopleAndTeams(orgId) {
     prisma.teamMembershipPeriod.findMany({ where: { org_id: orgId }, select: { org_membership_id: true, team_id: true, start_date: true, end_date: true } }),
     prisma.orgMembership.findMany({
       where: { org_id: orgId },
-      select: { id: true, team_id: true, employee_code: true, joined_at: true, left_at: true, notice_end_date: true, employment_status: true, worker_type: true, vendor_rate: true, vendor_rate_currency: true, person: { select: { name: true } } },
+      select: { id: true, team_id: true, department_id: true, employee_code: true, joined_at: true, left_at: true, notice_end_date: true, employment_status: true, worker_type: true, vendor_rate: true, vendor_rate_currency: true, person: { select: { name: true } } },
     }),
   ]);
   // Someone serving notice has no left_at yet (the exit job sets it after the last working day): their notice end date is the day they leave.
@@ -412,6 +413,14 @@ async function loadPeopleAndTeams(orgId) {
   for (const m of memberships) if (m.team_id && !periodsBy.has(m.id)) periodsBy.set(m.id, [{ org_membership_id: m.id, team_id: m.team_id, start_date: null, end_date: null }]);
   const teamOf = (membershipId, date) => A.teamOn(periodsBy.get(membershipId) || [], date);
   return { teams, teamsById: new Map(teams.map((t) => [t.id, t])), memberships, membershipsById: new Map(memberships.map((m) => [m.id, m])), periodsBy, teamOf };
+}
+
+/** Department filter of the Capacity & Allocation reports: keep only the people of those departments (their projects follow them). */
+function onlyDepartments(ctx, departmentIds) {
+  if (!departmentIds || !departmentIds.length) return ctx;
+  const keep = new Set(departmentIds);
+  const memberships = ctx.memberships.filter((m) => m.department_id && keep.has(m.department_id));
+  return { ...ctx, memberships, membershipsById: new Map(memberships.map((m) => [m.id, m])) };
 }
 
 function capacityStatus(members, total, current) {
@@ -429,11 +438,11 @@ function capacityStatus(members, total, current) {
  * Available = max(0, capacity − allocation); Can allocate = available +
  * projects ending within `window_days` (their people free up).
  */
-async function teamCapacity(orgId, { date, team_id, team_ids, window_days = DEFAULT_ENDING_WINDOW, billable = true, non_billable: nonBillable = true } = {}) {
+async function teamCapacity(orgId, { date, team_id, team_ids, department_ids: departmentIds, include_excluded: includeExcluded = false, window_days = DEFAULT_ENDING_WINDOW, billable = true, non_billable: nonBillable = true } = {}) {
   const onlyTeams = new Set([...(team_ids || []), ...(team_id ? [team_id] : [])]);
   const day = A.toDate(date) || todayIst();
   const windowEnd = A.addDays(day, window_days);
-  const [{ projects_per_resource: orgDefault }, ctx, allSpans] = await Promise.all([
+  const [{ projects_per_resource: orgDefault }, fullCtx, allSpans] = await Promise.all([
     getSettings(orgId),
     loadPeopleAndTeams(orgId),
     prisma.projectMemberAssignment.findMany({
@@ -444,7 +453,11 @@ async function teamCapacity(orgId, { date, team_id, team_ids, window_days = DEFA
 
   // Billable = a billing rate above 0 in force on the date; the two checkboxes narrow which running projects are counted.
   const isBillable = (a) => (a.billing_rates || []).some((b) => Number(b.rate) > 0 && b.effective_from <= day);
-  const spans = allSpans.filter((s) => (isBillable(s.account) ? billable : nonBillable));
+  const ctx = onlyDepartments(fullCtx, departmentIds);
+  // Projects tagged "not counted in capacity" (Finance > Projects) stay out unless asked for; they are listed so the page can say so.
+  const excluded = new Map();
+  for (const s of allSpans) if (s.account.exclude_from_capacity) excluded.set(s.account_id, describeProject(s.account));
+  const spans = allSpans.filter((s) => (isBillable(s.account) ? billable : nonBillable) && (includeExcluded || !s.account.exclude_from_capacity));
 
   // Money for the month of `day`: monthly contract billing per running Managed Services project (Fixed cost / Recruitment count as 0),
   // each employee's monthly salary (CTC) and each contractor's vendor rate, all in INR.
@@ -532,6 +545,8 @@ async function teamCapacity(orgId, { date, team_id, team_ids, window_days = DEFA
   const out = [...rows.values()]
     .filter((r) => !onlyTeams.size || onlyTeams.has(r.team?.id))
     .filter((r) => r.team || r.projects.size) // "No team" row only when it has allocations
+    // with a department filter, only the teams that have someone of those departments (or their projects)
+    .filter((r) => !departmentIds?.length || r.members.length || r.projects.size || r.joining.length)
     .map((r) => {
       const projects = [...r.projects.values()].sort((a, b) => (a.agreement_end_date || '9999').localeCompare(b.agreement_end_date || '9999'));
       const members = r.team ? r.members.length : 0;
@@ -586,6 +601,9 @@ async function teamCapacity(orgId, { date, team_id, team_ids, window_days = DEFA
     window_days,
     projects_per_resource: orgDefault,
     teams: out,
+    // projects tagged "not counted in capacity" that have people on them (counted only with include_excluded)
+    excluded_projects: [...excluded.values()].sort((a, b) => String(a.name).localeCompare(String(b.name))),
+    include_excluded: includeExcluded,
     totals: {
       members: sum('members'),
       total_capacity: sum('total_capacity'),
@@ -703,16 +721,17 @@ async function resourceAllocations(orgId, { team_id, org_membership_id, account_
  * none come back with an empty list so "no project" is visible. `team_ids`
  * narrows by the team the person was in on that date.
  */
-async function employeeProjects(orgId, { date, team_id, team_ids } = {}) {
+async function employeeProjects(orgId, { date, team_id, team_ids, department_ids: departmentIds } = {}) {
   const onlyTeams = new Set([...(team_ids || []), ...(team_id ? [team_id] : [])]);
   const day = A.toDate(date) || todayIst();
-  const [ctx, spans] = await Promise.all([
+  const [fullCtx, spans] = await Promise.all([
     loadPeopleAndTeams(orgId),
     prisma.projectMemberAssignment.findMany({
       where: { org_id: orgId, OR: [{ end_date: null }, { end_date: { gte: day } }] },
       select: { org_membership_id: true, allocation_percent: true, start_date: true, end_date: true, account: { select: ACCOUNT_SELECT } },
     }),
   ]);
+  const ctx = onlyDepartments(fullCtx, departmentIds);
   const byMember = new Map();
   for (const s of spans) {
     const started = !s.start_date || A.toDate(s.start_date) <= day;
@@ -845,12 +864,12 @@ function periodRange(period, day) {
  * working days (Mon-Fri), and the people on each project. Same rules as Employees & Projects: a day counts when the allocation span covers
  * it, the project's own contract is running (or upcoming) that day, the person is employed and on one of the chosen teams that day.
  */
-async function periodProjects(orgId, { date, period = 'month', team_id, team_ids } = {}) {
+async function periodProjects(orgId, { date, period = 'month', team_id, team_ids, department_ids: departmentIds } = {}) {
   const onlyTeams = new Set([...(team_ids || []), ...(team_id ? [team_id] : [])]);
   const anchor = A.toDate(date) || todayIst();
   const { from, to } = periodRange(period, anchor);
   const days = A.weekdaysBetween(from, to);
-  const [ctx, spans] = await Promise.all([
+  const [fullCtx, spans] = await Promise.all([
     loadPeopleAndTeams(orgId),
     prisma.projectMemberAssignment.findMany({
       where: {
@@ -860,6 +879,7 @@ async function periodProjects(orgId, { date, period = 'month', team_id, team_ids
       select: { org_membership_id: true, allocation_percent: true, start_date: true, end_date: true, account: { select: ACCOUNT_SELECT } },
     }),
   ]);
+  const ctx = onlyDepartments(fullCtx, departmentIds);
   const spansBy = new Map();
   for (const s of spans) spansBy.set(s.org_membership_id, [...(spansBy.get(s.org_membership_id) || []), s]);
   const rows = [];

@@ -123,6 +123,7 @@ function emptyForm(profile) {
     work_start_time: profile.work_start_time || '',
     work_end_time: profile.work_end_time || '',
     overtime_billable: Boolean(profile.overtime_billable),
+    exclude_from_capacity: Boolean(profile.exclude_from_capacity),
     overtime_multiplier: profile.overtime_multiplier ?? 1,
     estimated_monthly_hours: profile.estimated_monthly_hours ?? '',
     minimum_monthly_hours: profile.minimum_monthly_hours ?? '',
@@ -199,6 +200,7 @@ function ProjectProfileDrawer({ project, rates = [], onClose, onSaved }) {
       work_start_time: form.work_start_time || null,
       work_end_time: form.work_end_time || null,
       overtime_billable: form.overtime_billable,
+      exclude_from_capacity: form.exclude_from_capacity,
       overtime_multiplier: Number(form.overtime_multiplier) || 1,
       client_billing_basis: form.client_billing_basis,
       vendor_payout_basis: form.vendor_payout_basis,
@@ -413,6 +415,12 @@ function ProjectProfileDrawer({ project, rates = [], onClose, onSaved }) {
                 {!form.contract_hold_periods.length && <p className="mt-2 text-xs text-tertiary-400">No hold periods.</p>}
               </div>
             )}
+            <label className="mt-3 flex items-start gap-2 rounded-xl border border-tertiary-100 bg-tertiary-50/50 p-3 text-xs font-medium text-tertiary-700" data-testid="project-exclude-capacity">
+              <input type="checkbox" checked={form.exclude_from_capacity} onChange={(e) => set('exclude_from_capacity', e.target.checked)} className="mt-0.5 h-4 w-4 rounded border-tertiary-300" />
+              <span>Not counted in capacity
+                <span className="block font-normal text-tertiary-500">Leave this project out of the allocation counts on People &gt; Capacity &amp; Allocation &gt; Team Capacity (for example an internal or support project). Its people stay on it; billing is not affected.</span>
+              </span>
+            </label>
             <div className="mt-3 grid gap-3 rounded-xl border border-tertiary-100 bg-tertiary-50/50 p-3 sm:grid-cols-3">
               <label className="flex items-center gap-2 text-xs font-medium text-tertiary-700 sm:col-span-2">
                 <input type="checkbox" checked={form.overtime_billable} onChange={(e) => set('overtime_billable', e.target.checked)} className="h-4 w-4 rounded border-tertiary-300" />

@@ -298,10 +298,19 @@ describe('financials, plans, projection and valuation', () => {
     await prisma.groupInvoice.create({ data: { ...base, seq: 1, number: 'BK-1', subtotal: 5000, total: 5900 } });
     await prisma.groupInvoice.create({ data: { ...base, seq: 2, number: 'BK-2', subtotal: 700, total: 826, status: 'cancelled' } });
     await prisma.groupInvoice.create({ data: { ...base, seq: 3, number: 'BK-3', subtotal: 900, total: 1062, contract_id: entity.id, contract_month: 1, contract_year: 2026 } });
+    // switched out of Financials: never counted
+    await prisma.groupInvoice.create({ data: { ...base, seq: 4, number: 'BK-4', subtotal: 400, total: 472, track_in_financials: false } });
     const monthly = await authed(request(app).get('/api/v1/financials/monthly?months=1'), token);
     const current = monthly.body.data[0];
     expect(current.revenue_breakdown.book_keeping_invoices).toBe(5000);
     expect(current.revenue).toBe(5000);
+    // Financials (finalized records): the tracked invoice is under Revenue / Sales as a Book Keeping invoice, counted as final
+    const now = new Date();
+    const fin = await authed(request(app).get('/api/v1/calculations/financials/records'), token).query({ period_year: now.getUTCFullYear(), from_month: now.getUTCMonth() + 1, to_month: now.getUTCMonth() + 1 });
+    expect(fin.status).toBe(200);
+    const book = fin.body.data.categories.find((c) => c.key === 'revenue').children.find((c) => c.key === 'book_keeping_invoices');
+    expect(book.children.map((c) => [c.label, c.amount, c.locked_amount])).toEqual([['BK-1 · B', 5000, 5000]]);
+    expect(fin.body.data.totals.revenue).toBe(5000);
   });
 
   test('org financials combine trading, project, contract and billing sources; plan compares to actual', async () => {
