@@ -164,7 +164,7 @@ async function generateQuestions(ctx, settings) {
   const asked = new Set(avoidList(ctx).map(norm));
   const fresh = (t) => !asked.has(norm(t));
   // the fixed introduction is always question 1: a role question that asks for it again ("introduce yourself", "tell me about yourself") is dropped
-  const notIntro = (t) => !INTRO_LIKE.test(t);
+  const notIntro = (t) => !isIntroLike(t);
   const unique = (list) => list.filter((t, i) => list.findIndex((x) => norm(x) === norm(t)) === i);
   const parseRole = (d) => unique((Array.isArray(d?.questions) ? d.questions : []).map(clean).filter(Boolean).filter(fresh).filter(notIntro));
   const parseApt = (d) => (Array.isArray(d?.aptitude) ? d.aptitude : [])
@@ -203,18 +203,33 @@ async function generateQuestions(ctx, settings) {
 }
 
 const INTRO_QUESTION = 'Before we begin, please introduce yourself: your name, where you are from, your education and work background, what you are doing now and what you are looking for next.';
-// A role question that only asks for the introduction again (the screenshot case: "Please introduce yourself briefly and tell me about ...").
-const INTRO_LIKE = /\b(introduce yourself|introduction|tell (me|us) (a (little|bit) )?about yourself|walk (me|us) through your (background|profile|resume|cv|career)|describe your (background|profile))\b/i;
+// A question that asks for the introduction again (the screenshot case: "Please introduce yourself briefly and tell me about ..."), in the
+// many ways the AI words it: "tell me about your background", "give a brief overview of your profile", "walk me through your journey",
+// "summarise your experience so far", "who you are". "Your experience with React" is a role question and is NOT matched.
+const INTRO_SUBJECT = '(background|profile|resume|cv|career|journey|professional (background|journey|experience|history)|educational background|education and (work|experience)|work (history|background|experience so far)|experience so far|overall experience)';
+const INTRO_PATTERNS = [
+  /\bintroduc(e|ing) (yourself|you)\b/i,
+  /\b(self[- ]?introduction|your(self)? introduction|introduction (about|of) yourself)\b/i,
+  /\b(brief|short|quick) introduction\b(?! (to|of|on|about) (?!yourself))/i,
+  /\babout yourself\b/i,
+  /\bwho you are\b/i,
+  new RegExp(`\\b(walk|take|run|guide) (me|us) (through|over) your ${INTRO_SUBJECT}\\b`, 'i'),
+  new RegExp(`\\b(tell|share with|give|provide) (me|us) (a |an )?((little|bit|brief|short|quick) )*(more )?(about|overview of|summary of|outline of) your ${INTRO_SUBJECT}\\b`, 'i'),
+  new RegExp(`\\b(a |an )?((brief|short|quick) )+(overview|summary|outline) of your ${INTRO_SUBJECT}\\b`, 'i'),
+  new RegExp(`\\b(summari[sz]e|describe|outline|explain|share|talk about|tell (me|us) about) your ${INTRO_SUBJECT}\\b`, 'i'),
+];
+const isIntroLike = (t) => typeof t === 'string' && INTRO_PATTERNS.some((re) => re.test(t));
 
 // ---- follow-up (role questions only; an aptitude answer is marked against its expected answer) ----
 async function decideFollowUp(ctx, settings, question, answer) {
   const { data, usage } = await askJson({
     system: `You are a careful first-round interviewer. Decide if one short follow-up question is worth asking.\n${SAFETY_RULES}${extra(settings)}`,
-    user: `${contextBlock(ctx)}\n\nQuestion asked: ${question}\nCandidate's answer:\n${asData(answer)}\n\nAsk a follow-up only when the answer is vague, claims something worth probing, or skipped part of the question. Otherwise do not.\nReturn {"follow_up": "<one short question>" } or {"follow_up": null}`,
+    user: `${contextBlock(ctx)}\n\nThe candidate has already introduced themselves at the start of the interview. Never ask them to introduce themselves, describe their background or summarise their experience again.\n\nQuestion asked: ${question}\nCandidate's answer:\n${asData(answer)}\n\nAsk a follow-up only when the answer is vague, claims something worth probing, or skipped part of the question, and keep it about this question. Otherwise do not.\nReturn {"follow_up": "<one short question>" } or {"follow_up": null}`,
     maxTokens: 300,
   });
   const text = bounded(typeof data.follow_up === 'string' ? data.follow_up : '', 500).trim();
-  return { follow_up: text || null, usage };
+  // a follow-up that asks for the introduction again is dropped: the interview just moves on to the next question
+  return { follow_up: text && !isIntroLike(text) ? text : null, usage };
 }
 
 // ---- scoring ----
@@ -350,4 +365,5 @@ function outcomeFor(percent, passPercentage, margin) {
 module.exports = {
   PARAMETERS, MAX_ANSWER_CHARS, activeParameters, DIFFICULTIES, MARKINGS, DIFFICULTY_TEXT, MARKING_TEXT,
   levelFor, normaliseSites, answerStats, communicationCap, cleanAnswer, looksLikeInjection, generateQuestions, decideFollowUp, scoreInterview, buildScores, outcomeFor,
+  INTRO_QUESTION, isIntroLike,
 };

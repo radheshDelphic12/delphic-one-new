@@ -343,6 +343,32 @@ describe('questions are never repeated', () => {
     expect(questions.slice(1).map((q) => q.text)).toEqual(['How do you design a REST API?', 'How do you test a React component?', 'How do you handle errors in Node.js?']);
     expect(calls[0]).toContain('do NOT ask the candidate to introduce themselves');
   });
+
+  test('reworded introduction questions are recognised; real role questions are not', () => {
+    const { isIntroLike, INTRO_QUESTION } = require('../src/modules/aiInterviews/aiInterviews.logic');
+    [
+      'Tell me about your background.', 'Could you give us a brief overview of your profile?', 'Walk me through your career journey so far.',
+      'Can you summarise your experience so far?', 'Tell me a little bit about yourself.', 'Share a quick summary of your professional background.',
+      'Give a short introduction about yourself.', 'Tell us who you are and what you do.', INTRO_QUESTION,
+    ].forEach((t) => expect([t, isIntroLike(t)]).toEqual([t, true]));
+    [
+      'How do you design a REST API?', 'Describe your experience with React hooks.', 'Give a brief introduction to Kubernetes pods.',
+      'Explain your past experience with Docker in production.', 'Tell me about a project where you used Kafka.', 'Walk me through how you would debug a memory leak.',
+    ].forEach((t) => expect([t, isIntroLike(t)]).toEqual([t, false]));
+  });
+
+  test('a follow-up that asks for the introduction again is dropped', async () => {
+    const logic = require('../src/modules/aiInterviews/aiInterviews.logic');
+    let prompt = '';
+    setProvider(async ({ messages }) => {
+      prompt = messages[0].content;
+      return { text: JSON.stringify({ follow_up: 'Before that, could you tell me a little about yourself?' }), usage: { input: 1, output: 1 } };
+    });
+    const res = await logic.decideFollowUp({ role_title: 'Full stack developer' }, { question_count: 3 }, 'How do you design a REST API?', 'I use resources and verbs.');
+    setProvider(stubProvider);
+    expect(res.follow_up).toBeNull();
+    expect(prompt).toContain('already introduced themselves');
+  });
 });
 
 describe('aptitude section and the reason for a result', () => {
