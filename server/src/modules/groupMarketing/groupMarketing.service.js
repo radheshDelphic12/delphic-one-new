@@ -76,16 +76,17 @@ async function list(groupIds, q) {
   return { campaigns: rows, summary: summarize(rows), companies: orgs, channels: CHANNELS, statuses: STATUSES };
 }
 
-async function checkCompanies(groupId, ids) {
+// Companies may come from any holding group the user runs (a super admin can hold several), not only the record's own group.
+async function checkCompanies(groupIds, ids) {
   if (!ids || !ids.length) return true;
-  return (await prisma.org.count({ where: { id: { in: ids }, org_group_id: groupId } })) === new Set(ids).size;
+  return (await prisma.org.count({ where: { id: { in: ids }, org_group_id: { in: groupIds } } })) === new Set(ids).size;
 }
 const find = (groupIds, id) => prisma.groupCampaign.findFirst({ where: { id, org_group_id: { in: groupIds }, deleted_at: null }, include: { spends: true } });
 const one = async (groupIds, id) => view(await find(groupIds, id), new Map((await groupOrgs(groupIds)).map((o) => [o.id, o.name])));
 
 async function create(groupIds, actorId, input) {
   const groupId = input.org_group_id && groupIds.includes(input.org_group_id) ? input.org_group_id : groupIds[0];
-  if (!(await checkCompanies(groupId, input.company_ids))) return { error: 'company_not_in_group' };
+  if (!(await checkCompanies(groupIds, input.company_ids))) return { error: 'company_not_in_group' };
   if (input.start_date && input.end_date && input.end_date < input.start_date) return { error: 'bad_dates' };
   const { org_group_id: _g, ...rest } = input;
   const row = await prisma.groupCampaign.create({ data: { ...rest, org_group_id: groupId, company_ids: [...new Set(input.company_ids)], start_date: asDate(input.start_date), end_date: asDate(input.end_date), created_by: actorId } });
@@ -95,7 +96,7 @@ async function create(groupIds, actorId, input) {
 async function update(groupIds, id, input) {
   const c = await find(groupIds, id);
   if (!c) return { error: 'not_found' };
-  if (input.company_ids && !(await checkCompanies(c.org_group_id, input.company_ids))) return { error: 'company_not_in_group' };
+  if (input.company_ids && !(await checkCompanies(groupIds, input.company_ids))) return { error: 'company_not_in_group' };
   const start = input.start_date !== undefined ? input.start_date : ymd(c.start_date);
   const end = input.end_date !== undefined ? input.end_date : ymd(c.end_date);
   if (start && end && end < start) return { error: 'bad_dates' };
