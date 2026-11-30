@@ -1,10 +1,12 @@
 import GroupCrossTeamsTab from './GroupCrossTeamsTab.jsx';
+import GroupSeatingTab from './GroupSeatingTab.jsx';
+import GroupMapTab from './GroupMapTab.jsx';
 import GroupDirectoryTab from './GroupDirectoryTab.jsx';
 import GroupMarketingTab from './GroupMarketingTab.jsx';
 import { useEffect, useState } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { useSearchParams } from 'react-router-dom';
-import { Banknote, Building2, Landmark, MapPin, Percent, PieChart, Users, ListChecks, Network, Plane, PiggyBank, Plus, Receipt, ScrollText, Settings, TrendingUp } from 'lucide-react';
+import { Armchair, Banknote, Building2, Landmark, Map as MapIcon, MapPin, Percent, PieChart, Users, ListChecks, Network, Plane, PiggyBank, Plus, Receipt, ScrollText, Settings, TrendingUp } from 'lucide-react';
 import apiClient from '../../lib/apiClient.js';
 import { useAlerts } from '../../lib/alerts/alertContext.jsx';
 import { apiErrorMessage } from '../../lib/alerts/apiErrorMessage.js';
@@ -169,6 +171,8 @@ const TABS = [
   { key: 'headcount', label: 'Headcount & Hiring', icon: Users },
   { key: 'companies', label: 'Companies & Stakes', icon: PieChart, description: 'Every business in the group: its status, owners and stakes.' },
   { key: 'offices', label: 'Offices', icon: MapPin, description: 'Offices of every company: headcount, employees and locations.' },
+  { key: 'map', label: 'Map', icon: MapIcon, description: 'Offices, properties, client offices, projects, sites and outlets of every company on one map.' },
+  { key: 'seating', label: 'Seating', icon: Armchair, description: 'One seating plan for every office of the group: seat people of any company at any office, free desks and room for hiring.' },
   { key: 'group-charges', label: 'Billing Charges', icon: Receipt, description: 'Charges the group raises on its companies, such as office rent.' },
   { key: 'logs', label: 'Logs', icon: ScrollText },
   { key: 'debt', label: 'Debt Management', icon: Landmark },
@@ -200,6 +204,8 @@ export default function GroupOverviewPage() {
       {section === 'org-chart' && <GroupOrgChartTab />}
       {section === 'headcount' && <GroupHeadcountTab />}
       {section === 'offices' && <GroupOfficesTab />}
+      {section === 'seating' && <GroupSeatingTab />}
+      {section === 'map' && <GroupMapTab />}
       {section === 'companies' && <GroupCompaniesTab />}
       {section === 'group-charges' && <GroupChargesTab />}
       {section === 'logs' && <GroupLogsTab />}

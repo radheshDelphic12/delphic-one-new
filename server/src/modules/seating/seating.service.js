@@ -106,4 +106,100 @@ async function assign(orgId, id, membershipId) {
   return { ok: true };
 }
 
-module.exports = { addSchema, updateSchema, assignSchema, overview, addSeats, updateSeat, removeSeat, assign };
+// ---- Group Dashboard > Seating: one seating plan for the offices of every company of the group -------------------------------------
+// An office belongs to one company (its Location), but anybody of any group company can be given a desk there, so a shared office
+// is planned in one place. The desks are the same rows as People > Seating of the office's company.
+
+const groupOrgs = (groupIds) => prisma.org.findMany({ where: { org_group_id: { in: groupIds } }, select: { id: true, name: true }, orderBy: { name: 'asc' } });
+
+async function groupOverview(groupIds, locationId) {
+  const orgs = await groupOrgs(groupIds);
+  const orgIds = orgs.map((o) => o.id);
+  const orgName = new Map(orgs.map((o) => [o.id, o.name]));
+  const locations = (await prisma.location.findMany({ where: { org_id: { in: orgIds } }, select: { id: true, name: true, city: true, org_id: true }, orderBy: { name: 'asc' } }))
+    .map((l) => ({ ...l, company: orgName.get(l.org_id) || null }));
+  const loc = locations.find((l) => l.id === locationId) || locations[0];
+  if (!loc) return { locations: [], companies: orgs, location: null, seats: [], unseated: [], candidates: [], summary: null };
+  const [seats, people, attendance] = await Promise.all([
+    prisma.officeSeat.findMany({ where: { location_id: loc.id }, orderBy: [{ zone: 'asc' }, { label: 'asc' }] }),
+    // everybody working in the group (or joining) - the office's own people and anyone another company sends there
+    prisma.orgMembership.findMany({
+      where: { org_id: { in: orgIds }, employment_status: { in: [...WORKING, 'pending_onboarding'] }, deleted_at: null },
+      select: { id: true, org_id: true, location_id: true, employment_status: true, joined_at: true, person: { select: { name: true } }, designation: { select: { name: true } }, department: { select: { name: true } } },
+    }),
+    prisma.attendanceRecord.findMany({ where: { org_id: { in: orgIds }, date: today() }, select: { org_membership_id: true, status: true } }),
+  ]);
+  const todayBy = new Map(attendance.map((a) => [a.org_membership_id, a]));
+  const inOffice = (id) => ['present', 'half_day'].includes(todayBy.get(id)?.status);
+  const byId = new Map(people.map((m) => [m.id, m]));
+  const card = (m) => ({ id: m.id, name: m.person?.name || 'Unknown', company: orgName.get(m.org_id) || null, org_id: m.org_id, designation: m.designation?.name || null, department: m.department?.name || null, status: m.employment_status, in_office_today: inOffice(m.id), today: todayBy.get(m.id)?.status || null });
+  const seatRows = seats.map((st) => {
+    const m = st.org_membership_id ? byId.get(st.org_membership_id) : null;
+    return { id: st.id, label: st.label, zone: st.zone, active: st.active, person: m ? card(m) : null };
+  });
+  // anyone with a desk anywhere in the group
+  const seatedAnywhere = new Set((await prisma.officeSeat.findMany({ where: { org_id: { in: orgIds }, org_membership_id: { not: null } }, select: { org_membership_id: true } })).map((x) => x.org_membership_id));
+  const now = new Date();
+  const working = (m) => WORKING.includes(m.employment_status) && (!m.joined_at || m.joined_at <= now);
+  const here = people.filter((m) => m.location_id === loc.id);
+  const unseated = here.filter((m) => working(m) && !seatedAnywhere.has(m.id)).map(card).sort((a, b) => a.name.localeCompare(b.name));
+  const joining = here.filter((m) => !working(m) && !seatedAnywhere.has(m.id)).map(card);
+  const candidates = people.filter((m) => !seatedAnywhere.has(m.id)).map(card).sort((a, b) => a.name.localeCompare(b.name));
+  const active = seatRows.filter((x) => x.active);
+  const free = active.filter((x) => !x.person).length;
+  const byCompany = {};
+  for (const x of active) if (x.person) byCompany[x.person.company || 'Other'] = (byCompany[x.person.company || 'Other'] || 0) + 1;
+  return {
+    locations, companies: orgs, location: loc, seats: seatRows, unseated, joining, candidates,
+    summary: {
+      seats: active.length, occupied: active.length - free, free, unseated: unseated.length, joining_soon: joining.length,
+      in_office_today: active.filter((x) => x.person?.in_office_today).length,
+      room_for_hiring: free - unseated.length - joining.length,
+      by_company: Object.entries(byCompany).map(([company, count]) => ({ company, count })).sort((a, b) => b.count - a.count),
+    },
+  };
+}
+
+async function groupLocation(groupIds, locationId) {
+  return prisma.location.findFirst({ where: { id: locationId, org: { org_group_id: { in: groupIds } } }, select: { id: true, org_id: true } });
+}
+async function groupSeat(groupIds, id) {
+  return prisma.officeSeat.findFirst({ where: { id, org_id: { in: (await groupOrgs(groupIds)).map((o) => o.id) } } });
+}
+
+async function groupAddSeats(groupIds, input) {
+  const loc = await groupLocation(groupIds, input.location_id);
+  if (!loc) return { error: 'location_not_found' };
+  return addSeats(loc.org_id, input);
+}
+
+async function groupUpdateSeat(groupIds, id, input) {
+  const seat = await groupSeat(groupIds, id);
+  return seat ? updateSeat(seat.org_id, id, input) : { error: 'not_found' };
+}
+
+async function groupRemoveSeat(groupIds, id) {
+  const seat = await groupSeat(groupIds, id);
+  return seat ? removeSeat(seat.org_id, id) : { error: 'not_found' };
+}
+
+/** Seat anybody of any group company at a desk of any group office (they leave any desk they had), or free the desk. */
+async function groupAssign(groupIds, id, membershipId) {
+  const seat = await groupSeat(groupIds, id);
+  if (!seat) return { error: 'not_found' };
+  if (!membershipId) {
+    await prisma.officeSeat.update({ where: { id }, data: { org_membership_id: null, assigned_at: null } });
+    return { ok: true };
+  }
+  if (!seat.active) return { error: 'seat_inactive' };
+  const orgIds = (await groupOrgs(groupIds)).map((o) => o.id);
+  const m = await prisma.orgMembership.findFirst({ where: { id: membershipId, org_id: { in: orgIds }, employment_status: { not: 'terminated' } }, select: { id: true } });
+  if (!m) return { error: 'person_not_found' };
+  await prisma.$transaction([
+    prisma.officeSeat.updateMany({ where: { org_membership_id: membershipId, NOT: { id } }, data: { org_membership_id: null, assigned_at: null } }),
+    prisma.officeSeat.update({ where: { id }, data: { org_membership_id: membershipId, assigned_at: new Date() } }),
+  ]);
+  return { ok: true };
+}
+
+module.exports = { addSchema, updateSchema, assignSchema, overview, addSeats, updateSeat, removeSeat, assign, groupOverview, groupAddSeats, groupUpdateSeat, groupRemoveSeat, groupAssign };

@@ -689,6 +689,9 @@ model Location {
   legal_name        String?
   letter_prefix     String?
   registration_info String?
+  // Group Dashboard > Map
+  latitude          Decimal? @db.Decimal(9, 6)
+  longitude         Decimal? @db.Decimal(9, 6)
   created_at DateTime @default(now())
   updated_at DateTime @default(now()) @updatedAt
 
@@ -2767,6 +2770,9 @@ model Account {
   // hourly-equivalent rate for those hours (1 = straight time, 1.5 = time and
   // a half).
   overtime_billable       Boolean                @default(false)
+  // Group Dashboard > Map: where the client's office / the project is
+  latitude                Decimal?               @db.Decimal(9, 6)
+  longitude               Decimal?               @db.Decimal(9, 6)
   overtime_multiplier     Decimal                @default(1) @db.Decimal(5, 2)
   // Hourly projects: the approximate hours per month the client expects to
   // use. A forecast only — Billing & Sales shows estimated revenue (these
@@ -4649,6 +4655,8 @@ model ZxProperty {
   created_by         String?               @db.Uuid
   created_at         DateTime              @default(now())
   updated_at         DateTime              @default(now()) @updatedAt
+  latitude           Decimal?              @db.Decimal(9, 6) // Group Dashboard > Map
+  longitude          Decimal?              @db.Decimal(9, 6)
   deleted_at         DateTime?
   units              ZxPropertyUnit[]
   loans              ZxPropertyLoan[]

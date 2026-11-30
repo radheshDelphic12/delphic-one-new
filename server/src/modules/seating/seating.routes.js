@@ -1,6 +1,6 @@
 const express = require('express');
 const { z } = require('zod');
-const { authenticate, requireOrgMembership } = require('../../middleware/auth');
+const { authenticate, authorizeGroupSuperadmin, requireOrgMembership } = require('../../middleware/auth');
 const { can, canAny } = require('../../lib/permissions');
 const { ok, created, fail } = require('../../utils/response');
 const asyncHandler = require('../../utils/asyncHandler');
@@ -36,4 +36,27 @@ router.put('/seats/:id/person', mayEdit, asyncHandler(async (req, res) => {
   return r.error ? problem(res, r) : ok(res, r);
 }));
 
+// Group Dashboard > Seating (group superadmin): /api/v1/group-seating - the offices of every group company, people of any company.
+const group = express.Router();
+group.use(authenticate, authorizeGroupSuperadmin);
+const gids = (req) => req.user.org_group_ids;
+group.get('/', asyncHandler(async (req, res) => ok(res, await service.groupOverview(gids(req), req.query.location_id ? uuid.parse(req.query.location_id) : undefined))));
+group.post('/seats', asyncHandler(async (req, res) => {
+  const r = await service.groupAddSeats(gids(req), service.addSchema.parse(req.body || {}));
+  return r.error ? problem(res, r) : created(res, r);
+}));
+group.patch('/seats/:id', asyncHandler(async (req, res) => {
+  const r = await service.groupUpdateSeat(gids(req), uuid.parse(req.params.id), service.updateSchema.parse(req.body || {}));
+  return r.error ? problem(res, r) : ok(res, r.seat);
+}));
+group.delete('/seats/:id', asyncHandler(async (req, res) => {
+  const r = await service.groupRemoveSeat(gids(req), uuid.parse(req.params.id));
+  return r.error ? problem(res, r) : ok(res, r);
+}));
+group.put('/seats/:id/person', asyncHandler(async (req, res) => {
+  const r = await service.groupAssign(gids(req), uuid.parse(req.params.id), service.assignSchema.parse(req.body || {}).org_membership_id);
+  return r.error ? problem(res, r) : ok(res, r);
+}));
+
 module.exports = router;
+module.exports.group = group;
