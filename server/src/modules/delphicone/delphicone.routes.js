@@ -219,6 +219,13 @@ router.post('/invoices/:id/cancel', need('invoicesEdit'), asyncHandler(async (re
   const r = await service.cancelInvoice(req.user.org_id, uuid.parse(req.params.id), reason);
   return r.error ? problem(res, r) : ok(res, r.invoice);
 }));
+// the invoice as a GST tax-invoice PDF (download)
+router.get('/invoices/:id/pdf', need('invoices'), asyncHandler(async (req, res) => {
+  const r = await require('./invoices.pdf').doxInvoicePdf(req.user.org_id, uuid.parse(req.params.id));
+  if (!r) return fail(res, 404, 'Invoice not found');
+  res.set({ 'Content-Type': 'application/pdf', 'Content-Disposition': `attachment; filename="${r.filename}"`, 'Cache-Control': 'private, no-store' });
+  return res.send(r.pdf);
+}));
 router.get('/invoices/:id/payments', need('invoices'), asyncHandler(async (req, res) => {
   const r = await service.listPayments(req.user.org_id, uuid.parse(req.params.id));
   return r.error ? problem(res, r) : ok(res, r.payments);

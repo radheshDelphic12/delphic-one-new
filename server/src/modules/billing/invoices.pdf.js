@@ -359,4 +359,4 @@ async function vendorInvoicesPdf(orgId, rowGroups) {
 /** The entries an invoice prints, with the key each one's description is saved under: [{ key, title }]. */
 const invoiceRows = (inv) => clientLines(inv).map((l) => ({ key: l.key, title: [l.description, (l.details || [])[0]].filter(Boolean).join(' - ') }));
 
-module.exports = { invoiceRows, clientInvoicePdf, clientInvoicesPdf, vendorInvoicePdf, vendorInvoicesPdf, clientInvoiceModel, vendorInvoiceModels };
+module.exports = { invoiceRows, clientInvoicePdf, clientInvoicesPdf, vendorInvoicePdf, vendorInvoicesPdf, clientInvoiceModel, vendorInvoiceModels, companyParty };

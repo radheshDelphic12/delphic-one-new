@@ -127,6 +127,32 @@ describe('invoices, payments and collection', () => {
     expect((await get('/customers')).body.data[0].outstanding).toBe(2360);
   });
 
+  test('an invoice downloads as a GST tax-invoice PDF; CGST + SGST in the same state, IGST otherwise', async () => {
+    const c = (await customer({ gstin: '27ABCDE1234F1Z5', address: 'Pune' })).body.data;
+    const inv = (await post('/invoices', { customer_id: c.id, amount: 10000, gst_rate: 18, invoice_date: '2026-11-01', description: 'Nov 2026 subscription' })).body.data;
+    const res = await get(`/invoices/${inv.id}/pdf`).buffer(true).parse((r, cb) => { const parts = []; r.on('data', (x) => parts.push(x)); r.on('end', () => cb(null, Buffer.concat(parts))); });
+    expect(res.status).toBe(200);
+    expect(res.headers['content-type']).toMatch(/application\/pdf/);
+    expect(res.headers['content-disposition']).toContain(`${inv.number.replace(/[^A-Za-z0-9._-]+/g, '-')}.pdf`);
+    expect(res.body.subarray(0, 4).toString()).toBe('%PDF');
+    expect((await get(`/invoices/${inv.id}/pdf`, null, employeeToken)).status).toBe(403);
+    expect((await get(`/invoices/${inv.id}/pdf`, null, otherToken)).status).toBe(403);
+    expect((await get('/invoices/00000000-0000-4000-8000-000000000000/pdf')).status).toBe(404);
+
+    const { doxInvoiceModel } = require('../src/modules/delphicone/invoices.pdf');
+    const row = await prisma.doxInvoice.findUnique({ where: { id: inv.id } });
+    const cust = await prisma.doxCustomer.findUnique({ where: { id: c.id } });
+    const party = (state) => ({ party: { name: 'Delphic One Pvt Ltd', state_code: state, state_name: 'X' }, bankLines: [] });
+    const same = doxInvoiceModel(row, cust, party('27'));
+    expect(same.title).toBe('Tax Invoice');
+    expect(same.taxes).toEqual([{ label: 'CGST', amount: '900.00' }, { label: 'SGST', amount: '900.00' }, { label: 'IGST', amount: '0.00' }]);
+    expect(same.tax_summary[0]).toMatchObject({ rate: 9, taxable: '10000.00' });
+    expect(same.total).toBe('11800.00');
+    const other = doxInvoiceModel(row, cust, party('07'));
+    expect(other.taxes.find((t) => t.label === 'IGST').amount).toBe('1800.00');
+    expect(other.tax_summary[0].parts).toEqual([{ label: 'IGST', amount: '1800.00' }]);
+  });
+
   test('the dashboard adds it up', async () => {
     const c = (await customer({ monthly_value: 4000 })).body.data;
     await customer({ name: 'Trial Co', status: 'trial', monthly_value: 999, trial_ends_on: day(3) });

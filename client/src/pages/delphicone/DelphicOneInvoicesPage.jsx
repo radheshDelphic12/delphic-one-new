@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { Plus } from 'lucide-react';
+import { Download, Plus } from 'lucide-react';
 import { doxApi } from '../../lib/delphicone/api.js';
 import { useDelphicOne, doxCan } from '../../lib/delphicone/useDelphicOne.js';
 import Drawer from '../../components/ui/Drawer.jsx';
@@ -10,6 +10,9 @@ import Skeleton from '../../components/ui/Skeleton.jsx';
 import InvoiceCollectionDrawer from '../../components/payments/InvoiceCollectionDrawer.jsx';
 import { inputCls, labelCls, th, thr, td, tdr, rupees, today, Tile, useLoad, useSave } from './ui.jsx';
 import { confirmAction } from '../../lib/confirmAction.js';
+import { downloadFile } from '../../lib/downloadFile.js';
+import { useAlerts } from '../../lib/alerts/alertContext.jsx';
+import { apiErrorMessage } from '../../lib/alerts/apiErrorMessage.js';
 
 const FILTERS = [['', 'All'], ['open', 'Unpaid'], ['overdue', 'Overdue'], ['followup_due', 'Follow-up due'], ['no_due_date', 'No due date'], ['paid', 'Paid']];
 const STATUS = { unpaid: ['amber', 'Unpaid'], part_paid: ['blue', 'Part paid'], paid: ['green', 'Paid'], draft: ['gray', 'Draft'], cancelled: ['gray', 'Cancelled'] };
@@ -95,6 +98,7 @@ export default function DelphicOneInvoicesPage() {
   const { me } = useDelphicOne();
   const canEdit = doxCan(me, 'invoicesEdit');
   const save = useSave();
+  const { pushError } = useAlerts();
   const [params, setParams] = useSearchParams();
   const filter = FILTERS.some(([k]) => k === (params.get('filter') || '')) ? params.get('filter') || '' : '';
   const [q, setQ] = useState('');
@@ -144,6 +148,7 @@ export default function DelphicOneInvoicesPage() {
                   <td className={`${td} text-xs`}>{r.next_followup_date ? <span className={r.followup_due ? 'font-semibold text-warning-700' : ''}>{r.next_followup_date}</span> : '—'}{r.followup_count > 0 && <span className="block max-w-[14rem] truncate text-tertiary-500" title={r.last_followup_note}>{r.last_followup_note}</span>}</td>
                   <td className={td}><Pill tone={STATUS[r.payment_status][0]}>{STATUS[r.payment_status][1]}</Pill></td>
                   <td className={`${td} whitespace-nowrap text-right`}>
+                    <button type="button" className="btn-ghost inline-flex items-center gap-1 text-xs" data-testid="invoice-pdf" title="Download the GST invoice (PDF)" onClick={() => downloadFile(`/delphic-one/invoices/${r.id}/pdf`, undefined, `${r.number.replace(/[^A-Za-z0-9._-]+/g, '-')}.pdf`).catch((err) => pushError(apiErrorMessage(err, 'Could not download the invoice'), 'Download failed'))}><Download className="h-3.5 w-3.5" />PDF</button>
                     {canEdit && r.status === 'sent' && r.balance > 0 && <button type="button" className="btn-ghost text-xs" data-testid="record-payment" onClick={() => setPayFor(r)}>Payment</button>}
                     {canEdit && r.status === 'sent' && r.balance > 0 && <button type="button" className="btn-ghost text-xs" data-testid="invoice-followup" onClick={() => setChaseFor(r)}>Follow-up{r.followup_count ? ` (${r.followup_count})` : ''}</button>}
                     {canEdit && r.status !== 'cancelled' && r.paid === 0 && <button type="button" className="btn-ghost text-xs text-danger-600" onClick={() => { setCancelFor(r); setReason(''); }}>Cancel</button>}
