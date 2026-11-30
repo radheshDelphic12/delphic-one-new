@@ -151,7 +151,7 @@ export default function ZephyrPropertiesPage() {
   }
 
   const columns = [
-    { key: 'code', header: 'ID', render: (r) => <span className="font-mono text-xs text-tertiary-500">{r.code}</span> },
+    { key: 'code', header: 'ID', render: (r) => <span className="text-sm font-medium tabular-nums text-tertiary-600">{r.code}</span> },
     { key: 'name', header: 'Property', render: (r) => <span><span className="font-medium text-tertiary-900">{r.name}</span><span className="block text-xs text-tertiary-500">{[r.city, r.state].filter(Boolean).join(', ')}</span></span> },
     { key: 'type', header: 'Type', render: (r) => PROPERTY_TYPE_LABEL[r.property_type] },
     { key: 'status', header: 'Status', render: (r) => <Pill tone={PROPERTY_STATUS_META[r.status]?.tone}>{PROPERTY_STATUS_META[r.status]?.label}</Pill> },
