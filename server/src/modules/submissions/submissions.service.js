@@ -339,6 +339,49 @@ async function changeStageOverride(id, { to_stage, reason, is_locked }, user) {
   });
 }
 
+// Edit job / seat: move a submission to another requirement and / or seat (a wrong job or seat picked when the candidate was put forward).
+// A reason is required and the move is written to the stage history. A closed (locked) submission may only be moved by an admin or
+// superadmin: its old seat opens again and the new seat closes with the same joining date. The new seat must be open (not locked,
+// closed or dropped), in the same company, and the candidate must not already be active on it.
+async function changeSeat(id, { requirement_seat_id, reason }, user) {
+  return prisma.$transaction(async (tx) => {
+    const submission = await tx.submission.findUnique({ where: { id }, include: { seat: { include: { requirement: { select: { id: true, title: true, org_id: true } } } } } });
+    if (!submission) return { error: 'not_found' };
+    const admin = user.role === 'admin' || Boolean(user.is_superadmin);
+    if (submission.is_locked && !admin) return { error: 'locked' };
+    if (submission.requirement_seat_id === requirement_seat_id) return { error: 'same_seat' };
+    const target = await tx.requirementSeat.findUnique({ where: { id: requirement_seat_id }, include: { requirement: { select: { id: true, title: true, org_id: true } } } });
+    if (!target) return { error: 'seat_not_found' };
+    const orgOf = submission.org_id || submission.seat?.requirement?.org_id || null;
+    if (orgOf && target.requirement.org_id && target.requirement.org_id !== orgOf) return { error: 'seat_not_found' };
+    if (target.is_locked || ['closed', 'dropped'].includes(target.seat_status)) return { error: 'seat_locked' };
+    const dup = await tx.submission.findFirst({ where: { id: { not: id }, requirement_seat_id, profile_id: submission.profile_id, stage: { notIn: ['rejected', 'backout'] } }, select: { id: true } });
+    if (dup) return { error: 'duplicate_submission' };
+
+    await tx.submission.update({ where: { id }, data: { requirement_seat_id } });
+    if (submission.stage === 'closed') {
+      // the seat this candidate closed opens again (unless another closed candidate holds it), and the new seat closes
+      const otherClosed = await tx.submission.count({ where: { requirement_seat_id: submission.requirement_seat_id, stage: 'closed', id: { not: id } } });
+      if (!otherClosed) {
+        await tx.requirementSeat.update({ where: { id: submission.requirement_seat_id }, data: { seat_status: 'open', is_locked: false, closed_at: null, joined_at: null } });
+      }
+      await tx.requirementSeat.update({
+        where: { id: requirement_seat_id },
+        data: { seat_status: 'closed', is_locked: true, closed_at: submission.seat?.closed_at || new Date(), joined_at: submission.actual_joining_date || null },
+      });
+    }
+    const label = (seat) => `${seat?.requirement?.title || 'Requirement'} / ${seat?.seat_label || 'seat'}`;
+    await tx.stageHistory.create({
+      data: {
+        entity_type: 'submission', entity_id: id, from_stage: submission.stage, to_stage: submission.stage, changed_by: user.id,
+        reason: `[job / seat changed] ${label(submission.seat)} -> ${label(target)}: ${reason}`,
+      },
+    });
+    const updated = await tx.submission.findUnique({ where: { id }, include: INCLUDE });
+    return { submission: serialize(updated) };
+  });
+}
+
 async function getHistory(id) {
   const rows = await prisma.stageHistory.findMany({
     where: { entity_type: 'submission', entity_id: id },
@@ -699,6 +742,7 @@ module.exports = {
   update,
   changeStage,
   changeStageOverride,
+  changeSeat,
   getHistory,
   addInterviewRound,
   updateInterviewRound,

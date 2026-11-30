@@ -33,6 +33,7 @@ import {
 import RequirementStatusOverrideDrawer from './RequirementStatusOverrideDrawer.jsx';
 import WebsitePublishPanel from '../website/WebsitePublishPanel.jsx';
 import { promptAction } from '../../lib/confirmAction.js';
+import { canMoveSubmissionBackward, canMutateSubmission } from '../../lib/submissionStages.js';
 
 function formatDate(value) {
   if (!value) return '—';
@@ -43,7 +44,7 @@ export default function RequirementDetailPage() {
   const { id } = useParams();
   const navigate = useNavigate();
   const { user } = useAuth();
-  const { pushError } = useAlerts();
+  const { pushError, pushSuccess } = useAlerts();
   const [searchParams, setSearchParams] = useSearchParams();
   const [editOpen, setEditOpen] = useState(searchParams.get('edit') === '1');
   const [requirement, setRequirement] = useState(null);
@@ -286,6 +287,24 @@ export default function RequirementDetailPage() {
     },
   ];
 
+  // Tagged profiles: change the seat a candidate is tagged to (another open seat of this requirement). A reason is asked and goes to the
+  // submission's history. A closed (locked) candidate: admin / superadmin only; its old seat opens again and the new seat closes.
+  const openSeats = seats.filter((s) => !s.is_locked && !['closed', 'dropped'].includes(s.seat_status));
+  const canRetag = (row) => canMutateSubmission(user) && (!row.is_locked || canMoveSubmissionBackward(user));
+  async function retagSeat(row, seatId) {
+    if (!seatId || seatId === row.seat?.id) return;
+    const target = seats.find((s) => s.id === seatId);
+    const reason = await promptAction(`Move ${row.profile?.name || 'this candidate'} from ${row.seat?.seat_label || 'the current seat'} to ${target?.seat_label || 'the new seat'}? Reason (required):`, '', { title: 'Change seat', confirmLabel: 'Change seat' });
+    if (!reason || reason.trim().length < 3) return;
+    try {
+      await apiClient.post(`/submissions/${row.id}/seat`, { requirement_seat_id: seatId, reason: reason.trim() });
+      pushSuccess('Seat updated');
+      await load();
+    } catch (err) {
+      pushError(apiErrorMessage(err, 'Could not change the seat'), 'Not saved');
+    }
+  }
+
   const taggedColumns = [
     {
       key: 'profile',
@@ -300,7 +319,26 @@ export default function RequirementDetailPage() {
         ),
     },
     { key: 'stage', header: 'Stage', render: (row) => <Badge value={row.stage} /> },
-    { key: 'seat', header: 'Seat', render: (row) => row.seat?.seat_label || '—' },
+    {
+      key: 'seat',
+      header: 'Seat',
+      render: (row) => {
+        const choices = openSeats.filter((s) => s.id !== row.seat?.id);
+        if (!canRetag(row) || choices.length === 0) return row.seat?.seat_label || '—';
+        return (
+          <select
+            value={row.seat?.id || ''}
+            onChange={(e) => retagSeat(row, e.target.value)}
+            aria-label={`Seat of ${row.profile?.name || 'candidate'}`}
+            data-testid="tagged-seat-select"
+            className="rounded-lg border border-tertiary-200 bg-white px-2 py-1 text-sm"
+          >
+            <option value={row.seat?.id || ''}>{row.seat?.seat_label || 'Current seat'}</option>
+            {choices.map((s) => <option key={s.id} value={s.id}>{s.seat_label || s.id.slice(0, 8)} ({s.seat_status})</option>)}
+          </select>
+        );
+      },
+    },
     { key: 'submitted_by', header: 'Recruiter', render: (row) => row.submitted_by?.name || '—' },
     { key: 'created_at', header: 'Tagged on', render: (row) => formatDate(row.created_at) },
     {

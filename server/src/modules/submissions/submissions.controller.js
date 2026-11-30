@@ -9,6 +9,7 @@ const {
   updateSchema,
   stageSchema,
   stageOverrideSchema,
+  changeSeatSchema,
   listQuerySchema,
   interviewRoundCreateSchema,
   interviewRoundSkipSchema,
@@ -21,6 +22,7 @@ const ERROR_STATUS = {
   rate_reason_required: [422, 'Give a reason for changing the rate (rate_change_reason)'],
   seat_not_found: [404, 'Seat not found'],
   seat_locked: [403, 'Seat is locked'],
+  same_seat: [400, 'The candidate is already on this seat'],
   profile_inactive: [400, 'Profile is not active'],
   vendor_rate_required: [400, 'vendor_rate is required for vendor-sourced profiles'],
   sales_bench_only: [403, 'Sales can only put forward candidates on the bench'],
@@ -96,6 +98,13 @@ const changeStageOverride = asyncHandler(async (req, res) => {
   return ok(res, result.submission);
 });
 
+const changeSeat = asyncHandler(async (req, res) => {
+  const body = changeSeatSchema.parse(req.body || {});
+  const result = await service.changeSeat(req.params.id, body, req.user);
+  if (result.error) return mapError(res, result.error);
+  return ok(res, result.submission);
+});
+
 const candidateFeedbackMessage = asyncHandler(async (req, res) => {
   const { note } = z.object({ note: z.string().trim().max(1000).optional() }).parse(req.body || {});
   const result = await sendCandidateFeedbackMessage(req.params.id, { note }, req.user);
@@ -150,4 +159,4 @@ const updateRound = asyncHandler(async (req, res) => {
   return ok(res, result.round);
 });
 
-module.exports = { candidateFeedbackMessage, interviewPlan, list, getOne, create, update, changeStage, changeStageOverride, history, rateChanges, addRound, skipRound, updateRound };
+module.exports = { candidateFeedbackMessage, interviewPlan, list, getOne, create, update, changeStage, changeStageOverride, changeSeat, history, rateChanges, addRound, skipRound, updateRound };

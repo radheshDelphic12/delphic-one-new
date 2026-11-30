@@ -54,8 +54,13 @@ function Row({ name, sub, checked, onToggle, children, indent }) {
 export default function DaySchedule() {
   const { pushError } = useAlerts();
   const [data, setData] = useState(null);
-  const [shownProjects, setShownProjects] = useSavedState('reports.daySchedule.shownProjects', null); // null = all with hours
-  const [shownShifts, setShownShifts] = useSavedState('reports.daySchedule.shownShifts', null);
+  // Saved as plain id lists (a Set does not survive localStorage - it is stored as {}), used as Sets here. null = all with hours.
+  const [savedProjects, setSavedProjects] = useSavedState('reports.daySchedule.shownProjects', null);
+  const [savedShifts, setSavedShifts] = useSavedState('reports.daySchedule.shownShifts', null);
+  const shownProjects = useMemo(() => (Array.isArray(savedProjects) ? new Set(savedProjects) : null), [savedProjects]);
+  const shownShifts = useMemo(() => (Array.isArray(savedShifts) ? new Set(savedShifts) : null), [savedShifts]);
+  const setShownProjects = (set) => setSavedProjects(set ? [...set] : null);
+  const setShownShifts = (set) => setSavedShifts(set ? [...set] : null);
   const [showPeople, setShowPeople] = useSavedState('reports.daySchedule.showPeople', true);
   // Two multi-select filters that work together: the projects to draw and the employees to show under their shifts (empty = everyone).
   const [selProjects, setSelProjects] = useSavedState('reports.daySchedule.selProjects', []);
