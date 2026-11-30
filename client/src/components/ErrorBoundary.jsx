@@ -1,6 +1,7 @@
 import { Component } from 'react';
 import { AlertTriangle, RefreshCw } from 'lucide-react';
 import apiClient from '../lib/apiClient.js';
+import { isChunkLoadError, reloadForNewBuild } from '../lib/lazyPage.js';
 
 // One report per distinct error per page load, so a crash loop can't flood the API.
 const reported = new Set();
@@ -44,6 +45,8 @@ export default class ErrorBoundary extends Component {
   }
 
   componentDidCatch(error, info) {
+    // a page file of an older build (replaced by a deployment): load the new build instead of showing the error
+    if (isChunkLoadError(error) && reloadForNewBuild()) return;
     console.error('Page crashed:', error, info?.componentStack);
     report(error, info);
   }

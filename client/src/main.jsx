@@ -10,6 +10,12 @@ import TrackInWalletHost from './components/payments/TrackInWalletHost.jsx';
 import ConfirmHost from './components/ui/ConfirmHost.jsx';
 import './styles/theme.css';
 import './styles/global.css';
+import { reloadForNewBuild } from './lib/lazyPage.js';
+
+// Vite fires this when a preloaded file of an older build is gone after a deployment: reload once to pick up the new build.
+window.addEventListener('vite:preloadError', (event) => {
+  if (reloadForNewBuild()) event.preventDefault();
+});
 
 // AuthProvider → AlertProvider → NotificationsProvider: the notifications context
 // reads `user` (auth) and pushes "you have new notifications" via useAlerts, so it
