@@ -66,8 +66,8 @@ const VIA_PARENT = {
 // A person (User) has no company of their own: they belong to the companies they are members of. Inside a customer workspace only its own
 // members are listed (pickers, reports per person, notification recipients); elsewhere, people who belong ONLY to customer companies are not.
 function userRule(isCustomer, orgId) {
-  if (isCustomer) return { memberships: { some: { org_id: orgId } } };
-  return { OR: [{ memberships: { none: {} } }, { memberships: { some: { org_id: { notIn: [...customerOrgs] } } } }] };
+  if (isCustomer) return { org_memberships: { some: { org_id: orgId } } };
+  return { OR: [{ org_memberships: { none: {} } }, { org_memberships: { some: { org_id: { notIn: [...customerOrgs] } } } }] };
 }
 
 function install(prisma) {
@@ -85,8 +85,9 @@ function install(prisma) {
     const ruleFor = (m) => (isCustomer ? { org_id: orgId } : (nullableOrg.has(m) ? { OR: [{ org_id: null }, notCustomer] } : notCustomer));
 
     if (kind !== 'own') {
-      // list reads and bulk writes only (a single row is reached by its id, which a guess cannot find)
-      if (!(READS.has(params.action) || MANY_WRITES.has(params.action))) return next(params);
+      // list reads only: a single row is reached by its id (a guess cannot find one), and a bulk write names its rows on purpose -
+      // removing a customer deactivates that customer's people by id from our Delphic One workspace
+      if (!READS.has(params.action)) return next(params);
       const rule = kind === 'user' ? userRule(isCustomer, orgId) : { [VIA_PARENT[model][0]]: ruleFor(VIA_PARENT[model][1]) };
       params.args = params.args || {};
       params.args.where = params.args.where ? { AND: [params.args.where, rule] } : rule;
