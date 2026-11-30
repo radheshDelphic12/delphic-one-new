@@ -4,6 +4,7 @@ const { WORKING_STATUSES } = require('../../lib/employmentStatus');
 const { resolveWorkerFields } = require('../../lib/workerType');
 const { nextEmployeeCode, withEmployeeCodeRetry } = require('../../lib/employeeCode');
 const { isPermissionMode } = require('../../lib/access/mode');
+const { grantsFullAdmin } = require('../../lib/access/fullAdmin');
 
 const PUBLIC_SELECT = {
   id: true,
@@ -82,19 +83,22 @@ async function listDirectory(orgId, { role, active, include_former } = {}) {
 
 // Contractors sign in with their own (personal) email like anyone else —
 // email is the login, nothing ties it to a company domain.
-async function create(orgId, { name, email, password, role, phone, department_id, ...workerPatch }) {
+async function create(orgId, { name, email, password, role, phone, department_id, ...workerPatch }, actor = {}) {
   const existing = await prisma.user.findUnique({ where: { email } });
   if (existing) return { error: 'email_taken' };
   if (department_id) {
     const department = await prisma.department.findFirst({ where: { id: department_id, org_id: orgId } });
     if (!department) return { error: 'department_not_found' };
   }
-  // A company on permissions has no Admin / Sales / Recruiter value to choose: a new joiner has basic access from day one.
-  if (await isPermissionMode(orgId)) role = 'employee';
+  // A company on permissions has no Sales / Recruiter value to choose: a new joiner has basic access from day one.
+  // Admin is the exception: a new Admin is the company Admin straight away, with every permission (flagged below).
+  const fullAdmin = role === 'admin' && (await grantsFullAdmin(actor));
+  if (await isPermissionMode(orgId) && !fullAdmin) role = 'employee';
   const worker = await resolveWorkerFields(orgId, {}, workerPatch);
   if (worker.error) return worker;
   const { role: workerRole, ...workerData } = worker.data;
   if (workerRole) role = workerRole;
+  const isAdmin = fullAdmin && role === 'admin';
 
   const password_hash = await bcrypt.hash(password, 10);
   const user = await withEmployeeCodeRetry(() => prisma.$transaction(async (tx) => {
@@ -104,6 +108,8 @@ async function create(orgId, { name, email, password, role, phone, department_id
         email,
         password_hash,
         role,
+        // a new Admin gets every permission by default (the company Admin level; only their own role change takes it away)
+        ...(isAdmin ? { is_superadmin: true } : {}),
         phone: phone || null,
         department_id: department_id || null,
       },
@@ -136,8 +142,12 @@ async function update(orgId, id, patch, actor = {}) {
     const caller = await prisma.user.findUnique({ where: { id: actor.id }, select: { is_group_superadmin: true } });
     if (!caller?.is_group_superadmin) return { error: 'forbidden_edit_super_admin' };
   }
-  if (await isPermissionMode(orgId) && (patch.role !== undefined || 'is_superadmin' in patch)) return { error: 'managed_by_permissions' };
-  if ('is_superadmin' in patch && !actor.is_superadmin) return { error: 'forbidden_superadmin_field' };
+  // Making someone Admin (by the Super Admin or a company Admin) gives them every permission, in either mode.
+  const promoteToAdmin = patch.role === 'admin' && !(await prisma.orgMembership.findFirst({ where: { person_id: id, org_id: orgId, role: 'admin' }, select: { id: true } })) && (await grantsFullAdmin(actor));
+  const permissionMode = await isPermissionMode(orgId);
+  if (permissionMode && !promoteToAdmin && (patch.role !== undefined || 'is_superadmin' in patch)) return { error: 'managed_by_permissions' };
+  if (promoteToAdmin && !('is_superadmin' in patch)) patch = { ...patch, is_superadmin: true };
+  if ('is_superadmin' in patch && !actor.is_superadmin && !promoteToAdmin) return { error: 'forbidden_superadmin_field' };
   if (patch.password !== undefined && !actor.is_superadmin) return { error: 'forbidden_password' };
   if (target.is_superadmin && !actor.is_superadmin) return { error: 'forbidden_edit_superadmin' };
 

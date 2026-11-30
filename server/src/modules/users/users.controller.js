@@ -56,7 +56,7 @@ const getOne = asyncHandler(async (req, res) => {
 
 const create = asyncHandler(async (req, res) => {
   const body = createSchema.parse(req.body);
-  const result = await usersService.create(req.user.org_id, body);
+  const result = await usersService.create(req.user.org_id, body, req.user);
   if (result.error) {
     const [status, message] = ERROR_STATUS[result.error];
     return fail(res, status, message);

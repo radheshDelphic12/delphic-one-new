@@ -127,9 +127,11 @@ async function create(orgId, actor, input) {
   const { access_role: access, password, ...profile } = input;
   if (await prisma.user.findFirst({ where: { email: { equals: profile.email, mode: 'insensitive' } } })) return { error: 'email_taken' };
   const role = access === 'admin' ? 'admin' : 'employee';
+  // a new Admin made by the Super Admin or a company Admin gets every permission by default
+  const fullAdmin = role === 'admin' && (await require('../../lib/access/fullAdmin').grantsFullAdmin(actor));
   const password_hash = await bcrypt.hash(password, 10);
   const userId = await withEmployeeCodeRetry(() => prisma.$transaction(async (tx) => {
-    const user = await tx.user.create({ data: { ...profile, password_hash, role }, select: { id: true } });
+    const user = await tx.user.create({ data: { ...profile, password_hash, role, ...(fullAdmin ? { is_superadmin: true } : {}) }, select: { id: true } });
     await tx.orgMembership.create({ data: { person_id: user.id, org_id: orgId, role, employee_code: await nextEmployeeCode(tx, orgId) } });
     if (access !== 'admin') {
       await tx.gxPerson.create({ data: { org_id: orgId, name: profile.name, email: profile.email, phone: profile.phone, user_id: user.id, access_role: access } });

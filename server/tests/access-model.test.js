@@ -201,14 +201,34 @@ describe('enforcement on the API', () => {
     expect((await get('/reports/recruiter-performance', moved.token)).status).toBe(403);
   });
 
-  test('the role field is read-only in a company on permissions: a new joiner is an employee, Admin / Super values cannot be set', async () => {
-    const created = await post('/users', adminToken, { name: 'New Joiner', email: `${unique('nj')}@test.local`, password: 'Password123!', role: 'admin' });
+  test('a company on permissions: a new Admin made by the Super Admin or the company Admin gets every permission; other roles are still employees', async () => {
+    const created = await post('/users', adminToken, { name: 'New Admin', email: `${unique('na')}@test.local`, password: 'Password123!', role: 'admin' });
     expect(created.status).toBe(201);
-    expect(created.body.data.role).toBe('employee');
+    expect(created.body.data).toMatchObject({ role: 'admin', is_superadmin: true });
+    const newAdmin = await prisma.user.findUnique({ where: { id: created.body.data.id } });
+    const naToken = (await loginAs(newAdmin)).access_token;
+    const me = (await get('/users/me', naToken)).body.data;
+    expect(me.access.level).toBe('admin');
+    expect(Object.keys(me.access.permissions)).toHaveLength(ALL_KEYS.length);
+
+    // any other role is still a basic employee
+    const sales = await post('/users', adminToken, { name: 'New Sales', email: `${unique('ns')}@test.local`, password: 'Password123!', role: 'sales' });
+    expect(sales.body.data).toMatchObject({ role: 'employee', is_superadmin: false });
+
+    // the Super Admin makes an existing person Admin: every permission
     const e = await person('Target');
-    expect((await patch(`/users/${e.user.id}`, adminToken, { role: 'admin' })).status).toBe(409);
-    expect((await patch(`/users/${e.user.id}`, adminToken, { is_superadmin: true })).status).toBe(409);
-    expect((await patch(`/users/${e.user.id}`, adminToken, { phone: '9999999999' })).status).toBe(200);
+    expect((await patch(`/users/${e.user.id}`, superToken, { role: 'admin' })).status).toBe(200);
+    expect((await get('/users/me', e.token)).body.data.access.level).toBe('admin');
+    // other role values and the flag on its own stay read-only
+    const other = await person('Other');
+    expect((await patch(`/users/${other.user.id}`, adminToken, { role: 'sales' })).status).toBe(409);
+    expect((await patch(`/users/${other.user.id}`, adminToken, { is_superadmin: true })).status).toBe(409);
+    expect((await patch(`/users/${other.user.id}`, adminToken, { phone: '9999999999' })).status).toBe(200);
+
+    // someone on the admin role who is not the company Admin (a Legacy Admin set) cannot hand out full Admin
+    const legacy = await person('Legacy Lead', { role: 'admin', set: await mkSet('Legacy Admin', { 'people.view': 'all' }, 'admin') });
+    const byLegacy = await post('/users', legacy.token, { name: 'Sneaky', email: `${unique('sn')}@test.local`, password: 'Password123!', role: 'admin' });
+    if (byLegacy.status === 201) expect(byLegacy.body.data).toMatchObject({ role: 'employee', is_superadmin: false });
   });
 
   test('nobody but the Super Admin can change the Super Admin', async () => {
