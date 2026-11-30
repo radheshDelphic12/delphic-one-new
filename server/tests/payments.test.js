@@ -203,6 +203,31 @@ describe('undo', () => {
     expect((await prisma.vendorPayment.findUnique({ where: { id: vp.id } })).status).toBe('approved');
     expect(await walletTx()).toHaveLength(0);
   });
+
+  test('a vendor payment paid in parts: stays approved with the rest pending until the last part clears it', async () => {
+    const vp = await vendorPayment();
+    const total = Number(vp.amount);
+    const payVp = (body = {}) => authed(request(app).post(`/api/v1/expenses/vendor-payments/${vp.id}/pay`), adminToken).send(body);
+    const part = await payVp({ amount: String(total / 4) });
+    expect(part.status).toBe(200);
+    expect(part.body.data).toMatchObject({ status: 'approved', payment_status: 'partly_paid' });
+    expect(Number(part.body.data.pending_amount)).toBeCloseTo(total * 0.75, 2);
+    const listed = (await authed(request(app).get('/api/v1/expenses/vendor-payments'), adminToken)).body.data.find((r) => r.id === vp.id);
+    expect(listed).toMatchObject({ status: 'approved', payment_status: 'partly_paid' });
+    expect((await payVp({ amount: String(total) })).status).toBe(422); // more than what is pending
+    const rest = await payVp({}); // no amount: everything still pending
+    expect(rest.status).toBe(200);
+    expect(rest.body.data).toMatchObject({ status: 'paid', payment_status: 'paid' });
+    expect(await prisma.paymentRecord.count({ where: { kind: 'vendor_payment', reference_id: vp.id, deleted_at: null } })).toBe(2);
+    expect((await payVp({})).status).toBe(409);
+  });
+
+  test('a part-paid vendor payment can be undone by the group admin', async () => {
+    const vp = await vendorPayment();
+    await authed(request(app).post(`/api/v1/expenses/vendor-payments/${vp.id}/pay`), adminToken).send({ amount: String(Number(vp.amount) / 2) });
+    expect((await authed(request(app).post(`/api/v1/expenses/vendor-payments/${vp.id}/undo-paid`), superToken).send({ reason: 'wrong amount' })).status).toBe(200);
+    expect(await prisma.paymentRecord.count({ where: { kind: 'vendor_payment', reference_id: vp.id, deleted_at: null } })).toBe(0);
+  });
 });
 
 describe('tracking any company payment in a wallet (POST /payments/track)', () => {

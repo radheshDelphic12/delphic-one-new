@@ -923,7 +923,7 @@ router.get(
   asyncHandler(async (req, res) => {
     const p = await vendorInvoicePay.paymentPreview(req.user.org_id, req.params.id);
     if (p.error) return failFor(res, p.error);
-    return ok(res, { amount: p.amount, currency: p.currency, vendor_name: p.vendor_name, status: p.payment?.status || null, invoices: p.invoices });
+    return ok(res, { amount: p.amount, paid_amount: p.paid_amount, pending_amount: p.pending_amount, currency: p.currency, vendor_name: p.vendor_name, status: p.payment?.status || null, invoices: p.invoices });
   })
 );
 router.post(

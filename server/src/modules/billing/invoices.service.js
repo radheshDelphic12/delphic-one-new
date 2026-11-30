@@ -783,6 +783,19 @@ async function listVendorInvoices(orgId, { period_month, period_year, vendor_acc
     ? await prisma.vendorPayment.findMany({ where: { org_id: orgId, status: 'paid', vendor_account_id: { in: [...new Set(rows.map((r) => r.vendor_account_id))] } }, select: { vendor_account_id: true, period_month: true, period_year: true } })
     : [];
   const paid = new Set(payments.map((p) => `${p.vendor_account_id}|${p.period_year}-${p.period_month}`));
+  // Part payments: an approved vendor payment of the month with some payments made but not all (the rest still pending).
+  const approved = rows.length
+    ? await prisma.vendorPayment.findMany({ where: { org_id: orgId, status: 'approved', vendor_account_id: { in: [...new Set(rows.map((r) => r.vendor_account_id))] } }, select: { id: true, amount: true, currency: true, vendor_account_id: true, period_month: true, period_year: true }, orderBy: { created_at: 'desc' } })
+    : [];
+  const partTotals = await require('../payments/payments.service').totals(prisma, orgId, 'vendor_payment', approved.map((p) => p.id));
+  const partPaid = new Map();
+  for (const p of approved) {
+    const key = `${p.vendor_account_id}|${p.period_year}-${p.period_month}`;
+    const t = partTotals.get(p.id);
+    if (partPaid.has(key) || !t?.count) continue;
+    const paidSoFar = round2(Number(t.paid));
+    partPaid.set(key, { month_paid_amount: paidSoFar, month_pending_amount: round2(Math.max(Number(p.amount) - paidSoFar, 0)), month_payment_currency: p.currency });
+  }
   // How many files (the vendor's own invoice PDF, proofs) are attached to each invoice.
   const fileCounts = rows.length
     ? await prisma.document.groupBy({ by: ['entity_id'], where: { entity_type: 'project_vendor_invoice', entity_id: { in: rows.map((r) => r.id) } }, _count: { _all: true } })
@@ -793,12 +806,14 @@ async function listVendorInvoices(orgId, { period_month, period_year, vendor_acc
   const credits = await require('./creditNotes.service').creditedByInvoice(orgId, 'vendor_invoice', rows.map((r) => r.id));
   return rows.map((row) => {
     const isPaid = paid.has(`${row.vendor_account_id}|${row.period_year}-${row.period_month}`);
+    const part = isPaid ? null : partPaid.get(`${row.vendor_account_id}|${row.period_year}-${row.period_month}`);
     const chase = chases.get(row.id);
     const base = serializeVendorInvoice(row);
     const credited = credits.get(row.id) || 0;
     // overdue = still unpaid after the due date; follow-up due = the next follow-up date has come (the same rules as a client invoice)
     return {
-      ...base, credited_amount: credited, net_payable: credited ? round2(base.net_payable - credited) : base.net_payable, paid: isPaid, file_count: filesBy.get(row.id) || 0,
+      ...base, credited_amount: credited, net_payable: credited ? round2(base.net_payable - credited) : base.net_payable, paid: isPaid,
+      payment_status: isPaid ? 'paid' : part ? 'partly_paid' : 'unpaid', ...(part || {}), file_count: filesBy.get(row.id) || 0,
       ...followups.collectionState({ due_date: row.due_date, next_followup_date: row.next_followup_date, open: !isPaid }),
       followup_count: chase?.followup_count || 0, last_followup_note: chase?.last_followup_note || null, last_followup_on: chase?.last_followup_on || null,
     };

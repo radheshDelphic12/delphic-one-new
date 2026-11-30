@@ -22,11 +22,17 @@ async function paymentPreview(orgId, invoiceId) {
     where: { org_id: orgId, vendor_account_id: invoice.vendor_account_id, period_month: invoice.period_month, period_year: invoice.period_year, status: { in: ['pending', 'approved', 'paid'] } },
     orderBy: { created_at: 'desc' },
   });
+  const amount = payment ? Number(payment.amount) : round2(same.reduce((s, r) => s + Number(r.net_payable || 0), 0));
+  // part payments already made on the month's vendor payment (one marked paid before part payments counts as paid in full)
+  const total = payment ? (await require('../payments/payments.service').totals(prisma, orgId, 'vendor_payment', [payment.id])).get(payment.id) : null;
+  const paidSoFar = payment?.status === 'paid' && !total?.count ? amount : round2(Number(total?.paid || 0));
   return {
     invoice, payment,
     currency: me.currency,
     vendor_name: me.vendor_account?.name || 'Vendor',
-    amount: payment ? Number(payment.amount) : round2(same.reduce((s, r) => s + Number(r.net_payable || 0), 0)),
+    amount,
+    paid_amount: paidSoFar,
+    pending_amount: round2(Math.max(amount - paidSoFar, 0)),
     invoices: same.map((r) => ({ id: r.id, invoice_number: r.invoice_number, net_payable: r.net_payable })),
   };
 }
@@ -52,7 +58,10 @@ async function recordPayment(orgId, user, invoiceId, input) {
   }
   const paid = await expenses().markVendorPaymentPaid(orgId, payment.id, { user, input });
   if (paid.error) return paid;
-  return { payment: { id: paid.payment.id, status: paid.payment.status, amount: Number(paid.payment.amount), currency: paid.payment.currency }, invoices: p.invoices };
+  return {
+    payment: { id: paid.payment.id, status: paid.payment.status, amount: Number(paid.payment.amount), currency: paid.payment.currency, paid_amount: paid.payment.paid_amount, pending_amount: paid.payment.pending_amount, payment_status: paid.payment.payment_status },
+    invoices: p.invoices,
+  };
 }
 
 module.exports = { paymentPreview, recordPayment };

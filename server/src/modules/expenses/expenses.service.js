@@ -256,7 +256,7 @@ async function createVendorPayment(orgId, createdByUserId, body) {
 }
 
 async function listVendorPayments(orgId, { status, vendor_type, period_month, period_year }) {
-  return prisma.vendorPayment.findMany({
+  const rows = await prisma.vendorPayment.findMany({
     where: {
       org_id: orgId,
       ...(status ? { status } : {}),
@@ -266,6 +266,15 @@ async function listVendorPayments(orgId, { status, vendor_type, period_month, pe
     },
     orderBy: [{ period_year: 'desc' }, { period_month: 'desc' }],
   });
+  // part payments: what is paid so far and what is still pending on each
+  const paid = await payments.totals(prisma, orgId, 'vendor_payment', rows.map((r) => r.id));
+  return rows.map((r) => withPaidSoFar(r, paid.get(r.id)));
+}
+
+/** paid_amount / pending_amount / payment_status of a vendor payment (one that was marked paid before part payments counts as paid in full). */
+function withPaidSoFar(row, total) {
+  const paidSoFar = row.status === 'paid' && (!total || total.count === 0) ? D(row.amount) : (total?.paid || D(0));
+  return { ...row, ...payments.summarize(row.amount, paidSoFar) };
 }
 
 async function getVendorPayment(orgId, paymentId) {
@@ -288,33 +297,43 @@ async function decideVendorPayment(orgId, paymentId, adminUserId, { status, reas
   return { payment: updated };
 }
 
-// Only reachable from 'approved'.
+// Only reachable from 'approved'. Takes the whole amount or a part (input.amount): a part payment keeps the payment approved with the
+// rest pending, and the payment that clears what is left marks it paid. With no amount given, everything still pending is paid.
 async function markVendorPaymentPaid(orgId, paymentId, ctx = {}) {
   const payment = await prisma.vendorPayment.findFirst({ where: { id: paymentId, org_id: orgId } });
   if (!payment) return { error: 'not_found' };
+  if (payment.status === 'paid') return { error: 'already_paid' };
   if (payment.status !== 'approved') return { error: 'not_approved' };
   const frozen = await require('../calculations/financialLock').assertOpen(orgId, payment.period_month, payment.period_year);
   if (frozen) return frozen;
 
+  const before = (await payments.totals(prisma, orgId, 'vendor_payment', [payment.id])).get(payment.id).paid;
+  const pending = D(payment.amount).minus(before);
+  if (!pending.gt(0)) return { error: 'already_paid' };
   const input = await payments.withSavedRate(orgId, payment.currency, ctx.input || { bank_charges: '0', other_deductions: '0' });
   const prepared = await payments.prepare({
-    orgId, user: ctx.user, input, fixedAmount: payment.amount,
-    record: { kind: 'vendor_payment', id: payment.id, currency: payment.currency, pending: D(payment.amount), party: payment.vendor_name, category: 'Vendor payment' },
+    orgId, user: ctx.user, input, fixedAmount: input.amount ? undefined : pending,
+    record: { kind: 'vendor_payment', id: payment.id, currency: payment.currency, pending, party: payment.vendor_name, category: 'Vendor payment' },
   });
   if (prepared.error) return { error: prepared.error };
   const updated = await prisma.$transaction(async (tx) => {
-    const row = await tx.vendorPayment.update({ where: { id: paymentId }, data: { status: 'paid', paid_at: new Date() } });
-    await prepared.commit(tx);
-    return row;
+    const record = await prepared.commit(tx);
+    const fullyPaid = !D(record.amount).lt(pending);
+    return fullyPaid ? tx.vendorPayment.update({ where: { id: paymentId }, data: { status: 'paid', paid_at: new Date() } }) : tx.vendorPayment.findUnique({ where: { id: paymentId } });
   });
-  return { payment: updated };
+  const total = (await payments.totals(prisma, orgId, 'vendor_payment', [payment.id])).get(payment.id);
+  return { payment: withPaidSoFar(updated, total) };
 }
 
 // A vendor payment marked paid by mistake: the group admin undoes it (follows the month lock); it is approved again.
+// A part-paid one (still approved, with payments) can be undone too: all its payments stop counting.
 async function undoVendorPaymentPaid(orgId, paymentId, user, reason) {
   const payment = await prisma.vendorPayment.findFirst({ where: { id: paymentId, org_id: orgId } });
   if (!payment) return { error: 'not_found' };
-  if (payment.status !== 'paid') return { error: 'not_paid' };
+  if (payment.status !== 'paid') {
+    const partPaid = payment.status === 'approved' && (await payments.totals(prisma, orgId, 'vendor_payment', [payment.id])).get(payment.id).count > 0;
+    if (!partPaid) return { error: 'not_paid' };
+  }
   const frozen = await require('../calculations/financialLock').assertOpen(orgId, payment.period_month, payment.period_year);
   if (frozen) return frozen;
   const row = await prisma.$transaction(async (tx) => {

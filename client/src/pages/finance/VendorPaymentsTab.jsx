@@ -139,10 +139,11 @@ export default function VendorPaymentsTab() {
   async function pay(row) {
     try {
       await paymentDialog.pay(
-        { title: 'Pay vendor', direction: 'out', currency: row.currency, amount: row.amount, fixedAmount: true, party: row.vendor_name },
+        // full or part: the amount starts at what is still pending; a smaller amount leaves the rest pending
+        { title: 'Pay vendor', direction: 'out', currency: row.currency, amount: Number(row.pending_amount ?? row.amount), party: row.vendor_name, ...(Number(row.paid_amount) > 0 ? { note: `Already paid ${row.currency} ${Number(row.paid_amount).toLocaleString()} of ${Number(row.amount).toLocaleString()}.` } : {}) },
         (body) => apiClient.post(`/expenses/vendor-payments/${row.id}/pay`, body),
       );
-      pushInfo('Marked paid');
+      pushInfo('Payment saved');
       load();
     } catch (err) {
       if (!isPaymentCancelled(err)) pushError(apiErrorMessage(err, 'Failed to mark paid'), 'Something went wrong');
@@ -154,7 +155,16 @@ export default function VendorPaymentsTab() {
     { key: 'type', header: 'Type', render: (row) => <span className="capitalize">{row.vendor_type.replace(/_/g, ' ')}</span> },
     { key: 'period', header: 'Period', render: (row) => `${row.period_month}/${row.period_year}` },
     { key: 'amount', header: 'Amount', render: (row) => `${row.currency} ${Number(row.amount).toLocaleString()}` },
-    { key: 'status', header: 'Status', render: (row) => <Badge value={row.status} /> },
+    {
+      key: 'status',
+      header: 'Status',
+      render: (row) => (row.status === 'approved' && row.payment_status === 'partly_paid' ? (
+        <span className="text-xs">
+          <Badge value="partly_paid" />
+          <span className="block text-tertiary-600">{row.currency} {Number(row.paid_amount).toLocaleString()} paid, {Number(row.pending_amount).toLocaleString()} pending</span>
+        </span>
+      ) : <Badge value={row.status} />),
+    },
     {
       key: 'actions',
       header: 'Actions',
@@ -166,8 +176,8 @@ export default function VendorPaymentsTab() {
               <button type="button" className="btn-ghost text-xs text-danger-600" onClick={() => decide(row, 'rejected')}>Reject</button>
             </>
           )}
-          {row.status === 'approved' && <button type="button" className="btn-ghost text-xs" onClick={() => pay(row)}>Mark paid</button>}
-          {user?.is_group_superadmin && row.status === 'paid' && <button type="button" className="btn-ghost text-xs text-danger-600" onClick={() => setUndoPayment(row)}>Undo paid</button>}
+          {row.status === 'approved' && <button type="button" className="btn-ghost text-xs" onClick={() => pay(row)}>{row.payment_status === 'partly_paid' ? 'Pay rest' : 'Pay'}</button>}
+          {user?.is_group_superadmin && (row.status === 'paid' || row.payment_status === 'partly_paid') &&<button type="button" className="btn-ghost text-xs text-danger-600" onClick={() => setUndoPayment(row)}>Undo paid</button>}
         </div>
       ),
     },

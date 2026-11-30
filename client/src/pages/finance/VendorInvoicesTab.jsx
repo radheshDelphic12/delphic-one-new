@@ -145,11 +145,11 @@ export default function VendorInvoicesTab() {
   async function payPurchase(payload) {
     try {
       const purchase = payFor;
-      await apiClient.post(`/billing/vendor-purchases/${purchase.id}/pay`, payload);
-      pushSuccess('Marked paid');
+      const saved = (await apiClient.post(`/billing/vendor-purchases/${purchase.id}/pay`, payload)).data.data;
+      pushSuccess(saved?.payment_status === 'partly_paid' ? `Part payment saved; ${money(saved.pending_amount, saved.currency)} is still pending` : 'Marked paid');
       load();
       // Same "take this payment out of a wallet?" popup as every other payment (the amount actually paid, in the bill's currency).
-      void trackInWallet({ kind: 'vendor_purchase', reference_id: purchase.id, amount: payload.paid_amount ?? purchase.net_payable, currency: purchase.currency, title: `Vendor payment - ${purchase.bill_number}`, party: purchase.vendor_account?.name, category: purchase.category_name || 'Vendor payment' });
+      void trackInWallet({ kind: 'vendor_purchase', reference_id: purchase.id, amount: payload.paid_amount ?? purchase.pending_amount ?? purchase.net_payable, currency: purchase.currency, title: `Vendor payment - ${purchase.bill_number}`, party: purchase.vendor_account?.name, category: purchase.category_name || 'Vendor payment' });
     } catch (err) {
       pushError(apiErrorMessage(err, 'Failed to mark the purchase paid'), 'Something went wrong');
       throw err;
@@ -197,12 +197,16 @@ export default function VendorInvoicesTab() {
     let preview;
     try { preview = (await apiClient.get(`/billing/vendor-invoices/${row.id}/payment`)).data.data; } catch (err) { pushError(apiErrorMessage(err, 'Could not read the vendor payment'), 'Something went wrong'); return; }
     const others = preview.invoices.length > 1 ? ` It covers all ${preview.invoices.length} invoices of this vendor for the month.` : '';
+    // Full or part payment: the amount starts at what is still pending; a smaller amount leaves the rest pending.
+    const pending = preview.pending_amount ?? preview.amount;
+    const already = Number(preview.paid_amount) > 0 ? ` Already paid ${money(preview.paid_amount, preview.currency)} of ${money(preview.amount, preview.currency)}.` : '';
     try {
-      await paymentDialog.pay(
-        { title: `Pay ${preview.vendor_name}`, direction: 'out', currency: preview.currency, amount: preview.amount, fixedAmount: true, party: preview.vendor_name, note: `Vendor payment for ${MONTHS[row.period_month - 1]} ${row.period_year}.${others}` },
+      const res = await paymentDialog.pay(
+        { title: `Pay ${preview.vendor_name}`, direction: 'out', currency: preview.currency, amount: pending, party: preview.vendor_name, note: `Vendor payment for ${MONTHS[row.period_month - 1]} ${row.period_year}.${others}${already}` },
         (body) => apiClient.post(`/billing/vendor-invoices/${row.id}/payment`, body),
       );
-      pushSuccess('Payment recorded; the invoice shows as paid');
+      const saved = res?.data?.data?.payment;
+      pushSuccess(saved?.payment_status === 'partly_paid' ? `Part payment recorded; ${money(saved.pending_amount, saved.currency)} is still pending` : 'Payment recorded; the invoice shows as paid');
       load();
     } catch (err) {
       if (!isPaymentCancelled(err)) pushError(apiErrorMessage(err, 'Could not record the payment'), 'Something went wrong');
@@ -266,18 +270,38 @@ export default function VendorInvoicesTab() {
       )),
     },
     { key: 'sent', header: 'Sent', render: (r) => (r.kind === 'purchase' ? '—' : r.sent ? 'Sent' : 'Unsent') },
-    { key: 'paid', header: 'Payment', render: (r) => (r.kind === 'purchase' && r.status === 'cancelled' ? <span className="text-danger-600">Cancelled</span> : r.paid ? `Paid${r.paid_on ? ` ${r.paid_on}` : ''}` : 'Unpaid') },
+    {
+      key: 'paid',
+      header: 'Payment',
+      render: (r) => {
+        if (r.kind === 'purchase' && r.status === 'cancelled') return <span className="text-danger-600">Cancelled</span>;
+        if (r.paid) return `Paid${r.paid_on ? ` ${r.paid_on}` : ''}`;
+        if (r.payment_status === 'partly_paid') {
+          // a project invoice's payment is the vendor's payment for the whole month
+          const paidAmt = r.kind === 'purchase' ? r.paid_amount : r.month_paid_amount;
+          const pendingAmt = r.kind === 'purchase' ? r.pending_amount : r.month_pending_amount;
+          const cur = r.kind === 'purchase' ? r.currency : r.month_payment_currency || r.currency;
+          return (
+            <span className="whitespace-nowrap text-xs" data-testid="vendor-part-paid">
+              <span className="font-medium text-warning-700">Part paid</span>
+              <span className="block text-tertiary-600">{money(paidAmt, cur)} paid{r.kind === 'purchase' ? '' : ' (month)'}</span>
+              <span className="block text-tertiary-600">{money(pendingAmt, cur)} pending</span>
+            </span>
+          );
+        }
+        return 'Unpaid';
+      },
+    },
     {
       key: 'actions',
       header: '',
       render: (r) => (r.kind === 'purchase' ? (
         <span className="flex flex-wrap gap-1">
           {r.status === 'active' && <button type="button" className="btn-ghost text-xs" data-testid="vendor-purchase-edit" onClick={() => setPurchaseDrawer({ open: true, purchase: r })}>Edit</button>}
-          {r.status === 'active' && (r.paid
-            ? <button type="button" className="btn-ghost text-xs" onClick={() => purchaseAction(r, { name: 'unpay' }, 'Marked unpaid')}>Mark unpaid</button>
-            : <button type="button" className="btn-ghost text-xs" data-testid="vendor-purchase-pay" onClick={() => setPayFor(r)}>Mark paid</button>)}
+          {r.status === 'active' && !r.paid && <button type="button" className="btn-ghost text-xs" data-testid="vendor-purchase-pay" onClick={() => setPayFor(r)}>{r.payment_status === 'partly_paid' ? 'Pay rest' : 'Mark paid'}</button>}
+          {r.status === 'active' && (r.paid || r.payment_status === 'partly_paid') && <button type="button" className="btn-ghost text-xs" onClick={() => purchaseAction(r, { name: 'unpay' }, 'Marked unpaid')}>Mark unpaid</button>}
           <button type="button" className="btn-ghost text-xs" data-testid="vendor-invoice-files" onClick={() => setFilesFor(r)}>Files{r.file_count ? ` (${r.file_count})` : ''}</button>
-          {r.status === 'active' && !r.paid && <button type="button" className="btn-ghost text-xs text-danger-600" data-testid="vendor-purchase-cancel" onClick={() => cancelPurchase(r)}>Cancel</button>}
+          {r.status === 'active' && !r.paid && r.payment_status !== 'partly_paid' && <button type="button" className="btn-ghost text-xs text-danger-600" data-testid="vendor-purchase-cancel" onClick={() => cancelPurchase(r)}>Cancel</button>}
         </span>
       ) : (
         <span className="flex flex-wrap gap-1">

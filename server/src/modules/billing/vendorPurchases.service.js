@@ -50,7 +50,10 @@ function serialize(row, fileCount = 0, categoryName = null, locationName = null)
     status: row.status,
     cancelled_at: row.cancelled_at || null,
     cancel_reason: row.cancel_reason || null,
-    paid: Boolean(row.paid_on),
+    // paid = paid in full; a part payment is partly_paid with the rest pending
+    paid: Boolean(row.paid_on) && paidSoFar(row) >= netPayable(row) - 0.005,
+    payment_status: !row.paid_on ? 'unpaid' : paidSoFar(row) >= netPayable(row) - 0.005 ? 'paid' : 'partly_paid',
+    pending_amount: Math.max(Math.round((netPayable(row) - paidSoFar(row)) * 100) / 100, 0),
     paid_on: row.paid_on ? ymd(row.paid_on) : null,
     paid_amount: row.paid_amount === null || row.paid_amount === undefined ? null : num(row.paid_amount),
     payment_mode: row.payment_mode || null,
@@ -257,13 +260,24 @@ async function cancel(orgId, user, id, reason) {
   return { purchase: serialize(row) };
 }
 
+/** What has been paid on a purchase so far (one marked paid with no amount counts as paid in full). */
+const paidSoFar = (row) => (row.paid_on ? (row.paid_amount === null || row.paid_amount === undefined ? netPayable(row) : num(row.paid_amount)) : 0);
+
+// Pays the whole bill or a part of it: a part payment leaves the rest pending, and paying again adds to what is paid
+// (the date, mode and reference of the latest payment are kept; the references add up).
 async function markPaid(orgId, id, { paid_on, paid_amount, payment_mode, payment_reference }) {
   const existing = await prisma.vendorPurchase.findFirst({ where: { id, org_id: orgId }, include: INCLUDE });
   if (!existing) return { error: 'not_found' };
   if (existing.status !== 'active') return { error: 'purchase_cancelled' };
+  const before = paidSoFar(existing);
+  const pending = Math.round((netPayable(existing) - before) * 100) / 100;
+  if (pending <= 0.005) return { error: 'already_paid' };
+  const amount = paid_amount !== undefined ? paid_amount : pending;
+  if (amount > pending + 0.005) return { error: 'overpayment' };
+  const reference = [before > 0 ? existing.payment_reference : null, payment_reference].filter(Boolean).join('; ');
   const row = await prisma.vendorPurchase.update({
     where: { id: existing.id },
-    data: { paid_on: paid_on || new Date(), paid_amount: paid_amount !== undefined ? paid_amount : netPayable(existing), payment_mode: payment_mode || null, payment_reference: payment_reference || null },
+    data: { paid_on: paid_on || new Date(), paid_amount: Math.round((before + amount) * 100) / 100, payment_mode: payment_mode || null, payment_reference: reference || null },
     include: INCLUDE,
   });
   return { purchase: serialize(row) };

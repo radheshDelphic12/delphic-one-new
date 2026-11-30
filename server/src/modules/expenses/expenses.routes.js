@@ -31,6 +31,7 @@ const ERRORS = {
   ...paymentsService.PAYMENT_ERRORS,
   not_reimbursed: [409, 'Only a reimbursed claim can be undone'],
   not_paid: [409, 'Only a payment marked paid can be undone'],
+  already_paid: [409, 'This vendor payment is already paid in full'],
   location_not_found: [404, 'Location not found'],
   not_found: [404, 'Not found'],
   already_decided: [409, 'Already decided'],

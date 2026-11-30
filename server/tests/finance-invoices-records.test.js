@@ -819,6 +819,37 @@ describe('Admin can delete invoices at any status (reason required once sent / p
     expect((await api('get', '/vendor-invoices/00000000-0000-4000-8000-000000000000/payment')).status).toBe(404);
   });
 
+  test('vendor invoice: part payment from Vendor Invoices leaves the rest pending, the next payment clears it', async () => {
+    const ctx = await seed();
+    const p = await project(ctx, { name: 'Miicare Platform', client: ctx.miicare, rate: 5000, currency: 'USD', end: '2026-08-14' });
+    const user = await createUser({ role: 'employee', name: 'Vendor Dev' });
+    const contractor = await prisma.orgMembership.create({ data: { person_id: user.id, org_id: ctx.org.id, role: 'employee', worker_type: 'contractor', vendor_account_id: ctx.vendor.id, vendor_rate: 2100, vendor_rate_currency: 'USD', joined_at: new Date('2026-01-01') } });
+    await prisma.projectMemberAssignment.create({ data: { org_id: ctx.org.id, account_id: p.id, org_membership_id: contractor.id, created_by: ctx.adminUser.id } });
+    await hours(ctx, contractor.id, p.id, WORK_10);
+    const api = (m, url) => authed(request(app)[m]('/api/v1/billing' + url), ctx.adminToken);
+    await api('post', '/vendor-invoices/generate').send({ vendor_account_id: ctx.vendor.id, ...AUG, invoice_number: 'VND-P' });
+    const listed = async () => (await api('get', '/vendor-invoices').query(AUG)).body.data.find((r) => r.invoice_number === 'VND-P');
+    const inv = await listed();
+    const total = inv.net_payable;
+    const half = (Math.round(total * 50) / 100).toFixed(2);
+
+    const part = await api('post', `/vendor-invoices/${inv.id}/payment`).send({ amount: half, exchange_rate: '83' });
+    expect(part.status).toBe(200);
+    expect(part.body.data.payment).toMatchObject({ status: 'approved', payment_status: 'partly_paid' });
+    const after = await listed();
+    expect(after).toMatchObject({ paid: false, payment_status: 'partly_paid' });
+    expect(after.month_paid_amount).toBeCloseTo(Number(half), 2);
+    expect(after.month_pending_amount).toBeCloseTo(total - Number(half), 2);
+    const preview = (await api('get', `/vendor-invoices/${inv.id}/payment`)).body.data;
+    expect(preview.pending_amount).toBeCloseTo(total - Number(half), 2);
+
+    expect((await api('post', `/vendor-invoices/${inv.id}/payment`).send({ amount: String(total), exchange_rate: '83' })).status).toBe(422);
+    const rest = await api('post', `/vendor-invoices/${inv.id}/payment`).send({ exchange_rate: '83' });
+    expect(rest.status).toBe(200);
+    expect(rest.body.data.payment.status).toBe('paid');
+    expect(await listed()).toMatchObject({ paid: true, payment_status: 'paid' });
+  });
+
   test('payment tracker: a range from a start month to an end month lists each month with its own rows; a backwards or too long range is refused', async () => {
     const ctx = await seed();
     const p = await project(ctx, { name: 'Miicare Platform', client: ctx.miicare, rate: 5000, currency: 'USD', end: '2026-08-14' });

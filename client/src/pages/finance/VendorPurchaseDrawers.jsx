@@ -158,11 +158,18 @@ export function PurchaseDrawer({ open, purchase, vendors, onClose, onSubmit }) {
   );
 }
 
-/** Mark a purchase paid: when, how, and the reference (UTR / cheque no.). The amount defaults to the net payable. */
+/**
+ * Pay a purchase in full or in part: when, how much, how, and the reference (UTR / cheque no.). The amount defaults to what is still
+ * pending; a smaller amount is a part payment and the rest stays pending ("Pay rest" later).
+ */
 export function PayPurchaseDrawer({ purchase, onClose, onSubmit }) {
   const [f, setF] = useState({ paid_on: today(), payment_mode: 'neft', payment_reference: '', paid_amount: '' });
   const [saving, setSaving] = useState(false);
-  useEffect(() => { if (purchase) setF({ paid_on: today(), payment_mode: 'neft', payment_reference: '', paid_amount: String(purchase.net_payable ?? '') }); }, [purchase]);
+  const pending = purchase ? Number(purchase.pending_amount ?? purchase.net_payable ?? 0) : 0;
+  const partPaid = purchase?.payment_status === 'partly_paid';
+  const amount = Number(f.paid_amount) || 0;
+  const tooMuch = amount > pending + 0.005;
+  useEffect(() => { if (purchase) setF({ paid_on: today(), payment_mode: 'neft', payment_reference: '', paid_amount: String(purchase.pending_amount ?? purchase.net_payable ?? '') }); }, [purchase]);
   const set = (key, value) => setF((cur) => ({ ...cur, [key]: value }));
 
   async function submit(event) {
@@ -179,19 +186,20 @@ export function PayPurchaseDrawer({ purchase, onClose, onSubmit }) {
   }
 
   return (
-    <Drawer open={Boolean(purchase)} title={purchase ? `Mark paid: ${purchase.vendor_account?.name || 'Vendor'} ${purchase.bill_number}` : 'Mark paid'} onClose={onClose} size="sm" tone="create" footer={
+    <Drawer open={Boolean(purchase)} title={purchase ? `${partPaid ? 'Pay rest' : 'Pay'}: ${purchase.vendor_account?.name || 'Vendor'} ${purchase.bill_number}` : 'Pay'} onClose={onClose} size="sm" tone="create" footer={
       <>
         <button type="button" className="btn-secondary" onClick={onClose} disabled={saving}>Cancel</button>
-        <button type="submit" form="vendor-purchase-pay-form" data-testid="vendor-purchase-pay-save" className="btn-primary" disabled={saving || !f.paid_on}>{saving ? 'Saving...' : 'Mark paid'}</button>
+        <button type="submit" form="vendor-purchase-pay-form" data-testid="vendor-purchase-pay-save" className="btn-primary" disabled={saving || !f.paid_on || !(amount > 0) || tooMuch}>{saving ? 'Saving...' : amount > 0 && amount < pending - 0.005 ? 'Save part payment' : 'Mark paid'}</button>
       </>
     }>
       <form id="vendor-purchase-pay-form" onSubmit={submit} className="space-y-3">
-        <p className="text-xs text-tertiary-500">Net payable {purchase ? money(purchase.net_payable, purchase.currency) : ''}. Paying does not change the expense, which stays in the bill month.</p>
+        <p className="text-xs text-tertiary-500">Net payable {purchase ? money(purchase.net_payable, purchase.currency) : ''}{partPaid ? `, already paid ${money(purchase.paid_amount, purchase.currency)}` : ''}. Pending: <span className="font-semibold text-tertiary-700">{purchase ? money(pending, purchase.currency) : ''}</span>. A part payment leaves the rest pending. Paying does not change the expense, which stays in the bill month.</p>
         <label className="block text-xs font-medium text-tertiary-600">Paid on
           <input required type="date" value={f.paid_on} onChange={(e) => set('paid_on', e.target.value)} className={input} />
         </label>
         <label className="block text-xs font-medium text-tertiary-600">Amount paid
-          <input type="number" min="0.01" step="0.01" value={f.paid_amount} onChange={(e) => set('paid_amount', e.target.value)} className={input} />
+          <input type="number" min="0.01" step="0.01" value={f.paid_amount} onChange={(e) => set('paid_amount', e.target.value)} className={input} data-testid="vendor-purchase-pay-amount" />
+          {tooMuch && <span className="mt-1 block text-xs text-danger-600">That is more than what is pending.</span>}
         </label>
         <label className="block text-xs font-medium text-tertiary-600">Mode
           <select value={f.payment_mode} onChange={(e) => set('payment_mode', e.target.value)} className={input}>{PAY_MODES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>

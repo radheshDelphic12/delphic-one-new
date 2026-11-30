@@ -86,6 +86,20 @@ describe('normal purchases (Finance > Vendor Invoices)', () => {
     expect(unpaid.body.data).toMatchObject({ paid: false, paid_on: null, paid_amount: null });
   });
 
+  test('part payment: a smaller amount leaves the rest pending, paying again adds up, more than pending is refused', async () => {
+    const created = (await post('/vendor-purchases', bill())).body.data; // net payable 11700
+    const part = await post(`/vendor-purchases/${created.id}/pay`, { paid_on: '2026-10-20', paid_amount: 5000, payment_mode: 'neft', payment_reference: 'UTR-1' });
+    expect(part.status).toBe(200);
+    expect(part.body.data).toMatchObject({ paid: false, payment_status: 'partly_paid', paid_amount: 5000, pending_amount: 6700 });
+    expect((await post(`/vendor-purchases/${created.id}/pay`, { paid_amount: 6700.01 })).status).toBe(422);
+    // a part-paid purchase cannot be cancelled either
+    expect((await post(`/vendor-purchases/${created.id}/cancel`, {})).status).toBe(409);
+    const rest = await post(`/vendor-purchases/${created.id}/pay`, { paid_on: '2026-10-25', payment_mode: 'upi', payment_reference: 'UTR-2' });
+    expect(rest.status).toBe(200);
+    expect(rest.body.data).toMatchObject({ paid: true, payment_status: 'paid', paid_amount: 11700, pending_amount: 0, paid_on: '2026-10-25', payment_reference: 'UTR-1; UTR-2' });
+    expect((await post(`/vendor-purchases/${created.id}/pay`, {})).status).toBe(409);
+  });
+
   test('cancelling keeps the purchase (with who / why) but removes its expense row; a cancelled one cannot be changed', async () => {
     const created = (await post('/vendor-purchases', bill())).body.data;
     const res = await post(`/vendor-purchases/${created.id}/cancel`, { reason: 'wrong vendor' });
