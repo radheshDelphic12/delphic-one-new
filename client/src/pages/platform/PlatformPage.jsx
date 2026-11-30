@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { Fragment, useCallback, useEffect, useState } from 'react';
 import apiClient from '../../lib/apiClient.js';
 import Pill from '../../components/ui/Pill.jsx';
 import Skeleton from '../../components/ui/Skeleton.jsx';
@@ -229,7 +229,14 @@ function Customers({ canDelete }) {
   const [rows, reload] = useData('/customers');
   const [removing, setRemoving] = useState(null);
   const [shown, setShown] = useState(null);
+  const [adding, setAdding] = useState(null); // { id, email, label } of the customer getting a new slot
   const save = useSave();
+  const addSlot = async (e) => {
+    e.preventDefault();
+    const body = { ...(adding.email.trim() ? { email: adding.email.trim() } : {}), ...(adding.label.trim() ? { label: adding.label.trim() } : {}) };
+    const r = await save(() => apiClient.post(`/platform/customers/${adding.id}/slots`, body), 'Slot added', 'Could not add the slot');
+    if (r) { setAdding(null); reload(); }
+  };
   const resetAdmin = async (c) => {
     if (!await confirmAction(`Reset the admin password of ${c.name}? A new password is shown once and their earlier sign-ins end.`)) return;
     const r = await save(() => apiClient.post(`/platform/customers/${c.id}/reset-admin-password`, {}), null, 'Could not reset the admin password');
@@ -240,8 +247,19 @@ function Customers({ canDelete }) {
   if (!rows.length) return <p className="rounded-2xl border border-dashed border-tertiary-200 p-6 text-sm text-tertiary-500">No customer workspaces yet. They are created from Delphic One &gt; Customers once customer workspaces are switched on.</p>;
   return (
     <div className="overflow-x-auto rounded-2xl border border-tertiary-100 bg-white">
-      <table className="min-w-full text-sm"><thead><tr><th className={th}>Customer</th><th className={th}>Status</th><th className={th}>Trial ends</th><th className={th}>Users</th>{canDelete && <th className={th} />}</tr></thead>
-        <tbody>{rows.map((c) => <tr key={c.id} className="border-t border-tertiary-100"><td className={td}>{c.name}</td><td className={td}><Pill tone={c.status === 'active' ? 'green' : c.status === 'trial' ? 'blue' : 'gray'}>{c.status}</Pill></td><td className={td}>{c.trial_ends_on ? String(c.trial_ends_on).slice(0, 10) : '-'}</td><td className={td}>{c.slots} of {c.max_users}</td>{canDelete && <td className={td}><button type="button" className="btn-ghost mr-1 text-xs" onClick={() => resetAdmin(c)}>Reset admin password</button><button type="button" className="btn-ghost text-xs text-danger-700" onClick={() => setRemoving(c)}>Delete</button></td>}</tr>)}</tbody>
+      <table className="min-w-full text-sm"><thead><tr><th className={th}>Customer</th><th className={th}>Status</th><th className={th}>Trial ends</th><th className={th}>Users</th><th className={th} /></tr></thead>
+        <tbody>{rows.map((c) => <Fragment key={c.id}><tr className="border-t border-tertiary-100"><td className={td}>{c.name}</td><td className={td}><Pill tone={c.status === 'active' ? 'green' : c.status === 'trial' ? 'blue' : 'gray'}>{c.status}</Pill></td><td className={td}>{c.trial_ends_on ? String(c.trial_ends_on).slice(0, 10) : '-'}</td><td className={td}>{c.slots} of {c.max_users}</td><td className={`${td} whitespace-nowrap`}><button type="button" className="btn-ghost mr-1 text-xs" onClick={() => setAdding(adding?.id === c.id ? null : { id: c.id, email: '', label: '' })}>Add slot</button>{canDelete && <><button type="button" className="btn-ghost mr-1 text-xs" onClick={() => resetAdmin(c)}>Reset admin password</button><button type="button" className="btn-ghost text-xs text-danger-700" onClick={() => setRemoving(c)}>Delete</button></>}</td></tr>
+          {adding?.id === c.id && (
+            <tr className="bg-tertiary-50/60"><td colSpan={5} className={td}>
+              <form onSubmit={addSlot} className="flex flex-wrap items-end gap-3" data-testid={`add-slot-${c.id}`}>
+                <label className={labelCls}>User email (optional)<input type="email" className={inputCls} aria-label="Slot email" placeholder="Assign later" value={adding.email} onChange={(e) => setAdding({ ...adding, email: e.target.value })} /></label>
+                <label className={labelCls}>Label (optional)<input maxLength={80} className={inputCls} aria-label="Slot label" placeholder="e.g. Accounts" value={adding.label} onChange={(e) => setAdding({ ...adding, label: e.target.value })} /></label>
+                <button type="submit" className="btn-primary">Add slot</button>
+                <button type="button" className="btn-ghost" onClick={() => setAdding(null)}>Cancel</button>
+                {c.status === 'trial' && <span className="text-xs text-tertiary-500">A trial can have up to {c.max_users} slots.</span>}
+              </form>
+            </td></tr>
+          )}</Fragment>)}</tbody>
       </table>
       <PasswordResultDrawer result={shown} onClose={() => setShown(null)} />
       <CustomerDeleteDrawer customer={removing} mode="delete" onClose={() => setRemoving(null)} onDone={reload}
@@ -263,7 +281,7 @@ function Orders() {
   useEffect(() => { setDetail(null); setQuote(null); if (customerId) get(`/customers/${customerId}`).then(setDetail).catch(() => setDetail(false)); }, [customerId]);
   if (orders === null || customers === null || mods === null) return <Skeleton className="h-40" />;
   if (orders === false) return <p className="text-sm text-tertiary-500">The orders could not be loaded.</p>;
-  const body = () => ({ lines: [{ slot_id: pick.slot_id, code: pick.code, ...(pick.days ? { days: Number(pick.days) } : {}) }] });
+  const body = () => ({ lines: [{ slot_id: pick.slot_id, ...(pick.code ? { code: pick.code } : {}), ...(pick.days ? { days: Number(pick.days) } : {}) }] });
   const preview = async (e) => { e.preventDefault(); const r = await save(() => apiClient.post(`/platform/customers/${customerId}/quote`, body()), null, 'Could not price the order'); if (r) setQuote(r.data.data); };
   const create = async () => { const r = await save(() => apiClient.post(`/platform/customers/${customerId}/orders`, body()), 'Order created', 'Could not create the order'); if (r) { setQuote(null); reload(); } };
   const record = async (o) => {
@@ -278,8 +296,8 @@ function Orders() {
       <p className="text-xs text-tertiary-500">Orders buy credit days of modules for a customer&apos;s slots. Prices come from the price book in force today and GST from the settings; nothing is typed in by hand. Payments are recorded here (bank transfer) or arrive through the payment webhook.</p>
       <form onSubmit={preview} className="flex flex-wrap items-end gap-3 rounded-2xl border border-tertiary-100 bg-white p-4">
         <label className={labelCls}>Customer<select required className={inputCls} aria-label="Customer" value={customerId} onChange={(e) => setCustomerId(e.target.value)}><option value="">Choose</option>{customers.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></label>
-        <label className={labelCls}>Slot<select required className={inputCls} aria-label="Slot" value={pick.slot_id} onChange={(e) => setPick({ ...pick, slot_id: e.target.value })}><option value="">Choose</option>{(detail?.slots || []).map((s) => <option key={s.id} value={s.id}>{s.is_admin ? 'Admin' : (s.email || 'Unassigned')}</option>)}</select></label>
-        <label className={labelCls}>Module<select required className={inputCls} aria-label="Order module" value={pick.code} onChange={(e) => setPick({ ...pick, code: e.target.value })}><option value="">Choose</option>{mods.modules.filter((m) => m.active && !m.coming_soon).map((m) => <option key={m.code} value={m.code}>{m.code} {m.name}</option>)}</select></label>
+        <label className={labelCls}>Slot<select required className={inputCls} aria-label="Slot" value={pick.slot_id} onChange={(e) => setPick({ ...pick, slot_id: e.target.value })}><option value="">Choose</option>{(detail?.slots || []).map((s) => <option key={s.id} value={s.id}>{s.is_admin ? 'Admin' : (s.email || s.label || 'Unassigned')}</option>)}</select></label>
+        <label className={labelCls}>Module<select className={inputCls} aria-label="Order module" value={pick.code} onChange={(e) => setPick({ ...pick, code: e.target.value })}><option value="">None (Basic View only)</option>{mods.modules.filter((m) => m.active && !m.coming_soon).map((m) => <option key={m.code} value={m.code}>{m.code} {m.name}</option>)}</select></label>
         <label className={labelCls}>Days<input type="number" min="1" className={inputCls} placeholder="default" value={pick.days} onChange={(e) => setPick({ ...pick, days: e.target.value })} /></label>
         <button type="submit" className="btn-secondary">Price it</button>
       </form>

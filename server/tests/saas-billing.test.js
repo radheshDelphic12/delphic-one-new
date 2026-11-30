@@ -80,6 +80,31 @@ describe('quote', () => {
     const q = (await api('post', `/customers/${customerId}/quote`, { lines: [{ slot_id: userSlot, code: 'ATLV' }] })).body.data;
     expect(q.lines.map((l) => l.module_code)).toEqual(['ATLV']); // BASC and EMPM already held
   });
+
+  test('no module renews Basic View alone: on the admin slot that is Basic View and the admin fee; an order can be made the same way', async () => {
+    const q = (await api('post', `/customers/${customerId}/quote`, { lines: [{ slot_id: adminSlot, days: 20 }] })).body.data;
+    expect(q.lines.map((l) => [l.module_code, l.days, l.line_amount, l.is_prerequisite])).toEqual([['BASC', 20, 33.33, false], ['ADMIN', 20, 333.33, false]]);
+    expect(q.total).toBe(432.66);
+    await credits.addCredit({ slotId: userSlot, code: 'BASC', days: 5 });
+    const renew = (await api('post', `/customers/${customerId}/quote`, { lines: [{ slot_id: userSlot }] })).body.data;
+    expect(renew.lines.map((l) => [l.module_code, l.days])).toEqual([['BASC', 30]]); // still billed although the slot holds Basic View
+    expect((await api('post', `/customers/${customerId}/orders`, { lines: [{ slot_id: adminSlot }] })).status).toBe(201);
+  });
+});
+
+describe('add a slot', () => {
+  test('a platform admin adds a slot with an optional email and label; a trial is held to its user limit', async () => {
+    expect((await api('post', `/customers/${customerId}/slots`, { label: 'Accounts' })).status).toBe(409); // trial: 2 of 2 used
+    await prisma.saasCustomer.update({ where: { id: customerId }, data: { status: 'active' } });
+    const r = await api('post', `/customers/${customerId}/slots`, { label: 'Accounts' });
+    expect(r.status).toBe(201);
+    const r2 = await api('post', `/customers/${customerId}/slots`, { email: 'New.Person@Acme.example' });
+    expect(r2.status).toBe(201);
+    const detail = (await api('get', `/customers/${customerId}`)).body.data;
+    expect(detail.slots.find((s) => s.id === r.body.data.id)).toMatchObject({ label: 'Accounts', email: null, is_admin: false });
+    expect(detail.slots.find((s) => s.id === r2.body.data.id).email).toBe('new.person@acme.example');
+    expect((await api('post', `/customers/${customerId}/slots`, { email: 'not-an-email' })).status).toBe(422);
+  });
 });
 
 describe('orders and payments', () => {

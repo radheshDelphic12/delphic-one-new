@@ -181,7 +181,7 @@ router.post('/slots/:id/status', asyncHandler(async (req, res) => {
 router.post('/counter/run', asyncHandler(async (req, res) => ((await switches.isOn('counter')) ? ok(res, { ...(await credits.runDailyCounter()), lifecycle: await credits.runTrialLifecycle() }) : problem(res, { error: 'counter_off' }))));
 
 // orders and payments (billing foundations: no gateway; payments are recorded by hand or arrive through the signed webhook stub)
-const orderBody = z.object({ lines: z.array(z.object({ slot_id: z.string().uuid(), code, days: z.number().int().min(1).max(3650).optional() })).min(1).max(200), note: z.string().max(300).optional() });
+const orderBody = z.object({ lines: z.array(z.object({ slot_id: z.string().uuid(), code: code.optional(), days: z.number().int().min(1).max(3650).optional() })).min(1).max(200), note: z.string().max(300).optional() });
 router.post('/customers/:id/quote', asyncHandler(async (req, res) => {
   const r = await billing.quote(z.string().uuid().parse(req.params.id), orderBody.parse(req.body));
   return r.error ? problem(res, r) : ok(res, r);

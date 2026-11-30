@@ -16,6 +16,7 @@ const day = () => credits.dayStr();
 
 // Price an order without saving it: { error } or { book, lines, subtotal, gst_rate, gst_amount, total }.
 // input.lines = [{ slot_id, code, days? }]. Prerequisites the slot does not already hold are added as separate lines, and so is Basic View.
+// A line with no code renews Basic View (BASC) alone, so an admin slot can be renewed with only Basic View and the admin fee.
 async function quote(customerId, input) {
   const customer = await prisma.saasCustomer.findUnique({ where: { id: customerId }, include: { slots: { include: { credits: true } } } });
   if (!customer || customer.status === 'deleted') return { error: 'customer_not_found' };
@@ -30,13 +31,14 @@ async function quote(customerId, input) {
   for (const l of input.lines || []) {
     const slot = customer.slots.find((s) => s.id === l.slot_id);
     if (!slot) return { error: 'slot_not_found' };
-    const m = modules.get(l.code);
-    if (!m || !m.active) return { error: 'module_not_found', code: l.code };
-    if (m.coming_soon) return { error: 'coming_soon', code: l.code };
+    const lineCode = l.code || 'BASC';
+    const m = modules.get(lineCode);
+    if (!m || !m.active) return { error: 'module_not_found', code: lineCode };
+    if (m.coming_soon) return { error: 'coming_soon', code: lineCode };
     const days = l.days ?? defaultDays;
     if (!Number.isInteger(days) || days <= 0 || days > 3650) return { error: 'bad_days' };
     const entry = bySlot.get(slot.id) || { slot, wanted: new Map() };
-    entry.wanted.set(l.code, Math.max(days, entry.wanted.get(l.code) || 0));
+    entry.wanted.set(lineCode, Math.max(days, entry.wanted.get(lineCode) || 0));
     bySlot.set(slot.id, entry);
   }
   if (!bySlot.size) return { error: 'no_lines' };
