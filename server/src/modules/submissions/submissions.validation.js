@@ -54,6 +54,9 @@ const stageSchema = z.object({
 // Superadmin-only: force a submission to ANY stage (backward, straight to sourced,
 // out of a terminal state), bypassing the transition map, lock, and gates. Reason
 // required; audited in stage_history with an [override] prefix.
+// Edit job / seat: the new seat and why
+const changeSeatSchema = z.object({ requirement_seat_id: z.string().uuid(), reason: z.string().trim().min(3).max(500) });
+
 const stageOverrideSchema = z.object({
   to_stage: z.enum([
     'sourced', 'internal_screening', 'submitted_to_client', 'interview_scheduled',
@@ -142,6 +145,7 @@ module.exports = {
   updateSchema,
   stageSchema,
   stageOverrideSchema,
+  changeSeatSchema,
   listQuerySchema,
   interviewRoundCreateSchema,
   interviewRoundSkipSchema,

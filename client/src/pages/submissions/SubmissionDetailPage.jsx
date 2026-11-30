@@ -21,6 +21,7 @@ import InterviewRoundsPanel from './InterviewRoundsPanel.jsx';
 import InterviewPlanPanel from './InterviewPlanPanel.jsx';
 import AiInterviewCard from './AiInterviewCard.jsx';
 import SubmissionStageOverrideDrawer from './SubmissionStageOverrideDrawer.jsx';
+import EditJobSeatModal from './EditJobSeatModal.jsx';
 import {
   SUBMISSION_PIPELINE,
   canMoveSubmissionBackward,
@@ -119,9 +120,12 @@ export default function SubmissionDetailPage() {
   const [rateReason, setRateReason] = useState('');
   const [rateHistory, setRateHistory] = useState([]);
   const [overrideOpen, setOverrideOpen] = useState(false);
+  const [jobSeatOpen, setJobSeatOpen] = useState(false);
   const canOverrideStage = canOverrideSubmissionStage(user);
 
   const canEdit = canMutateSubmission(user) && submission && !submission.is_locked;
+  // Edit job / seat: whoever may edit the submission; a closed (locked) one only an admin / superadmin
+  const canEditJobSeat = Boolean(submission && canMutateSubmission(user) && (!submission.is_locked || canMoveSubmissionBackward(user)));
   const canSetJoining = Boolean(submission && submission.stage === 'closed' && submission.is_locked && canMutateSubmission(user));
   useEffect(() => { setJoinDate(dateInputValue(submission?.actual_joining_date)); }, [submission]);
 
@@ -527,7 +531,10 @@ export default function SubmissionDetailPage() {
         </section>
 
         <section className="rounded-lg border bg-white p-4">
-          <h2 className="text-sm font-semibold text-tertiary-800">Job / seat</h2>
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-sm font-semibold text-tertiary-800">Job / seat</h2>
+            {canEditJobSeat && <button type="button" className="btn-ghost text-xs font-medium text-primary-700" onClick={() => setJobSeatOpen(true)} data-testid="edit-job-seat">Edit</button>}
+          </div>
           <dl className="mt-3 grid grid-cols-2 gap-x-3 gap-y-2 text-sm">
             <dt className="text-tertiary-500">Requirement</dt>
             <dd>{submission.requirement?.title || '—'}</dd>
@@ -889,6 +896,7 @@ export default function SubmissionDetailPage() {
         </ul>
       </section>
 
+      <EditJobSeatModal open={jobSeatOpen} submission={submission} onClose={() => setJobSeatOpen(false)} onSaved={async () => { setJobSeatOpen(false); await load(); }} />
       <Modal
         open={Boolean(stageModal)}
         title={
