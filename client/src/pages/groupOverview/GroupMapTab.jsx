@@ -16,6 +16,8 @@ const KINDS = {
   outlet: ['Outlets', '#EC4899'],
   work_site: ['Work sites', '#0EA5E9'],
 };
+// one point's kind, for its hover card
+const KIND_ONE = { office: 'Office', property: 'Property', client: 'Client office', project: 'Project', site: 'Mining site', outlet: 'Outlet', work_site: 'Work site' };
 const TILE = 256;
 const MIN_ZOOM = 2;
 const MAX_ZOOM = 18;
@@ -62,6 +64,7 @@ function TileMap({ points: rawPoints, onPick, picked }) {
   const [size, setSize] = useState({ w: 800, h: 480 });
   const [view, setView] = useState(null); // { z, cx, cy } - the world pixel at the centre
   const [full, setFull] = useState(false); // expanded to the whole screen
+  const [hover, setHover] = useState(null); // { p, x, y }: the point under the mouse, for its description card
   const drag = useRef(null);
   const wheelAcc = useRef(0);
   // the box's real size (it changes when the window does or when the map goes full screen)
@@ -145,11 +148,14 @@ function TileMap({ points: rawPoints, onPick, picked }) {
         <button
           key={`${p.kind}-${p.id}`}
           type="button"
-          title={`${p.name} · ${p.company || ''}`}
           aria-label={p.name}
           data-testid="map-point"
           onPointerDown={(e) => e.stopPropagation()}
           onClick={() => onPick(p)}
+          onMouseEnter={() => setHover({ p, x, y })}
+          onMouseLeave={() => setHover(null)}
+          onFocus={() => setHover({ p, x, y })}
+          onBlur={() => setHover(null)}
           className={`absolute -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white shadow ${on ? 'h-5 w-5 ring-2 ring-tertiary-900' : 'h-3.5 w-3.5'}`}
           style={{ left: x, top: y, background: KINDS[p.kind]?.[1] || '#64748B' }}
         />,
@@ -170,6 +176,21 @@ function TileMap({ points: rawPoints, onPick, picked }) {
     >
       {tiles}
       {marks}
+      {hover && (
+        <div
+          role="tooltip"
+          data-testid="map-point-card"
+          className="pointer-events-none absolute z-10 w-64 rounded-xl border border-tertiary-100 bg-white p-3 text-xs shadow-lg"
+          style={{ left: Math.min(Math.max(hover.x + 12, 8), size.w - 264), top: hover.y + 140 > size.h ? hover.y - 12 : hover.y + 12, transform: hover.y + 140 > size.h ? 'translateY(-100%)' : undefined }}
+        >
+          <div className="flex items-center gap-1.5">
+            <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: KINDS[hover.p.kind]?.[1] || '#64748B' }} />
+            <span className="font-semibold text-tertiary-900">{hover.p.name}</span>
+          </div>
+          <p className="mt-0.5 text-tertiary-500">{[KIND_ONE[hover.p.kind], hover.p.company].filter(Boolean).join(' · ')}</p>
+          {hover.p.detail ? <p className="mt-1.5 whitespace-pre-line text-tertiary-700">{hover.p.detail}</p> : <p className="mt-1.5 italic text-tertiary-400">No description</p>}
+        </div>
+      )}
       <div className="absolute right-2 top-2 flex flex-col gap-1">
         <button type="button" aria-label={full ? 'Exit full screen' : 'Full screen'} title={full ? 'Exit full screen (Esc)' : 'Full screen'} className="rounded-lg bg-white p-1.5 shadow" onPointerDown={stop} onDoubleClick={stop} onClick={() => setFull((f) => !f)} data-testid="map-fullscreen">{full ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}</button>
         <button type="button" aria-label="Zoom in" className="rounded-lg bg-white p-1.5 shadow" onPointerDown={stop} onDoubleClick={stop} onClick={() => zoomAt(1)}><Plus className="h-4 w-4" /></button>
