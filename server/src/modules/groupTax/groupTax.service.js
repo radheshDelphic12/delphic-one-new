@@ -607,6 +607,64 @@ function parseRates(text) {
   return out;
 }
 
+/**
+ * What the group owes its vendors from `since` (billing month): project vendor invoices (paid = the paid vendor payments of the same vendor and
+ * month) and normal vendor purchases (paid = the recorded payment). Payable is after the TDS we withhold, so that TDS is not counted twice (it
+ * sits in "TDS still to deposit"). `toInr(amount, currency)` converts; a currency with no rate counts as 0. Cancelled purchases are left out.
+ */
+async function vendorPayables(groupIds, { orgId, from, to }, toInr) {
+  const { ids: orgIds } = await orgIdsOf(groupIds, orgId);
+  const { start, end } = monthRange(from, to);
+  const key = (y, m) => y * 100 + m;
+  const inRange = (y, m) => (!start || key(y, m) >= key(start.getUTCFullYear(), start.getUTCMonth() + 1)) && (!end || key(y, m) <= key(end.getUTCFullYear(), end.getUTCMonth() + 1));
+  const [invoices, payments, purchases] = await Promise.all([
+    prisma.projectVendorInvoice.findMany({ where: { org_id: { in: orgIds } } }),
+    prisma.vendorPayment.findMany({ where: { org_id: { in: orgIds }, status: 'paid', vendor_account_id: { not: null } } }),
+    prisma.vendorPurchase.findMany({ where: { org_id: { in: orgIds }, status: 'active' } }),
+  ]);
+  const out = { billed: 0, gst: 0, tds: 0, paid: 0, to_pay: 0, bills: 0, unpaid_bills: 0 };
+  // project invoices: grouped by company + vendor + month, because the payment is made per vendor per month
+  const groups = new Map();
+  for (const r of invoices) {
+    if (!inRange(r.period_year, r.period_month)) continue;
+    const k = `${r.org_id}|${r.vendor_account_id}|${r.period_year}-${r.period_month}|${r.currency}`;
+    const g = groups.get(k) || { currency: r.currency, payable: 0, paid: 0, count: 0 };
+    g.payable += num(r.amount) + num(r.gst_amount) + num(r.other_amount) - num(r.tds_amount) + num(r.adjustment_amount);
+    g.count += 1;
+    out.billed += toInr(num(r.amount) + num(r.gst_amount) + num(r.other_amount) + num(r.adjustment_amount), r.currency);
+    out.gst += toInr(num(r.gst_amount), r.currency);
+    out.tds += toInr(num(r.tds_amount), r.currency);
+    groups.set(k, g);
+  }
+  for (const p of payments) {
+    const g = groups.get(`${p.org_id}|${p.vendor_account_id}|${p.period_year}-${p.period_month}|${p.currency}`);
+    if (g) g.paid += num(p.amount);
+  }
+  for (const g of groups.values()) {
+    const paid = Math.min(g.paid, Math.max(g.payable, 0));
+    const pending = Math.max(g.payable - g.paid, 0);
+    out.bills += g.count;
+    if (pending > 0.005) out.unpaid_bills += g.count;
+    out.paid += toInr(paid, g.currency);
+    out.to_pay += toInr(pending, g.currency);
+  }
+  for (const r of purchases) {
+    if (!inRange(r.period_year, r.period_month)) continue;
+    const payable = num(r.amount) + num(r.gst_amount) - num(r.tds_amount) + num(r.adjustment_amount);
+    const paid = r.paid_on ? (r.paid_amount === null || r.paid_amount === undefined ? payable : num(r.paid_amount)) : 0;
+    const pending = Math.max(payable - paid, 0);
+    out.bills += 1;
+    if (pending > 0.005) out.unpaid_bills += 1;
+    out.billed += toInr(num(r.amount) + num(r.gst_amount) + num(r.adjustment_amount), r.currency);
+    out.gst += toInr(num(r.gst_amount), r.currency);
+    out.tds += toInr(num(r.tds_amount), r.currency);
+    out.paid += toInr(Math.min(paid, Math.max(payable, 0)), r.currency);
+    out.to_pay += toInr(pending, r.currency);
+  }
+  for (const k of ['billed', 'gst', 'tds', 'paid', 'to_pay']) out[k] = round2(out[k]);
+  return out;
+}
+
 async function receivables(groupIds, { orgId, currency, from, to, rates } = {}) {
   const { groups } = await receivableSetting(groupIds);
   const on = groups.filter((g) => g.enabled);
@@ -679,10 +737,12 @@ async function receivables(groupIds, { orgId, currency, from, to, rates } = {}) 
     yet_to_deduct: sumInr(tdsTotals, (t) => t.yet_to_deduct),
   };
   const gstBalance = { collected: round2(Number(gstView.totals?.collected || 0)), deposited: round2(Number(gstView.totals?.paid || 0) + Number(gstView.totals?.credits || 0)), to_deposit: round2(gstToDeposit) };
-  const netPosition = round2(freeNow + allInr + tdsBalance.to_claim);
+  // What we still owe vendors (after the TDS we withhold) comes off the overall balance, like the GST and TDS still to deposit.
+  const vendors = await vendorPayables(onIds, { orgId, from: since, to: to || undefined }, toInrAll);
+  const netPosition = round2(freeNow + allInr + tdsBalance.to_claim - vendors.to_pay);
   const balance = {
     billed: billedInr, received: receivedInr, to_collect: allInr, tds: tdsBalance, gst: gstBalance,
-    in_hand: round2(inHand), tds_to_deposit: tdsToDeposit, net_position: netPosition,
+    in_hand: round2(inHand), tds_to_deposit: tdsToDeposit, vendors, net_position: netPosition,
     by_currency: toCollectByCurrency.filter((t) => t.currency !== 'INR').map((t) => ({ currency: t.currency, pending: t.pending, rate: t.rate, pending_inr: t.pending_inr })),
   };
   return {
@@ -705,6 +765,8 @@ async function receivables(groupIds, { orgId, currency, from, to, rates } = {}) 
       tds_to_deposit: tdsToDeposit,
       left_now: freeNow,
       left_after_collection: round2(freeNow + allInr),
+      vendor_to_pay: vendors.to_pay,
+      left_after_vendors: round2(freeNow + allInr - vendors.to_pay),
     },
   };
 }

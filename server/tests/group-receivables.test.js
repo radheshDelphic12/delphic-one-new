@@ -112,6 +112,31 @@ describe('Book Keeping receivables', () => {
   });
 });
 
+describe('vendor money in the group balance', () => {
+  test('what we still owe vendors (after the TDS we withhold) comes off the overall balance; paid and cancelled bills do not', async () => {
+    await seed();
+    await put('/receivable-setting', { org_group_id: group.id, enabled: true, since_month: '2026-09' });
+    const vendor = await prisma.account.create({ data: { org_id: alpha.id, type: 'vendor', name: 'Acme Staffing', stage: 'active', owner_id: superUser.id, origin_owner_id: superUser.id } });
+    const project = await prisma.account.create({ data: { org_id: alpha.id, type: 'client', name: 'Ginnar Project', project_name: 'Ginnar Project', stage: 'active', owner_id: superUser.id, origin_owner_id: superUser.id } });
+    // project bill: 100000 + 18000 GST - 2000 TDS = 116000 payable; 16000 paid for that vendor and month
+    await prisma.projectVendorInvoice.create({ data: { org_id: alpha.id, account_id: project.id, vendor_account_id: vendor.id, period_month: 10, period_year: 2026, amount: 100000, gst_amount: 18000, tds_amount: 2000, currency: 'INR', created_by: superUser.id } });
+    await prisma.vendorPayment.create({ data: { org_id: alpha.id, vendor_name: 'Acme Staffing', vendor_type: 'third_party', vendor_account_id: vendor.id, amount: 16000, currency: 'INR', period_month: 10, period_year: 2026, status: 'paid', created_by: superUser.id } });
+    // purchase: 10000 + 1800 GST - 1000 TDS = 10800 payable, unpaid; a paid one and a cancelled one add nothing to pay
+    const purchase = (extra) => prisma.vendorPurchase.create({ data: { org_id: alpha.id, vendor_account_id: vendor.id, bill_number: `B-${Math.random()}`, bill_date: new Date('2026-10-05'), period_month: 10, period_year: 2026, amount: 10000, gst_amount: 1800, tds_amount: 1000, currency: 'INR', created_by: superUser.id, ...extra } });
+    await purchase({});
+    await purchase({ paid_on: new Date('2026-10-10'), paid_amount: 10800 });
+    await purchase({ status: 'cancelled' });
+    // a bill before the start month is left out
+    await prisma.projectVendorInvoice.create({ data: { org_id: alpha.id, account_id: project.id, vendor_account_id: vendor.id, period_month: 8, period_year: 2026, amount: 50000, currency: 'INR', created_by: superUser.id } });
+
+    const d = (await get('/receivables')).body.data;
+    expect(d.funds.balance.vendors).toMatchObject({ bills: 3, unpaid_bills: 2, billed: 141600, gst: 21600, tds: 4000, paid: 26800, to_pay: 110800 });
+    expect(d.funds.balance.tds_to_deposit).toBe(4000); // the TDS withheld from these vendors is owed to the government
+    expect(d.funds.balance.net_position).toBe(232000 - 110800 - 4000);
+    expect(d.funds.vendor_to_pay).toBe(110800);
+  });
+});
+
 describe('receivables in other currencies', () => {
   const usdInvoice = (number, amount) => prisma.clientInvoice.create({
     data: {

@@ -49,12 +49,12 @@ function GroupBalance({ funds }) {
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h3 className="font-heading text-sm font-semibold text-tertiary-900">Group balance (INR)</h3>
-          <p className="text-xs text-tertiary-500">Client money, TDS and GST together: what has come in, what is still to come, and what the group is left with. Foreign currencies are converted at the rates below.</p>
+          <p className="text-xs text-tertiary-500">Client money, vendor bills, TDS and GST together: what has come in, what is still to come, what we still owe and what the group is left with. Foreign currencies are converted at the rates below.</p>
         </div>
         <button type="button" className="rounded-lg border border-tertiary-200 px-3 py-1.5 text-sm text-tertiary-700" aria-expanded={open} onClick={toggle}>{open ? 'Hide balance' : 'Show balance'}</button>
       </div>
       {open && (
-        <div className="mt-3 grid gap-4 lg:grid-cols-3">
+        <div className="mt-3 grid gap-4 md:grid-cols-2 xl:grid-cols-4">
           <div className="rounded-xl border border-tertiary-100 p-3">
             <p className="text-xs font-semibold uppercase tracking-wide text-tertiary-500">Client money</p>
             <Line label="Billed" hint="Invoice value before TDS" value={money(b.billed)} />
@@ -70,6 +70,16 @@ function GroupBalance({ funds }) {
             <Line label="Still to claim back" hint="Deducted, refund awaited" value={money(b.tds.to_claim)} strong />
             <Line label="Not deducted yet" hint="Unpaid invoices: deducted when the client pays" value={money(b.tds.yet_to_deduct)} strong />
           </div>
+          {b.vendors && (
+            <div className="rounded-xl border border-tertiary-100 p-3" data-testid="balance-vendors">
+              <p className="text-xs font-semibold uppercase tracking-wide text-tertiary-500">Vendor money</p>
+              <Line label="Billed by vendors" hint={`${b.vendors.bills} bill${b.vendors.bills === 1 ? '' : 's'}, with GST, before TDS`} value={money(b.vendors.billed)} />
+              <Line label="TDS we withhold" hint="Counted under TDS still to deposit" value={money(b.vendors.tds)} />
+              <Line label="Paid to vendors" value={money(b.vendors.paid)} />
+              <Line label="Still to pay vendors" hint={`${b.vendors.unpaid_bills} unpaid bill${b.vendors.unpaid_bills === 1 ? '' : 's'}, after TDS`} value={money(b.vendors.to_pay)} strong />
+              <Line label="GST on vendor bills" hint="Input credit: lowers GST to deposit once recorded as a GST credit" value={money(b.vendors.gst)} />
+            </div>
+          )}
           <div className="rounded-xl border border-tertiary-100 p-3">
             <p className="text-xs font-semibold uppercase tracking-wide text-tertiary-500">GST and what is left</p>
             <Line label="GST collected" value={money(b.gst.collected)} />
@@ -78,7 +88,7 @@ function GroupBalance({ funds }) {
             <Line label="TDS still to deposit" hint="Employees + vendors" value={money(b.tds_to_deposit)} />
             <Line label="Money in hand" value={money(b.in_hand)} />
             <div className="mt-1 border-t border-tertiary-100 pt-1">
-              <Line label="Overall balance" hint="In hand + to collect + TDS to claim - GST and TDS to deposit" value={money(b.net_position)} strong tone={b.net_position < 0 ? 'text-danger-600' : ''} />
+              <Line label="Overall balance" hint="In hand + to collect + TDS to claim - GST and TDS to deposit - still to pay vendors" value={money(b.net_position)} strong tone={b.net_position < 0 ? 'text-danger-600' : ''} />
             </div>
           </div>
         </div>
