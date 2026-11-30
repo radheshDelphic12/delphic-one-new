@@ -176,6 +176,12 @@ prisma.$use(async (params, next) => {
   return next(params);
 });
 
+// Month lock: a write that touches a locked month (or a month before it) is refused with 423, whatever screen, import or job made it.
+prisma.$use(async (params, next) => {
+  await require('../lib/monthLock').guard(prisma, params);
+  return next(params);
+});
+
 // Tenant read guard for SaaS customer companies: does nothing while no company is a customer (see tenantGuard.js).
 require('./tenantGuard').install(prisma);
 

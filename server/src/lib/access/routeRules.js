@@ -172,6 +172,7 @@ const RULES = [
   [/^\/(group-cash|super-dashboard|hiring|group-offices|group-seating|group-map|group-companies|group-tax|storage)(\/|$)/, 'admin'],
   [/^\/group-teams(\/|$)/, 'admin'], // group superadmin (the route checks)
   [/^\/group-directory(\/|$)/, 'admin'], // group superadmin (the route checks)
+  [/^\/month-locks(\/|$)/, 'admin'], // Group Dashboard > Month lock: group superadmin (the route checks)
   [/^\/group-marketing(\/|$)/, 'admin'], // group superadmin (the route checks)
   [/^\/seating(\/|$)/, { GET: ['people.view', 'hr_settings.view', 'hr_settings.update'], '*': 'hr_settings.update' }], // People > Seating
   [/^\/cross-teams(\/|$)/, { GET: 'open', '*': 'people.update' }], // the teams of the company; setting an employee's teams needs People > Edit

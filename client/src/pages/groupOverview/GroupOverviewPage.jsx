@@ -2,11 +2,12 @@ import GroupCrossTeamsTab from './GroupCrossTeamsTab.jsx';
 import GroupSeatingTab from './GroupSeatingTab.jsx';
 import GroupMapTab from './GroupMapTab.jsx';
 import GroupDirectoryTab from './GroupDirectoryTab.jsx';
+import GroupMonthLockTab from './GroupMonthLockTab.jsx';
 import GroupMarketingTab from './GroupMarketingTab.jsx';
 import { useEffect, useState } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { useSearchParams } from 'react-router-dom';
-import { Armchair, Banknote, Building2, Landmark, Map as MapIcon, MapPin, Percent, PieChart, Users, ListChecks, Network, Plane, PiggyBank, Plus, Receipt, ScrollText, Settings, TrendingUp } from 'lucide-react';
+import { Armchair, Banknote, Building2, Landmark, Lock, Map as MapIcon, MapPin, Percent, PieChart, Users, ListChecks, Network, Plane, PiggyBank, Plus, Receipt, ScrollText, Settings, TrendingUp } from 'lucide-react';
 import apiClient from '../../lib/apiClient.js';
 import { useAlerts } from '../../lib/alerts/alertContext.jsx';
 import { apiErrorMessage } from '../../lib/alerts/apiErrorMessage.js';
@@ -174,6 +175,7 @@ const TABS = [
   { key: 'map', label: 'Map', icon: MapIcon, description: 'Offices, properties, client offices, projects, sites and outlets of every company on one map.' },
   { key: 'seating', label: 'Seating', icon: Armchair, description: 'One seating plan for every office of the group: seat people of any company at any office, free desks and room for hiring.' },
   { key: 'group-charges', label: 'Billing Charges', icon: Receipt, description: 'Charges the group raises on its companies, such as office rent.' },
+  { key: 'month-lock', label: 'Month lock', icon: Lock, description: 'Lock a month: nothing in it, or in any month before it, can be changed by anyone.' },
   { key: 'logs', label: 'Logs', icon: ScrollText },
   { key: 'debt', label: 'Debt Management', icon: Landmark },
   { key: 'settings', label: 'Settings', icon: Settings },
@@ -208,6 +210,7 @@ export default function GroupOverviewPage() {
       {section === 'map' && <GroupMapTab />}
       {section === 'companies' && <GroupCompaniesTab />}
       {section === 'group-charges' && <GroupChargesTab />}
+      {section === 'month-lock' && <GroupMonthLockTab />}
       {section === 'logs' && <GroupLogsTab />}
       {section === 'debt' && <GroupDebtTab />}
       {section === 'settings' && <GroupSettingsTab />}

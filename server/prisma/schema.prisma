@@ -10702,3 +10702,20 @@ model SignatureRequest {
   @@index([signer_user_id, status])
   @@map("signature_requests")
 }
+
+// Month lock (Group Dashboard > Month lock): a locked month freezes that month and every month before it - attendance, timesheets and OT,
+// leave, payroll and salary, reimbursements, group charges, invoices, vendor bills and payments, Book Keeping and the company ledgers.
+// org_id null = every company of the group. Enforced for every write in config/db.js (lib/monthLock.js). Unlock = delete the row.
+model MonthLock {
+  id           String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  org_group_id String   @db.Uuid
+  org_id       String?  @db.Uuid
+  year         Int
+  month        Int
+  reason       String?
+  locked_by    String?  @db.Uuid
+  locked_at    DateTime @default(now())
+
+  @@index([org_group_id, year, month])
+  @@map("month_locks")
+}
