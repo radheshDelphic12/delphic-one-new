@@ -65,14 +65,15 @@ async function people(groupIds, { search, company_ids }) {
   return [...byUser.values()].sort((a, b) => a.name.localeCompare(b.name));
 }
 
-async function checkCompanies(groupId, ids) {
+// Companies may come from any holding group the user runs (a super admin can hold several), not only the record's own group.
+async function checkCompanies(groupIds, ids) {
   if (!ids.length) return true;
-  return (await prisma.org.count({ where: { id: { in: ids }, org_group_id: groupId } })) === new Set(ids).size;
+  return (await prisma.org.count({ where: { id: { in: ids }, org_group_id: { in: groupIds } } })) === new Set(ids).size;
 }
 
 async function create(groupIds, actorId, input) {
   const groupId = input.org_group_id && groupIds.includes(input.org_group_id) ? input.org_group_id : groupIds[0];
-  if (!(await checkCompanies(groupId, input.company_ids))) return { error: 'company_not_in_group' };
+  if (!(await checkCompanies(groupIds, input.company_ids))) return { error: 'company_not_in_group' };
   const t = await prisma.crossFunctionalTeam.create({ data: { org_group_id: groupId, name: input.name, description: input.description || null, company_ids: [...new Set(input.company_ids)], lead_user_id: input.lead_user_id || null, created_by: actorId } });
   return { team: (await shape([{ ...t, members: [] }], await groupOrgs(groupIds)))[0] };
 }
@@ -84,7 +85,7 @@ async function findTeam(groupIds, id) {
 async function update(groupIds, id, input) {
   const t = await findTeam(groupIds, id);
   if (!t) return { error: 'not_found' };
-  if (input.company_ids && !(await checkCompanies(t.org_group_id, input.company_ids))) return { error: 'company_not_in_group' };
+  if (input.company_ids && !(await checkCompanies(groupIds, input.company_ids))) return { error: 'company_not_in_group' };
   const data = {};
   for (const k of ['name', 'description', 'lead_user_id']) if (input[k] !== undefined) data[k] = input[k] || (k === 'name' ? t.name : null);
   if (input.company_ids) data.company_ids = [...new Set(input.company_ids)];

@@ -88,3 +88,19 @@ test('pipeline rows carry the client / vendor status; a skipped person waits in 
   expect(p.candidates.find((x) => x.name === 'Zara Vendor')).toBeTruthy();
   expect(p.skipped).toBe(0);
 });
+
+test('a group admin of two holding groups can link a contact to companies of either group (edit and add)', async () => {
+  const other = await prisma.orgGroup.create({ data: { name: 'Second Group' } });
+  const gamma = await createOrg({ name: 'Gamma Co', slug: 'gamma-dir', org_group_id: other.id });
+  await prisma.orgGroupMembership.create({ data: { user_id: sup.id, org_group_id: other.id } });
+  token = (await loginAs(sup)).access_token;
+  const c = await d('post').send({ name: 'Cross Group', company_ids: [alpha.id] });
+  expect(c.status).toBe(201);
+  const upd = await d('patch', `/${c.body.data.id}`).send({ company_ids: [gamma.id] });
+  expect(upd.status).toBe(200);
+  expect(upd.body.data.companies.map((x) => x.name)).toEqual(['Gamma Co']);
+  expect((await d('post').send({ name: 'Both Groups', company_ids: [beta.id, gamma.id] })).status).toBe(201);
+  // a company outside the admin's groups is still refused
+  const stranger = await createOrg({ name: 'Stranger Co', slug: 'stranger-dir' });
+  expect((await d('patch', `/${c.body.data.id}`).send({ company_ids: [stranger.id] })).status).toBe(422);
+});

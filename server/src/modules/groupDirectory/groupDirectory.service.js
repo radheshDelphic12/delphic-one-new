@@ -65,9 +65,10 @@ async function list(groupIds, q) {
   return { contacts: rows.map((r) => view(r, orgName)), counts, companies: orgs.map((o) => ({ id: o.id, name: o.name })) };
 }
 
-async function checkCompanies(groupId, ids) {
+// Companies may come from any holding group the user runs (a super admin can hold several), not only the record's own group.
+async function checkCompanies(groupIds, ids) {
   if (!ids || !ids.length) return true;
-  return (await prisma.org.count({ where: { id: { in: ids }, org_group_id: groupId } })) === new Set(ids).size;
+  return (await prisma.org.count({ where: { id: { in: ids }, org_group_id: { in: groupIds } } })) === new Set(ids).size;
 }
 
 /** The same person already in the directory: the same email, or the same phone number (compared by its last 10 digits, so +91 / spaces do not matter). */
@@ -85,7 +86,7 @@ async function findDuplicate(groupId, { email, phone }, exceptId) {
 
 async function create(groupIds, actorId, input) {
   const groupId = input.org_group_id && groupIds.includes(input.org_group_id) ? input.org_group_id : groupIds[0];
-  if (!(await checkCompanies(groupId, input.company_ids))) return { error: 'company_not_in_group' };
+  if (!(await checkCompanies(groupIds, input.company_ids))) return { error: 'company_not_in_group' };
   const dup = await findDuplicate(groupId, input);
   if (dup) return { error: 'duplicate', name: dup.name };
   const row = await prisma.groupDirectoryContact.create({
@@ -99,7 +100,7 @@ const findContact = (groupIds, id) => prisma.groupDirectoryContact.findFirst({ w
 async function update(groupIds, id, input) {
   const c = await findContact(groupIds, id);
   if (!c) return { error: 'not_found' };
-  if (input.company_ids && !(await checkCompanies(c.org_group_id, input.company_ids))) return { error: 'company_not_in_group' };
+  if (input.company_ids && !(await checkCompanies(groupIds, input.company_ids))) return { error: 'company_not_in_group' };
   if (input.email || input.phone) {
     const dup = await findDuplicate(c.org_group_id, { email: input.email, phone: input.phone }, id);
     if (dup) return { error: 'duplicate', name: dup.name };

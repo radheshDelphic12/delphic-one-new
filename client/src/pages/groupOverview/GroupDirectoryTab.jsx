@@ -155,7 +155,7 @@ function ContactDrawer({ contact, companies, onClose, onSaved }) {
   const set = (k) => (e) => setV((c) => ({ ...c, [k]: e.target.value }));
   async function save(e) {
     e.preventDefault(); setSaving(true);
-    const body = { ...v, source: v.source || null };
+    const body = { ...v, source: v.source || null, company_ids: v.company_ids.filter((id) => companies.some((c) => c.id === id)) };
     try { if (contact.id) await apiClient.patch(`/group-directory/${contact.id}`, body); else await apiClient.post('/group-directory', body); pushSuccess('Saved'); onSaved(); } catch (err) { pushError(apiErrorMessage(err, 'Could not save'), 'Not saved'); } finally { setSaving(false); }
   }
   return (
