@@ -162,6 +162,7 @@ import { isNovarexOrg } from '../lib/novarex/useNovarex.js';
 import { isAcconcyOrg } from '../lib/acconcy/useAcconcy.js';
 import { isFoundationOrg } from '../lib/foundation/useFoundation.js';
 import { canSeeMeetingsCalendar } from '../lib/departments.js';
+import { isProductWorkspace } from '../lib/productWorkspace.js';
 
 function LoadingScreen() {
   return <div className="flex h-screen items-center justify-center text-tertiary-500">Loading…</div>;
@@ -284,13 +285,14 @@ function RequireModule({ module, capability, children }) {
  * The recruitment pipeline (accounts/requirements/profiles/submissions/pipeline),
  * Reports, Analytics, and Financials are Delphic-Global-only — every other
  * company in the group runs a different line of business and doesn't recruit.
- * Mirrors requireMasterWorkspace on the backend (server/src/middleware).
+ * A Delphic One customer workspace runs them too (on its plan). `strict` pages are Delphic's own (our website, our AI account).
+ * Mirrors requireProductWorkspace / requireMasterWorkspace on the backend (server/src/middleware).
  */
-function RequireMasterWorkspace({ children }) {
+function RequireMasterWorkspace({ children, strict = false }) {
   const { user, loading } = useAuth();
   if (loading) return <LoadingScreen />;
   if (!user) return <Navigate to="/login" replace />;
-  if (!user.active_org?.is_master_workspace) return <Navigate to="/" replace />;
+  if (!isProductWorkspace(user, strict)) return <Navigate to="/" replace />;
   return children;
 }
 
@@ -404,7 +406,7 @@ export default function App() {
             for roles with pipeline access (RequirePermission) — keeps a self-service-only
             role (e.g. employee/IT) off these pages even via a typed URL, not just the sidebar. */}
         <Route path="accounts" element={<RequireMasterWorkspace><RequirePermission capability="viewPipeline" need="accounts.view"><AccountsListPage /></RequirePermission></RequireMasterWorkspace>} />
-        <Route path="accounts/suggestions" element={<RequireMasterWorkspace><RequirePermission capability="viewPipeline" need="accounts.view"><AiClientSuggestionsPage /></RequirePermission></RequireMasterWorkspace>} />
+        <Route path="accounts/suggestions" element={<RequireMasterWorkspace strict><RequirePermission capability="viewPipeline" need="accounts.view"><AiClientSuggestionsPage /></RequirePermission></RequireMasterWorkspace>} />
         <Route path="accounts/new" element={<RequireMasterWorkspace><RequirePermission capability="viewPipeline" need="accounts.view"><Navigate to="/accounts?create=1" replace /></RequirePermission></RequireMasterWorkspace>} />
         <Route path="accounts/:id/board" element={<RequireMasterWorkspace><RequirePermission capability="viewPipeline" need="accounts.view"><AccountBoardRedirect /></RequirePermission></RequireMasterWorkspace>} />
         <Route path="accounts/:id" element={<RequireMasterWorkspace><RequirePermission capability="viewPipeline" need="accounts.view"><AccountDetailPage /></RequirePermission></RequireMasterWorkspace>} />
@@ -632,7 +634,7 @@ export default function App() {
             </RequireMasterWorkspace>
           }
         />
-        <Route path="website" element={<RequireMasterWorkspace><RequirePermission capability="manageWebsite"><WebsitePage /></RequirePermission></RequireMasterWorkspace>} />
+        <Route path="website" element={<RequireMasterWorkspace strict><RequirePermission capability="manageWebsite"><WebsitePage /></RequirePermission></RequireMasterWorkspace>} />
       </Route>
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>

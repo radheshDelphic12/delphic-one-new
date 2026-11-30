@@ -164,6 +164,20 @@ describe('orders and payments', () => {
     expect(await prisma.saasCreditLedger.count({ where: { slot_id: adminSlot, reason: `order ${o.order_no} (admin)` } })).toBe(1);
   });
 
+  test('admin slot order: paid once = every module for its days (shown as such on the customer screen); the same payment again adds no days or rows', async () => {
+    const o = await order([{ slot_id: adminSlot }]);
+    const key = { amount: o.total, method: 'bank_transfer', idempotency_key: 'admin-fee-0001' };
+    expect((await api('post', `/orders/${o.id}/payments`, key)).body.data.fully_paid).toBe(true);
+    expect((await api('post', `/orders/${o.id}/payments`, key)).body.data.duplicate).toBe(true);
+    expect(await days(adminSlot, 'BASC')).toBe(30); // not 60
+    expect(await prisma.saasSlotCredit.count({ where: { slot_id: adminSlot } })).toBe(1); // one row: the admin's days, no per-module copies
+    const slot = (await api('get', `/customers/${customerId}`)).body.data.slots.find((s) => s.id === adminSlot);
+    expect(slot.access).toMatchObject({ all: true, days_left: 30 });
+    expect(slot.access.modules.length).toBe(await prisma.saasModule.count({ where: { active: true } }));
+    const user = (await api('get', `/customers/${customerId}`)).body.data.slots.find((s) => s.id === userSlot);
+    expect(user.access).toMatchObject({ all: false, modules: [] }); // a user slot: only what it bought (nothing yet)
+  });
+
   test('the same payment key twice adds nothing; too much, a cancelled order and a paid order are refused', async () => {
     const o = await order([{ slot_id: userSlot, code: 'CLVN' }]);
     const key = { amount: o.total, method: 'upi', idempotency_key: 'upi-ref-123456' };

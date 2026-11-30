@@ -2,7 +2,7 @@ const express = require('express');
 const ExcelJS = require('exceljs');
 const PDFDocument = require('pdfkit');
 const { authenticate, authorize: authorizeRole } = require('../../middleware/auth');
-const requireMasterWorkspace = require('../../middleware/requireMasterWorkspace');
+const { requireProductWorkspace } = require('../../middleware/requireMasterWorkspace');
 const { ok, fail } = require('../../utils/response');
 const asyncHandler = require('../../utils/asyncHandler');
 const service = require('./reports.service');
@@ -55,7 +55,7 @@ const authorizeHr = (req, res, next) => {
 };
 
 const router = express.Router();
-router.use(authenticate, requireMasterWorkspace);
+router.use(authenticate, requireProductWorkspace);
 
 const REPORTS = {
   'recruiter-performance': (q) => service.recruiterPerformance(q),

@@ -28,6 +28,19 @@ function effectiveModules(allowed, deps) {
   }
 }
 
+// What one slot may use from its credit days - the ONE rule behind the menu lock, the API gate and the "Users and their modules" list:
+//  - an admin slot has every module while its days last (the admin fee buys them; they are kept as the slot's Basic View days);
+//  - any other slot has the modules with days left whose prerequisites also have days.
+// Returns { all, modules, days_left } (days_left: the admin slot's remaining days, else null).
+function slotAccess(slot, allCodes, deps) {
+  if (slot.is_admin) {
+    const days = slot.credits.find((c) => c.module_code === 'BASC')?.days_left || 0;
+    return { all: days > 0, modules: days > 0 ? allCodes : [], days_left: days };
+  }
+  const allowed = slot.credits.filter((c) => c.days_left > 0).map((c) => c.module_code);
+  return { all: false, modules: [...effectiveModules(allowed, deps)], days_left: null };
+}
+
 // { applies: false } for any company that is not a SaaS customer; otherwise the modules the person may use and why others are not available.
 async function entitlementsFor(user, orgId, now = new Date()) {
   const customer = await prisma.saasCustomer.findUnique({ where: { org_id: orgId } });
@@ -44,15 +57,11 @@ async function entitlementsFor(user, orgId, now = new Date()) {
   const email = (user.email || '').toLowerCase();
   const slot = await prisma.saasSlot.findFirst({ where: { customer_id: customer.id, status: 'active', OR: [{ user_id: user.id }, ...(email ? [{ email }] : [])] }, include: { credits: true } });
   if (!slot) return { applies: true, status: 'no_slot', modules: [] };
-  // An admin slot has every module while its days last (the admin fee buys them; they are kept as the slot's Basic View days).
-  if (slot.is_admin) {
-    const live = slot.credits.some((c) => c.module_code === 'BASC' && c.days_left > 0);
-    return { applies: true, status: live ? 'active' : 'admin_expired', modules: live ? all : [] };
-  }
+  const deps = slot.is_admin ? [] : await prisma.saasModuleDependency.findMany();
+  const access = slotAccess(slot, all, deps);
+  if (slot.is_admin) return { applies: true, status: access.all ? 'active' : 'admin_expired', modules: access.modules };
   const allowed = slot.credits.filter((c) => c.days_left > 0).map((c) => c.module_code);
-  const deps = await prisma.saasModuleDependency.findMany();
-  const effective = [...effectiveModules(allowed, deps)];
-  return { applies: true, status: 'active', modules: effective, paused: allowed.filter((c) => !effective.includes(c)) };
+  return { applies: true, status: 'active', modules: access.modules, paused: allowed.filter((c) => !access.modules.includes(c)) };
 }
 
 // Route guard: no-op unless enforcing. `code` is the module code of the screen or API (draft mapping in the SaaS plan, section 10).
@@ -67,4 +76,11 @@ const requireModuleCode = (code) => async (req, res, next) => {
   }
 };
 
-module.exports = { enforcing, effectiveModules, entitlementsFor, requireModuleCode };
+// Each slot of a customer with what it may use today (same rule as the gate), for the platform screens.
+async function slotsWithAccess(slots) {
+  const all = (await prisma.saasModule.findMany({ where: { active: true }, select: { code: true } })).map((m) => m.code);
+  const deps = await prisma.saasModuleDependency.findMany();
+  return slots.map((s) => ({ ...s, access: slotAccess(s, all, deps) }));
+}
+
+module.exports = { enforcing, effectiveModules, slotAccess, slotsWithAccess, entitlementsFor, requireModuleCode };

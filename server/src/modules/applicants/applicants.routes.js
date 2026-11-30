@@ -1,6 +1,6 @@
 const express = require('express');
 const { authenticate, authorize } = require('../../middleware/auth');
-const requireMasterWorkspace = require('../../middleware/requireMasterWorkspace');
+const { requireProductWorkspace } = require('../../middleware/requireMasterWorkspace');
 const asyncHandler = require('../../utils/asyncHandler');
 const { ok, fail } = require('../../utils/response');
 const path = require('path');
@@ -9,7 +9,7 @@ const env = require('../../config/env');
 const service = require('./applicants.service');
 
 const router = express.Router();
-router.use(authenticate, requireMasterWorkspace);
+router.use(authenticate, requireProductWorkspace);
 
 const ERRORS = {
   not_found: [404, 'Applicant not found'],

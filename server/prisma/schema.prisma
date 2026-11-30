@@ -8475,12 +8475,15 @@ model InterviewTemplate {
   hiring_track    String? // technical | non_technical (internal_hiring only); null = any
   pass_percentage Int      @default(60) // minimum overall % an interviewer's skill ratings must reach
   is_active       Boolean  @default(true)
+  // The company that owns the template. null = ours (every template made before customer workspaces); a customer workspace sees only its own.
+  org_id          String?  @db.Uuid
   created_at      DateTime @default(now())
   updated_at      DateTime @default(now()) @updatedAt
 
   rounds       InterviewTemplateRound[]
   requirements Requirement[]
 
+  @@index([org_id])
   @@map("interview_templates")
 }
 
@@ -8527,12 +8530,15 @@ model AssessmentQuestion {
   options    Json // [{ text, marks }]
   is_active  Boolean  @default(true)
   created_by String?  @db.Uuid
+  // The company that owns the question. null = ours (made before customer workspaces); a customer workspace sees only its own.
+  org_id     String?  @db.Uuid
   created_at DateTime @default(now())
   updated_at DateTime @default(now()) @updatedAt
 
   tests AssessmentTestQuestion[]
 
   @@index([category, is_active])
+  @@index([org_id])
   @@map("assessment_questions")
 }
 
@@ -8546,6 +8552,8 @@ model AssessmentTest {
   questions_per_candidate Int?
   is_active               Boolean  @default(true)
   created_by              String?  @db.Uuid
+  // The company that owns the test. null = ours (made before customer workspaces); a customer workspace sees only its own.
+  org_id                  String?  @db.Uuid
   created_at              DateTime @default(now())
   updated_at              DateTime @default(now()) @updatedAt
 
@@ -8553,6 +8561,7 @@ model AssessmentTest {
   attempts        AssessmentAttempt[]
   template_rounds InterviewTemplateRound[]
 
+  @@index([org_id])
   @@map("assessment_tests")
 }
 

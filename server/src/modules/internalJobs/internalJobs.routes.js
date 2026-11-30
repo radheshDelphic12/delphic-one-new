@@ -1,13 +1,13 @@
 const express = require('express');
 const { authenticate } = require('../../middleware/auth');
-const requireMasterWorkspace = require('../../middleware/requireMasterWorkspace');
+const { requireProductWorkspace } = require('../../middleware/requireMasterWorkspace');
 const asyncHandler = require('../../utils/asyncHandler');
 const { ok, fail } = require('../../utils/response');
 const service = require('./internalJobs.service');
 
 // Open to every employee of the master workspace (Delphic Global): they see the same jobs the website shows.
 const router = express.Router();
-router.use(authenticate, requireMasterWorkspace);
+router.use(authenticate, requireProductWorkspace);
 
 const done = (res, r) => {
   if (r.error === 'not_eligible') return fail(res, 403, 'Applying for a job yourself is only for employees on the bench or serving notice');

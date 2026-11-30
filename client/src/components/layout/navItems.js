@@ -72,7 +72,7 @@ export const NAV_ITEMS = [
   // Project Management (Delphic Global): projects with their own tickets; every member sees the projects they belong to.
   { to: '/pm', label: 'Project Management', icon: KanbanSquare, masterOnly: true },
   { to: '/reports', label: 'Reports', icon: BarChart3, capability: 'viewReports', masterOnly: true },
-  { to: '/website', label: 'Website', icon: Globe, capability: 'manageWebsite', need: ['website.view', 'website.update'], masterOnly: true },
+  { to: '/website', label: 'Website', icon: Globe, capability: 'manageWebsite', need: ['website.view', 'website.update'], masterOnly: true, masterStrict: true },
   { to: '/group-overview', label: 'Group Overview', icon: Network, groupSuperadminOnly: true },
   { to: '/settings', label: 'Settings', icon: Settings, need: 'basic.settings' },
 ];

@@ -5,7 +5,7 @@ const fs = require('fs');
 const env = require('../../config/env');
 const { can, hasPermission } = require('../../lib/permissions');
 const { authenticate, requireOrgMembership } = require('../../middleware/auth');
-const requireMasterWorkspace = require('../../middleware/requireMasterWorkspace');
+const { requireProductWorkspace } = require('../../middleware/requireMasterWorkspace');
 const { ok, fail } = require('../../utils/response');
 const asyncHandler = require('../../utils/asyncHandler');
 const prisma = require('../../config/db');
@@ -26,7 +26,7 @@ const upload = multer({
 });
 
 const router = express.Router();
-router.use(authenticate, requireOrgMembership, requireMasterWorkspace);
+router.use(authenticate, requireOrgMembership, requireProductWorkspace);
 
 const ERRORS = {
   not_eligible: [403, 'Location check-in is for full-time employees'],

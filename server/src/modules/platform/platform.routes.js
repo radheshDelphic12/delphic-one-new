@@ -156,7 +156,9 @@ router.get('/customers', asyncHandler(async (req, res) => {
 }));
 router.get('/customers/:id', asyncHandler(async (req, res) => {
   const c = await prisma.saasCustomer.findUnique({ where: { id: z.string().uuid().parse(req.params.id) }, include: { slots: { include: { credits: true }, orderBy: { created_at: 'asc' } } } });
-  return c && c.status !== 'deleted' ? ok(res, c) : problem(res, { error: 'customer_not_found' });
+  if (!c || c.status === 'deleted') return problem(res, { error: 'customer_not_found' });
+  // each slot carries what it may use today (`access`), from the same rule as the menu lock and the API gate
+  return ok(res, { ...c, slots: await entitlements.slotsWithAccess(c.slots) });
 }));
 router.post('/customers/:id/slots', asyncHandler(async (req, res) => {
   const body = z.object({ email: z.string().email().optional(), label: z.string().max(80).optional(), is_admin: z.boolean().optional() }).parse(req.body || {});

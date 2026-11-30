@@ -23,6 +23,7 @@ export default function CustomerModulesDrawer({ customer, onClose }) {
   const [lines, setLines] = useState([{ slot_id: '', code: '', days: '' }]);
   const [quote, setQuote] = useState(null);
   const [alloc, setAlloc] = useState({ slot_id: '', code: '', days: '30', reason: '' });
+  const [allocErr, setAllocErr] = useState({}); // inline messages of the Allocate form
   const [slot, setSlot] = useState({ email: '', label: '' });
   const [pay, setPay] = useState({});
   const load = useCallback(() => {
@@ -32,7 +33,7 @@ export default function CustomerModulesDrawer({ customer, onClose }) {
   }, [id]);
   useEffect(() => {
     if (!open) return;
-    setDetail(null); setOrders(null); setQuote(null); setLines([{ slot_id: '', code: '', days: '' }]); setAlloc({ slot_id: '', code: '', days: '30', reason: '' });
+    setDetail(null); setOrders(null); setQuote(null); setLines([{ slot_id: '', code: '', days: '' }]); setAlloc({ slot_id: '', code: '', days: '30', reason: '' }); setAllocErr({});
     load();
     get('/modules').then(setMods, () => setMods(false));
   }, [open, load]);
@@ -49,6 +50,13 @@ export default function CustomerModulesDrawer({ customer, onClose }) {
   };
   const allocate = async (e) => {
     e.preventDefault();
+    // checked here (not by the browser's "Please select an item in the list" bubble) so the message sits under the field
+    const errs = {};
+    if (!alloc.slot_id) errs.slot_id = 'Choose the user slot to give days to.';
+    if (!alloc.code) errs.code = 'Choose a module.';
+    if (!Number.isInteger(Number(alloc.days)) || Number(alloc.days) === 0) errs.days = 'Enter a whole number of days (negative takes days back).';
+    setAllocErr(errs);
+    if (Object.keys(errs).length) return;
     const days = Number(alloc.days);
     if (!await confirmAction(`${days >= 0 ? 'Give' : 'Take back'} ${Math.abs(days)} days of ${alloc.code} ${days >= 0 ? 'to' : 'from'} this user without an order?`)) return;
     const r = await save(() => apiClient.post(`/platform/slots/${alloc.slot_id}/credits`, { code: alloc.code, days, reason: alloc.reason.trim() || 'allocated from Delphic One' }), 'Module days allocated', 'Could not allocate');
@@ -74,7 +82,14 @@ export default function CustomerModulesDrawer({ customer, onClose }) {
                   <tr key={s.id} className="border-t border-tertiary-100" data-testid="dox-slot-row">
                     <td className={td}>{slotName(s)}{s.label && !s.is_admin && s.email ? <span className="block text-xs text-tertiary-500">{s.label}</span> : null}</td>
                     <td className={td}><Pill tone={s.status === 'active' ? 'green' : 'gray'}>{s.status}</Pill></td>
-                    <td className={td}>{(s.credits || []).filter((c) => c.days_left !== 0).map((c) => <span key={c.module_code} className={`mr-1.5 inline-block rounded-full px-2 py-0.5 text-xs ${c.days_left > 7 ? 'bg-success-50 text-success-700' : 'bg-amber-50 text-amber-800'}`}>{c.module_code} {c.days_left}d</span>)}{!(s.credits || []).some((c) => c.days_left) && <span className="text-xs text-tertiary-400">no module days</span>}</td>
+                    <td className={td}>{s.is_admin ? (
+                      // the admin slot: every module while the admin fee's days last (same rule as the workspace's menu)
+                      s.access?.all
+                        ? <span className={`inline-block rounded-full px-2 py-0.5 text-xs ${s.access.days_left > 7 ? 'bg-success-50 text-success-700' : 'bg-amber-50 text-amber-800'}`} data-testid="dox-admin-all">All modules · {s.access.days_left}d left</span>
+                        : <span className="text-xs text-tertiary-400">no days - order the admin fee to open every module</span>
+                    ) : (
+                      <>{(s.credits || []).filter((c) => c.days_left !== 0).map((c) => <span key={c.module_code} className={`mr-1.5 inline-block rounded-full px-2 py-0.5 text-xs ${c.days_left > 7 ? 'bg-success-50 text-success-700' : 'bg-amber-50 text-amber-800'}`}>{c.module_code} {c.days_left}d</span>)}{!(s.credits || []).some((c) => c.days_left) && <span className="text-xs text-tertiary-400">no module days</span>}</>
+                    )}</td>
                   </tr>
                 ))}</tbody>
               </table>
@@ -137,12 +152,12 @@ export default function CustomerModulesDrawer({ customer, onClose }) {
           <section>
             <h3 className="mb-1 font-semibold text-tertiary-900">Allocate module days without an order</h3>
             <p className="mb-2 text-xs text-tertiary-500">For a trial extension or a complimentary period. Negative days take days back. Written to the credit ledger with the reason.</p>
-            <form onSubmit={allocate} className="flex flex-wrap items-end gap-2" data-testid="dox-allocate">
-              <label className={labelCls}>User slot<select required className={inputCls} value={alloc.slot_id} onChange={(e) => setAlloc((a) => ({ ...a, slot_id: e.target.value }))}><option value="">Choose</option>{slots.map((s) => <option key={s.id} value={s.id}>{slotName(s)}</option>)}</select></label>
-              <label className={labelCls}>Module<select required className={inputCls} value={alloc.code} onChange={(e) => setAlloc((a) => ({ ...a, code: e.target.value }))}><option value="">Choose</option>{modules.map((m) => <option key={m.code} value={m.code}>{m.code} {m.name}</option>)}</select></label>
-              <label className={labelCls}>Days<input required type="number" min="-3650" max="3650" className={`${inputCls} w-24`} value={alloc.days} onChange={(e) => setAlloc((a) => ({ ...a, days: e.target.value }))} /></label>
+            <form onSubmit={allocate} noValidate className="flex flex-wrap items-start gap-2" data-testid="dox-allocate">
+              <label className={labelCls}>User slot<select aria-invalid={Boolean(allocErr.slot_id)} className={`${inputCls} ${allocErr.slot_id ? 'border-danger-400' : ''}`} value={alloc.slot_id} onChange={(e) => { setAlloc((a) => ({ ...a, slot_id: e.target.value })); setAllocErr((x) => ({ ...x, slot_id: undefined })); }}><option value="">Choose</option>{slots.map((s) => <option key={s.id} value={s.id}>{slotName(s)}</option>)}</select>{allocErr.slot_id && <span className="mt-1 block text-xs font-normal text-danger-600" role="alert">{allocErr.slot_id}</span>}</label>
+              <label className={labelCls}>Module<select aria-invalid={Boolean(allocErr.code)} className={`${inputCls} ${allocErr.code ? 'border-danger-400' : ''}`} value={alloc.code} onChange={(e) => { setAlloc((a) => ({ ...a, code: e.target.value })); setAllocErr((x) => ({ ...x, code: undefined })); }}><option value="">Choose</option>{modules.map((m) => <option key={m.code} value={m.code}>{m.code} {m.name}</option>)}</select>{allocErr.code && <span className="mt-1 block text-xs font-normal text-danger-600" role="alert">{allocErr.code}</span>}</label>
+              <label className={labelCls}>Days<input type="number" min="-3650" max="3650" aria-invalid={Boolean(allocErr.days)} className={`${inputCls} w-24 ${allocErr.days ? 'border-danger-400' : ''}`} value={alloc.days} onChange={(e) => { setAlloc((a) => ({ ...a, days: e.target.value })); setAllocErr((x) => ({ ...x, days: undefined })); }} />{allocErr.days && <span className="mt-1 block text-xs font-normal text-danger-600" role="alert">{allocErr.days}</span>}</label>
               <label className={labelCls}>Reason<input maxLength={120} className={inputCls} value={alloc.reason} onChange={(e) => setAlloc((a) => ({ ...a, reason: e.target.value }))} placeholder="e.g. trial extension" /></label>
-              <button type="submit" className="btn-secondary text-xs">Allocate</button>
+              <button type="submit" className="btn-secondary mt-5 text-xs">Allocate</button>
             </form>
           </section>
         </div>

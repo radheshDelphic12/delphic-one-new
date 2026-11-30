@@ -1,7 +1,7 @@
 const express = require('express');
 const { canMethod } = require('../../lib/permissions');
 const { authenticate, requireOrgMembership } = require('../../middleware/auth');
-const requireMasterWorkspace = require('../../middleware/requireMasterWorkspace');
+const { requireProductWorkspace } = require('../../middleware/requireMasterWorkspace');
 const { ok, created, fail } = require('../../utils/response');
 const asyncHandler = require('../../utils/asyncHandler');
 const service = require('./analytics.service');
@@ -12,7 +12,7 @@ const records = require('../calculations/records.service');
 // money view (salaries, margins, vendor payables). Master-workspace only —
 // part of the recruitment/strategic layer other group companies don't use.
 const router = express.Router();
-router.use(authenticate, requireOrgMembership, requireMasterWorkspace, canMethod('financials', 'admin'));
+router.use(authenticate, requireOrgMembership, requireProductWorkspace, canMethod('financials', 'admin'));
 
 const orgId = (req) => req.user.org_id;
 

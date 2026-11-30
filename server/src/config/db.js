@@ -160,6 +160,11 @@ const ORG_SCOPED_ON_CREATE = new Set([
   'ZxRentPayment',
   'ZxPropertySale',
   'ZxTask',
+  // Rows a customer workspace makes in the product modules: stamped with its company so the tenant read guard keeps them its own
+  // (left null they would read as ours - shown to us, hidden from the customer).
+  'InterviewTemplate',
+  'AssessmentQuestion',
+  'AssessmentTest',
   // Deliberately NOT 'GroupBillingCharge' — its org_id is the org being
   // charged, which is routinely a different org than the caller's own, so
   // auto-stamping the caller's org_id here would be actively wrong. The

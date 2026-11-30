@@ -2,13 +2,13 @@ const express = require('express');
 const { can, canOn } = require('../../lib/permissions');
 const prisma = require('../../config/db');
 const { authenticate, authorizeSuperadmin, loadSuperadminFlag } = require('../../middleware/auth');
-const requireMasterWorkspace = require('../../middleware/requireMasterWorkspace');
+const { requireProductWorkspace } = require('../../middleware/requireMasterWorkspace');
 const lockCheck = require('../../middleware/lockCheck');
 const controller = require('./submissions.controller');
 
 const router = express.Router();
 
-router.use(authenticate, requireMasterWorkspace);
+router.use(authenticate, requireProductWorkspace);
 
 router.get('/', controller.list);
 router.get('/:id', controller.getOne);

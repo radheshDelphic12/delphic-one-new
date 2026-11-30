@@ -5,7 +5,7 @@ const path = require('path');
 const fs = require('fs');
 const env = require('../../config/env');
 const { authenticate, requireOrgMembership } = require('../../middleware/auth');
-const requireMasterWorkspace = require('../../middleware/requireMasterWorkspace');
+const { requireProductWorkspace } = require('../../middleware/requireMasterWorkspace');
 const { ok, created, fail } = require('../../utils/response');
 const asyncHandler = require('../../utils/asyncHandler');
 const service = require('./whistleblower.service');
@@ -43,7 +43,7 @@ const failFor = (res, code) => fail(res, ...(ERRORS[code] || [400, code]));
 const result = (res, r, status = 200) => (r.error ? failFor(res, r.error) : status === 201 ? created(res, r) : ok(res, r));
 
 const router = express.Router();
-router.use(authenticate, requireOrgMembership, requireMasterWorkspace);
+router.use(authenticate, requireOrgMembership, requireProductWorkspace);
 
 // ----- everyone: raise and follow my own concerns -----
 router.get('/meta', asyncHandler(async (req, res) => ok(res, await service.meta(req.user))));

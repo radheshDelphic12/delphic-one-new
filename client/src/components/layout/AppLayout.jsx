@@ -16,6 +16,7 @@ import NotificationBell from '../notifications/NotificationBell.jsx';
 import { headerSubtitleForPath, headerTitleForPath } from './headerTitle.js';
 import { DB_SNAPSHOTS_NAV_ITEM, NAV_ITEMS, navSectionOf } from './navItems.js';
 import { useSpeakUpSummary } from '../../pages/speakup/speakUp.js';
+import { isProductWorkspace } from '../../lib/productWorkspace.js';
 import Drawer from '../ui/Drawer.jsx';
 import WorkspaceSwitcher from './WorkspaceSwitcher.jsx';
 import ErrorBoundary from '../ErrorBoundary.jsx';
@@ -130,7 +131,7 @@ export default function AppLayout() {
   const { can } = usePermissions(user);
   const { interviewUnread } = useNotifications();
   const isContractor = user?.worker_type === 'contractor';
-  const speakUp = useSpeakUpSummary(Boolean(user?.active_org?.is_master_workspace) && !isContractor, user?.active_org?.id);
+  const speakUp = useSpeakUpSummary(isProductWorkspace(user) && !isContractor, user?.active_org?.id);
   const isZephyr = isZephyrOrg(user);
   const { me: zxMe } = useZephyr();
   const isGulati = isGulatiOrg(user);
@@ -186,7 +187,9 @@ export default function AppLayout() {
         if (item.hiddenForAdmin && isAdminUser(user)) return false;
         if (item.groupSuperadminOnly) return isGroupSuperadmin;
         if (item.meetingsCalendar && !canSeeMeetingsCalendar(user)) return false;
-        if (item.masterOnly && !user?.active_org?.is_master_workspace) return false;
+        // product modules: the master workspace, and a Delphic One customer workspace (the SaaS lock below then hides what its plan lacks);
+        // masterStrict: Delphic's own (our website), never a customer's
+        if (item.masterOnly && !isProductWorkspace(user, item.masterStrict)) return false;
         if (item.speakUp && !(speakUp && (speakUp.enabled || speakUp.can_manage))) return false;
         if (item.module && !user?.active_org?.enabled_modules?.includes(item.module)) return false;
         // A company on permissions: a menu item shows only when the person holds View on that module (no empty pages).
@@ -195,7 +198,7 @@ export default function AppLayout() {
       });
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps -- can is derived from user.role
-    [user?.role, user?.access, speakUp, user?.department?.name, user?.active_org?.enabled_modules, user?.active_org?.is_master_workspace, isGroupSuperadmin, isContractor, isZephyr, zxMe, isGulati, gxMe, isAcconcy, axMe, isFoundation, fxMe, isZklyrera, zkMe, isValterra, vtMe, isNovarex, nxMe, isDelphicOne, doxMe]
+    [user?.role, user?.access, speakUp, user?.department?.name, user?.active_org?.enabled_modules, user?.active_org?.is_master_workspace, user?.active_org?.is_customer_workspace, isGroupSuperadmin, isContractor, isZephyr, zxMe, isGulati, gxMe, isAcconcy, axMe, isFoundation, fxMe, isZklyrera, zkMe, isValterra, vtMe, isNovarex, nxMe, isDelphicOne, doxMe]
   );
 
   // The group superadmin always has the Group Dashboard pinned at the top, inside every company workspace.

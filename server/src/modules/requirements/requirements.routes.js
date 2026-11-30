@@ -1,13 +1,13 @@
 const express = require('express');
 const { can } = require('../../lib/permissions');
 const { authenticate, authorizeSuperadmin } = require('../../middleware/auth');
-const requireMasterWorkspace = require('../../middleware/requireMasterWorkspace');
+const { requireProductWorkspace } = require('../../middleware/requireMasterWorkspace');
 const lockCheck = require('../../middleware/lockCheck');
 const controller = require('./requirements.controller');
 
 const router = express.Router();
 
-router.use(authenticate, requireMasterWorkspace);
+router.use(authenticate, requireProductWorkspace);
 
 router.get('/', controller.list);
 router.get('/:id', controller.getOne);

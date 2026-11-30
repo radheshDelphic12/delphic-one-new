@@ -4,7 +4,7 @@
  */
 
 const prisma = require('../config/db');
-const { isMasterWorkspace } = require('../middleware/requireMasterWorkspace');
+const { isProductWorkspace } = require('../middleware/requireMasterWorkspace');
 
 // Recruitment records (accounts, requirements, profiles/CVs, submissions)
 // live in the master workspace only. Their notes, files and history are
@@ -17,7 +17,8 @@ const RECRUITMENT_ENTITIES = new Set(['account', 'requirement', 'profile', 'subm
 
 async function hasRecruitmentAccess(user) {
   if (!user?.org_id || !user?.org_membership_id) return false;
-  return isMasterWorkspace(user.org_id);
+  // the master workspace, or a customer workspace (its rows are kept apart by the tenant read guard)
+  return isProductWorkspace(user.org_id);
 }
 
 /**

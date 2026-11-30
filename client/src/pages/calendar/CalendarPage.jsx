@@ -131,8 +131,13 @@ export default function CalendarPage() {
       const { data } = await apiClient.get('/interviews', { params });
       setEvents(data.data || []);
     } catch (err) {
-      setError(true);
-      pushError(apiErrorMessage(err, 'Failed to load the calendar'));
+      // 403: this company or this person has no interview calendar (not a refusal worth a red toast) - say so on the page instead
+      if (err?.response?.status === 403) {
+        setError({ denied: true, message: apiErrorMessage(err, 'The interview calendar is not part of this company.') });
+      } else {
+        setError({ denied: false });
+        pushError(apiErrorMessage(err, 'Failed to load the calendar'));
+      }
     } finally {
       setLoading(false);
     }
@@ -340,16 +345,20 @@ export default function CalendarPage() {
           ))}
         </div>
       ) : error ? (
-        <EmptyState
-          icon={CalendarX}
-          title="Couldn’t load the calendar"
-          description="Something went wrong fetching your interviews."
-          action={
-            <button type="button" className="btn-primary text-xs" onClick={load}>
-              Retry
-            </button>
-          }
-        />
+        error.denied ? (
+          <EmptyState icon={CalendarX} title="Calendar not available here" description={error.message} />
+        ) : (
+          <EmptyState
+            icon={CalendarX}
+            title="Couldn’t load the calendar"
+            description="Something went wrong fetching your interviews."
+            action={
+              <button type="button" className="btn-primary text-xs" onClick={load}>
+                Retry
+              </button>
+            }
+          />
+        )
       ) : view === 'month' ? (
         <>
           <div className="md:hidden">

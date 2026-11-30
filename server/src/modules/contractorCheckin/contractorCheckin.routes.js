@@ -1,7 +1,7 @@
 const express = require('express');
 const { can } = require('../../lib/permissions');
 const { authenticate, requireOrgMembership } = require('../../middleware/auth');
-const requireMasterWorkspace = require('../../middleware/requireMasterWorkspace');
+const { requireProductWorkspace } = require('../../middleware/requireMasterWorkspace');
 const { ok, fail } = require('../../utils/response');
 const asyncHandler = require('../../utils/asyncHandler');
 const service = require('./contractorCheckin.service');
@@ -10,7 +10,7 @@ const v = require('./contractorCheckin.validation');
 // Contractor check-in: Delphic Global only (the master workspace). A contractor clocks in and out and sees their own history; HR and
 // admins read the report. No location is collected anywhere in this module.
 const router = express.Router();
-router.use(authenticate, requireOrgMembership, requireMasterWorkspace);
+router.use(authenticate, requireOrgMembership, requireProductWorkspace);
 
 const ERRORS = {
   not_eligible: [403, 'Check-in here is for contractors'],

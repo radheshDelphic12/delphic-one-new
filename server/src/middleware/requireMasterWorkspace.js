@@ -33,5 +33,35 @@ async function isMasterWorkspace(orgId) {
   return Boolean(org && org.is_master_workspace && org.status === 'active');
 }
 
+// A Delphic One customer workspace (a company sold as the SaaS product): it runs the same product modules as the master workspace, each one
+// only while the person's slot is entitled to it - that check is saasGate (inside authenticate), and the tenant read guard keeps its data apart.
+// Our other group companies (Zephyr, Gulati, ...) are neither, and stay out of these modules as before.
+async function isCustomerWorkspace(orgId) {
+  if (!orgId) return false;
+  const c = await prisma.saasCustomer.findUnique({ where: { org_id: orgId }, select: { status: true } });
+  return Boolean(c && c.status !== 'deleted');
+}
+
+async function isProductWorkspace(orgId) {
+  return (await isMasterWorkspace(orgId)) || isCustomerWorkspace(orgId);
+}
+
+// The product modules (recruitment, reports, projects, interviews, ...): the master workspace, and customer workspaces on their entitlement.
+// Things that only make sense for Delphic itself (our website, our vendor mailbox, our AI account) keep requireMasterWorkspace.
+function requireProductWorkspace(req, res, next) {
+  if (!req.user?.org_id || !req.user?.org_membership_id) {
+    return fail(res, 403, 'Active organization membership required');
+  }
+  return isProductWorkspace(req.user.org_id)
+    .then((ok) => {
+      if (!ok) return fail(res, 403, 'This module is not part of this company');
+      return next();
+    })
+    .catch(next);
+}
+
 module.exports = requireMasterWorkspace;
 module.exports.isMasterWorkspace = isMasterWorkspace;
+module.exports.isCustomerWorkspace = isCustomerWorkspace;
+module.exports.isProductWorkspace = isProductWorkspace;
+module.exports.requireProductWorkspace = requireProductWorkspace;

@@ -1,7 +1,7 @@
 const express = require('express');
 const { z } = require('zod');
 const { authenticate, requireOrgMembership } = require('../../middleware/auth');
-const requireMasterWorkspace = require('../../middleware/requireMasterWorkspace');
+const { requireProductWorkspace } = require('../../middleware/requireMasterWorkspace');
 const { ok, created, fail } = require('../../utils/response');
 const asyncHandler = require('../../utils/asyncHandler');
 const service = require('./employeeFeedback.service');
@@ -31,7 +31,7 @@ const patchBody = z.object({
 const boardBody = z.object({ membership_ids: z.array(z.string().uuid()).max(50) });
 
 const router = express.Router();
-router.use(authenticate, requireOrgMembership, requireMasterWorkspace);
+router.use(authenticate, requireOrgMembership, requireProductWorkspace);
 
 router.get('/meta', asyncHandler(async (req, res) => ok(res, await service.meta(req.user))));
 router.post('/', asyncHandler(async (req, res) => result(res, await service.submit(req.user, submitBody.parse(req.body)), 201)));

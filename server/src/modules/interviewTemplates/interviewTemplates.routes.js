@@ -1,13 +1,13 @@
 const express = require('express');
 const { authenticate, authorize } = require('../../middleware/auth');
-const requireMasterWorkspace = require('../../middleware/requireMasterWorkspace');
+const { requireProductWorkspace } = require('../../middleware/requireMasterWorkspace');
 const asyncHandler = require('../../utils/asyncHandler');
 const { ok, created, fail } = require('../../utils/response');
 const service = require('./interviewTemplates.service');
 const { createSchema, updateSchema } = require('./interviewTemplates.validation');
 
 const router = express.Router();
-router.use(authenticate, requireMasterWorkspace);
+router.use(authenticate, requireProductWorkspace);
 
 const ERRORS = {
   not_found: [404, 'Template not found'],

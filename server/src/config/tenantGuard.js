@@ -44,17 +44,56 @@ function mentionsOrgId(where) {
   return ['AND', 'OR', 'NOT'].some((k) => (Array.isArray(where[k]) ? where[k].some(mentionsOrgId) : mentionsOrgId(where[k])));
 }
 
+// Tables with no org_id of their own that customer workspaces read through the product modules: they belong to the company of their parent
+// row, so a list read is filtered through that relation (a seat is the requirement's company). Without this a customer counting or listing seats,
+// assignees or interviewers would see ours, and we theirs.
+const VIA_PARENT = {
+  RequirementSeat: ['requirement', 'Requirement'],
+  RequirementAssignment: ['requirement', 'Requirement'],
+  InterviewRoundInterviewer: ['interview_round', 'InterviewRound'],
+  InterviewRoundSkillRating: ['interview_round', 'InterviewRound'],
+  AccountMeetingAttendee: ['account', 'Account'],
+  AccountOwnerHistory: ['account', 'Account'],
+  ClientMeetingAttendee: ['meeting', 'ClientMeeting'],
+  InterviewTemplateRound: ['template', 'InterviewTemplate'],
+  AssessmentTestQuestion: ['test', 'AssessmentTest'],
+  AssessmentAttempt: ['test', 'AssessmentTest'],
+  FinancialCalculationVersion: ['calculation', 'FinancialCalculation'],
+  FinancialCalculationChange: ['calculation', 'FinancialCalculation'],
+  CalendarHoliday: ['calendar', 'Calendar'],
+};
+
+// A person (User) has no company of their own: they belong to the companies they are members of. Inside a customer workspace only its own
+// members are listed (pickers, reports per person, notification recipients); elsewhere, people who belong ONLY to customer companies are not.
+function userRule(isCustomer, orgId) {
+  if (isCustomer) return { memberships: { some: { org_id: orgId } } };
+  return { OR: [{ memberships: { none: {} } }, { memberships: { some: { org_id: { notIn: [...customerOrgs] } } } }] };
+}
+
 function install(prisma) {
   prisma.$use(async (params, next) => {
     const orgId = orgContext.getOrgId();
-    if (!orgId || !params.model || !scoped.has(params.model) || params.model.startsWith('Saas')) return next(params);
+    const model = params.model;
+    const kind = !model || model.startsWith('Saas') ? null
+      : scoped.has(model) ? 'own' : VIA_PARENT[model] ? 'parent' : model === 'User' ? 'user' : null;
+    if (!orgId || !kind) return next(params);
     if (Date.now() - loadedAt > TTL_MS) await refresh(prisma);
     if (customerOrgs.size === 0) return next(params); // nobody is a customer: behave exactly as before
 
     const isCustomer = customerOrgs.has(orgId);
     const notCustomer = { org_id: { notIn: [...customerOrgs] } };
-    const rule = isCustomer ? { org_id: orgId } : (nullableOrg.has(params.model) ? { OR: [{ org_id: null }, notCustomer] } : notCustomer);
+    const ruleFor = (m) => (isCustomer ? { org_id: orgId } : (nullableOrg.has(m) ? { OR: [{ org_id: null }, notCustomer] } : notCustomer));
 
+    if (kind !== 'own') {
+      // list reads and bulk writes only (a single row is reached by its id, which a guess cannot find)
+      if (!(READS.has(params.action) || MANY_WRITES.has(params.action))) return next(params);
+      const rule = kind === 'user' ? userRule(isCustomer, orgId) : { [VIA_PARENT[model][0]]: ruleFor(VIA_PARENT[model][1]) };
+      params.args = params.args || {};
+      params.args.where = params.args.where ? { AND: [params.args.where, rule] } : rule;
+      return next(params);
+    }
+
+    const rule = ruleFor(model);
     if (READS.has(params.action) || MANY_WRITES.has(params.action)) {
       params.args = params.args || {};
       if (!mentionsOrgId(params.args.where)) params.args.where = params.args.where ? { AND: [params.args.where, rule] } : rule;

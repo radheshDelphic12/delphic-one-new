@@ -1,13 +1,13 @@
 const express = require('express');
 const { authenticate, authorize } = require('../../middleware/auth');
-const requireMasterWorkspace = require('../../middleware/requireMasterWorkspace');
+const { requireProductWorkspace } = require('../../middleware/requireMasterWorkspace');
 const { ok } = require('../../utils/response');
 const asyncHandler = require('../../utils/asyncHandler');
 const service = require('./pipeline.service');
 const { boardQuerySchema } = require('./pipeline.validation');
 
 const router = express.Router();
-router.use(authenticate, requireMasterWorkspace);
+router.use(authenticate, requireProductWorkspace);
 
 router.get(
   '/board',

@@ -5,7 +5,7 @@ const fs = require('fs');
 const env = require('../../config/env');
 const { z } = require('zod');
 const { authenticate, requireOrgMembership, loadSuperadminFlag } = require('../../middleware/auth');
-const requireMasterWorkspace = require('../../middleware/requireMasterWorkspace');
+const { requireProductWorkspace } = require('../../middleware/requireMasterWorkspace');
 const { ok, fail } = require('../../utils/response');
 const asyncHandler = require('../../utils/asyncHandler');
 const service = require('./pm.service');
@@ -24,7 +24,7 @@ const upload = multer({
 });
 
 const router = express.Router();
-router.use(authenticate, requireOrgMembership, requireMasterWorkspace, loadSuperadminFlag);
+router.use(authenticate, requireOrgMembership, requireProductWorkspace, loadSuperadminFlag);
 
 const ERRORS = {
   not_found: [404, 'Not found'],

@@ -3,7 +3,7 @@ const rateLimit = require('express-rate-limit');
 const { z } = require('zod');
 const env = require('../../config/env');
 const { authenticate, authorize } = require('../../middleware/auth');
-const requireMasterWorkspace = require('../../middleware/requireMasterWorkspace');
+const { requireProductWorkspace } = require('../../middleware/requireMasterWorkspace');
 const asyncHandler = require('../../utils/asyncHandler');
 const { ok, created, fail } = require('../../utils/response');
 const service = require('./assessments.service');
@@ -43,7 +43,7 @@ const testSchema = z.object({
 
 // ---- team side (login) ----
 const router = express.Router();
-router.use(authenticate, requireMasterWorkspace);
+router.use(authenticate, requireProductWorkspace);
 
 router.get('/questions', asyncHandler(async (req, res) => ok(res, await service.listQuestions({
   category: service.CATEGORIES.includes(req.query.category) ? req.query.category : undefined,

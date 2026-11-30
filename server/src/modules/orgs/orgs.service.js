@@ -1,5 +1,6 @@
 const prisma = require('../../config/db');
 const { ensureGroupAdminMemberships } = require('../../lib/groupAccess');
+const { withWorkspaceKind } = require('../../lib/workspaceKind');
 const { MODULES } = require('./orgs.validation');
 const { WORKING_STATUSES } = require('../../lib/employmentStatus');
 const { resolveWorkerFields, WORKER_FIELDS } = require('../../lib/workerType');
@@ -21,11 +22,13 @@ const MEMBERSHIP_SELECT = {
 async function listMyMemberships(userId) {
   // Group superadmins see (and can switch to) every company of their group.
   await ensureGroupAdminMemberships(userId);
-  return prisma.orgMembership.findMany({
+  const rows = await prisma.orgMembership.findMany({
     where: { person_id: userId, employment_status: { in: WORKING_STATUSES } },
     orderBy: { joined_at: 'asc' },
     select: MEMBERSHIP_SELECT,
   });
+  await withWorkspaceKind(rows.map((m) => m.org));
+  return rows;
 }
 
 // Group-superadmin only (see authorizeGroupSuperadmin) — the org picker for

@@ -1,6 +1,7 @@
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const { ensureGroupAdminMemberships } = require('../../lib/groupAccess');
+const { withWorkspaceKind } = require('../../lib/workspaceKind');
 const prisma = require('../../config/db');
 const { WORKING_STATUSES, isWorking } = require('../../lib/employmentStatus');
 const env = require('../../config/env');
@@ -94,6 +95,7 @@ async function login(email, password, orgSlug) {
     activeMembership = memberships.find((m) => m.org.slug === orgSlug);
     if (!activeMembership) return { error: 'no_workspace_access' };
   }
+  await withWorkspaceKind([...memberships.map((m) => m.org), activeMembership?.org]);
 
   return {
     access_token: signAccessToken(user, activeMembership?.org_id, activeMembership?.role),
@@ -171,6 +173,7 @@ async function switchOrg(userId, orgId) {
   });
   if (!membership || membership.employment_status !== 'active') return { error: 'not_a_member' };
   if (membership.org.enabled_modules?.includes('coming_soon')) return { error: 'coming_soon', org: membership.org };
+  await withWorkspaceKind([membership.org]);
 
   return {
     access_token: signAccessToken(user, membership.org_id, membership.role),
