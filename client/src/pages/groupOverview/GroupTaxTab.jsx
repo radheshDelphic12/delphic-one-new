@@ -104,24 +104,21 @@ function InvoicesView({ params, onOpenTds }) {
 
       <div className="overflow-x-auto rounded-xl border border-tertiary-100 bg-white shadow-card">
         <table className="min-w-full text-sm">
-          <thead className="bg-canvas-muted"><tr><th className={th}>Company</th><th className={th}>Invoice</th><th className={th}>Client</th><th className={th}>Date</th><th className={thr}>Base</th><th className={thr}>GST</th><th className={thr}>TDS</th><th className={thr}>Payable</th><th className={thr}>Unpaid</th><th className={th}>Tax</th><th className={th}>Status</th></tr></thead>
+          <thead className="bg-canvas-muted"><tr><th className={th}>Invoice / company</th><th className={th}>Client</th><th className={th}>Date</th><th className={thr}>Base</th><th className={thr}>GST</th><th className={thr}>TDS</th><th className={thr}>Payable</th><th className={th}>Tax / status</th></tr></thead>
           <tbody>
             {data.rows.map((r) => (
               <tr key={r.key} className="cursor-pointer border-t border-tertiary-100 hover:bg-primary-50/40" onClick={() => setOpen(r)} data-testid="tax-invoice-row">
-                <td className={`${td} min-w-[9rem]`}>{r.company}</td>
-                <td className={`${tdn} font-medium text-tertiary-900`}>{r.number || '—'}{r.kind === 'group_invoice' && <span className="ml-1 text-[10px] font-normal text-tertiary-500">Book Keeping</span>}</td>
-                <td className={`${td} min-w-[10rem]`}>{r.client || '—'}{r.project && r.project !== r.client && <span className="block text-[11px] text-tertiary-500">{r.project}</span>}</td>
+                <td className={td}><span className="whitespace-nowrap font-medium text-tertiary-900">{r.number || '—'}</span>{r.kind === 'group_invoice' && <span className="ml-1 whitespace-nowrap text-[10px] font-normal text-tertiary-500">Book Keeping</span>}<span className="block text-[11px] text-tertiary-500" data-testid="tax-row-company">{r.company}</span></td>
+                <td className={`${td} min-w-[8rem]`}>{r.client || '—'}{r.project && r.project !== r.client && <span className="block text-[11px] text-tertiary-500">{r.project}</span>}</td>
                 <td className={`${td} whitespace-nowrap`}>{r.invoice_date}{r.billing_month && (r.billing_month !== r.period_month || r.billing_year !== r.period_year) && <span className="block text-[11px] text-tertiary-500" data-testid="billing-period">For {String(r.billing_month).padStart(2, '0')}/{r.billing_year}</span>}</td>
                 <td className={tdr}>{money(r.base, r.currency)}{r.adjustment ? <span className="block text-[11px] font-normal text-tertiary-500" data-testid="base-adjustment">{money(r.gross_base, r.currency)} {r.adjustment < 0 ? '−' : '+'} {money(Math.abs(r.adjustment), r.currency)} adj.</span> : null}</td>
                 <td className={tdr}>{r.gst ? money(r.gst, r.currency) : '—'}</td>
                 <td className={tdr}>{r.tds ? money(-r.tds, r.currency) : '—'}</td>
-                <td className={`${tdr} font-medium`}>{money(r.total, r.currency)}</td>
-                <td className={tdr}>{r.pending ? money(r.pending, r.currency) : '—'}</td>
-                <td className={tdn}><Pill tone={TAX_BADGE[r.tax_mode][0]}>{TAX_BADGE[r.tax_mode][1]}</Pill></td>
-                <td className={tdn}><Pill tone={(INV_STATUS[r.status] || INV_STATUS.sent)[0]}>{(INV_STATUS[r.status] || INV_STATUS.sent)[1]}</Pill></td>
+                <td className={`${tdr} font-medium`}>{money(r.total, r.currency)}{r.pending > 0 && r.pending < r.total && <span className="block text-[11px] font-normal text-amber-700" data-testid="tax-row-unpaid">{money(r.pending, r.currency)} unpaid</span>}</td>
+                <td className={tdn}><span className="flex flex-wrap gap-1"><Pill tone={TAX_BADGE[r.tax_mode][0]}>{TAX_BADGE[r.tax_mode][1]}</Pill><Pill tone={(INV_STATUS[r.status] || INV_STATUS.sent)[0]}>{(INV_STATUS[r.status] || INV_STATUS.sent)[1]}</Pill></span></td>
               </tr>
             ))}
-            {!data.rows.length && <tr><td colSpan={11} className="px-3 py-8 text-center text-sm text-tertiary-500">No invoices in these months.</td></tr>}
+            {!data.rows.length && <tr><td colSpan={8} className="px-3 py-8 text-center text-sm text-tertiary-500">No invoices in these months.</td></tr>}
           </tbody>
         </table>
       </div>
@@ -601,7 +598,7 @@ export default function GroupTaxTab() {
 
   return (
     <div className="space-y-4" data-testid="group-tax">
-      <div className="flex flex-wrap items-end gap-3 rounded-2xl border border-tertiary-100 bg-white p-3 shadow-card">
+      <div className="flex flex-wrap items-end gap-3 rounded-2xl border border-tertiary-100 bg-white p-3 shadow-card [&_button[aria-haspopup]]:h-10 [&_input]:h-10 [&_select]:h-10" data-testid="tax-filters">
         <div><label className={labelCls}>From month</label><input type="month" className={FIELD_INPUT} aria-label="From month" value={from} max={to} onChange={(e) => setFrom(e.target.value)} /></div>
         <div><label className={labelCls}>To month</label><input type="month" className={FIELD_INPUT} aria-label="To month" value={to} min={from} onChange={(e) => setTo(e.target.value)} /></div>
         <div className="w-56"><label className={labelCls}>Company</label><SearchableSelect ariaLabel="Company" allowClear value={orgId} onChange={setOrgId} options={options.companies.map((c) => ({ value: c.id, label: c.name }))} placeholder="All companies" searchPlaceholder="Search…" /></div>
