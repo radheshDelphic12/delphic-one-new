@@ -7,6 +7,7 @@ const templates = require('../interviewTemplates/interviewTemplates.service');
 const rateLog = require('../rateChanges/rateChanges.service');
 const { notify, interviewRoundParticipants, submissionParticipants, admins, isAssignedInterviewer } = require('../../lib/notifications');
 const { interviewRoundInvite } = require('../../lib/email/invites');
+const { closureWhere } = require('../reports/closureWhere');
 
 /**
  * Assemble the free-form context every submission / interview notification wants:
@@ -100,7 +101,7 @@ function serialize(row) {
 async function list(filters) {
   const {
     account_id, requirement_id, seat_id, profile_id, sales_owner_id, stage, submitted_by,
-    joined_from, joined_to, joining, premium, vendor_id, search, sort_by, sort_order, page, limit,
+    joined_from, joined_to, closed_from, joining, premium, vendor_id, search, sort_by, sort_order, page, limit,
   } = filters;
 
   const seatFilter = {};
@@ -126,6 +127,8 @@ async function list(filters) {
     ...(submitted_by ? { submitted_by } : {}),
     ...(Object.keys(joinedRange).length ? { actual_joining_date: joinedRange } : {}),
     ...(joining ? { stage: 'closed', actual_joining_date: joining === 'pending' ? null : { not: null } } : {}),
+    // the same rule as the dashboard "Closures this month" count (kept in AND so it never meets the search OR)
+    ...(closed_from ? { AND: [closureWhere({ gte: new Date(closed_from) }, { gte: new Date(closed_from) })] } : {}),
     ...(search
       ? {
           OR: [

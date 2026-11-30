@@ -139,3 +139,29 @@ describe('requirements list — closed_from/to', () => {
     expect(res.body.data[0].id).toBe(rNew.id);
   });
 });
+
+describe('Closures this month: a closed candidate counts when its seat closes, joining date or not', () => {
+  test('three seats closed this month, one joining date entered: the tile says 3 and the list it opens shows the same 3', async () => {
+    const acct = await prisma.account.create({ data: { type: 'client', name: unique('M '), stage: 'active', owner_id: sales.id, origin_owner_id: sales.id } });
+    const req = await createRequirement(salesToken, acct.id, { seats_total: 4 });
+    const seats = (await authed(request(app).get(`/api/v1/requirements/${req.id}/seats`), salesToken)).body.data.map((x) => x.id);
+    expect(seats.length).toBe(4);
+    const closeOn = async (seatId, joined, closedAt = new Date()) => {
+      const p = await createProfile(recruiterToken);
+      await prisma.submission.create({ data: { requirement_seat_id: seatId, profile_id: p.id, submitted_by: recruiter.id, stage: 'closed', actual_joining_date: joined } });
+      await prisma.requirementSeat.update({ where: { id: seatId }, data: { seat_status: 'closed', is_locked: true, closed_at: closedAt, joined_at: joined } });
+    };
+    await closeOn(seats[0], new Date()); // joined today
+    await closeOn(seats[1], null); // joining date still to come
+    await closeOn(seats[2], null);
+    await closeOn(seats[3], daysAgo(70), daysAgo(70)); // closed and joined long ago: not this month
+
+    expect((await authed(request(app).get('/api/v1/dashboard/summary'), salesToken)).body.data.closures_this_month).toBe(3);
+    expect((await authed(request(app).get('/api/v1/dashboard/summary'), recruiterToken)).body.data.closures_this_month).toBe(3);
+    const ist = new Date(Date.now() + 5.5 * 3600000);
+    const monthStart = new Date(Date.UTC(ist.getUTCFullYear(), ist.getUTCMonth(), 1) - 5.5 * 3600000).toISOString();
+    const list = await authed(request(app).get('/api/v1/submissions').query({ stage: 'closed', sales_owner_id: sales.id, closed_from: monthStart }), salesToken);
+    expect(list.status).toBe(200);
+    expect(list.body.pagination.total).toBe(3);
+  });
+});

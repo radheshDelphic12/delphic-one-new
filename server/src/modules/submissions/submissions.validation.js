@@ -78,6 +78,8 @@ const listQuerySchema = z.object({
   // actual_joining_date window (ISO strings) — used by the dashboard "Closures this month" tile.
   joined_from: z.string().optional(),
   joined_to: z.string().optional(),
+  // Closures from this date (ISO): closed candidates whose seat closed, or who joined, on or after it (dashboard "Closures this month").
+  closed_from: z.string().optional(),
   // Closed candidates only: whether the actual joining date is still to come (pending) or has been entered (set).
   joining: z.enum(['pending', 'set']).optional(),
   // Candidates that came through this vendor account (the candidate's vendor).

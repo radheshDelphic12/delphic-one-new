@@ -47,7 +47,6 @@ export function kpiHref(key, ctx = {}) {
   const acctOwner = role === 'bda' && userId ? `&owner_id=${userId}` : '';
   // Submissions list auto-scopes recruiters only — a sales tile must carry sales_owner_id.
   const subSales = role === 'sales' && userId ? `&sales_owner_id=${userId}` : '';
-  const joinedFrom = (iso) => (iso ? `&joined_from=${encodeURIComponent(iso)}` : '');
   const closedFrom = (iso) => (iso ? `&closed_from=${encodeURIComponent(iso)}` : '');
 
   switch (key) {
@@ -74,7 +73,8 @@ export function kpiHref(key, ctx = {}) {
     case 'interviewsThisWeek':
       return '/calendar'; // no list view for "rounds this week" — the calendar is the closest faithful view
     case 'closures':
-      return `/submissions?stage=closed${subSales}${joinedFrom(monthStartIso)}`;
+      // closed_from = the tile's own rule: the seat closed this month, or the candidate joined this month
+      return `/submissions?stage=closed${subSales}${closedFrom(monthStartIso)}`;
     default:
       return '/';
   }
@@ -184,7 +184,7 @@ export function statsForRole(role, summary, ctx = {}) {
         label: 'Closures this month',
         value: summary.closures_this_month ?? 0,
         hint: 'Joins / seat closures',
-        description: 'Submissions on your requirements with an actual joining date this month.',
+        description: 'Closed candidates on your requirements whose seat closed this month, or who joined this month (a candidate counts even before the joining date is entered).',
         href: kpiHref('closures', { role, ...ctx }),
       },
     ]);
@@ -225,7 +225,7 @@ export function statsForRole(role, summary, ctx = {}) {
         label: 'Closures this month',
         value: summary.closures_this_month ?? 0,
         hint: 'Joins this month',
-        description: 'Your submissions with an actual joining date this month.',
+        description: 'Your closed candidates whose seat closed this month, or who joined this month (a candidate counts even before the joining date is entered).',
         href: kpiHref('closures', { role, ...ctx }),
       },
     ]);
@@ -281,7 +281,7 @@ export function statsForRole(role, summary, ctx = {}) {
       label: 'Closures this month',
       value: summary.closures_this_month ?? 0,
       hint: 'Joins this month',
-      description: 'All submissions company-wide with an actual joining date this month.',
+      description: 'Closed candidates company-wide whose seat closed this month, or who joined this month (a candidate counts even before the joining date is entered).',
       icon: TrendingUp,
       theme: 'red',
       href: kpiHref('closures', { role, ...ctx }),

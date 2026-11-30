@@ -153,6 +153,7 @@ export function columnsForReport(reportKey) {
       { key: 'submissions_total', header: 'Subs' },
       { key: 'submissions_in_interview', header: 'Interview' },
       { key: 'submissions_closed', header: 'Closed' },
+      { key: 'seats_closed', header: 'Seats closed' },
       { key: 'closures_count', header: 'Joinings' },
       { key: 'backout_rate_percentage', header: 'Backout %', render: (r) => cell(r.backout_rate_percentage) },
       { key: 'avg_days_total_cycle', header: 'Avg cycle d', render: (r) => cell(r.avg_days_total_cycle) },
@@ -166,6 +167,7 @@ export function columnsForReport(reportKey) {
       { key: 'requirements_opened', header: 'Reqs opened' },
       { key: 'requirements_in_progress', header: 'In progress' },
       { key: 'requirements_closed', header: 'Req closed' },
+      { key: 'seats_closed', header: 'Seats closed' },
       { key: 'closures_count', header: 'Joinings' },
       { key: 'total_closed_revenue', header: 'Revenue', render: (r) => cell(r.total_closed_revenue) },
       { key: 'total_margin_generated', header: 'Margin', render: (r) => cell(r.total_margin_generated) },
@@ -821,6 +823,11 @@ const DRILL_RULES = {
   'sales-reports:meetings_attended': { metrics: ['count'], ids: dayAndPerson('sales_poc_id') },
   'sales-reports:profiles_submitted_to_client': { metrics: ['count'], ids: dayAndPerson('sales_poc_id') },
   'recruiter-reports:profiles_submitted_to_client': { metrics: ['count'], ids: dayAndPerson('recruiter_id') },
+  'sales-performance:main': {
+    metrics: ['requirements_closed', 'seats_closed', 'closures_count'],
+    ids: (row) => ({ person_id: row.sales_person?.id }),
+  },
+  'recruiter-performance:main': { metrics: ['seats_closed', 'closures_count'], ids: (row) => ({ person_id: row.recruiter?.id }) },
   'clients-without-requirements:main': {
     metrics: ['active_requirements_count'],
     ids: (row) => ({ account_id: row.client?.id }),

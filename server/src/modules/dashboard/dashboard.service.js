@@ -1,5 +1,9 @@
 const prisma = require('../../config/db');
 const { STUCK_THRESHOLD_DAYS } = require('../../config/constants');
+const { closureWhere } = require('../reports/closureWhere');
+
+// "Closures this month": closed candidates whose seat closed this month, or who joined this month (same rule as the list the tile opens).
+const closedThisMonth = (month) => closureWhere({ gte: month }, { gte: month });
 
 const STUCK_LIMIT = 5;
 
@@ -219,7 +223,7 @@ async function summaryForAdmin(department_id) {
       ),
     }),
     prisma.submission.count({
-      where: { actual_joining_date: { gte: month }, ...submissionDept },
+      where: { ...closedThisMonth(month), ...submissionDept },
     }),
     prisma.submission.groupBy({
       by: ['stage'],
@@ -342,7 +346,7 @@ async function summaryForSales(userId) {
         })
       : 0,
     prisma.submission.count({
-      where: { ...submissionWhere, actual_joining_date: { gte: month } },
+      where: { ...submissionWhere, ...closedThisMonth(month) },
     }),
     seatIds.length
       ? prisma.submission.groupBy({
@@ -419,7 +423,7 @@ async function summaryForRecruiter(userId) {
       where: interviewsInRangeWhere(week, { submission: { submitted_by: userId } }),
     }),
     prisma.submission.count({
-      where: { submitted_by: userId, actual_joining_date: { gte: month } },
+      where: { submitted_by: userId, ...closedThisMonth(month) },
     }),
     prisma.submission.groupBy({
       by: ['stage'],

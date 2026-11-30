@@ -126,6 +126,44 @@ describe('RD-114 reports JSON for tables/charts', () => {
     );
   });
 
+  test('sales-performance: a requirement opened earlier and closed in the period counts; Req closed, Seats closed and Joinings open the same records', async () => {
+    const owner = await createUser({ role: 'sales' });
+    const { access_token: ownerToken } = await loginAs(owner);
+    const rec = await createUser({ role: 'recruiter' });
+    const { access_token: recToken } = await loginAs(rec);
+    const account = await createActiveClientAccount(owner.id);
+    const req = await createRequirement(ownerToken, account.id, { seats_total: 3 });
+    const seatIds = (await prisma.requirementSeat.findMany({ where: { requirement_id: req.id } })).map((s) => s.id);
+    let joined = 0;
+    for (const seatId of seatIds) {
+      const p = await createProfile(recToken);
+      const when = joined++ === 0 ? new Date() : null; // only one joining date entered
+      await prisma.submission.create({ data: { requirement_seat_id: seatId, profile_id: p.id, submitted_by: rec.id, stage: 'closed', actual_joining_date: when } });
+      await prisma.requirementSeat.update({ where: { id: seatId }, data: { seat_status: 'closed', is_locked: true, closed_at: new Date(), joined_at: when } });
+    }
+    // opened two months ago, closed now
+    await prisma.requirement.update({ where: { id: req.id }, data: { status: 'closed', closed_at: new Date(), created_at: new Date(Date.now() - 60 * 86400000) } });
+
+    const q = { date_from: dateFrom, date_to: dateTo };
+    const row = (await authed(request(app).get('/api/v1/reports/sales-performance'), adminToken).query(q)).body.data.find((r) => r.sales_person.id === owner.id);
+    expect(row).toMatchObject({ requirements_closed: 1, seats_closed: 3, closures_count: 1 });
+    const drill = async (report, metric, person) => (await authed(request(app).get('/api/v1/reports/drilldown'), adminToken).query({ report, table: 'main', metric, person_id: person, ...q })).body.data;
+    expect((await drill('sales-performance', 'requirements_closed', owner.id)).total).toBe(1);
+    const seatsList = await drill('sales-performance', 'seats_closed', owner.id);
+    expect(seatsList.total).toBe(3);
+    expect(seatsList.rows.every((r) => r.link === `/requirements/${req.id}`)).toBe(true);
+    expect((await drill('sales-performance', 'closures_count', owner.id)).total).toBe(1);
+
+    const recRow = (await authed(request(app).get('/api/v1/reports/recruiter-performance'), adminToken).query(q)).body.data.find((r) => r.recruiter.id === rec.id);
+    expect(recRow.seats_closed).toBe(3);
+    expect((await drill('recruiter-performance', 'seats_closed', rec.id)).total).toBe(3);
+    expect((await drill('recruiter-performance', 'closures_count', rec.id)).total).toBe(recRow.closures_count);
+    // a recruiter only ever sees their own row's records; sales-performance stays admin-only
+    const own = await authed(request(app).get('/api/v1/reports/drilldown'), recruiterToken).query({ report: 'recruiter-performance', table: 'main', metric: 'seats_closed', person_id: rec.id, ...q });
+    expect(own.body.data.total).toBe(0);
+    expect((await authed(request(app).get('/api/v1/reports/drilldown'), recruiterToken).query({ report: 'sales-performance', table: 'main', metric: 'seats_closed', person_id: owner.id, ...q })).status).toBe(403);
+  });
+
   test('recruiter cannot open sales-performance', async () => {
     const res = await authed(request(app).get('/api/v1/reports/sales-performance'), recruiterToken).query({
       date_from: dateFrom,

@@ -793,7 +793,7 @@ export default function ReportsPage() {
     // Rows name their subject as plain text (HR / BDA / Sales / Joinings) or as { id, name } (coverage reports).
     const nameOf = (value) => (value && typeof value === 'object' ? value.name : value);
     const who =
-      [row.vendor, row.client, row.sourcer, row.interviewer, row.bda, row.sales_poc, row.recruiter].map(nameOf).find(Boolean) || '';
+      [row.vendor, row.client, row.sourcer, row.interviewer, row.bda, row.sales_poc, row.sales_person, row.recruiter].map(nameOf).find(Boolean) || '';
     const when = row.date ? formatReportDate(row.date) : row.month || '';
     return [col.header, who, when].filter(Boolean).join(' · ');
   }

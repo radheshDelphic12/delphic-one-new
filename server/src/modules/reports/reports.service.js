@@ -1,6 +1,7 @@
 const prisma = require('../../config/db');
 const { STUCK_THRESHOLD_DAYS } = require('../../config/constants');
 const { ROUND_TYPES, computeMissingMandatoryRounds } = require('../submissions/stageMachines');
+const { seatClosedWhere } = require('./closureWhere');
 
 function daysBetween(from, to) {
   return (new Date(to) - new Date(from)) / 86400000;
@@ -182,6 +183,20 @@ function summarizeInterviewRounds(rounds, from, to) {
   };
 }
 
+// The `where` of each performance count that can be drilled into, shared with drilldown.service so the list equals the count.
+// Seats closed in the period whose closed candidate this recruiter submitted.
+function recruiterSeatsClosedWhere(recruiterId, from, to, date_from, date_to) {
+  return { ...seatClosedWhere({ gte: from, lte: to }, dateOnlyRange(date_from, date_to)), submissions: { some: { submitted_by: recruiterId, stage: 'closed' } } };
+}
+// Seats closed in the period on a requirement this person owns (with or without a closed candidate on it).
+function salesSeatsClosedWhere(salesId, from, to, date_from, date_to) {
+  return { ...seatClosedWhere({ gte: from, lte: to }, dateOnlyRange(date_from, date_to)), requirement: { sales_owner_id: salesId, deleted_at: null } };
+}
+// Requirements this person owns that closed in the period (dropped ones also stamp closed_at, so status must be closed).
+function salesClosedRequirementsWhere(salesId, from, to) {
+  return { sales_owner_id: salesId, status: 'closed', deleted_at: null, closed_at: { gte: from, lte: to } };
+}
+
 async function recruiterPerformance({ date_from, date_to, recruiter_id, department_id }) {
   const recruiters = await prisma.user.findMany({
     where: {
@@ -246,6 +261,8 @@ async function recruiterPerformance({ date_from, date_to, recruiter_id, departme
       const closureRate = submissions.length
         ? Number(((closures.length / submissions.length) * 100).toFixed(2))
         : 0;
+      // every seat closed in the period whose closed candidate this recruiter submitted
+      const seats_closed = await prisma.requirementSeat.count({ where: recruiterSeatsClosedWhere(r.id, from, to, date_from, date_to) });
 
       return {
         recruiter: { id: r.id, name: r.name },
@@ -271,6 +288,7 @@ async function recruiterPerformance({ date_from, date_to, recruiter_id, departme
         requirements_worked_on: requirementIds.size,
         closures_count: closures.length,
         closure_rate_percentage: closureRate,
+        seats_closed,
       };
     })
   );
@@ -292,7 +310,9 @@ async function salesPerformance({ date_from, date_to, sales_id, department_id })
       const requirements = await prisma.requirement.findMany({
         where: { sales_owner_id: s.id, created_at: { gte: from, lte: to } },
       });
-      const requirements_closed = requirements.filter((r) => r.status === 'closed');
+      // Requirements CLOSED in the period (closed_at), wherever they were opened: one opened last month and closed now counts now.
+      // (Counting only those opened in the period that are closed today missed every older requirement closed in the period.)
+      const requirements_closed = await prisma.requirement.findMany({ where: salesClosedRequirementsWhere(s.id, from, to) });
       const requirements_dropped = requirements.filter((r) => r.status === 'dropped').length;
       const requirements_in_progress = requirements.filter((r) => r.status === 'in_progress').length;
 
@@ -364,14 +384,15 @@ async function salesPerformance({ date_from, date_to, sales_id, department_id })
       // Anchored on closed_at falling in the period (same closure-event window as periodClosures),
       // not on created_at — a requirement opened long before the period can still close within it.
       // status: 'closed' excludes dropped requirements, which also stamp closed_at.
-      const closedInPeriod = await prisma.requirement.findMany({
-        where: { sales_owner_id: s.id, status: 'closed', closed_at: { gte: from, lte: to } },
-      });
+      const closedInPeriod = requirements_closed;
       let avg_closure_days = null;
       if (closedInPeriod.length) {
         const days = closedInPeriod.map((r) => (new Date(r.closed_at) - new Date(r.created_at)) / 86400000);
         avg_closure_days = Number((days.reduce((a, b) => a + b, 0) / days.length).toFixed(1));
       }
+
+      // every seat closed in the period on a requirement this person owns (with or without a closed candidate on it)
+      const seats_closed = await prisma.requirementSeat.count({ where: salesSeatsClosedWhere(s.id, from, to, date_from, date_to) });
 
       return {
         sales_person: { id: s.id, name: s.name },
@@ -385,6 +406,7 @@ async function salesPerformance({ date_from, date_to, sales_id, department_id })
         total_margin_generated,
         clients_active,
         closures_count: periodClosures.length,
+        seats_closed,
         ...interviewStats,
         submissions_missing_hr_cto_ceo_round,
       };
@@ -1904,4 +1926,7 @@ module.exports = {
   reportTo,
   optionalDateRange,
   dateOnlyRange,
+  recruiterSeatsClosedWhere,
+  salesSeatsClosedWhere,
+  salesClosedRequirementsWhere,
 };

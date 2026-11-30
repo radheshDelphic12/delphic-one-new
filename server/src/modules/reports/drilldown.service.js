@@ -1,5 +1,8 @@
 const prisma = require('../../config/db');
-const { dayKey, reportFrom, reportTo, optionalDateRange, dateOnlyRange } = require('./reports.service');
+const {
+  dayKey, reportFrom, reportTo, optionalDateRange, dateOnlyRange,
+  recruiterSeatsClosedWhere, salesSeatsClosedWhere, salesClosedRequirementsWhere,
+} = require('./reports.service');
 
 /**
  * Report drill-down: the individual records behind one count in a report table.
@@ -191,6 +194,39 @@ async function requirements(title, where) {
     prisma.requirement.findMany({ where, include: REQUIREMENT_INCLUDE, orderBy: { created_at: 'desc' }, take: MAX_ROWS }),
   ]);
   return list(title, REQUIREMENT_COLUMNS, rows.map(requirementRow), total);
+}
+
+const SEAT_COLUMNS = [
+  { key: 'requirement', label: 'Requirement' },
+  { key: 'seat', label: 'Seat' },
+  { key: 'client', label: 'Client' },
+  { key: 'name', label: 'Closed with' },
+  { key: 'closed', label: 'Seat closed on' },
+  { key: 'joined', label: 'Joined on' },
+];
+async function seats(title, where) {
+  const [total, rows] = await Promise.all([
+    prisma.requirementSeat.count({ where }),
+    prisma.requirementSeat.findMany({
+      where,
+      include: {
+        requirement: { select: { id: true, title: true, account: { select: { name: true } } } },
+        submissions: { where: { stage: 'closed' }, select: { profile: { select: { name: true } } }, take: 1 },
+      },
+      orderBy: [{ closed_at: 'desc' }, { joined_at: 'desc' }],
+      take: MAX_ROWS,
+    }),
+  ]);
+  return list(title, SEAT_COLUMNS, rows.map((s) => ({
+    id: s.id,
+    link: s.requirement?.id ? `/requirements/${s.requirement.id}` : null,
+    requirement: dash(s.requirement?.title),
+    seat: dash(s.seat_label),
+    client: dash(s.requirement?.account?.name),
+    name: dash(s.submissions[0]?.profile?.name),
+    closed: day(s.closed_at),
+    joined: day(s.joined_at),
+  })), total);
 }
 
 async function accounts(title, where) {
@@ -424,6 +460,37 @@ const RESOLVERS = {
     );
   },
 
+  // ---- Performance reports (one row per person; every count rebuilt with the report's own `where`) ----
+  'sales-performance:main': (q) => {
+    const from = reportFrom(q.date_from);
+    const to = reportTo(q.date_to);
+    if (q.metric === 'requirements_closed') {
+      return requirements('Requirements closed', salesClosedRequirementsWhere(q.person_id, from, to));
+    }
+    if (q.metric === 'closures_count') {
+      return submissions(
+        'Joinings',
+        { seat: { requirement: { sales_owner_id: q.person_id } }, actual_joining_date: dateOnlyRange(q.date_from, q.date_to) },
+        { dateLabel: 'Joined on', dateOf: (s) => s.actual_joining_date }
+      );
+    }
+    return seats('Seats closed', salesSeatsClosedWhere(q.person_id, from, to, q.date_from, q.date_to));
+  },
+  'recruiter-performance:main': async (q) => {
+    const from = reportFrom(q.date_from);
+    const to = reportTo(q.date_to);
+    if (q.metric === 'closures_count') {
+      // the report counts this recruiter's submissions of the period whose joining date falls in the period
+      const subs = await prisma.submission.findMany({
+        where: { submitted_by: q.person_id, created_at: { gte: from, lte: to }, actual_joining_date: { not: null } },
+        select: { id: true, actual_joining_date: true },
+      });
+      const ids = subs.filter((s) => s.actual_joining_date >= from && s.actual_joining_date <= to).map((s) => s.id);
+      return submissions('Joinings', { id: { in: ids } }, { dateLabel: 'Joined on', dateOf: (s) => s.actual_joining_date });
+    }
+    return seats('Seats closed', recruiterSeatsClosedWhere(q.person_id, from, to, q.date_from, q.date_to));
+  },
+
   // ---- Coverage reports ----
   'clients-without-requirements:main': (q) =>
     requirements('Active requirements', { account_id: q.account_id, status: { in: ACTIVE_REQUIREMENT_STATUSES } }),
@@ -480,6 +547,8 @@ const REPORT_ROLES = {
   'recruiter-reports': ['admin', 'recruiter'],
   'clients-without-requirements': ['admin', 'sales', 'bda'],
   'recruiter-vendor-gaps': ['admin', 'recruiter'],
+  'sales-performance': ['admin'],
+  'recruiter-performance': ['admin', 'sales', 'recruiter'],
 };
 
 async function drilldown(user, query) {
@@ -498,6 +567,9 @@ async function drilldown(user, query) {
   if (query.report === 'sales-reports' && user.role === 'sales') q.person_id = user.id;
   if (query.report === 'recruiter-vendor-gaps' && user.role === 'recruiter') q.recruiter_id = user.id;
   if (query.report === 'recruiter-reports' && user.role === 'recruiter') q.person_id = user.id;
+  if (query.report === 'recruiter-performance' && user.role === 'recruiter') q.person_id = user.id;
+  // a performance row is one person: without one the list would widen to everyone
+  if (['sales-performance', 'recruiter-performance'].includes(query.report) && !q.person_id) return { error: 'unknown_table' };
   if (query.report === 'clients-without-requirements' && user.role === 'bda') {
     const owned = await prisma.account.count({ where: { id: q.account_id, owner_id: user.id } });
     if (!owned) return { error: 'forbidden' };

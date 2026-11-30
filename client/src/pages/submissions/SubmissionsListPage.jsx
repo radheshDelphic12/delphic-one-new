@@ -113,6 +113,7 @@ export default function SubmissionsListPage() {
   const [salesOwnerId, setSalesOwnerId] = useState(() => searchParams.get('sales_owner_id') || '');
   const [joinedFrom, setJoinedFrom] = useState(() => searchParams.get('joined_from') || '');
   const [joinedTo, setJoinedTo] = useState(() => searchParams.get('joined_to') || '');
+  const [closedFrom, setClosedFrom] = useState(() => searchParams.get('closed_from') || ''); // dashboard Closures: seat closed or joined since
   const [premium, setPremium] = useState(() => searchParams.get('premium') || '');
   const [vendorId, setVendorId] = useState(() => searchParams.get('vendor_id') || '');
   const [joining, setJoining] = useState(() => searchParams.get('joining') || '');
@@ -144,6 +145,7 @@ export default function SubmissionsListPage() {
     sync('sales_owner_id', salesOwnerId);
     sync('joined_from', joinedFrom);
     sync('joined_to', joinedTo);
+    sync('closed_from', closedFrom);
     sync('premium', premium);
     sync('vendor_id', vendorId);
     sync('joining', joining);
@@ -151,7 +153,7 @@ export default function SubmissionsListPage() {
     sync('sort_order', sortOrder, 'desc');
     if (next.toString() !== searchParams.toString()) setSearchParams(next, { replace: true });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [stageCsv, submittedBy, accountId, requirementId, salesOwnerId, joinedFrom, joinedTo, premium, vendorId, joining, sortBy, sortOrder]);
+  }, [stageCsv, submittedBy, accountId, requirementId, salesOwnerId, joinedFrom, joinedTo, closedFrom, premium, vendorId, joining, sortBy, sortOrder]);
 
   // Re-hydrate filter state FROM the URL (browser Back, shared link, new tab).
   useEffect(() => {
@@ -167,6 +169,7 @@ export default function SubmissionsListPage() {
     set(setSalesOwnerId, g('sales_owner_id'));
     set(setJoinedFrom, g('joined_from'));
     set(setJoinedTo, g('joined_to'));
+    set(setClosedFrom, g('closed_from'));
     set(setPremium, g('premium'));
     set(setVendorId, g('vendor_id'));
     set(setJoining, g('joining'));
@@ -175,7 +178,7 @@ export default function SubmissionsListPage() {
   }, [searchParams]);
 
   const hasActiveFilters = Boolean(
-    stageCsv || submittedBy || accountId || requirementId || salesOwnerId || joinedFrom || joinedTo || premium || vendorId || joining ||
+    stageCsv || submittedBy || accountId || requirementId || salesOwnerId || joinedFrom || joinedTo || closedFrom || premium || vendorId || joining ||
       appliedSearch || sortBy !== 'created_at' || sortOrder !== 'desc'
   );
 
@@ -188,6 +191,7 @@ export default function SubmissionsListPage() {
     setSalesOwnerId('');
     setJoinedFrom('');
     setJoinedTo('');
+    setClosedFrom('');
     setPremium('');
     setVendorId('');
     setJoining('');
@@ -212,6 +216,7 @@ export default function SubmissionsListPage() {
     if (salesOwnerId) params.sales_owner_id = salesOwnerId;
     if (joinedFrom) params.joined_from = joinedFrom;
     if (joinedTo) params.joined_to = joinedTo;
+    if (closedFrom) params.closed_from = closedFrom;
     if (premium) params.premium = premium;
     if (vendorId) params.vendor_id = vendorId;
     if (joining) params.joining = joining;
@@ -228,7 +233,7 @@ export default function SubmissionsListPage() {
   useEffect(() => {
     reload();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [appliedSearch, page, stageCsv, submittedBy, accountId, requirementId, salesOwnerId, joinedFrom, joinedTo, premium, vendorId, joining, sortBy, sortOrder]);
+  }, [appliedSearch, page, stageCsv, submittedBy, accountId, requirementId, salesOwnerId, joinedFrom, joinedTo, closedFrom, premium, vendorId, joining, sortBy, sortOrder]);
 
   useEffect(() => {
     if (searchParams.get('create') === '1') setCreateOpen(true);
