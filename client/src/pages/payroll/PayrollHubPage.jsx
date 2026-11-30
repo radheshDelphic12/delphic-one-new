@@ -308,12 +308,16 @@ function MyPayslipsTab() {
   );
 }
 
-function emptyComponent(label = '') { return { label, amount: '' }; }
+// A component is typed as an amount or as a % of the monthly CTC (the % line follows the CTC); it is saved as an amount.
+function emptyComponent(label = '', percent = '') { return { label, amount: '', unit: percent === '' ? 'amount' : 'percent', percent: String(percent) }; }
+const round2 = (n) => Math.round((Number(n) + Number.EPSILON) * 100) / 100;
+const componentAmount = (c, ctc) => (c.unit === 'percent' ? round2((Number(ctc) || 0) * (Number(c.percent) || 0) / 100) : Number(c.amount) || 0);
+const pctOf = (amount, ctc) => (Number(ctc) > 0 ? round2((Number(amount) / Number(ctc)) * 100) : 0);
 
 // Create (no `structure`) and edit (`structure` set) share one form: an edit keeps the
 // employee, and changes CTC, the components (base, allowances, and deductions as
 // negative lines) and the effective date.
-function StructureDrawer({ open, structure, onClose, onSubmit }) {
+function StructureDrawer({ open, structure, presetMemberId = '', onClose, onSubmit }) {
   const isEditing = Boolean(structure);
   const membershipOptions = useOrgMembershipOptions(open, { includeExited: true }); // an admin can set a salary structure under any status
   const [orgMembershipId, setOrgMembershipId] = useState('');
@@ -328,19 +332,37 @@ function StructureDrawer({ open, structure, onClose, onSubmit }) {
       setOrgMembershipId(structure.org_membership_id);
       setEffectiveFrom(String(structure.effective_from).slice(0, 10));
       setCtc(String(Number(structure.ctc)));
-      setComponents(Object.entries(structure.components || {}).map(([label, amount]) => ({ label, amount: String(amount) })));
+      setComponents(Object.entries(structure.components || {}).map(([label, amount]) => ({ label, amount: String(amount), unit: 'amount', percent: '' })));
       return;
     }
-    setOrgMembershipId(''); setEffectiveFrom(new Date().toISOString().slice(0, 10)); setCtc('');
+    setOrgMembershipId(presetMemberId || ''); setEffectiveFrom(new Date().toISOString().slice(0, 10)); setCtc('');
     setComponents([emptyComponent('Basic'), emptyComponent('HRA'), emptyComponent('Allowances')]);
-  }, [open, structure]);
+  }, [open, structure, presetMemberId]);
 
   function setComponent(index, key, value) {
     setComponents((current) => current.map((c, i) => (i === index ? { ...c, [key]: value } : c)));
   }
 
-  const total = components.reduce((sum, c) => sum + (Number(c.amount) || 0), 0);
   const ctcNumber = Number(ctc) || 0;
+  const total = round2(components.reduce((sum, c) => sum + componentAmount(c, ctcNumber), 0));
+  // switch a line between amount and %: the value is converted so the line keeps its amount
+  function setUnit(index, unit) {
+    setComponents((current) => current.map((c, i) => {
+      if (i !== index || c.unit === unit) return c;
+      const amount = componentAmount(c, ctcNumber);
+      return unit === 'percent' ? { ...c, unit, percent: String(pctOf(amount, ctcNumber)) } : { ...c, unit, amount: String(amount) };
+    }));
+  }
+  // put whatever is left of the CTC on this line
+  function fillRest(index) {
+    const others = components.reduce((sum, c, i) => (i === index ? sum : sum + componentAmount(c, ctcNumber)), 0);
+    const rest = round2(ctcNumber - others);
+    setComponents((current) => current.map((c, i) => (i !== index ? c : c.unit === 'percent' ? { ...c, percent: String(pctOf(rest, ctcNumber)), amount: String(rest) } : { ...c, amount: String(rest) })));
+  }
+  // a common split in one click: Basic 50%, HRA 20%, Allowances 30% of the CTC
+  function standardSplit() {
+    setComponents([emptyComponent('Basic', 50), emptyComponent('HRA', 20), emptyComponent('Allowances', 30)]);
+  }
   const balanced = ctcNumber > 0 && Math.abs(total - ctcNumber) < 0.01 && components.every((c) => c.label.trim());
 
   async function submit(event) {
@@ -348,7 +370,7 @@ function StructureDrawer({ open, structure, onClose, onSubmit }) {
     setSaving(true);
     try {
       const componentMap = {};
-      for (const c of components) componentMap[c.label.trim()] = Number(c.amount) || 0;
+      for (const c of components) componentMap[c.label.trim()] = componentAmount(c, ctcNumber);
       await onSubmit(isEditing
         ? { effective_from: effectiveFrom, ctc: ctcNumber, components: componentMap }
         : { org_membership_id: orgMembershipId, effective_from: effectiveFrom, ctc: ctcNumber, components: componentMap });
@@ -379,11 +401,29 @@ function StructureDrawer({ open, structure, onClose, onSubmit }) {
           <label className="block text-xs font-medium text-tertiary-600">Monthly CTC (gross)<input required type="number" min="0" step="0.01" value={ctc} onChange={(e) => setCtc(e.target.value)} className="mt-1 w-full rounded-xl border px-3 py-2 text-sm" /></label>
         </div>
         <div className="space-y-2">
-          <p className="text-xs font-medium text-tertiary-600">Components</p>
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-xs font-medium text-tertiary-600">Components <span className="font-normal text-tertiary-400">- type each as an amount or as % of the CTC</span></p>
+            <button type="button" className="btn-ghost text-xs" onClick={standardSplit} data-testid="salary-standard-split">Basic 50% · HRA 20% · Allowances 30%</button>
+          </div>
           {components.map((c, index) => (
-            <div key={index} className="flex items-center gap-2">
+            <div key={index} className="flex items-center gap-2" data-testid="salary-component-row">
               <input required placeholder="Component (e.g. Basic, HRA, Allowances)" value={c.label} onChange={(e) => setComponent(index, 'label', e.target.value)} className="flex-1 rounded-xl border px-3 py-2 text-sm" />
-              <input type="number" step="0.01" placeholder="Amount" value={c.amount} onChange={(e) => setComponent(index, 'amount', e.target.value)} className="w-32 rounded-xl border px-3 py-2 text-sm" />
+              <select aria-label="Amount or percent" value={c.unit} onChange={(e) => setUnit(index, e.target.value)} className="rounded-xl border px-2 py-2 text-sm">
+                <option value="amount">₹</option>
+                <option value="percent">% of CTC</option>
+              </select>
+              {c.unit === 'percent' ? (
+                <span className="flex w-40 items-center gap-1">
+                  <input type="number" step="0.01" min="-100" max="100" placeholder="%" aria-label="Percent of CTC" value={c.percent} onChange={(e) => setComponent(index, 'percent', e.target.value)} className="w-20 rounded-xl border px-3 py-2 text-sm" />
+                  <span className="text-xs tabular-nums text-tertiary-500">= {money(componentAmount(c, ctcNumber))}</span>
+                </span>
+              ) : (
+                <span className="flex w-40 items-center gap-1">
+                  <input type="number" step="0.01" placeholder="Amount" value={c.amount} onChange={(e) => setComponent(index, 'amount', e.target.value)} className="w-28 rounded-xl border px-3 py-2 text-sm" />
+                  {ctcNumber > 0 && c.amount !== '' && <span className="text-xs tabular-nums text-tertiary-500">{pctOf(c.amount, ctcNumber)}%</span>}
+                </span>
+              )}
+              <button type="button" title="Put the rest of the CTC on this line" className="rounded-lg px-1.5 py-1 text-[11px] text-primary-700 hover:bg-primary-50" onClick={() => fillRest(index)} disabled={!ctcNumber}>Rest</button>
               {components.length > 1 && (
                 <button type="button" className="rounded-lg p-2 text-tertiary-400 hover:text-danger-600" onClick={() => setComponents((current) => current.filter((_, i) => i !== index))}><Trash2 className="h-4 w-4" /></button>
               )}
@@ -410,13 +450,19 @@ function SalaryStructuresTab({ filters }) {
   const [rows, setRows] = useState([]);
   const [loading, setLoading] = useState(true);
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [presetMemberId, setPresetMemberId] = useState('');
   const [editing, setEditing] = useState(null);
+  const [missing, setMissing] = useState(null);
+  const [showMissing, setShowMissing] = useState(false);
   const params = cleanParams(filters);
 
   function load() {
     setLoading(true);
     apiClient.get('/payroll/salary-structures', { params }).then(({ data }) => setRows(data.data || [])).catch((err) => pushError(apiErrorMessage(err, 'Failed to load salary structures'), 'Something went wrong')).finally(() => setLoading(false));
+    // current employees with no structure in force today (payroll skips them)
+    apiClient.get('/payroll/salary-structures/missing', { params }).then(({ data }) => setMissing(data.data || [])).catch(() => setMissing(null));
   }
+  const openNew = (memberId = '') => { setPresetMemberId(memberId); setDrawerOpen(true); };
   useEffect(load, [JSON.stringify(params)]); // eslint-disable-line react-hooks/exhaustive-deps
 
   async function update(payload) {
@@ -512,14 +558,41 @@ function SalaryStructuresTab({ filters }) {
             <p className="text-[11px] text-tertiary-400">Each active employee&apos;s current structure, once · annual {money(totalCtc * 12)}</p>
           </div>
         ) : <span />}
-        <button type="button" className="btn-primary inline-flex items-center gap-2" onClick={() => setDrawerOpen(true)}><Plus className="h-4 w-4" /> New structure</button>
+        <div className="flex flex-wrap items-center gap-2">
+          {missing && (
+            <button type="button" data-testid="salary-missing-toggle" className={`rounded-xl border px-3 py-2 text-sm ${missing.length ? 'border-amber-200 bg-amber-50 text-amber-800' : 'border-tertiary-200 text-tertiary-600'}`} onClick={() => setShowMissing((v) => !v)} aria-expanded={showMissing}>
+              Without a salary structure: <strong>{missing.length}</strong>
+            </button>
+          )}
+          <button type="button" className="btn-primary inline-flex items-center gap-2" onClick={() => openNew()}><Plus className="h-4 w-4" /> New structure</button>
+        </div>
       </div>
+      {showMissing && missing && (
+        <div className="rounded-2xl border border-amber-200 bg-white p-3" data-testid="salary-missing-list">
+          <p className="text-sm font-semibold text-tertiary-900">Employees without a salary structure in force today</p>
+          <p className="mb-2 text-xs text-tertiary-500">Current employees (contractors are paid on their vendor rate, so they are not listed). A payroll run skips anyone here.</p>
+          {missing.length === 0 ? <p className="text-sm text-success-700">Everyone has a salary structure.</p> : (
+            <ul className="divide-y divide-tertiary-100">
+              {missing.map((m) => (
+                <li key={m.id} className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm">
+                  <span>
+                    <span className="font-medium text-tertiary-900">{m.person?.name || 'Employee'}</span>
+                    <span className="ml-2 text-xs text-tertiary-500">{[m.employee_code, m.department?.name || m.person?.department?.name, m.team?.name, m.joined_at ? `joined ${new Date(m.joined_at).toLocaleDateString()}` : null].filter(Boolean).join(' · ')}</span>
+                    {m.upcoming_from && <span className="ml-2 rounded-full bg-primary-50 px-2 py-0.5 text-[11px] text-primary-700">structure from {new Date(m.upcoming_from).toLocaleDateString()}</span>}
+                  </span>
+                  <button type="button" className="btn-secondary px-3 py-1 text-xs" onClick={() => openNew(m.id)}>Set structure</button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
       {!loading && rows.length === 0 ? (
         <EmptyState icon={FileText} title="No salary structures yet" description="Set a CTC breakdown per employee before running payroll — a run skips anyone without one." />
       ) : (
         <DataTable columns={columns} rows={rows} loading={loading} emptyLabel="No salary structures." />
       )}
-      <StructureDrawer open={drawerOpen} onClose={() => setDrawerOpen(false)} onSubmit={create} />
+      <StructureDrawer open={drawerOpen} presetMemberId={presetMemberId} onClose={() => setDrawerOpen(false)} onSubmit={create} />
       <StructureDrawer open={Boolean(editing)} structure={editing} onClose={() => setEditing(null)} onSubmit={update} />
     </div>
   );

@@ -116,6 +116,32 @@ describe('Phase 4 — salary structures', () => {
   });
 });
 
+describe('Phase 4 — employees without a salary structure', () => {
+  test('lists current employees with no structure in force today (one starting later shows its date); contractors and leavers are not listed', async () => {
+    const { org, membership: adminMembership, admin, access_token: adminToken } = await seedOrgAdmin();
+    const withOne = await seedOrgEmployee(org);
+    const none = await seedOrgEmployee(org);
+    const later = await seedOrgEmployee(org);
+    const contractor = await seedOrgEmployee(org);
+    const left = await seedOrgEmployee(org);
+    await prisma.orgMembership.update({ where: { id: contractor.membership.id }, data: { worker_type: 'contractor' } });
+    await prisma.orgMembership.update({ where: { id: left.membership.id }, data: { left_at: new Date('2026-02-01'), employment_status: 'terminated' } });
+    const structure = (m, from) => prisma.salaryStructure.create({ data: { org_id: org.id, org_membership_id: m.id, effective_from: new Date(from), ctc: 30000, components: { basic: 30000 }, created_by: admin.id } });
+    await structure(withOne.membership, '2026-01-01');
+    await structure(adminMembership, '2026-01-01');
+    await structure(later.membership, '2099-01-01');
+
+    const res = await authed(request(app).get('/api/v1/payroll/salary-structures/missing'), adminToken);
+    expect(res.status).toBe(200);
+    const byId = new Map(res.body.data.map((r) => [r.id, r]));
+    expect([...byId.keys()].sort()).toEqual([none.membership.id, later.membership.id].sort());
+    expect(byId.get(none.membership.id).upcoming_from).toBeNull();
+    expect(byId.get(later.membership.id).upcoming_from).toBe('2099-01-01');
+    // admins only
+    expect((await authed(request(app).get('/api/v1/payroll/salary-structures/missing'), none.access_token)).status).toBe(403);
+  });
+});
+
 describe('Phase 4 — payroll runs', () => {
   test('admin creates a run; a second run for the same period is rejected', async () => {
     const { access_token: adminToken } = await seedOrgAdmin();

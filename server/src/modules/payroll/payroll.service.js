@@ -112,6 +112,33 @@ async function listSalaryStructures(orgId, filters = {}) {
   });
 }
 
+/**
+ * Current employees (not contractors, not exited) with no salary structure in force today - payroll skips them. Someone whose only structure
+ * starts later is listed too, with that date. Follows the same person / department / team filters as the structures list.
+ */
+async function missingSalaryStructures(orgId, filters = {}, now = new Date()) {
+  const { membershipFilterWhere } = require('../calculations/engines/salary.engine');
+  const today = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+  const people = await prisma.orgMembership.findMany({
+    where: {
+      org_id: orgId,
+      NOT: { worker_type: 'contractor' },
+      employment_status: { not: 'terminated' },
+      OR: [{ left_at: null }, { left_at: { gte: today } }],
+      ...membershipFilterWhere(filters),
+    },
+    select: {
+      ...PAYROLL_MEMBER_INCLUDE.org_membership.select,
+      joined_at: true,
+      salary_structures: { select: { effective_from: true }, orderBy: { effective_from: 'asc' } },
+    },
+  });
+  return people
+    .filter((m) => !m.salary_structures.some((s) => s.effective_from <= today))
+    .map(({ salary_structures: structures, ...m }) => ({ ...m, upcoming_from: structures.length ? structures[0].effective_from.toISOString().slice(0, 10) : null }))
+    .sort((a, b) => String(a.person?.name || '').localeCompare(String(b.person?.name || '')));
+}
+
 async function listMySalaryStructures(orgId, orgMembershipId) {
   return prisma.salaryStructure.findMany({
     where: { org_id: orgId, org_membership_id: orgMembershipId },
@@ -676,6 +703,7 @@ module.exports = {
   createSalaryStructure,
   updateSalaryStructure,
   listSalaryStructures,
+  missingSalaryStructures,
   listMySalaryStructures,
   createRun,
   listRuns,

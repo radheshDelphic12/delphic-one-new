@@ -95,6 +95,13 @@ router.get(
   })
 );
 
+// Current employees with no salary structure in force today (payroll skips them).
+router.get(
+  '/salary-structures/missing',
+  canMethod('financials', 'admin'),
+  asyncHandler(async (req, res) => ok(res, await service.missingSalaryStructures(req.user.org_id, listSalaryStructuresQuerySchema.parse(req.query))))
+);
+
 router.get(
   '/salary-structures/me',
   asyncHandler(async (req, res) => {
