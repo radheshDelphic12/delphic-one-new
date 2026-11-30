@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useState } from 'react';
+import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import apiClient from '../../lib/apiClient.js';
 import Pill from '../../components/ui/Pill.jsx';
 import Skeleton from '../../components/ui/Skeleton.jsx';
@@ -269,20 +269,69 @@ function Customers({ canDelete }) {
   );
 }
 
+// Orders: pick several modules at once (a checklist in a drop-down). Nothing ticked = Basic View only.
+function ModulePicker({ modules, value, onChange }) {
+  const [open, setOpen] = useState(false);
+  const [q, setQ] = useState('');
+  const ref = useRef(null);
+  useEffect(() => {
+    if (!open) return undefined;
+    const close = (e) => { if (ref.current && !ref.current.contains(e.target)) setOpen(false); };
+    document.addEventListener('mousedown', close);
+    return () => document.removeEventListener('mousedown', close);
+  }, [open]);
+  const toggle = (code) => onChange(value.includes(code) ? value.filter((c) => c !== code) : [...value, code]);
+  const shown = modules.filter((m) => !q.trim() || `${m.code} ${m.name}`.toLowerCase().includes(q.trim().toLowerCase()));
+  const label = value.length === 0 ? 'None (Basic View only)' : value.length <= 2 ? value.join(', ') : `${value.length} modules`;
+  return (
+    <div className="relative" ref={ref}>
+      <button type="button" className={`${inputCls} flex min-w-[16rem] items-center justify-between gap-2 text-left`} aria-label="Order modules" aria-haspopup="listbox" aria-expanded={open} onClick={() => setOpen((v) => !v)} data-testid="order-modules">
+        <span className={`truncate ${value.length ? '' : 'text-tertiary-400'}`}>{label}</span><span aria-hidden="true" className="text-tertiary-400">▾</span>
+      </button>
+      {open && (
+        <div className="absolute z-30 mt-1 w-80 rounded-xl border border-tertiary-100 bg-white p-2 shadow-lg" role="listbox" aria-multiselectable="true">
+          <input className={`${inputCls} mb-2 w-full`} placeholder="Search modules" aria-label="Search modules" value={q} onChange={(e) => setQ(e.target.value)} />
+          <div className="max-h-64 overflow-y-auto">
+            {shown.map((m) => (
+              <label key={m.code} className="flex cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-sm font-normal text-tertiary-800 hover:bg-primary-50" data-testid="order-module-option">
+                <input type="checkbox" checked={value.includes(m.code)} onChange={() => toggle(m.code)} />
+                <span className="font-mono text-xs text-tertiary-500">{m.code}</span><span className="truncate">{m.name}</span>
+              </label>
+            ))}
+            {!shown.length && <p className="px-2 py-1.5 text-xs text-tertiary-500">No module matches.</p>}
+          </div>
+          <div className="mt-2 flex items-center justify-between border-t border-tertiary-100 pt-2 text-xs">
+            <button type="button" className="text-tertiary-600 hover:underline" onClick={() => onChange([])}>Clear (Basic View only)</button>
+            <button type="button" className="font-medium text-primary-700 hover:underline" onClick={() => setOpen(false)}>Done</button>
+          </div>
+        </div>
+      )}
+      {value.length > 0 && (
+        <div className="mt-1 flex max-w-md flex-wrap gap-1">
+          {value.map((c) => <button key={c} type="button" className="rounded-full bg-primary-50 px-2 py-0.5 text-[11px] font-medium text-primary-800 hover:bg-primary-100" onClick={() => toggle(c)} aria-label={`Remove ${c}`}>{c} ×</button>)}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function Orders() {
   const [orders, reload] = useData('/orders');
   const [customers] = useData('/customers');
   const save = useSave();
   const [customerId, setCustomerId] = useState('');
   const [detail, setDetail] = useState(null);
-  const [pick, setPick] = useState({ slot_id: '', code: '', days: '' });
+  const [pick, setPick] = useState({ slot_id: '', codes: [], days: '' }); // several modules per order; none = Basic View only
   const [mods] = useData('/modules');
   const [quote, setQuote] = useState(null);
   const [pay, setPay] = useState({}); // orderId -> { amount, reference }
   useEffect(() => { setDetail(null); setQuote(null); if (customerId) get(`/customers/${customerId}`).then(setDetail).catch(() => setDetail(false)); }, [customerId]);
   if (orders === null || customers === null || mods === null) return <Skeleton className="h-40" />;
   if (orders === false) return <p className="text-sm text-tertiary-500">The orders could not be loaded.</p>;
-  const body = () => ({ lines: [{ slot_id: pick.slot_id, ...(pick.code ? { code: pick.code } : {}), ...(pick.days ? { days: Number(pick.days) } : {}) }] });
+  // one line per chosen module on the slot (the server adds each prerequisite once); no module = renew Basic View alone
+  const dayPart = pick.days ? { days: Number(pick.days) } : {};
+  const body = () => ({ lines: pick.codes.length ? pick.codes.map((code) => ({ slot_id: pick.slot_id, code, ...dayPart })) : [{ slot_id: pick.slot_id, ...dayPart }] });
+  const setPickAnd = (next) => { setPick(next); setQuote(null); };
   const preview = async (e) => { e.preventDefault(); const r = await save(() => apiClient.post(`/platform/customers/${customerId}/quote`, body()), null, 'Could not price the order'); if (r) setQuote(r.data.data); };
   const create = async () => { const r = await save(() => apiClient.post(`/platform/customers/${customerId}/orders`, body()), 'Order created', 'Could not create the order'); if (r) { setQuote(null); reload(); } };
   const record = async (o) => {
@@ -297,9 +346,9 @@ function Orders() {
       <p className="text-xs text-tertiary-500">Orders buy credit days of modules for a customer&apos;s slots. Prices come from the price book in force today and GST from the settings; nothing is typed in by hand. Payments are recorded here (bank transfer) or arrive through the payment webhook.</p>
       <form onSubmit={preview} className="flex flex-wrap items-end gap-3 rounded-2xl border border-tertiary-100 bg-white p-4">
         <label className={labelCls}>Customer<select required className={inputCls} aria-label="Customer" value={customerId} onChange={(e) => setCustomerId(e.target.value)}><option value="">Choose</option>{customers.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></label>
-        <label className={labelCls}>Slot<select required className={inputCls} aria-label="Slot" value={pick.slot_id} onChange={(e) => setPick({ ...pick, slot_id: e.target.value })}><option value="">Choose</option>{(detail?.slots || []).map((s) => <option key={s.id} value={s.id}>{s.is_admin ? `Admin${s.email ? ` - ${s.email}` : ''}` : (s.email || s.label || 'Unassigned')}</option>)}</select></label>
-        <label className={labelCls}>Module<select className={inputCls} aria-label="Order module" value={pick.code} onChange={(e) => setPick({ ...pick, code: e.target.value })}><option value="">None (Basic View only)</option>{mods.modules.filter((m) => m.active && !m.coming_soon).map((m) => <option key={m.code} value={m.code}>{m.code} {m.name}</option>)}</select></label>
-        <label className={labelCls}>Days<input type="number" min="1" className={inputCls} placeholder="default" value={pick.days} onChange={(e) => setPick({ ...pick, days: e.target.value })} /></label>
+        <label className={labelCls}>Slot<select required className={inputCls} aria-label="Slot" value={pick.slot_id} onChange={(e) => setPickAnd({ ...pick, slot_id: e.target.value })}><option value="">Choose</option>{(detail?.slots || []).map((s) => <option key={s.id} value={s.id}>{s.is_admin ? `Admin${s.email ? ` - ${s.email}` : ''}` : (s.email || s.label || 'Unassigned')}</option>)}</select></label>
+        <div className={labelCls}>Modules<ModulePicker modules={mods.modules.filter((m) => m.active && !m.coming_soon)} value={pick.codes} onChange={(codes) => setPickAnd({ ...pick, codes })} /></div>
+        <label className={labelCls}>Days<input type="number" min="1" className={inputCls} placeholder="default" value={pick.days} onChange={(e) => setPickAnd({ ...pick, days: e.target.value })} /></label>
         <button type="submit" className="btn-secondary">Price it</button>
       </form>
       {quote && (
