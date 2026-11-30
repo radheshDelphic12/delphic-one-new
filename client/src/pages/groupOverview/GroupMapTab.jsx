@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Minus, Plus, RefreshCw } from 'lucide-react';
+import { Component, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Maximize2, Minimize2, Minus, Plus, RefreshCw } from 'lucide-react';
 import apiClient from '../../lib/apiClient.js';
 import { useAlerts } from '../../lib/alerts/alertContext.jsx';
 import { apiErrorMessage } from '../../lib/alerts/apiErrorMessage.js';
@@ -37,87 +37,151 @@ export function parseCoordinates(text) {
   return Math.abs(lat) <= 90 && Math.abs(lng) <= 180 ? { lat, lng } : null;
 }
 
-function TileMap({ points, onPick, picked }) {
+const finite = (n) => typeof n === 'number' && Number.isFinite(n);
+
+/** If the map itself fails, only the map box shows the problem - the rest of the page (filters, list of places to place) keeps working. */
+class MapBoundary extends Component {
+  constructor(props) { super(props); this.state = { error: null }; }
+  static getDerivedStateFromError(error) { return { error }; }
+  render() {
+    if (this.state.error) {
+      return (
+        <div className="flex h-[480px] flex-col items-center justify-center gap-2 rounded-2xl border border-danger-200 bg-danger-50/30 p-6 text-center text-sm text-danger-700" data-testid="map-error">
+          <p>The map could not be drawn: {String(this.state.error?.message || this.state.error)}</p>
+          <button type="button" className="btn-secondary text-xs" onClick={() => this.setState({ error: null })}>Try again</button>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
+function TileMap({ points: rawPoints, onPick, picked }) {
+  const points = useMemo(() => (rawPoints || []).filter((p) => finite(p.lat) && finite(p.lng) && Math.abs(p.lat) <= 90 && Math.abs(p.lng) <= 180), [rawPoints]);
   const box = useRef(null);
   const [size, setSize] = useState({ w: 800, h: 480 });
   const [view, setView] = useState(null); // { z, cx, cy } - the world pixel at the centre
+  const [full, setFull] = useState(false); // expanded to the whole screen
   const drag = useRef(null);
+  const wheelAcc = useRef(0);
+  // the box's real size (it changes when the window does or when the map goes full screen)
   useEffect(() => {
     const el = box.current;
     if (!el || typeof ResizeObserver === 'undefined') return undefined;
-    const ro = new ResizeObserver(([e]) => setSize({ w: Math.max(300, Math.floor(e.contentRect.width)), h: 480 }));
+    const ro = new ResizeObserver(([e]) => {
+      const w = Math.max(300, Math.floor(e.contentRect.width));
+      const h = Math.max(300, Math.floor(e.contentRect.height));
+      setSize((s) => (s.w === w && s.h === h ? s : { w, h }));
+    });
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
-  // fit every point the first time (and when the set of points changes a lot)
-  const key = points.map((p) => p.id).join(',');
+  // fit every point when the set of points changes
+  const key = points.map((p) => `${p.kind}:${p.id}`).join(',');
   useEffect(() => {
     if (!points.length) { setView({ z: 4, cx: worldX(78.9, 4), cy: worldY(22.5, 4) }); return; }
     const lats = points.map((p) => p.lat);
     const lngs = points.map((p) => p.lng);
-    let z = MAX_ZOOM - 4;
+    let z = 13;
     for (; z > MIN_ZOOM; z -= 1) {
       const w = worldX(Math.max(...lngs), z) - worldX(Math.min(...lngs), z);
       const h = worldY(Math.min(...lats), z) - worldY(Math.max(...lats), z);
       if (w < size.w - 80 && h < size.h - 80) break;
     }
     const midLng = (Math.max(...lngs) + Math.min(...lngs)) / 2;
-    const cy = (worldY(Math.max(...lats), z) + worldY(Math.min(...lats), z)) / 2;
-    setView({ z, cx: worldX(midLng, z), cy });
-  }, [key, size.w]); // eslint-disable-line react-hooks/exhaustive-deps
-  if (!view) return <div ref={box} className="h-[480px] rounded-2xl bg-tertiary-50" />;
-  const { z, cx, cy } = view;
-  const left = cx - size.w / 2;
-  const top = cy - size.h / 2;
-  const n = 2 ** z;
+    setView({ z, cx: worldX(midLng, z), cy: (worldY(Math.max(...lats), z) + worldY(Math.min(...lats), z)) / 2 });
+  }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
+  // zoom by `d` levels keeping the world point under (ox, oy) - offsets from the box centre - where it is
+  const zoomAt = useCallback((d, ox = 0, oy = 0) => setView((v) => {
+    if (!v) return v;
+    const nz = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, v.z + d));
+    if (nz === v.z) return v;
+    const f = 2 ** (nz - v.z);
+    return { z: nz, cx: (v.cx + ox) * f - ox, cy: (v.cy + oy) * f - oy };
+  }), []);
+  // the mouse wheel zooms the map (not the page); a listener that may cancel the page scroll
+  useEffect(() => {
+    const el = box.current;
+    if (!el) return undefined;
+    const onWheel = (e) => {
+      e.preventDefault();
+      wheelAcc.current += e.deltaY;
+      if (Math.abs(wheelAcc.current) < 60) return; // a trackpad sends many small steps: one zoom level per notch
+      const r = el.getBoundingClientRect();
+      zoomAt(wheelAcc.current < 0 ? 1 : -1, e.clientX - r.left - r.width / 2, e.clientY - r.top - r.height / 2);
+      wheelAcc.current = 0;
+    };
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+  }, [zoomAt]);
+  // Esc leaves full screen
+  useEffect(() => {
+    if (!full) return undefined;
+    const onKey = (e) => { if (e.key === 'Escape') setFull(false); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [full]);
+
   const tiles = [];
-  for (let ty = Math.floor(top / TILE); ty <= Math.floor((top + size.h) / TILE); ty += 1) {
-    if (ty < 0 || ty >= n) continue;
-    for (let tx = Math.floor(left / TILE); tx <= Math.floor((left + size.w) / TILE); tx += 1) {
-      const wx = ((tx % n) + n) % n;
-      tiles.push(<img key={`${tx}-${ty}`} alt="" draggable={false} src={`https://tile.openstreetmap.org/${z}/${wx}/${ty}.png`} className="absolute select-none" style={{ left: tx * TILE - left, top: ty * TILE - top, width: TILE, height: TILE }} />);
+  const marks = [];
+  if (view) {
+    const { z, cx, cy } = view;
+    const left = cx - size.w / 2;
+    const top = cy - size.h / 2;
+    const n = 2 ** z;
+    for (let ty = Math.floor(top / TILE); ty <= Math.floor((top + size.h) / TILE); ty += 1) {
+      if (ty < 0 || ty >= n) continue;
+      for (let tx = Math.floor(left / TILE); tx <= Math.floor((left + size.w) / TILE); tx += 1) {
+        const wx = ((tx % n) + n) % n;
+        tiles.push(<img key={`${z}-${tx}-${ty}`} alt="" draggable={false} src={`https://tile.openstreetmap.org/${z}/${wx}/${ty}.png`} className="pointer-events-none absolute max-w-none select-none" style={{ left: tx * TILE - left, top: ty * TILE - top, width: TILE, height: TILE }} />);
+      }
+    }
+    for (const p of points) {
+      const x = worldX(p.lng, z) - left;
+      const y = worldY(p.lat, z) - top;
+      if (x < -20 || y < -20 || x > size.w + 20 || y > size.h + 20) continue;
+      const on = picked?.kind === p.kind && picked?.id === p.id;
+      marks.push(
+        <button
+          key={`${p.kind}-${p.id}`}
+          type="button"
+          title={`${p.name} · ${p.company || ''}`}
+          aria-label={p.name}
+          data-testid="map-point"
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={() => onPick(p)}
+          className={`absolute -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white shadow ${on ? 'h-5 w-5 ring-2 ring-tertiary-900' : 'h-3.5 w-3.5'}`}
+          style={{ left: x, top: y, background: KINDS[p.kind]?.[1] || '#64748B' }}
+        />,
+      );
     }
   }
-  const zoomBy = (d) => setView((v) => {
-    const nz = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, v.z + d));
-    const f = 2 ** (nz - v.z);
-    return { z: nz, cx: v.cx * f, cy: v.cy * f };
-  });
+  const stop = (e) => e.stopPropagation();
   return (
     <div
       ref={box}
-      className="relative h-[480px] cursor-grab touch-none overflow-hidden rounded-2xl border border-tertiary-100 bg-tertiary-50 active:cursor-grabbing"
+      className={`${full ? 'fixed inset-0 z-[70] rounded-none' : 'relative h-[480px] rounded-2xl'} cursor-grab touch-none overflow-hidden border border-tertiary-100 bg-tertiary-50 active:cursor-grabbing`}
       data-testid="group-map"
-      onPointerDown={(e) => { drag.current = { x: e.clientX, y: e.clientY, cx, cy }; e.currentTarget.setPointerCapture(e.pointerId); }}
-      onPointerMove={(e) => { if (drag.current) setView((v) => ({ ...v, cx: drag.current.cx - (e.clientX - drag.current.x), cy: drag.current.cy - (e.clientY - drag.current.y) })); }}
+      onPointerDown={(e) => { if (!view) return; drag.current = { x: e.clientX, y: e.clientY, cx: view.cx, cy: view.cy }; e.currentTarget.setPointerCapture?.(e.pointerId); }}
+      onPointerMove={(e) => { const d = drag.current; if (d) setView((v) => (v ? { ...v, cx: d.cx - (e.clientX - d.x), cy: d.cy - (e.clientY - d.y) } : v)); }}
       onPointerUp={() => { drag.current = null; }}
-      onWheel={(e) => { if (e.ctrlKey || e.metaKey) { e.preventDefault(); zoomBy(e.deltaY < 0 ? 1 : -1); } }}
+      onPointerCancel={() => { drag.current = null; }}
+      onDoubleClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); zoomAt(1, e.clientX - r.left - r.width / 2, e.clientY - r.top - r.height / 2); }}
     >
       {tiles}
-      {points.map((p) => {
-        const x = worldX(p.lng, z) - left;
-        const y = worldY(p.lat, z) - top;
-        if (x < -20 || y < -20 || x > size.w + 20 || y > size.h + 20) return null;
-        const on = picked?.kind === p.kind && picked?.id === p.id;
-        return (
-          <button
-            key={`${p.kind}-${p.id}`}
-            type="button"
-            title={`${p.name} · ${p.company || ''}`}
-            aria-label={p.name}
-            data-testid="map-point"
-            onPointerDown={(e) => e.stopPropagation()}
-            onClick={() => onPick(p)}
-            className={`absolute -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white shadow ${on ? 'h-5 w-5 ring-2 ring-tertiary-900' : 'h-3.5 w-3.5'}`}
-            style={{ left: x, top: y, background: KINDS[p.kind]?.[1] || '#64748B' }}
-          />
-        );
-      })}
+      {marks}
       <div className="absolute right-2 top-2 flex flex-col gap-1">
-        <button type="button" aria-label="Zoom in" className="rounded-lg bg-white p-1.5 shadow" onPointerDown={(e) => e.stopPropagation()} onClick={() => zoomBy(1)}><Plus className="h-4 w-4" /></button>
-        <button type="button" aria-label="Zoom out" className="rounded-lg bg-white p-1.5 shadow" onPointerDown={(e) => e.stopPropagation()} onClick={() => zoomBy(-1)}><Minus className="h-4 w-4" /></button>
+        <button type="button" aria-label={full ? 'Exit full screen' : 'Full screen'} title={full ? 'Exit full screen (Esc)' : 'Full screen'} className="rounded-lg bg-white p-1.5 shadow" onPointerDown={stop} onDoubleClick={stop} onClick={() => setFull((f) => !f)} data-testid="map-fullscreen">{full ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}</button>
+        <button type="button" aria-label="Zoom in" className="rounded-lg bg-white p-1.5 shadow" onPointerDown={stop} onDoubleClick={stop} onClick={() => zoomAt(1)}><Plus className="h-4 w-4" /></button>
+        <button type="button" aria-label="Zoom out" className="rounded-lg bg-white p-1.5 shadow" onPointerDown={stop} onDoubleClick={stop} onClick={() => zoomAt(-1)}><Minus className="h-4 w-4" /></button>
       </div>
-      <p className="absolute bottom-0 right-0 bg-white/80 px-1.5 text-[11px] text-tertiary-600">© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer" className="underline">OpenStreetMap</a> contributors</p>
+      {full && picked && (
+        <div className="absolute bottom-6 left-2 max-w-sm rounded-xl bg-white/95 p-2 text-xs shadow" onPointerDown={stop}>
+          <p className="font-semibold text-tertiary-900">{picked.name}</p>
+          <p className="text-tertiary-600">{KINDS[picked.kind]?.[0]} · {picked.company}{picked.detail ? ` · ${picked.detail}` : ''}</p>
+        </div>
+      )}
+      <p className="absolute bottom-0 right-0 bg-white/80 px-1.5 text-[11px] text-tertiary-600">© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer" className="underline" onPointerDown={stop}>OpenStreetMap</a> contributors</p>
     </div>
   );
 }
@@ -137,7 +201,7 @@ export default function GroupMapTab() {
     return () => clearInterval(t);
   }, [load]);
   const shown = useMemo(() => (data?.points || []).filter((p) => kinds.includes(p.kind) && (!company || p.org_id === company)), [data, kinds, company]);
-  const missing = (data?.missing || []).filter((m) => !company || data.companies.find((c) => c.id === company)?.name === m.company);
+  const missing = (data?.missing || []).filter((m) => !company || (data.companies || []).find((c) => c.id === company)?.name === m.company);
   async function save(kind, id, text) {
     const c = text === '' ? { lat: null, lng: null } : parseCoordinates(text);
     if (!c) { pushError('Type "latitude, longitude" (for example 28.6139, 77.2090) or paste a Google Maps link', 'Not saved'); return; }
@@ -156,7 +220,7 @@ export default function GroupMapTab() {
       <div className="flex flex-wrap items-center gap-2">
         <select value={company} onChange={(e) => setCompany(e.target.value)} className="rounded-xl border border-tertiary-200 px-3 py-2 text-sm" aria-label="Company" data-testid="map-company">
           <option value="">All companies</option>
-          {data.companies.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+          {(data.companies || []).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
         </select>
         {Object.entries(KINDS).map(([k, [label, color]]) => (
           <label key={k} className={`inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs ${kinds.includes(k) ? 'border-tertiary-300 bg-white' : 'border-tertiary-100 text-tertiary-400'}`}>
@@ -166,15 +230,15 @@ export default function GroupMapTab() {
         ))}
         <button type="button" className="ml-auto inline-flex items-center gap-1 rounded-xl border border-tertiary-200 px-3 py-1.5 text-xs text-tertiary-700" onClick={load}><RefreshCw className="h-3.5 w-3.5" />Refresh</button>
       </div>
-      <TileMap points={shown} picked={picked} onPick={setPicked} />
-      <p className="text-xs text-tertiary-500">Drag to move, + / - (or Ctrl + scroll) to zoom. Updated {new Date(data.generated_at).toLocaleTimeString()}; refreshes every minute. Offices without their own point use their check-in area.</p>
+      <MapBoundary><TileMap points={shown} picked={picked} onPick={setPicked} /></MapBoundary>
+      <p className="text-xs text-tertiary-500">Drag to move; scroll the mouse wheel, double-click or use + / - to zoom; the square button opens the map full screen (Esc to close). Updated {data.generated_at ? new Date(data.generated_at).toLocaleTimeString() : '-'}; refreshes every minute. Offices without their own point use their check-in area.</p>
       {picked && (
         <div className="rounded-2xl border border-tertiary-100 bg-white p-3 text-sm shadow-card" data-testid="map-picked">
           <div className="flex flex-wrap items-start justify-between gap-2">
             <div>
               <p className="font-semibold text-tertiary-900"><span className="mr-1.5 inline-block h-2.5 w-2.5 rounded-full" style={{ background: KINDS[picked.kind]?.[1] }} />{picked.name}</p>
               <p className="text-xs text-tertiary-600">{KINDS[picked.kind]?.[0]} · {picked.company}{picked.detail ? ` · ${picked.detail}` : ''}</p>
-              <p className="text-xs tabular-nums text-tertiary-500">{picked.lat.toFixed(5)}, {picked.lng.toFixed(5)} · <a className="text-primary-700 underline" href={`https://www.google.com/maps?q=${picked.lat},${picked.lng}`} target="_blank" rel="noreferrer">Open in Google Maps</a></p>
+              <p className="text-xs tabular-nums text-tertiary-500">{Number(picked.lat).toFixed(5)}, {Number(picked.lng).toFixed(5)} · <a className="text-primary-700 underline" href={`https://www.google.com/maps?q=${picked.lat},${picked.lng}`} target="_blank" rel="noreferrer">Open in Google Maps</a></p>
             </div>
             {picked.editable && !picked.from_fence && (
               <form className="flex items-center gap-1.5" onSubmit={(e) => { e.preventDefault(); save(picked.kind, picked.id, drafts[`${picked.kind}:${picked.id}`] ?? `${picked.lat}, ${picked.lng}`); }}>
