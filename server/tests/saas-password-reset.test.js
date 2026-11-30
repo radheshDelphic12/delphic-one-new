@@ -221,5 +221,8 @@ describe('Reset admin password of a customer workspace', () => {
     expect(rows.find((r) => r.name === 'Listed Co').has_workspace).toBe(true);
     expect(rows.find((r) => r.name === 'No Workspace Co').has_workspace).toBe(false);
     expect(c.customer_id).toBeTruthy();
+    // the workspace id, for Modules & orders on Delphic One > Customers
+    expect(rows.find((r) => r.name === 'Listed Co').saas_customer_id).toBe(c.customer_id);
+    expect(rows.find((r) => r.name === 'No Workspace Co').saas_customer_id).toBeNull();
   });
 });

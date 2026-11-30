@@ -79,8 +79,9 @@ async function listCustomers(orgId, { status, q, deleted } = {}) {
     orderBy: [{ status: 'asc' }, { name: 'asc' }],
   });
   const bal = await balancesByCustomer(orgId);
-  const withWorkspace = new Set((rows.length ? await prisma.saasCustomer.findMany({ where: { dox_customer_id: { in: rows.map((r) => r.id) } }, select: { dox_customer_id: true } }) : []).map((r) => r.dox_customer_id));
-  return rows.map((c) => ({ ...viewCustomer(c, bal.get(c.id) || 0), has_workspace: withWorkspace.has(c.id) }));
+  // the customer's product workspace (Platform), when one was created: its id lets Delphic One place orders and allocate modules
+  const workspaceOf = new Map((rows.length ? await prisma.saasCustomer.findMany({ where: { dox_customer_id: { in: rows.map((r) => r.id) } }, select: { id: true, dox_customer_id: true } }) : []).map((r) => [r.dox_customer_id, r.id]));
+  return rows.map((c) => ({ ...viewCustomer(c, bal.get(c.id) || 0), has_workspace: workspaceOf.has(c.id), saas_customer_id: workspaceOf.get(c.id) || null }));
 }
 
 async function createCustomer(orgId, user, body) {
