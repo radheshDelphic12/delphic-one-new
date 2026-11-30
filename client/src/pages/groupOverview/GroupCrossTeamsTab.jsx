@@ -5,6 +5,7 @@ import { useAlerts } from '../../lib/alerts/alertContext.jsx';
 import { apiErrorMessage } from '../../lib/alerts/apiErrorMessage.js';
 import { confirmAction } from '../../lib/confirmAction.js';
 import Drawer from '../../components/ui/Drawer.jsx';
+import SearchableSelect from '../../components/ui/SearchableSelect.jsx';
 
 const label = 'block text-xs font-medium text-tertiary-600';
 const input = 'mt-1 w-full rounded-xl border border-tertiary-200 px-3 py-2 text-sm';
@@ -18,6 +19,8 @@ export default function GroupCrossTeamsTab() {
   const [data, setData] = useState(null);
   const [editing, setEditing] = useState(null); // null | {} (new) | team
   const [search, setSearch] = useState('');
+  const [companyId, setCompanyId] = useState(''); // teams covering this company (or with a member from it)
+  const [personId, setPersonId] = useState(''); // teams this person is in
   const load = useCallback(() => apiClient.get('/group-teams').then(({ data: res }) => setData(res.data)).catch((err) => { setData({ teams: [], companies: [] }); pushError(apiErrorMessage(err, 'Could not load the teams'), 'Something went wrong'); }), [pushError]);
   useEffect(() => { load(); }, [load]);
   async function remove(t) {
@@ -25,14 +28,30 @@ export default function GroupCrossTeamsTab() {
     try { await apiClient.delete(`/group-teams/${t.id}`); pushSuccess('Team deleted'); load(); } catch (err) { pushError(apiErrorMessage(err, 'Could not delete it'), 'Not deleted'); }
   }
   const q = search.trim().toLowerCase();
-  const teams = (data?.teams || []).filter((t) => !q || `${t.name} ${t.description || ''} ${t.members.map((m) => m.name).join(' ')}`.toLowerCase().includes(q));
+  // every member of every team once, for the employee dropdown
+  const memberOptions = useMemo(() => {
+    const byUser = new Map();
+    for (const t of data?.teams || []) for (const m of t.members) if (!byUser.has(m.user_id)) byUser.set(m.user_id, { value: m.user_id, label: m.name, hint: m.company || undefined });
+    return [...byUser.values()].sort((a, b) => a.label.localeCompare(b.label));
+  }, [data]);
+  const companyOptions = (data?.companies || []).map((c) => ({ value: c.id, label: c.name }));
+  const teams = (data?.teams || [])
+    .filter((t) => !q || `${t.name} ${t.description || ''} ${t.members.map((m) => m.name).join(' ')}`.toLowerCase().includes(q))
+    .filter((t) => !companyId || t.all_companies || t.companies.some((c) => c.id === companyId) || t.members.some((m) => m.org_id === companyId))
+    .filter((t) => !personId || t.members.some((m) => m.user_id === personId));
+  const filtered = Boolean(q || companyId || personId);
   return (
     <div className="space-y-3" data-testid="cross-teams">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search a team or a person" className="w-64 rounded-xl border border-tertiary-200 px-3 py-2 text-sm" />
+        <div className="flex flex-wrap items-center gap-2">
+          <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search a team or a person" className="w-64 rounded-xl border border-tertiary-200 px-3 py-2 text-sm" />
+          <div className="w-52" data-testid="cross-team-company-filter"><SearchableSelect value={companyId} onChange={setCompanyId} options={companyOptions} placeholder="All companies" searchPlaceholder="Search companies…" allowClear /></div>
+          <div className="w-60" data-testid="cross-team-person-filter"><SearchableSelect value={personId} onChange={setPersonId} options={memberOptions} placeholder="All employees" searchPlaceholder="Search employees…" allowClear /></div>
+          {filtered && <button type="button" className="text-xs text-primary-700 hover:underline" onClick={() => { setSearch(''); setCompanyId(''); setPersonId(''); }}>Clear filters</button>}
+        </div>
         <button type="button" className="btn-primary inline-flex items-center gap-1.5" onClick={() => setEditing({})} data-testid="cross-team-new"><Plus className="h-4 w-4" />New team</button>
       </div>
-      {!data ? <p className="text-sm text-tertiary-500">Loading...</p> : teams.length === 0 ? <p className="rounded-2xl border border-dashed border-tertiary-200 p-6 text-center text-sm text-tertiary-500">No cross-functional teams yet.</p> : (
+      {!data ? <p className="text-sm text-tertiary-500">Loading...</p> : teams.length === 0 ? <p className="rounded-2xl border border-dashed border-tertiary-200 p-6 text-center text-sm text-tertiary-500">{filtered ? 'No team matches these filters.' : 'No cross-functional teams yet.'}</p> : (
         <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
           {teams.map((t) => (
             <section key={t.id} className="rounded-2xl border border-tertiary-100 bg-white p-4 shadow-card" data-testid="cross-team-card">
@@ -64,24 +83,34 @@ function TeamDrawer({ team, companies, onClose, onSaved }) {
   const [members, setMembers] = useState([]); // [{ user_id, name, org_id }]
   const [people, setPeople] = useState([]);
   const [find, setFind] = useState('');
+  const [pickCompany, setPickCompany] = useState(''); // narrows the people to add to one company
   const [saving, setSaving] = useState(false);
   useEffect(() => {
     if (!open) return;
     setForm({ name: team.name || '', description: team.description || '', company_ids: (team.companies || []).map((c) => c.id), lead_user_id: team.lead?.id || '' });
     setMembers((team.members || []).map((m) => ({ user_id: m.user_id, name: m.name, org_id: m.org_id, company: m.company })));
     setFind('');
+    setPickCompany('');
   }, [open, team]);
   useEffect(() => {
     if (!open) return undefined;
     const t = setTimeout(() => {
-      apiClient.get('/group-teams/people', { params: { ...(find.trim() ? { search: find.trim() } : {}), ...(form.company_ids.length ? { company_ids: form.company_ids.join(',') } : {}) } })
+      const companyIds = pickCompany ? [pickCompany] : form.company_ids;
+      apiClient.get('/group-teams/people', { params: { ...(find.trim() ? { search: find.trim() } : {}), ...(companyIds.length ? { company_ids: companyIds.join(',') } : {}) } })
         .then(({ data }) => setPeople(data.data || [])).catch(() => setPeople([]));
     }, 250);
     return () => clearTimeout(t);
-  }, [open, find, form.company_ids]);
+  }, [open, find, form.company_ids, pickCompany]);
   const chosen = useMemo(() => new Set(members.map((m) => m.user_id)), [members]);
   const toggleCompany = (id) => setForm((f) => ({ ...f, company_ids: f.company_ids.includes(id) ? f.company_ids.filter((x) => x !== id) : [...f.company_ids, id] }));
-  const addPerson = (p) => setMembers((cur) => (cur.some((m) => m.user_id === p.user_id) ? cur : [...cur, { user_id: p.user_id, name: p.name, org_id: p.companies[0]?.org_id || null, company: p.companies[0]?.name || null }]));
+  const addPerson = (p) => {
+    // the company they are added from: the one picked in the filter when they work there, else their first
+    const from = p.companies.find((c) => c.org_id === pickCompany) || p.companies[0];
+    setMembers((cur) => (cur.some((m) => m.user_id === p.user_id) ? cur : [...cur, { user_id: p.user_id, name: p.name, org_id: from?.org_id || null, company: from?.name || null }]));
+  };
+  const pickable = people.filter((p) => !chosen.has(p.user_id));
+  const personOptions = pickable.map((p) => ({ value: p.user_id, label: p.name, hint: p.companies.map((c) => [c.name, c.designation].filter(Boolean).join(' - ')).join(', ') }));
+  const pickCompanyOptions = (form.company_ids.length ? companies.filter((c) => form.company_ids.includes(c.id)) : companies).map((c) => ({ value: c.id, label: c.name }));
   async function save(e) {
     e.preventDefault();
     setSaving(true);
@@ -105,9 +134,13 @@ function TeamDrawer({ team, companies, onClose, onSaved }) {
         <div>
           <p className={label}>Members ({members.length})</p>
           <div className="mt-1 flex flex-wrap gap-1.5">{members.map((m) => <span key={m.user_id} className="inline-flex items-center gap-1 rounded-full bg-tertiary-100 px-2 py-0.5 text-xs text-tertiary-800">{m.name}{m.company ? <span className="text-tertiary-500">· {m.company}</span> : null}<button type="button" aria-label={`Remove ${m.name}`} className="text-tertiary-400 hover:text-danger-600" onClick={() => setMembers((cur) => cur.filter((x) => x.user_id !== m.user_id))}>&times;</button></span>)}</div>
-          <input value={find} onChange={(e) => setFind(e.target.value)} placeholder="Find people to add" className={`${input} mt-2`} data-testid="cross-team-find" />
+          <div className="mt-2 grid gap-2 sm:grid-cols-2">
+            <div data-testid="cross-team-pick-company"><SearchableSelect value={pickCompany} onChange={setPickCompany} options={pickCompanyOptions} placeholder="Employees of every company" searchPlaceholder="Search companies…" allowClear /></div>
+            <div data-testid="cross-team-pick-person"><SearchableSelect value="" onChange={(id) => { const p = pickable.find((x) => x.user_id === id); if (p) addPerson(p); }} options={personOptions} placeholder="Add an employee…" searchPlaceholder="Search employees…" noResultsMessage="Nobody left to add" ariaLabel="Add an employee" /></div>
+          </div>
+          <input value={find} onChange={(e) => setFind(e.target.value)} placeholder="Or type a name to find people" className={`${input} mt-2`} data-testid="cross-team-find" />
           <ul className="mt-1 max-h-52 divide-y divide-tertiary-100 overflow-y-auto rounded-xl border border-tertiary-100">
-            {people.filter((p) => !chosen.has(p.user_id)).slice(0, 40).map((p) => (
+            {pickable.slice(0, 40).map((p) => (
               <li key={p.user_id}><button type="button" className="flex w-full items-center justify-between px-3 py-1.5 text-left text-sm hover:bg-primary-50" onClick={() => addPerson(p)} data-testid="cross-team-person"><span>{p.name}</span><span className="text-xs text-tertiary-500">{p.companies.map((c) => c.name).join(', ')}</span></button></li>
             ))}
             {people.length === 0 && <li className="px-3 py-2 text-xs text-tertiary-500">Nobody found.</li>}
