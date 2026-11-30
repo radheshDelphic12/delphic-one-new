@@ -11,13 +11,13 @@ const credits = require('../src/modules/platform/credits.service');
 const GATE = /module is not active for your user/;
 let rows; let cust; let ours; let slot;
 
-async function customerUser(status = 'active') {
+async function customerUser(status = 'active', isAdminSlot = false) {
   const org = await createOrg({ name: 'Customer Co', slug: `cust-${Date.now()}` });
   await prisma.orgGroup.update({ where: { id: org.org_group_id }, data: { kind: 'customer' } });
   const u = await createUser({ role: 'admin', withOrg: false });
   await createOrgMembership(u.id, org.id, { role: 'admin' });
   const customer = await prisma.saasCustomer.create({ data: { org_group_id: org.org_group_id, org_id: org.id, name: 'Customer Co', status, max_users: 10 } });
-  const s = await prisma.saasSlot.create({ data: { customer_id: customer.id, email: u.email.toLowerCase(), user_id: u.id, is_admin: true } });
+  const s = await prisma.saasSlot.create({ data: { customer_id: customer.id, email: u.email.toLowerCase(), user_id: u.id, is_admin: isAdminSlot } }); // a user slot: modules one by one
   return { org, user: u, customer, slot: s, token: (await loginAs(u)).access_token };
 }
 const give = async (slotId, codes, days = 365) => { for (const c of codes) await credits.addCredit({ slotId, code: c, days }); };
@@ -103,6 +103,16 @@ describe('switch ON, customer company', () => {
     await createOrgMembership(other.id, cust.org.id, { role: 'admin' });
     const tok = (await loginAs(other)).access_token;
     expect(GATE.test((await hit(tok, '/accounts')).body.message || '')).toBe(true);
+  });
+
+  test('an admin slot has every module while its days (bought by the admin fee) last, and nothing once they run out', async () => {
+    const admin = await customerUser('active', true);
+    expect((await hit(admin.token, '/payroll')).body.message).toContain('PAYR'); // no days yet
+    await give(admin.slot.id, ['BASC'], 30);
+    for (const r of rows) expect({ path: r.path_prefix, gated: GATE.test((await hit(admin.token, r.path_prefix)).body.message || '') }).toMatchObject({ gated: false });
+    expect((await hit(admin.token, '/platform/my-modules')).body.data.locked).toEqual([]);
+    await give(admin.slot.id, ['BASC'], -30);
+    expect((await hit(admin.token, '/accounts')).body.message).toContain('CLVN');
   });
 
   test('a read-only customer can look (GET) but not change (POST)', async () => {

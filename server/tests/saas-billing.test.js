@@ -44,8 +44,8 @@ afterAll(async () => {
 });
 
 describe('quote', () => {
-  test('prices come from the price book and GST from the setting: payroll for the admin slot adds prerequisites, Basic View and the admin fee', async () => {
-    const res = await api('post', `/customers/${customerId}/quote`, { lines: [{ slot_id: adminSlot, code: 'PAYR' }] });
+  test('prices come from the price book and GST from the setting: payroll for a user slot adds prerequisites and Basic View', async () => {
+    const res = await api('post', `/customers/${customerId}/quote`, { lines: [{ slot_id: userSlot, code: 'PAYR' }] });
     expect(res.status).toBe(200);
     const q = res.body.data;
     const by = Object.fromEntries(q.lines.map((l) => [l.module_code, l]));
@@ -53,11 +53,17 @@ describe('quote', () => {
     expect(by.EMPM.is_prerequisite).toBe(true);
     expect(by.ATLV.is_prerequisite).toBe(true);
     expect(by.BASC).toMatchObject({ unit_price_30d: 50, is_prerequisite: true });
-    expect(by.ADMIN).toMatchObject({ unit_price_30d: 500, line_amount: 500 });
-    expect(q.subtotal).toBe(585);
+    expect(by.ADMIN).toBeUndefined();
+    expect(q.subtotal).toBe(85);
     expect(q.gst_rate).toBe(18);
-    expect(q.gst_amount).toBe(105.3);
-    expect(q.total).toBe(690.3);
+    expect(q.gst_amount).toBe(15.3);
+    expect(q.total).toBe(100.3);
+  });
+
+  test('the admin slot pays the admin fee only (no Basic View, no module lines), whatever module is asked for', async () => {
+    const q = (await api('post', `/customers/${customerId}/quote`, { lines: [{ slot_id: adminSlot, code: 'PAYR' }] })).body.data;
+    expect(q.lines.map((l) => [l.module_code, l.days, l.unit_price_30d, l.line_amount])).toEqual([['ADMIN', 30, 500, 500]]);
+    expect(q.total).toBe(590);
   });
 
   test('change a price or the GST rate and the quote follows, with no code change; days are priced pro rata', async () => {
@@ -81,10 +87,10 @@ describe('quote', () => {
     expect(q.lines.map((l) => l.module_code)).toEqual(['ATLV']); // BASC and EMPM already held
   });
 
-  test('no module renews Basic View alone: on the admin slot that is Basic View and the admin fee; an order can be made the same way', async () => {
+  test('no module renews Basic View alone; on the admin slot it is the admin fee alone, pro rata; an order can be made the same way', async () => {
     const q = (await api('post', `/customers/${customerId}/quote`, { lines: [{ slot_id: adminSlot, days: 20 }] })).body.data;
-    expect(q.lines.map((l) => [l.module_code, l.days, l.line_amount, l.is_prerequisite])).toEqual([['BASC', 20, 33.33, false], ['ADMIN', 20, 333.33, false]]);
-    expect(q.total).toBe(432.66);
+    expect(q.lines.map((l) => [l.module_code, l.days, l.line_amount, l.is_prerequisite])).toEqual([['ADMIN', 20, 333.33, false]]);
+    expect(q.total).toBe(393.33);
     await credits.addCredit({ slotId: userSlot, code: 'BASC', days: 5 });
     const renew = (await api('post', `/customers/${customerId}/quote`, { lines: [{ slot_id: userSlot }] })).body.data;
     expect(renew.lines.map((l) => [l.module_code, l.days])).toEqual([['BASC', 30]]); // still billed although the slot holds Basic View
@@ -137,12 +143,13 @@ describe('orders and payments', () => {
     const part = await api('post', `/orders/${o.id}/payments`, { amount: 200, method: 'bank_transfer', idempotency_key: 'bank-ref-0001' });
     expect(part.status).toBe(200);
     expect(part.body.data.fully_paid).toBe(false);
-    expect(await days(adminSlot, 'PAYR')).toBe(0);
+    expect(await days(adminSlot, 'BASC')).toBe(0);
     expect((await prisma.saasCustomer.findUnique({ where: { id: customerId } })).status).toBe('trial');
 
     const rest = await api('post', `/orders/${o.id}/payments`, { amount: o.total - 200, method: 'bank_transfer', idempotency_key: 'bank-ref-0002' });
     expect(rest.body.data.fully_paid).toBe(true);
-    for (const code of ['PAYR', 'EMPM', 'ATLV', 'BASC']) expect(await days(adminSlot, code)).toBe(30);
+    expect(await days(adminSlot, 'BASC')).toBe(30); // the admin fee's days
+    for (const code of ['PAYR', 'EMPM', 'ATLV']) expect(await days(adminSlot, code)).toBe(0); // no per-module days: the admin has every module
     expect((await prisma.saasCustomer.findUnique({ where: { id: customerId } })).status).toBe('active');
     const done = (await api('get', `/orders/${o.id}`)).body.data;
     expect(done.status).toBe('paid');
@@ -154,7 +161,7 @@ describe('orders and payments', () => {
     expect(inv.number).toMatch(/^DO\//);
     const paid = await prisma.doxInvoicePayment.findMany({ where: { invoice_id: inv.id } });
     expect(paid.reduce((a, p) => a + Number(p.amount), 0)).toBeCloseTo(o.total, 2);
-    expect(await prisma.saasCreditLedger.count({ where: { slot_id: adminSlot, reason: `order ${o.order_no}` } })).toBe(4);
+    expect(await prisma.saasCreditLedger.count({ where: { slot_id: adminSlot, reason: `order ${o.order_no} (admin)` } })).toBe(1);
   });
 
   test('the same payment key twice adds nothing; too much, a cancelled order and a paid order are refused', async () => {
@@ -241,11 +248,16 @@ describe('webhook stub', () => {
     expect(await prisma.saasPayment.count()).toBe(0);
   });
 
-  test('paid credit days then open the modules for an active customer once the checks are on', async () => {
-    const o = (await api('post', `/customers/${customerId}/orders`, { lines: [{ slot_id: adminSlot, code: 'CLVN' }] })).body.data;
+  test('paid credit days then open the modules for an active customer: a user slot gets what it bought, the admin slot gets everything', async () => {
+    const o = (await api('post', `/customers/${customerId}/orders`, { lines: [{ slot_id: userSlot, code: 'CLVN' }, { slot_id: adminSlot }] })).body.data;
     await api('post', `/orders/${o.id}/payments`, { amount: o.total, idempotency_key: 'bank-final-0001' });
-    const ent = await require('../src/modules/platform/entitlements.service').entitlementsFor({ id: (await prisma.saasSlot.findUnique({ where: { id: adminSlot } })).user_id, email: '' }, (await prisma.saasCustomer.findUnique({ where: { id: customerId } })).org_id);
-    expect(ent.status).toBe('active');
-    expect(ent.modules.sort()).toEqual(['BASC', 'CLVN']);
+    const { entitlementsFor } = require('../src/modules/platform/entitlements.service');
+    const orgId = (await prisma.saasCustomer.findUnique({ where: { id: customerId } })).org_id;
+    const user = await entitlementsFor({ id: null, email: 'worker@acme.example' }, orgId);
+    expect(user.status).toBe('active');
+    expect(user.modules.sort()).toEqual(['BASC', 'CLVN']);
+    const admin = await entitlementsFor({ id: (await prisma.saasSlot.findUnique({ where: { id: adminSlot } })).user_id, email: '' }, orgId);
+    expect(admin.status).toBe('active');
+    expect(admin.modules.length).toBe(await prisma.saasModule.count({ where: { active: true } }));
   });
 });

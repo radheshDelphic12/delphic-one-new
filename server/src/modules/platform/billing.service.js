@@ -16,7 +16,7 @@ const day = () => credits.dayStr();
 
 // Price an order without saving it: { error } or { book, lines, subtotal, gst_rate, gst_amount, total }.
 // input.lines = [{ slot_id, code, days? }]. Prerequisites the slot does not already hold are added as separate lines, and so is Basic View.
-// A line with no code renews Basic View (BASC) alone, so an admin slot can be renewed with only Basic View and the admin fee.
+// A line with no code renews Basic View (BASC) alone. An admin slot is priced as the admin fee only (it has every module).
 async function quote(customerId, input) {
   const customer = await prisma.saasCustomer.findUnique({ where: { id: customerId }, include: { slots: { include: { credits: true } } } });
   if (!customer || customer.status === 'deleted') return { error: 'customer_not_found' };
@@ -45,6 +45,12 @@ async function quote(customerId, input) {
 
   const lines = [];
   for (const { slot, wanted } of bySlot.values()) {
+    // An admin slot pays the admin fee alone and has every module (entitlements.service): no Basic View or module lines, whatever was asked.
+    if (slot.is_admin) {
+      const adminDays = Math.max(...wanted.values());
+      lines.push({ slot_id: slot.id, module_code: 'ADMIN', days: adminDays, unit_price_30d: Number(book.admin_price), line_amount: round2((Number(book.admin_price) * adminDays) / 30), is_prerequisite: false });
+      continue;
+    }
     const held = new Set(slot.credits.filter((c) => c.days_left > 0).map((c) => c.module_code));
     const chosen = [...wanted.keys()];
     const { all } = await platform.withPrerequisites(['BASC', ...chosen]);
@@ -58,7 +64,6 @@ async function quote(customerId, input) {
       const days = isChosen ? wanted.get(code) : orderDays;
       lines.push({ slot_id: slot.id, module_code: code, days, unit_price_30d: price.get(code), line_amount: round2((price.get(code) * days) / 30), is_prerequisite: !isChosen });
     }
-    if (slot.is_admin) lines.push({ slot_id: slot.id, module_code: 'ADMIN', days: orderDays, unit_price_30d: Number(book.admin_price), line_amount: round2((Number(book.admin_price) * orderDays) / 30), is_prerequisite: false });
   }
   const subtotal = round2(lines.reduce((a, l) => a + l.line_amount, 0));
   const gst_amount = round2((subtotal * gstRate) / 100);
@@ -127,8 +132,10 @@ async function applyPayment({ orderId, amount, method, providerRef = null, idemp
       fullyPaid = true;
       await tx.saasOrder.update({ where: { id: orderId }, data: { status: 'paid', paid_at: new Date() } });
       for (const l of order.lines) {
-        if (l.module_code === 'ADMIN') continue; // the admin slot fee buys no credit days of its own
-        const r = await credits.addCredit({ slotId: l.slot_id, code: l.module_code, days: l.days, reason: `order ${order.order_no}`, actorId, tx });
+        // The admin fee buys the admin slot's days, kept as its Basic View days (so the daily counter, low-days alert and expiry work as for any slot);
+        // while they last the admin has every module.
+        const code = l.module_code === 'ADMIN' ? 'BASC' : l.module_code;
+        const r = await credits.addCredit({ slotId: l.slot_id, code, days: l.days, reason: `order ${order.order_no}${l.module_code === 'ADMIN' ? ' (admin)' : ''}`, actorId, tx });
         if (r.error) throw new Error(`credit failed: ${r.error}`);
       }
       const customer = await tx.saasCustomer.findUnique({ where: { id: order.customer_id } });

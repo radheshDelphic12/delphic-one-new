@@ -44,6 +44,11 @@ async function entitlementsFor(user, orgId, now = new Date()) {
   const email = (user.email || '').toLowerCase();
   const slot = await prisma.saasSlot.findFirst({ where: { customer_id: customer.id, status: 'active', OR: [{ user_id: user.id }, ...(email ? [{ email }] : [])] }, include: { credits: true } });
   if (!slot) return { applies: true, status: 'no_slot', modules: [] };
+  // An admin slot has every module while its days last (the admin fee buys them; they are kept as the slot's Basic View days).
+  if (slot.is_admin) {
+    const live = slot.credits.some((c) => c.module_code === 'BASC' && c.days_left > 0);
+    return { applies: true, status: live ? 'active' : 'admin_expired', modules: live ? all : [] };
+  }
   const allowed = slot.credits.filter((c) => c.days_left > 0).map((c) => c.module_code);
   const deps = await prisma.saasModuleDependency.findMany();
   const effective = [...effectiveModules(allowed, deps)];

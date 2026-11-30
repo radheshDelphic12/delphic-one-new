@@ -37,7 +37,7 @@ export default function CustomerModulesDrawer({ customer, onClose }) {
     get('/modules').then(setMods, () => setMods(false));
   }, [open, load]);
   const modules = (mods?.modules || []).filter((m) => m.active && !m.coming_soon);
-  const body = () => ({ lines: lines.filter((l) => l.slot_id).map((l) => ({ slot_id: l.slot_id, ...(l.code ? { code: l.code } : {}), ...(l.days ? { days: Number(l.days) } : {}) })) });
+  const body = () => ({ lines: lines.filter((l) => l.slot_id).map((l) => ({ slot_id: l.slot_id, ...(l.code && !slots.find((s) => s.id === l.slot_id)?.is_admin ? { code: l.code } : {}), ...(l.days ? { days: Number(l.days) } : {}) })) });
   const setLine = (i, k, v) => { setQuote(null); setLines((cur) => cur.map((l, j) => (j === i ? { ...l, [k]: v } : l))); };
   const price = async (e) => { e.preventDefault(); const r = await save(() => apiClient.post(`/platform/customers/${id}/quote`, body()), null, 'Could not price the order'); if (r) setQuote(r.data.data); };
   const placeOrder = async () => { const r = await save(() => apiClient.post(`/platform/customers/${id}/orders`, body()), 'Order placed', 'Could not place the order'); if (r) { setQuote(null); setLines([{ slot_id: '', code: '', days: '' }]); load(); } };
@@ -88,12 +88,12 @@ export default function CustomerModulesDrawer({ customer, onClose }) {
 
           <section>
             <h3 className="mb-1 font-semibold text-tertiary-900">Place an order</h3>
-            <p className="mb-2 text-xs text-tertiary-500">One line per user slot and module. The Admin slot can be ordered with no module (it renews Basic View and the admin fee). Modules a module needs are added for you.</p>
+            <p className="mb-2 text-xs text-tertiary-500">One line per user slot and module. An Admin slot pays only the admin fee and gets every module, so pick no module for it. Modules a module needs are added for you.</p>
             <form onSubmit={price} className="space-y-2">
               {lines.map((l, i) => (
                 <div key={i} className="flex flex-wrap items-end gap-2" data-testid="dox-order-line">
                   <label className={labelCls}>User slot<select required className={inputCls} value={l.slot_id} onChange={(e) => setLine(i, 'slot_id', e.target.value)}><option value="">Choose</option>{slots.map((s) => <option key={s.id} value={s.id}>{slotName(s)}</option>)}</select></label>
-                  <label className={labelCls}>Module<select className={inputCls} value={l.code} onChange={(e) => setLine(i, 'code', e.target.value)}><option value="">None (Basic View only)</option>{modules.map((m) => <option key={m.code} value={m.code}>{m.code} {m.name}</option>)}</select></label>
+                  <label className={labelCls}>Module<select className={inputCls} disabled={Boolean(slots.find((s) => s.id === l.slot_id)?.is_admin)} value={slots.find((s) => s.id === l.slot_id)?.is_admin ? '' : l.code} onChange={(e) => setLine(i, 'code', e.target.value)}><option value="">{slots.find((s) => s.id === l.slot_id)?.is_admin ? 'All modules (admin fee)' : 'None (Basic View only)'}</option>{modules.map((m) => <option key={m.code} value={m.code}>{m.code} {m.name}</option>)}</select></label>
                   <label className={labelCls}>Days<input type="number" min="1" max="3650" className={`${inputCls} w-24`} placeholder="default" value={l.days} onChange={(e) => setLine(i, 'days', e.target.value)} /></label>
                   {lines.length > 1 && <button type="button" className="text-xs text-danger-600" onClick={() => { setQuote(null); setLines((cur) => cur.filter((_, j) => j !== i)); }}>Remove</button>}
                 </div>

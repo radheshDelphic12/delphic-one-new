@@ -249,9 +249,9 @@ describe('entitlements', () => {
     const slot = await prisma.saasSlot.findFirst({ where: { customer_id: r.customer_id } });
     await credits.addCredit({ slotId: slot.id, code: 'EMPM', days: 5 });
     const active = await entitlements.entitlementsFor(admin, r.org_id);
-    expect(active.modules).toEqual([]); // EMPM needs BASC, which has no days
+    expect(active.modules).toEqual([]); // the admin slot's days are its Basic View days, and it has none yet
     await credits.addCredit({ slotId: slot.id, code: 'BASC', days: 5 });
-    expect((await entitlements.entitlementsFor(admin, r.org_id)).modules.sort()).toEqual(['BASC', 'EMPM']);
+    expect((await entitlements.entitlementsFor(admin, r.org_id)).modules.length).toBe(await prisma.saasModule.count({ where: { active: true } })); // admin: every module
 
     // the guard: a no-op unless SAAS_ENFORCE_ENTITLEMENTS=true
     const run = async (user, orgId, code) => {
@@ -262,8 +262,10 @@ describe('entitlements', () => {
     };
     expect(await run(admin, r.org_id, 'PAYR')).toBe('next'); // enforcement off: everything passes
     process.env.SAAS_ENFORCE_ENTITLEMENTS = 'true';
-    expect(await run(admin, r.org_id, 'PAYR')).toBe('blocked');
-    expect(await run(admin, r.org_id, 'EMPM')).toBe('next');
+    expect(await run(admin, r.org_id, 'PAYR')).toBe('next'); // the admin has every module while its days last
+    await credits.addCredit({ slotId: slot.id, code: 'BASC', days: -5 });
+    expect(await run(admin, r.org_id, 'PAYR')).toBe('blocked'); // days ran out
+    expect(await run(admin, r.org_id, 'EMPM')).toBe('blocked');
     expect(await run(ours.user, org.id, 'PAYR')).toBe('next'); // our own company: never enforced
   });
 });
