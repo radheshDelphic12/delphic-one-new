@@ -128,6 +128,22 @@ describe('monthly performance review', () => {
     expect(det.body.data.items.map((i) => i.title).sort()).toEqual(['Joined this month', 'Joining next month', 'No joining date']);
   });
 
+  test('every seat closed counts: three seats closed on one requirement count three, also a seat closed with no candidate on it', async () => {
+    const ctx = await seed();
+    const sales = await ctx.dept('Sales');
+    const tanvi = await ctx.person('Tanvi Saxena', sales);
+    const client = await prisma.account.create({ data: { org_id: ctx.org.id, name: 'Acme Seats', type: 'client', stage: 'active', owner_id: tanvi.user.id, origin_owner_id: tanvi.user.id } });
+    const req = await prisma.requirement.create({ data: { account_id: client.id, title: 'MERN 3+', req_type: 'recruitment', sales_owner_id: tanvi.user.id, created_at: inMonth(1) } });
+    for (const label of ['Seat 1', 'Seat 2', 'Seat 3']) await prisma.requirementSeat.create({ data: { requirement_id: req.id, seat_label: label, seat_status: 'closed', closed_at: inMonth(10), joined_at: inMonth(10) } });
+    await prisma.requirementSeat.create({ data: { requirement_id: req.id, seat_label: 'Seat 4', seat_status: 'interviewing' } }); // still open: not counted
+    const res = await get(`/monthly-review?from_month=${key}&to_month=${key}&limit=50`, ctx.admin);
+    const counts = Object.fromEntries(res.body.data.people.find((x) => x.name === 'Tanvi Saxena').months.find((m) => m.key === key).metrics.map((m) => [m.key, m.count]));
+    expect(counts).toMatchObject({ req_owned_won: 3, req_brought_won: 3 });
+    const ym = `year=${now.getUTCFullYear()}&month=${now.getUTCMonth() + 1}`;
+    const det = await get(`/monthly-review/details?org_membership_id=${tanvi.m.id}&metric=req_owned_won&${ym}`, ctx.admin);
+    expect(det.body.data.items.map((i) => i.title).sort()).toEqual(['MERN 3+ · Seat 1', 'MERN 3+ · Seat 2', 'MERN 3+ · Seat 3']);
+  });
+
   test('attendance: working days and present days per month, and "data not available" for a past month with nothing recorded', async () => {
     const ctx = await seed();
     const hr = await ctx.dept('HR');

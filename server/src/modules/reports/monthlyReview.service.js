@@ -132,21 +132,22 @@ async function loadItems(orgId, member, fn, range, opts) {
     for (const r of brought) push('req_brought', r.created_at, r.title, r.account?.name);
     const owned = await prisma.requirement.findMany({ where: { sales_owner_id: userId, account: { deleted_at: null, org_id: orgId }, created_at: dateRange }, select: { ...REQ_SELECT, created_at: true } });
     for (const r of owned) push('req_owned', r.created_at, r.title, r.account?.name);
-    // A requirement is won when a candidate on it is closed; counted once, in the month the candidate was closed (the day the seat closed,
-    // else the joining date). A closed candidate often has no joining date yet, or one in a later month, so the joining date alone misses
-    // closures. Joinings below use the joining date (else the closing day).
-    const wonWhere = (extra) => ({ stage: 'closed', OR: [{ seat: { closed_at: dateRange } }, { seat: { closed_at: null }, actual_joining_date: dateRange }], seat: { requirement: { deleted_at: null, account: { deleted_at: null, org_id: orgId }, ...extra } } });
-    const wonSelect = { actual_joining_date: true, seat: { select: { closed_at: true, requirement: { select: REQ_SELECT } } } };
+    // Every seat closed counts: one "won" per closed seat (a requirement with three seats closed in a month counts three), in the month
+    // the seat closed (else its joining date). Read from the seats themselves, so a seat closed on the requirement without a closed
+    // candidate on it counts too.
+    // (older records: a seat still marked open that has a closed candidate counts too, in the month of the candidate's joining date)
+    const seatWon = (extra) => ({
+      OR: [
+        { seat_status: 'closed', OR: [{ closed_at: dateRange }, { closed_at: null, joined_at: dateRange }] },
+        { seat_status: { not: 'closed' }, submissions: { some: { stage: 'closed', actual_joining_date: dateRange } } },
+      ],
+      requirement: { deleted_at: null, account: { deleted_at: null, org_id: orgId }, ...extra },
+    });
     for (const [metric, extra] of [['req_brought_won', { account: { deleted_at: null, org_id: orgId, origin_owner_id: userId } }], ['req_owned_won', { sales_owner_id: userId }]]) {
-      const rows = await prisma.submission.findMany({ where: wonWhere(extra), select: wonSelect });
-      const seen = new Set();
-      for (const s of rows) {
-        const r = s.seat?.requirement;
-        const when = s.seat.closed_at || s.actual_joining_date;
-        const key = `${r?.id}|${monthKey(when)}`;
-        if (!r || seen.has(key)) continue;
-        seen.add(key);
-        push(metric, when, r.title, r.account?.name);
+      const seats = await prisma.requirementSeat.findMany({ where: seatWon(extra), select: { id: true, seat_label: true, seat_status: true, closed_at: true, joined_at: true, requirement: { select: REQ_SELECT }, submissions: { where: { stage: 'closed' }, select: { actual_joining_date: true }, take: 1 } } });
+      for (const s of seats) {
+        const r = s.requirement;
+        push(metric, s.seat_status === 'closed' ? s.closed_at || s.joined_at : s.submissions[0]?.actual_joining_date, s.seat_label ? `${r.title} · ${s.seat_label}` : r.title, r.account?.name);
       }
     }
     await meetingItems(orgId, userId, dateRange, push);
