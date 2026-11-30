@@ -56,7 +56,7 @@ async function resetCustomerAdmin(input, actorId, { password } = {}) {
   if (sc.status === 'deleted' || dox?.deleted_at) return { error: 'customer_deleted' };
   if (password !== undefined && !typedOk(password)) return { error: 'weak_password' };
 
-  const slot = await prisma.saasSlot.findFirst({ where: { customer_id: sc.id, is_admin: true, user_id: { not: null } }, select: { user_id: true } });
+  const slot = await prisma.saasSlot.findFirst({ where: { customer_id: sc.id, is_admin: true, user_id: { not: null } }, orderBy: { created_at: 'asc' }, select: { user_id: true } }); // the owner's slot, not an extra admin
   let personId = slot?.user_id;
   if (!personId) personId = (await prisma.orgMembership.findFirst({ where: { org_id: sc.org_id, role: 'admin' }, orderBy: { joined_at: 'asc' }, select: { person_id: true } }))?.person_id;
   if (!personId) return { error: 'no_admin' };

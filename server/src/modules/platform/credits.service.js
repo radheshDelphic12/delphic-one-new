@@ -19,7 +19,20 @@ async function createSlot(customerId, { email, is_admin = false, label } = {}) {
   if (!customer || customer.status === 'deleted') return { error: 'customer_not_found' };
   const count = await prisma.saasSlot.count({ where: { customer_id: customerId } });
   if (customer.status === 'trial' && count >= customer.max_users) return { error: 'over_trial_users' };
-  const slot = await prisma.saasSlot.create({ data: { customer_id: customerId, email: email ? email.toLowerCase() : null, is_admin, label: label || null } });
+  const mail = email ? email.toLowerCase() : null;
+  // An extra admin slot (no limit on how many; each pays the admin fee on every renewal). When the email already belongs to someone in the
+  // customer's workspace, they become its admin at once; someone who joins later is made admin by the customer's own admin.
+  const member = is_admin && mail
+    ? await prisma.orgMembership.findFirst({ where: { org_id: customer.org_id, person: { email: { equals: mail, mode: 'insensitive' } } }, select: { id: true, person_id: true } })
+    : null;
+  const slot = await prisma.$transaction(async (tx) => {
+    const made = await tx.saasSlot.create({ data: { customer_id: customerId, email: mail, is_admin, label: label || null, user_id: member?.person_id || null } });
+    if (member) {
+      // Only this workspace's membership changes (a custom role would narrow it again); their role in any other company stays as it is.
+      await tx.orgMembership.update({ where: { id: member.id }, data: { role: 'admin', custom_role_id: null } });
+    }
+    return made;
+  });
   return { slot };
 }
 

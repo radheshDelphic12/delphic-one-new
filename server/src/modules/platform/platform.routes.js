@@ -159,7 +159,7 @@ router.get('/customers/:id', asyncHandler(async (req, res) => {
   return c && c.status !== 'deleted' ? ok(res, c) : problem(res, { error: 'customer_not_found' });
 }));
 router.post('/customers/:id/slots', asyncHandler(async (req, res) => {
-  const body = z.object({ email: z.string().email().optional(), label: z.string().max(80).optional() }).parse(req.body || {});
+  const body = z.object({ email: z.string().email().optional(), label: z.string().max(80).optional(), is_admin: z.boolean().optional() }).parse(req.body || {});
   const r = await credits.createSlot(z.string().uuid().parse(req.params.id), body);
   return r.error ? problem(res, r) : created(res, { id: r.slot.id });
 }));

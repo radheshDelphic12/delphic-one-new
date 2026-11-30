@@ -105,6 +105,26 @@ describe('add a slot', () => {
     expect(detail.slots.find((s) => s.id === r2.body.data.id).email).toBe('new.person@acme.example');
     expect((await api('post', `/customers/${customerId}/slots`, { email: 'not-an-email' })).status).toBe(422);
   });
+
+  test('extra admin slots: no limit, each pays the admin fee, and a member with that email becomes the workspace admin', async () => {
+    await prisma.saasCustomer.update({ where: { id: customerId }, data: { status: 'active' } });
+    const { org_id: orgId } = await prisma.saasCustomer.findUnique({ where: { id: customerId }, select: { org_id: true } });
+    const person = await createUser({ role: 'employee', withOrg: false });
+    await createOrgMembership(person.id, orgId, { role: 'employee' });
+    const made = [];
+    for (const email of [person.email.toUpperCase(), undefined, undefined]) {
+      const r = await api('post', `/customers/${customerId}/slots`, { is_admin: true, ...(email ? { email } : {}) });
+      expect(r.status).toBe(201);
+      made.push(r.body.data.id);
+    }
+    expect(await prisma.saasSlot.count({ where: { customer_id: customerId, is_admin: true } })).toBe(4); // the owner's + 3 extra
+    const linked = await prisma.saasSlot.findUnique({ where: { id: made[0] } });
+    expect(linked.user_id).toBe(person.id);
+    expect((await prisma.orgMembership.findFirst({ where: { org_id: orgId, person_id: person.id } })).role).toBe('admin');
+    const q = (await api('post', `/customers/${customerId}/quote`, { lines: [{ slot_id: made[1] }, { slot_id: adminSlot }] })).body.data;
+    expect(q.lines.filter((l) => l.module_code === 'ADMIN').map((l) => l.line_amount)).toEqual([500, 500]);
+    expect((await prisma.user.findUnique({ where: { id: person.id } })).role).toBe('employee'); // their global role is not touched
+  });
 });
 
 describe('orders and payments', () => {

@@ -233,7 +233,7 @@ function Customers({ canDelete }) {
   const save = useSave();
   const addSlot = async (e) => {
     e.preventDefault();
-    const body = { ...(adding.email.trim() ? { email: adding.email.trim() } : {}), ...(adding.label.trim() ? { label: adding.label.trim() } : {}) };
+    const body = { ...(adding.email.trim() ? { email: adding.email.trim() } : {}), ...(adding.label.trim() ? { label: adding.label.trim() } : {}), ...(adding.is_admin ? { is_admin: true } : {}) };
     const r = await save(() => apiClient.post(`/platform/customers/${adding.id}/slots`, body), 'Slot added', 'Could not add the slot');
     if (r) { setAdding(null); reload(); }
   };
@@ -254,6 +254,7 @@ function Customers({ canDelete }) {
               <form onSubmit={addSlot} className="flex flex-wrap items-end gap-3" data-testid={`add-slot-${c.id}`}>
                 <label className={labelCls}>User email (optional)<input type="email" className={inputCls} aria-label="Slot email" placeholder="Assign later" value={adding.email} onChange={(e) => setAdding({ ...adding, email: e.target.value })} /></label>
                 <label className={labelCls}>Label (optional)<input maxLength={80} className={inputCls} aria-label="Slot label" placeholder="e.g. Accounts" value={adding.label} onChange={(e) => setAdding({ ...adding, label: e.target.value })} /></label>
+                <label className="flex items-center gap-2 text-sm text-tertiary-700"><input type="checkbox" aria-label="Admin slot" checked={Boolean(adding.is_admin)} onChange={(e) => setAdding({ ...adding, is_admin: e.target.checked })} />Admin slot (full admin, admin fee on every renewal)</label>
                 <button type="submit" className="btn-primary">Add slot</button>
                 <button type="button" className="btn-ghost" onClick={() => setAdding(null)}>Cancel</button>
                 {c.status === 'trial' && <span className="text-xs text-tertiary-500">A trial can have up to {c.max_users} slots.</span>}
@@ -296,7 +297,7 @@ function Orders() {
       <p className="text-xs text-tertiary-500">Orders buy credit days of modules for a customer&apos;s slots. Prices come from the price book in force today and GST from the settings; nothing is typed in by hand. Payments are recorded here (bank transfer) or arrive through the payment webhook.</p>
       <form onSubmit={preview} className="flex flex-wrap items-end gap-3 rounded-2xl border border-tertiary-100 bg-white p-4">
         <label className={labelCls}>Customer<select required className={inputCls} aria-label="Customer" value={customerId} onChange={(e) => setCustomerId(e.target.value)}><option value="">Choose</option>{customers.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></label>
-        <label className={labelCls}>Slot<select required className={inputCls} aria-label="Slot" value={pick.slot_id} onChange={(e) => setPick({ ...pick, slot_id: e.target.value })}><option value="">Choose</option>{(detail?.slots || []).map((s) => <option key={s.id} value={s.id}>{s.is_admin ? 'Admin' : (s.email || s.label || 'Unassigned')}</option>)}</select></label>
+        <label className={labelCls}>Slot<select required className={inputCls} aria-label="Slot" value={pick.slot_id} onChange={(e) => setPick({ ...pick, slot_id: e.target.value })}><option value="">Choose</option>{(detail?.slots || []).map((s) => <option key={s.id} value={s.id}>{s.is_admin ? `Admin${s.email ? ` - ${s.email}` : ''}` : (s.email || s.label || 'Unassigned')}</option>)}</select></label>
         <label className={labelCls}>Module<select className={inputCls} aria-label="Order module" value={pick.code} onChange={(e) => setPick({ ...pick, code: e.target.value })}><option value="">None (Basic View only)</option>{mods.modules.filter((m) => m.active && !m.coming_soon).map((m) => <option key={m.code} value={m.code}>{m.code} {m.name}</option>)}</select></label>
         <label className={labelCls}>Days<input type="number" min="1" className={inputCls} placeholder="default" value={pick.days} onChange={(e) => setPick({ ...pick, days: e.target.value })} /></label>
         <button type="submit" className="btn-secondary">Price it</button>
