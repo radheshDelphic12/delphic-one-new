@@ -6,6 +6,7 @@ import { useAuth } from '../../lib/authContext.jsx';
 import LeaveBalancesPanel from '../leave/LeaveBalancesPanel.jsx';
 import AnnouncementsCard from './AnnouncementsCard.jsx';
 import MyWorkCard from './MyWorkCard.jsx';
+import MyTeamsCard from './MyTeamsCard.jsx';
 import TeamAllocationCard from './TeamAllocationCard.jsx';
 import CelebrationBadge from './CelebrationBadge.jsx';
 import BenchCard from './BenchCard.jsx';
@@ -83,6 +84,7 @@ function ModernDashboard() {
       </div>
       {/* birthdays and work anniversaries of the next 14 days (hidden when there are none) */}
       <MyWorkCard />
+      <MyTeamsCard />
       {user?.active_org?.is_master_workspace && <TeamAllocationCard />}
       <AnnouncementsCard />
     </div>
@@ -128,6 +130,7 @@ export default function LightweightDashboard({ orgName, isAdmin = false }) {
         ))}
       </div>
       <MyWorkCard />
+      <MyTeamsCard />
       {user?.active_org?.is_master_workspace && <TeamAllocationCard />}
       <AnnouncementsCard />
       {isAdmin && <BenchCard />}

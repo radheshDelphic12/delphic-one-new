@@ -153,4 +153,20 @@ async function setPersonTeams(orgId, membershipId, teamIds) {
   return personTeams(orgId, membershipId);
 }
 
-module.exports = { teamSchema, teamUpdateSchema, membersSchema, personTeamsSchema, list, people, create, update, remove, setMembers, teamsForCompany, personTeams, setPersonTeams };
+/** The signed-in person's own teams (as a member or as the lead), with the lead, the companies and the other members, for the Dashboard. */
+async function myTeams(userId) {
+  const teams = await prisma.crossFunctionalTeam.findMany({
+    where: { deleted_at: null, OR: [{ members: { some: { user_id: userId } } }, { lead_user_id: userId }] },
+    include: { members: true },
+    orderBy: { name: 'asc' },
+  });
+  if (!teams.length) return [];
+  const orgs = await groupOrgs([...new Set(teams.map((t) => t.org_group_id))]);
+  return (await shape(teams, orgs)).map(({ id, name, description, companies, all_companies, lead, members, member_count }) => ({
+    id, name, description, companies, all_companies, lead, member_count,
+    is_lead: lead?.id === userId,
+    members: members.map(({ user_id, name: memberName, company }) => ({ user_id, name: memberName, company, is_me: user_id === userId })),
+  }));
+}
+
+module.exports = { teamSchema, teamUpdateSchema, membersSchema, personTeamsSchema, list, people, create, update, remove, setMembers, teamsForCompany, personTeams, setPersonTeams, myTeams };

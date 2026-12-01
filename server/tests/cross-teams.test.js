@@ -57,3 +57,21 @@ test('from a company: the teams open to it, and an employee in several teams', a
   // a plain employee cannot use the group screen
   expect((await authed(request(app).get('/api/v1/group-teams'), (await loginAs(ann)).access_token)).status).toBe(403);
 });
+
+test('an employee sees the teams they are part of (member or lead), with the lead, companies and other members', async () => {
+  const t1 = (await g('post', '').send({ name: 'Growth squad', description: 'Sales + tech', company_ids: [alpha.id, beta.id], lead_user_id: bob.id })).body.data;
+  await g('put', `/${t1.id}/members`).send({ members: [{ user_id: ann.id }, { user_id: bob.id }] });
+  await g('post', '').send({ name: 'Not mine', company_ids: [] });
+  const annToken = (await loginAs(ann)).access_token;
+  const mine = await authed(request(app).get('/api/v1/cross-teams/mine'), annToken);
+  expect(mine.status).toBe(200);
+  expect(mine.body.data).toHaveLength(1);
+  expect(mine.body.data[0]).toMatchObject({ name: 'Growth squad', description: 'Sales + tech', is_lead: false, member_count: 2, lead: { name: 'Bob Beta' } });
+  expect(mine.body.data[0].companies.map((c) => c.name).sort()).toEqual(['Alpha Co', 'Beta Co']);
+  expect(mine.body.data[0].members.map((m) => [m.name, m.is_me])).toEqual([['Ann Alpha', true], ['Bob Beta', false]]);
+  const bobMine = (await authed(request(app).get('/api/v1/cross-teams/mine'), (await loginAs(bob)).access_token)).body.data;
+  expect(bobMine.map((t) => [t.name, t.is_lead])).toEqual([['Growth squad', true]]);
+  // someone in no team gets an empty list
+  const sup = (await authed(request(app).get('/api/v1/cross-teams/mine'), superToken)).body.data;
+  expect(sup).toEqual([]);
+});

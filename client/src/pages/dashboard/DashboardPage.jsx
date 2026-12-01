@@ -34,6 +34,7 @@ import SpeakUpDashboardCard from '../speakup/SpeakUpDashboardCard.jsx';
 import BenchCard from './BenchCard.jsx';
 import TeamAllocationCard from './TeamAllocationCard.jsx';
 import MyWorkCard from './MyWorkCard.jsx';
+import MyTeamsCard from './MyTeamsCard.jsx';
 
 const cardMotion = {
   initial: { opacity: 0, y: 12 },
@@ -432,6 +433,7 @@ export default function DashboardPage() {
           {/* everyone: the projects you are on and the hours you logged, by week / month / quarter / year */}
           <motion.div {...cardMotion}>
             <MyWorkCard />
+            <MyTeamsCard />
           </motion.div>
 
           <motion.div {...cardMotion}>

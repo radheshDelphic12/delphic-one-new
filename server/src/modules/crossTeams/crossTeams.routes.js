@@ -44,6 +44,8 @@ group.put('/:id/members', asyncHandler(async (req, res) => {
 const company = express.Router();
 company.use(authenticate, requireOrgMembership);
 company.get('/', asyncHandler(async (req, res) => ok(res, await service.teamsForCompany(req.user.org_id))));
+// Every employee: the cross-functional teams they are part of (Dashboard > My cross-functional teams)
+company.get('/mine', asyncHandler(async (req, res) => ok(res, await service.myTeams(req.user.id))));
 company.get('/people/:membershipId', asyncHandler(async (req, res) => {
   const r = await service.personTeams(req.user.org_id, uuid.parse(req.params.membershipId));
   return r.error ? problem(res, r) : ok(res, r);
