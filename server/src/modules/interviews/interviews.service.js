@@ -222,12 +222,30 @@ function serializeCalendarEvent(round, user) {
   };
 }
 
+// The recruitment pages whose view lets a person see every interview / meeting on the calendar (company on permissions).
+const CALENDAR_ALL_PERMISSIONS = ['pipeline.view', 'requirements.view', 'submissions.view', 'accounts.view'];
+
+/**
+ * Whether the calendar's "All" is open to this person. On the plain roles: admin, recruiter, sales, BDA. In a company on
+ * permissions the role is derived and can say 'admin' or 'employee' for the same recruiter, so it is decided by the permissions:
+ * anyone above employee level, or anyone who may view the recruitment pipeline, requirements, submissions or accounts.
+ * The calendar page applies the same rule to show the button (client/src/pages/calendar/CalendarPage.jsx).
+ */
+function seesAllCalendar(user) {
+  const access = user?.access;
+  if (access?.mode === 'permissions') {
+    if (access.level && access.level !== 'employee') return true;
+    return CALENDAR_ALL_PERMISSIONS.some((k) => Boolean(access.permissions?.[k]));
+  }
+  return ['admin', 'recruiter', 'sales', 'bda'].includes(user?.role);
+}
+
 async function listForCalendar(user, opts = {}) {
   const def = monthRange();
   const from = opts.from ? new Date(opts.from) : def.from;
   const to = opts.to ? new Date(opts.to) : def.to;
   // A plain employee only ever sees the interviews / meetings they are part of, whatever the request says.
-  const mine = opts.mine === '1' || !['admin', 'recruiter', 'sales', 'bda'].includes(user?.role);
+  const mine = opts.mine === '1' || !seesAllCalendar(user);
   const audience = opts.audience || 'all';
   const sort = opts.sort || 'time';
 
@@ -367,6 +385,7 @@ async function cancelRound(id, { reason }, user) {
 
 module.exports = {
   listForCalendar,
+  seesAllCalendar,
   submitFeedback,
   cancelRound,
   serializeCalendarEvent,
