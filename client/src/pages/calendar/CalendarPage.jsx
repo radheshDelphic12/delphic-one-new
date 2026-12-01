@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { CalendarDays, CalendarX, ChevronLeft, ChevronRight, MailPlus, Plus } from 'lucide-react';
 import apiClient from '../../lib/apiClient.js';
 import { useAuth } from '../../lib/authContext.jsx';
+import { hasNeed, isPermissionMode } from '../../lib/access.js';
 import { useAlerts } from '../../lib/alerts/alertContext.jsx';
 import { apiErrorMessage } from '../../lib/alerts/apiErrorMessage.js';
 import Skeleton from '../../components/ui/Skeleton.jsx';
@@ -65,7 +66,11 @@ export default function CalendarPage() {
   const [inviteOpen, setInviteOpen] = useState(false);
   const [view, setView] = useState(readStoredView);
   const [anchor, setAnchor] = useState(() => startOfDay(new Date()));
-  const seesEveryone = ['admin', 'recruiter', 'sales', 'bda'].includes(user?.role);
+  // "All" (every interview / meeting): the same rule as the server (interviews.service seesAllCalendar). In a company on permissions
+  // the role is derived and can read 'employee' for a recruiter, so there it follows the recruitment view permissions instead.
+  const seesEveryone = isPermissionMode(user)
+    ? hasNeed(user, ['pipeline.view', 'requirements.view', 'submissions.view', 'accounts.view'])
+    : ['admin', 'recruiter', 'sales', 'bda'].includes(user?.role);
   const [scope, setScope] = useState(user?.role === 'recruiter' || !seesEveryone ? 'mine' : 'all');
   const [statusFilter, setStatusFilter] = useState('all');
   const [audience, setAudience] = useState('all');
