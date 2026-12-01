@@ -321,7 +321,11 @@ describe('group deployments', () => {
     expect((await log(empToken)).status).toBe(201);
     expect((await log(empToken, { location_mode: 'remote', hours: 6, activities: 'Same day edited' })).status).toBe(201); // one row per day
     await log(empToken, { log_date: day(0), hours: 7 });
-    const logs = (await e(`/${d.id}/logs`, empToken)).body.data;
+    // the logs are read a month at a time: on the 1st, yesterday is in last month, so read both months then
+    const months = [...new Set([day(-1), day(0)].map((x) => x.slice(0, 7)))];
+    const pages = await Promise.all(months.map(async (m) => (await e(`/${d.id}/logs?month=${m}`, empToken)).body.data));
+    const sum = (k) => pages.reduce((a, p) => a + p.summary[k], 0);
+    const logs = { logs: pages.flatMap((p) => p.logs), summary: { days: sum('days'), hours: sum('hours'), client_office_days: sum('client_office_days'), remote_days: sum('remote_days') } };
     expect(logs.logs).toHaveLength(2);
     expect(logs.logs.find((l) => l.log_date === day(-1))).toMatchObject({ location_mode: 'remote', hours: 6, activities: 'Same day edited' });
     expect(logs.summary).toMatchObject({ days: 2, hours: 13, client_office_days: 1, remote_days: 1 });
