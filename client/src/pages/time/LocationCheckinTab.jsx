@@ -7,6 +7,7 @@ import { allowed, isAdminUser } from '../../lib/access.js';
 import { useAlerts } from '../../lib/alerts/alertContext.jsx';
 import { apiErrorMessage } from '../../lib/alerts/apiErrorMessage.js';
 import Modal from '../../components/ui/Modal.jsx';
+import DashCard, { DashCardHeader } from '../dashboard/DashCard.jsx';
 import { CHECKIN_RESULT_LABEL, CHECKIN_COMPARISON_LABEL, CHECKIN_PLACE_LABEL, hoursMinutes, clock } from './checkinLabels.js';
 
 // Location check-in (Delphic Global, full-time employees). Kept apart from Attendance: nothing here marks a day present or touches pay.
@@ -121,7 +122,7 @@ function SessionsLine({ rec }) {
   );
 }
 
-function MyCheckin({ showHistory = true }) {
+function MyCheckin({ showHistory = true, bare = false }) {
   const { pushError, pushSuccess } = useAlerts();
   const [today, setToday] = useState(null);
   const [history, setHistory] = useState([]);
@@ -178,8 +179,42 @@ function MyCheckin({ showHistory = true }) {
   if (!today.eligible) return <p className="rounded-xl bg-tertiary-50 px-4 py-3 text-sm text-tertiary-700">Workplace check-in is for full-time employees.</p>;
   const rec = today.record;
   const at = new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: false, timeZone: 'Asia/Kolkata' });
+  const actions = (
+    <>
+      {(!rec || !rec.currently_in) && !camera && <button type="button" disabled={busy} className="btn-primary inline-flex items-center gap-2" onClick={() => ask('in')}><LogIn className="h-4 w-4" /> {rec ? 'Check in again' : 'Check in'}</button>}
+      {(!rec || !rec.currently_in) && !camera && today.selfie_mode === 'optional' && <button type="button" disabled={busy} className="btn-secondary inline-flex items-center gap-2" onClick={() => ask('in', true)}><Camera className="h-4 w-4" /> {rec ? 'Check in again with a selfie' : 'Check in with a selfie'}</button>}
+      {rec?.currently_in && <button type="button" disabled={busy} className="btn-secondary inline-flex items-center gap-2" onClick={() => ask('out')}><LogOut className="h-4 w-4" /> Check out</button>}
+      {busy && <span className="text-sm text-tertiary-500">Getting your location…</span>}
+    </>
+  );
+  const awayFromBase = today.place && today.place.kind !== 'base';
   return (
     <div className="space-y-4">
+      {bare ? (
+        <div className="space-y-4">
+          <dl className="grid grid-cols-1 divide-tertiary-100 overflow-hidden rounded-xl border border-tertiary-100 sm:grid-cols-3 sm:divide-x max-sm:divide-y">
+            <div className="px-4 py-3"><dt className="text-[11px] font-medium uppercase tracking-wider text-tertiary-500">Today</dt><dd className="mt-1 text-sm font-semibold text-tertiary-900">{PLACE[today.planned_place]}</dd></div>
+            <div className="px-4 py-3"><dt className="text-[11px] font-medium uppercase tracking-wider text-tertiary-500">{awayFromBase ? 'Checked against' : 'Office'}</dt><dd className="mt-1 truncate text-sm font-semibold text-tertiary-900">{today.office_name || 'Not set'}{awayFromBase ? <span className="ml-1 text-xs font-normal text-tertiary-500">({today.place.kind === 'site' ? 'work site' : 'other office'}{today.place.purpose ? `, ${today.place.purpose}` : ''})</span> : null}</dd></div>
+            <div className="px-4 py-3"><dt className="text-[11px] font-medium uppercase tracking-wider text-tertiary-500">Late after</dt><dd className="mt-1 text-sm font-semibold text-tertiary-900">{minutesToTime(today.late_after_minutes)}{today.shift ? <span className="ml-1 text-xs font-normal text-tertiary-500">{today.shift.name}</span> : null}</dd></div>
+          </dl>
+          {today.planned_place === 'office' && !today.office_configured && <p className="text-xs text-amber-700">Your office has no map point yet, so your location cannot be compared. Ask an admin to set it.</p>}
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="min-w-0">
+              {rec ? (
+                <div className="flex flex-wrap items-center gap-2 text-sm">
+                  <span className="text-tertiary-600">First in <b className="text-tertiary-900">{clock(rec.check_in_at)}</b></span>
+                  <Pill result={rec.check_in_result} />
+                  {rec.late_minutes > 0 && <span className="rounded-full bg-red-50 px-2.5 py-0.5 text-xs font-medium text-red-700">{hoursMinutes(rec.late_minutes)} late</span>}
+                  {rec.out_of_desk_minutes > 0 && <span className="rounded-full bg-amber-50 px-2.5 py-0.5 text-xs font-medium text-amber-700">{hoursMinutes(rec.out_of_desk_minutes)} out of desk today</span>}
+                </div>
+              ) : <p className="text-sm text-tertiary-500">You have not checked in yet today.</p>}
+              {rec && !rec.currently_in && <p className="mt-1 text-xs text-tertiary-500">You are checked out. Tap “Check in again” if that was a mistake or you are back.</p>}
+              <SessionsLine rec={rec} />
+            </div>
+            <div className="flex flex-wrap items-center gap-2">{actions}</div>
+          </div>
+        </div>
+      ) : (
       <div className="rounded-2xl border border-tertiary-100 bg-white p-4 shadow-card">
         <div className="flex flex-wrap items-center gap-x-6 gap-y-1 text-sm text-tertiary-600">
           <span>Today: <b className="text-tertiary-900">{PLACE[today.planned_place]}</b></span>
@@ -187,12 +222,7 @@ function MyCheckin({ showHistory = true }) {
           <span>Late after: <b className="text-tertiary-900">{minutesToTime(today.late_after_minutes)}</b>{today.shift ? <span className="ml-1 text-xs">({today.shift.name})</span> : null}</span>
         </div>
         {today.planned_place === 'office' && !today.office_configured && <p className="mt-2 text-xs text-amber-700">Your office has no map point yet, so your location cannot be compared. Ask an admin to set it.</p>}
-        <div className="mt-4 flex flex-wrap items-center gap-3">
-          {(!rec || !rec.currently_in) && !camera && <button type="button" disabled={busy} className="btn-primary inline-flex items-center gap-2" onClick={() => ask('in')}><LogIn className="h-4 w-4" /> {rec ? 'Check in again' : 'Check in'}</button>}
-          {(!rec || !rec.currently_in) && !camera && today.selfie_mode === 'optional' && <button type="button" disabled={busy} className="btn-secondary inline-flex items-center gap-2" onClick={() => ask('in', true)}><Camera className="h-4 w-4" /> {rec ? 'Check in again with a selfie' : 'Check in with a selfie'}</button>}
-          {rec?.currently_in && <button type="button" disabled={busy} className="btn-secondary inline-flex items-center gap-2" onClick={() => ask('out')}><LogOut className="h-4 w-4" /> Check out</button>}
-          {busy && <span className="text-sm text-tertiary-500">Getting your location…</span>}
-        </div>
+        <div className="mt-4 flex flex-wrap items-center gap-3">{actions}</div>
         {rec && (
           <div className="mt-4 flex flex-wrap items-center gap-3 text-sm">
             <span>First in <b>{clock(rec.check_in_at)}</b></span>
@@ -204,7 +234,8 @@ function MyCheckin({ showHistory = true }) {
         )}
         <SessionsLine rec={rec} />
       </div>
-      {camera && <SelfieCapture onCancel={() => setCamera(false)} onCapture={(blob) => send('/location-checkin/check-in', blob)} />}
+      )}
+      {camera &&<SelfieCapture onCancel={() => setCamera(false)} onCapture={(blob) => send('/location-checkin/check-in', blob)} />}
       <Modal
         open={Boolean(confirm)}
         title={confirm?.type === 'out' ? 'Check out now?' : rec ? 'Check in again?' : 'Check in now?'}
@@ -246,7 +277,7 @@ function MyCheckin({ showHistory = true }) {
 }
 
 /** Highlighted check-in card for the dashboard (Delphic Global, full-time employees); hidden for everyone else. */
-export function DashboardCheckinCard() {
+export function DashboardCheckinCard({ className = '' }) {
   const { user } = useAuth();
   const { hash } = useLocation();
   const [eligible, setEligible] = useState(false);
@@ -261,10 +292,10 @@ export function DashboardCheckinCard() {
   }, [eligible, hash]);
   if (!isMaster || !eligible) return null;
   return (
-    <section id="workplace-checkin" className="rounded-2xl border border-primary-200 bg-primary-50/40 p-4 shadow-card">
-      <h2 className="mb-3 flex items-center gap-2 font-heading text-sm font-semibold text-tertiary-900"><MapPin className="h-4 w-4 text-primary-600" aria-hidden="true" />Workplace check-in</h2>
-      <MyCheckin showHistory={false} />
-    </section>
+    <DashCard id="workplace-checkin" className={className}>
+      <DashCardHeader icon={MapPin} title="Workplace check-in" hint="Your location is recorded with each check-in and check-out" />
+      <div className="flex-1 px-5 py-4"><MyCheckin showHistory={false} bare /></div>
+    </DashCard>
   );
 }
 

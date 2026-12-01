@@ -35,6 +35,8 @@ import BenchCard from './BenchCard.jsx';
 import TeamAllocationCard from './TeamAllocationCard.jsx';
 import MyWorkCard from './MyWorkCard.jsx';
 import MyTeamsCard from './MyTeamsCard.jsx';
+import CelebrationBadge from './CelebrationBadge.jsx';
+import { DashboardHero } from './HeroBanner.jsx';
 
 const cardMotion = {
   initial: { opacity: 0, y: 12 },
@@ -353,13 +355,17 @@ export default function DashboardPage() {
   // dashboard-chart access — a role without it (e.g. employee/IT) gets the
   // lightweight landing page even inside the master workspace.
   if (!user?.active_org?.is_master_workspace || !can('viewDashboardCharts')) {
-    return <LightweightDashboard orgName={user?.active_org?.name} isAdmin={role === 'admin'} />;
+    return <LightweightDashboard isAdmin={role === 'admin'} />;
   }
 
   return (
-    <div className="space-y-5">
-      <DashboardCheckinCard />
-      <SpeakUpDashboardCard />
+    <div className="space-y-6">
+      <DashboardHero />
+      <CelebrationBadge variant="section" />
+      <div className="grid grid-cols-1 gap-6 xl:grid-cols-3">
+        <DashboardCheckinCard className="h-full xl:col-span-2" />
+        <SpeakUpDashboardCard className="h-full" />
+      </div>
       {showDeptFilter && (
         <div className="mt-3 rounded-2xl border border-tertiary-100 bg-white px-4 py-3 shadow-card">
           <FilterBar
@@ -433,11 +439,11 @@ export default function DashboardPage() {
           {/* everyone: the projects you are on and the hours you logged, by week / month / quarter / year */}
           <motion.div {...cardMotion}>
             <MyWorkCard />
-            <MyTeamsCard />
           </motion.div>
 
-          <motion.div {...cardMotion}>
-            <AnnouncementsCard />
+          <motion.div {...cardMotion} className="grid grid-cols-1 items-start gap-6 xl:grid-cols-3">
+            <MyTeamsCard className="xl:col-span-2" />
+            <AnnouncementsCard showEmpty />
           </motion.div>
 
           {role === 'admin' && (

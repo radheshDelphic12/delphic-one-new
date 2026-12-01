@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { ChevronLeft, ChevronRight, FolderKanban } from 'lucide-react';
 import apiClient from '../../lib/apiClient.js';
 import useSavedState from '../../lib/useSavedState.js';
+import DashCard, { DashCardHeader, initialsOf, toneFor } from './DashCard.jsx';
 
 const PERIODS = [['week', 'Week'], ['month', 'Month'], ['quarter', 'Quarter'], ['year', 'Year']];
 const fmt = (h) => (h ? Number(h).toLocaleString(undefined, { maximumFractionDigits: 2 }) : '');
@@ -24,9 +25,8 @@ export default function MyWorkCard() {
   }, [period, date]);
   if (hidden || (data && data.projects.length === 0 && !date && period === 'week' && data.total_hours === 0 && data.projects.every((p) => !p.allocated))) return null;
   return (
-    <section className="overflow-hidden rounded-2xl border border-tertiary-100 bg-white shadow-card" data-testid="my-work-card">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-tertiary-100 px-4 py-3">
-        <h2 className="flex items-center gap-2 font-heading text-sm font-semibold text-tertiary-900"><FolderKanban className="h-4 w-4 text-primary-600" /> My projects</h2>
+    <DashCard testId="my-work-card">
+      <DashCardHeader icon={FolderKanban} title="My projects" hint="Projects you are allocated to and the hours you logged">
         <div className="flex flex-wrap items-center gap-2">
           <div className="inline-flex rounded-lg border border-tertiary-200 p-0.5">
             {PERIODS.map(([k, l]) => <button key={k} type="button" onClick={() => { setPeriod(k); setDate(''); }} data-testid={`my-work-${k}`} className={`rounded-md px-2 py-0.5 text-xs ${period === k ? 'bg-primary-600 text-white' : 'text-tertiary-600'}`}>{l}</button>)}
@@ -37,35 +37,35 @@ export default function MyWorkCard() {
             <button type="button" aria-label="Next" className="rounded border border-tertiary-200 p-0.5" disabled={!data} onClick={() => setDate(data.next)}><ChevronRight className="h-3.5 w-3.5" /></button>
           </span>
         </div>
-      </div>
-      {!data ? <p className="px-4 py-3 text-sm text-tertiary-500">Loading...</p> : data.projects.length === 0 ? <p className="px-4 py-3 text-sm text-tertiary-500">No projects in this period.</p> : (
+      </DashCardHeader>
+      {!data ? <p className="px-5 py-4 text-sm text-tertiary-500">Loading...</p> : data.projects.length === 0 ? <p className="px-5 py-4 text-sm text-tertiary-500">No projects in this period.</p> : (
         <div className="overflow-x-auto">
           <table className="min-w-full text-sm">
-            <thead className="bg-canvas-muted text-left text-[11px] uppercase text-tertiary-500">
+            <thead className="bg-tertiary-50/70 text-left text-[11px] font-medium uppercase tracking-wider text-tertiary-500">
               <tr>
-                <th className="px-3 py-2">Project</th>
+                <th className="px-5 py-2.5">Project</th>
                 {data.parts.map((p) => <th key={p.key} className="whitespace-nowrap px-2 py-2 text-right">{p.label}</th>)}
-                <th className="px-3 py-2 text-right">Total h</th>
+                <th className="px-5 py-2.5 text-right">Total h</th>
               </tr>
             </thead>
             <tbody>
               {data.projects.map((r) => (
-                <tr key={r.id} className="border-t border-tertiary-100" data-testid="my-work-row">
-                  <td className="px-3 py-2"><span className="font-medium text-tertiary-900">{r.name}</span>
-                    <span className="block text-[11px] text-tertiary-500">{[r.client, r.allocated ? `allocated${r.allocation?.percent != null ? ` ${r.allocation.percent}%` : ''}${r.allocation?.to ? ` until ${r.allocation.to}` : ''}` : 'hours logged, not allocated'].filter(Boolean).join(' · ')}</span></td>
-                  {data.parts.map((p) => <td key={p.key} className={`px-2 py-2 text-right tabular-nums ${r.by_part[p.key] ? 'text-tertiary-900' : 'text-tertiary-300'}`}>{fmt(r.by_part[p.key]) || '-'}</td>)}
-                  <td className="px-3 py-2 text-right font-semibold tabular-nums">{fmt(r.hours) || 0}</td>
+                <tr key={r.id} className="border-t border-tertiary-100 transition-colors hover:bg-tertiary-50/50" data-testid="my-work-row">
+                  <td className="px-5 py-2.5"><div className="flex items-center gap-3"><span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-xs font-bold ${toneFor(r.name)}`} aria-hidden="true">{initialsOf(r.name)}</span><span className="min-w-0"><span className="block font-medium text-tertiary-900">{r.name}</span>
+                    <span className="block text-[11px] text-tertiary-500">{[r.client, r.allocated ? `allocated${r.allocation?.percent != null ? ` ${r.allocation.percent}%` : ''}${r.allocation?.to ? ` until ${r.allocation.to}` : ''}` : 'hours logged, not allocated'].filter(Boolean).join(' · ')}</span></span></div></td>
+                  {data.parts.map((p) => <td key={p.key} className={`px-2 py-2 text-right tabular-nums ${r.by_part[p.key] ? 'text-tertiary-900' : 'text-tertiary-300'}`}>{fmt(r.by_part[p.key])}</td>)}
+                  <td className="px-5 py-2.5 text-right"><span className={`inline-flex min-w-[2.5rem] justify-center rounded-full px-2.5 py-0.5 text-xs font-semibold tabular-nums ${r.hours ? "bg-primary-50 text-primary-800" : "bg-tertiary-50 text-tertiary-500"}`}>{fmt(r.hours) || 0}</span></td>
                 </tr>
               ))}
-              <tr className="border-t border-tertiary-200 bg-canvas-muted text-xs font-semibold">
-                <td className="px-3 py-2">Total</td>
-                {data.parts.map((p) => <td key={p.key} className="px-2 py-2 text-right tabular-nums">{fmt(data.totals[p.key]) || '-'}</td>)}
-                <td className="px-3 py-2 text-right tabular-nums">{fmt(data.total_hours) || 0}</td>
+              <tr className="border-t border-tertiary-200 bg-tertiary-50/70 text-xs font-semibold text-tertiary-900">
+                <td className="px-5 py-2.5">Total</td>
+                {data.parts.map((p) => <td key={p.key} className="px-2 py-2 text-right tabular-nums">{fmt(data.totals[p.key])}</td>)}
+                <td className="px-5 py-2.5 text-right tabular-nums">{fmt(data.total_hours) || 0}</td>
               </tr>
             </tbody>
           </table>
         </div>
       )}
-    </section>
+    </DashCard>
   );
 }

@@ -1,0 +1,125 @@
+import { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { ArrowRight, CalendarClock, CloudSun, Moon, Sun } from 'lucide-react';
+import apiClient from '../../lib/apiClient.js';
+import { useAuth } from '../../lib/authContext.jsx';
+import { usePermissions } from '../../lib/permissions.js';
+import { quickLinksFor } from './quickLinks.js';
+
+const TODAY_LABEL = { present: 'Present', absent: 'Absent', half_day: 'Half day', leave: 'On leave', holiday: 'Holiday', wfh: 'Working from home' };
+const TODAY_TONE = { present: 'bg-green-50 text-green-700', absent: 'bg-red-50 text-red-700', half_day: 'bg-amber-50 text-amber-700', leave: 'bg-purple-50 text-purple-700', holiday: 'bg-cyan-50 text-cyan-700', wfh: 'bg-blue-50 text-blue-700' };
+
+/** Today's attendance of the signed-in person, or null while it is not marked. */
+function useTodayStatus() {
+  const [status, setStatus] = useState(null);
+  useEffect(() => {
+    const today = new Date().toLocaleDateString('en-CA');
+    apiClient.get('/attendance/me', { params: { from: today, to: today } })
+      .then(({ data }) => {
+        const row = (data.data || []).find((r) => String(r.work_date || r.date).slice(0, 10) === today);
+        const day = (data.calendar_days || []).find((d) => d.date === today);
+        setStatus(row?.status || day?.kind || null);
+      })
+      .catch(() => setStatus(null));
+  }, []);
+  return status;
+}
+
+/** The banner for whoever is signed in: their name, today's status and the shortcuts of their own panel. Used by every home dashboard. */
+export function DashboardHero() {
+  const { user } = useAuth();
+  const { can } = usePermissions(user);
+  const today = useTodayStatus();
+  return (
+    <HeroBanner
+      orgName={user?.active_org?.name || 'Dashboard'}
+      firstName={String(user?.name || '').trim().split(/\s+/)[0]}
+      todayLabel={today ? (TODAY_LABEL[today] || today) : 'Not marked yet'}
+      todayTone={today ? TODAY_TONE[today] : ''}
+      links={quickLinksFor(user, can)}
+    />
+  );
+}
+
+// The banner follows the time of day: a bright sky in the morning, a deeper blue in the afternoon, night indigo in the evening.
+const MOODS = {
+  morning: { hello: 'Good morning', line: 'A fresh start - have a great day ahead.', icon: Sun, bg: 'from-sky-500 via-primary-600 to-primary-700', glow: 'bg-amber-300/40', iconCls: 'text-amber-200' },
+  afternoon: { hello: 'Good afternoon', line: 'Hope your day is going well.', icon: CloudSun, bg: 'from-primary-600 via-primary-700 to-primary-800', glow: 'bg-sky-300/30', iconCls: 'text-sky-100' },
+  evening: { hello: 'Good evening', line: 'Wrapping up? Do not forget to check out.', icon: Moon, bg: 'from-indigo-900 via-primary-900 to-primary-800', glow: 'bg-indigo-300/25', iconCls: 'text-indigo-100' },
+};
+const moodOf = (h) => (h < 12 ? 'morning' : h < 17 ? 'afternoon' : 'evening');
+
+// Small stars for the evening banner (decoration only).
+const STARS = [
+  { top: '18%', right: '30%' }, { top: '34%', right: '22%' }, { top: '14%', right: '12%' }, { top: '62%', right: '28%' }, { top: '48%', right: '8%' },
+];
+
+function useNow() {
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => {
+    const id = setInterval(() => setNow(new Date()), 15000);
+    return () => clearInterval(id);
+  }, []);
+  return now;
+}
+
+/**
+ * Home dashboard header: the greeting, today's attendance status and the link to it, with a live clock, in a banner that follows the
+ * time of day. The quick links sit under it as their own row of tiles, each with its module's colour.
+ */
+export default function HeroBanner({ orgName, firstName, todayLabel, todayTone, links }) {
+  const now = useNow();
+  const mood = MOODS[moodOf(now.getHours())];
+  const MoodIcon = mood.icon;
+  const time = now.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: true });
+  const dateLabel = now.toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+  return (
+    <div className="space-y-4">
+      <section className={`relative overflow-hidden rounded-2xl bg-gradient-to-br ${mood.bg} text-white shadow-lg shadow-primary-900/10`}>
+        {/* decoration only: a soft glow, the time-of-day symbol and (in the evening) a few stars */}
+        <div className={`pointer-events-none absolute -right-10 -top-16 h-64 w-64 rounded-full ${mood.glow} blur-3xl`} aria-hidden="true" />
+        <MoodIcon className={`pointer-events-none absolute -bottom-10 right-[22%] hidden h-44 w-44 opacity-[0.12] lg:block ${mood.iconCls}`} strokeWidth={1.25} aria-hidden="true" />
+        {moodOf(now.getHours()) === 'evening' && STARS.map((s, i) => <span key={i} className="pointer-events-none absolute h-1 w-1 rounded-full bg-white/70 motion-safe:animate-pulse" style={s} aria-hidden="true" />)}
+
+        <div className="relative flex flex-col gap-6 px-6 py-6 md:px-8 lg:flex-row lg:items-center lg:justify-between">
+          <div className="min-w-0">
+            <span className="inline-flex items-center gap-2 rounded-full bg-white/15 px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.12em] text-white/90 ring-1 ring-inset ring-white/20">
+              <MoodIcon className={`h-3.5 w-3.5 ${mood.iconCls}`} aria-hidden="true" />{orgName}
+            </span>
+            <h1 className="mt-3 font-heading text-3xl font-semibold tracking-tight md:text-[34px]">{mood.hello}{firstName ? `, ${firstName}` : ''}</h1>
+            <p className="mt-1.5 text-sm text-white/75">{mood.line}</p>
+            <div className="mt-5 flex flex-wrap items-center gap-3">
+              <span className="inline-flex items-center gap-2 rounded-full bg-white/10 px-3.5 py-2 text-sm ring-1 ring-inset ring-white/20">
+                <CalendarClock className="h-4 w-4 text-white/70" aria-hidden="true" />
+                <span className="text-white/80">Today</span>
+                <span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${todayTone || 'bg-white/90 text-tertiary-800'}`}>{todayLabel}</span>
+              </span>
+              <Link to="/attendance" className="inline-flex items-center gap-1.5 rounded-full bg-white px-4 py-2 text-sm font-semibold text-primary-800 shadow-sm transition hover:bg-primary-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-white">
+                View my attendance <ArrowRight className="h-4 w-4" aria-hidden="true" />
+              </Link>
+            </div>
+          </div>
+
+          <div className="shrink-0 rounded-2xl bg-white/10 px-6 py-4 text-center ring-1 ring-inset ring-white/20 backdrop-blur-sm lg:min-w-[220px]">
+            <p className="font-heading text-4xl font-semibold tabular-nums tracking-tight">{time}</p>
+            <p className="mt-1 text-xs font-medium text-white/75">{dateLabel}</p>
+          </div>
+        </div>
+      </section>
+
+      <nav aria-label="Quick links" className="grid grid-cols-1 gap-4 sm:grid-cols-2 2xl:grid-cols-4">
+        {links.map(({ to, label, description, icon: Icon, tint, bar }) => (
+          <Link key={to} to={to} className="group relative flex items-center gap-4 overflow-hidden rounded-2xl border border-tertiary-100 bg-white p-4 shadow-card transition hover:-translate-y-0.5 hover:shadow-cardHover focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-400">
+            <span className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl ${tint} transition group-hover:scale-105`}><Icon className="h-6 w-6" aria-hidden="true" /></span>
+            <span className="min-w-0 flex-1">
+              <span className="block text-[15px] font-semibold text-tertiary-900">{label}</span>
+              <span className="mt-0.5 block text-xs leading-relaxed text-tertiary-500">{description}</span>
+            </span>
+            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-tertiary-50 text-tertiary-400 transition group-hover:bg-primary-600 group-hover:text-white" aria-hidden="true"><ArrowRight className="h-4 w-4" /></span>
+            <span className={`absolute inset-x-0 bottom-0 h-1 origin-left scale-x-0 transition-transform duration-300 group-hover:scale-x-100 ${bar}`} aria-hidden="true" />
+          </Link>
+        ))}
+      </nav>
+    </div>
+  );
+}

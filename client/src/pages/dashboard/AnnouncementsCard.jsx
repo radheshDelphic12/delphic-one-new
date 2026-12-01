@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Cake, MessageSquare, PartyPopper, Send, Sparkles, X } from 'lucide-react';
+import { Cake, Megaphone, MessageSquare, PartyPopper, Send, Sparkles, X } from 'lucide-react';
 import apiClient from '../../lib/apiClient.js';
 import { useAlerts } from '../../lib/alerts/alertContext.jsx';
 import { apiErrorMessage } from '../../lib/alerts/apiErrorMessage.js';
+import DashCard, { DashCardHeader } from './DashCard.jsx';
 
 const when = (days) => (days === 0 ? 'Today' : days === 1 ? 'Tomorrow' : `In ${days} days`);
-const dayMonth = (iso) => new Date(`${iso}T00:00:00Z`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', timeZone: 'UTC' });
+const monthOf = (iso) => new Date(`${iso}T00:00:00Z`).toLocaleDateString('en-IN', { month: 'short', timeZone: 'UTC' });
+const dayOf = (iso) => new Date(`${iso}T00:00:00Z`).getUTCDate();
 
 // One neutral, professional label for the action so any kind of announcement (birthday, anniversary, an official notice) can reuse the card.
 const ACTION = 'Comment';
@@ -75,16 +77,16 @@ function Row({ icon: Icon, tone, item, text, kind, onWished }) {
 
   return (
     <li className={item.days_away === 0 ? 'bg-amber-50/60' : ''}>
-      <div className="flex items-center gap-3 px-4 py-2.5 text-sm max-sm:flex-wrap max-sm:gap-y-2">
-        <span className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full ${tone}`}><Icon className="h-4 w-4" /></span>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-5 py-3 text-sm">
+        <span className="flex w-11 shrink-0 flex-col overflow-hidden rounded-lg text-center ring-1 ring-tertiary-200" aria-hidden="true"><span className="bg-primary-600 py-0.5 text-[9px] font-bold uppercase tracking-wider text-white">{monthOf(item.date)}</span><span className="bg-white py-0.5 font-heading text-base font-bold leading-tight text-tertiary-900">{dayOf(item.date)}</span></span>
         <span className="min-w-0 flex-1">
           <span className="block truncate font-medium text-tertiary-900">{item.name}{item.is_me && <span className="ml-1.5 text-xs font-normal text-tertiary-500">(you)</span>}</span>
-          <span className="block truncate text-xs text-tertiary-500">{text}{item.department ? ` · ${item.department}` : ''}</span>
+          <span className="mt-0.5 flex items-center gap-1.5 truncate text-xs text-tertiary-500"><span className={`inline-flex h-4 w-4 shrink-0 items-center justify-center rounded ${tone}`}><Icon className="h-3 w-3" /></span>{text}{item.department ? ` · ${item.department}` : ''}</span>
         </span>
         {/* On phones the name gets the whole first line; the comments, button and date sit together on the second. */}
-        <div className={`ml-auto flex shrink-0 items-center gap-2 ${isToday ? 'max-sm:w-full max-sm:justify-between max-sm:pl-11' : ''}`}>
+        <div className={`ml-auto flex shrink-0 items-center gap-2 ${isToday ? 'w-full flex-wrap justify-between gap-y-2 pl-14' : ''}`}>
         {isToday && (
-          <span className="flex shrink-0 items-center gap-1">
+          <span className="flex min-w-0 flex-wrap items-center gap-1.5">
             {wishes.length > 0 && (
               <button
                 type="button"
@@ -114,7 +116,7 @@ function Row({ icon: Icon, tone, item, text, kind, onWished }) {
             {!item.is_me && item.wished_by_me && <span className="inline-flex items-center gap-1 rounded-full bg-success-50 px-2.5 py-0.5 text-xs font-medium text-success-700">You commented ✓</span>}
           </span>
         )}
-        <span className="shrink-0 text-xs text-tertiary-500">{when(item.days_away)} · {dayMonth(item.date)}</span>
+        <span className={`shrink-0 rounded-full px-2.5 py-0.5 text-xs font-medium ${item.days_away === 0 ? 'bg-amber-100 text-amber-800' : 'bg-tertiary-50 text-tertiary-600'}`}>{when(item.days_away)}</span>
         </div>
       </div>
       {composing && (
@@ -190,7 +192,7 @@ function Row({ icon: Icon, tone, item, text, kind, onWished }) {
 }
 
 /** Birthdays and work anniversaries in the next 14 days (day and month only; no birth year). Hidden when there are none. */
-export default function AnnouncementsCard({ days = 14, showEmpty = false }) {
+export default function AnnouncementsCard({ days = 14, showEmpty = false, className = '' }) {
   const [data, setData] = useState(null);
   const load = useCallback(() => {
     apiClient.get('/orgs/announcements', { params: { days } }).then(({ data: body }) => setData(body.data)).catch(() => {});
@@ -198,17 +200,20 @@ export default function AnnouncementsCard({ days = 14, showEmpty = false }) {
   useEffect(() => { load(); }, [load]);
   if (!data) return null;
   if (data.birthdays.length === 0 && data.anniversaries.length === 0) {
-    return showEmpty ? <p className="rounded-2xl border border-tertiary-100 bg-white px-4 py-6 text-center text-sm text-tertiary-500 shadow-card">No birthdays or work anniversaries in the next {data.days} days.</p> : null;
+    return showEmpty ? (
+      <DashCard id="announcements" className={className}>
+        <DashCardHeader icon={Megaphone} title="Announcements" hint={`Next ${data.days} days`} />
+        <p className="flex flex-1 items-center justify-center px-5 py-8 text-center text-sm text-tertiary-500">No birthdays or work anniversaries in the next {data.days} days.</p>
+      </DashCard>
+    ) : null;
   }
   return (
-    <section id="announcements" className="scroll-mt-4 overflow-hidden rounded-2xl border border-tertiary-100 bg-white shadow-card">
-      <h2 className="border-b border-tertiary-100 px-4 py-3 font-heading text-sm font-semibold text-tertiary-900">
-        Announcements <span className="ml-2 font-normal text-tertiary-400">next {data.days} days</span>
-      </h2>
+    <DashCard id="announcements" className={className}>
+      <DashCardHeader icon={Megaphone} title="Announcements" hint={`Next ${data.days} days`} />
       <ul className="divide-y divide-tertiary-100">
         {data.birthdays.map((b) => <Row key={`b-${b.org_membership_id}`} icon={Cake} tone="bg-pink-50 text-pink-600" item={b} text="Birthday" kind="birthday" onWished={load} />)}
         {data.anniversaries.map((a) => <Row key={`a-${a.org_membership_id}`} icon={PartyPopper} tone="bg-primary-50 text-primary-600" item={a} text={`${a.years} year${a.years === 1 ? '' : 's'} with the company`} kind="anniversary" onWished={load} />)}
       </ul>
-    </section>
+    </DashCard>
   );
 }

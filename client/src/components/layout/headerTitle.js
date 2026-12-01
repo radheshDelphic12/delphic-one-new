@@ -121,7 +121,7 @@ const acconcyEntry = (pathname) => (/^\/acconcy\/deals\/[^/]+/.test(pathname) ? 
 
 /** Page title shown in the app header for the active route. */
 export function headerTitleForPath(pathname, user) {
-  if (pathname === '/') return user?.name ? `${user.name}'s Dashboard` : 'Dashboard';
+  if (pathname === '/') return 'Dashboard';
   if (pathname.startsWith('/zephyr')) return zephyrTitle(pathname);
   if (pathname.startsWith('/gulati')) return gulatiEntry(pathname)[0];
   if (pathname.startsWith('/foundation')) return foundationEntry(pathname)[0];
