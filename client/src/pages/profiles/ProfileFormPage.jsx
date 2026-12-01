@@ -15,6 +15,8 @@ import { apiErrorMessage, canCreateProfile, canEditProfile, profileKey } from '.
 
 const INPUT_CLASS = FIELD_INPUT;
 const CURRENCIES = ['INR', 'USD', 'AED', 'SAR'];
+// the API's upload limit (MAX_UPLOAD_MB on the server)
+const MAX_RESUME_MB = 10;
 
 function Field({ label, children, required = false }) {
   return (
@@ -119,6 +121,12 @@ export default function ProfileFormPage({ asPanel = false, onDone, onCancel }) {
       pushError(validation.messages.join(' '), 'Please fix the form');
       return;
     }
+    // Check the resume before anything is saved: a file over the limit used to be refused only after the candidate was created,
+    // so the drawer stayed on "Saving…" and every retry created the same candidate again.
+    if (resumeFile && resumeFile.size > MAX_RESUME_MB * 1024 * 1024) {
+      pushError(`The resume is ${(resumeFile.size / 1024 / 1024).toFixed(1)} MB; the most that can be uploaded is ${MAX_RESUME_MB} MB. Compress the PDF or pick a smaller file.`, 'Resume too large');
+      return;
+    }
 
     setSaving(true);
     setFieldErrors({});
@@ -128,7 +136,18 @@ export default function ProfileFormPage({ asPanel = false, onDone, onCancel }) {
         ? await apiClient.patch(`/profiles/${id}`, body)
         : await apiClient.post('/profiles', body);
       const profileId = data.data.id;
-      if (resumeFile) await uploadResume(profileId);
+      if (resumeFile) {
+        // The candidate is already saved: a failed upload must not look like a failed save (a retry would create a duplicate).
+        try {
+          await uploadResume(profileId);
+        } catch (uploadError) {
+          const tooLarge = uploadError?.response?.status === 413;
+          pushError(
+            `${tooLarge ? `The resume is too large (most is ${MAX_RESUME_MB} MB).` : apiErrorMessage(uploadError, 'The resume could not be uploaded.')} Open the candidate and attach it under Documents.`,
+            'Candidate saved, resume not attached',
+          );
+        }
+      }
       if (asPanel && onDone) onDone(profileId);
       else navigate(`/profiles/${profileId}`, { replace: true });
     } catch (requestError) {
@@ -412,6 +431,9 @@ export default function ProfileFormPage({ asPanel = false, onDone, onCancel }) {
                 onChange={(e) => setResumeFile(e.target.files?.[0] || null)}
                 className="w-full text-sm"
               />
+              <span className={`mt-1 block text-xs ${resumeFile && resumeFile.size > MAX_RESUME_MB * 1024 * 1024 ? 'text-danger-600' : 'text-tertiary-500'}`} data-testid="resume-size-hint">
+                {resumeFile ? `${(resumeFile.size / 1024 / 1024).toFixed(1)} MB` : 'PDF / DOC / DOCX'} - up to {MAX_RESUME_MB} MB
+              </span>
             </Field>
             <div className="sm:col-span-2">
               <Field label="Recruiter notes">
