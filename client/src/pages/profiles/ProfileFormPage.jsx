@@ -15,8 +15,8 @@ import { apiErrorMessage, canCreateProfile, canEditProfile, profileKey } from '.
 
 const INPUT_CLASS = FIELD_INPUT;
 const CURRENCIES = ['INR', 'USD', 'AED', 'SAR'];
-// the API's upload limit (MAX_UPLOAD_MB on the server)
-const MAX_RESUME_MB = 10;
+// a candidate's CV (resume) is kept to 1 MB (owner's decision, 2026-12-01); other documents keep the API's own limit
+const MAX_RESUME_MB = 1;
 
 function Field({ label, children, required = false }) {
   return (
