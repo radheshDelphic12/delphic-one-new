@@ -33,7 +33,7 @@ describe('Zephyr: money put into a property is an investment, not profit or loss
     const from = day(-30);
     const to = day(0);
 
-    const before = await a.get(`/overview?from=${from}&to=${to}`);
+    const before = await a.get(`/overview?preset=custom&from=${from}&to=${to}`);
     expect(before.status).toBe(200);
     expect(before.body.data.summary.profit).toBe(0);
 
@@ -42,7 +42,7 @@ describe('Zephyr: money put into a property is an investment, not profit or loss
     // the property's own total invested still counts it
     expect(added.body.data.acquisition_total).toBe(150000);
 
-    const after = await a.get(`/overview?from=${from}&to=${to}`);
+    const after = await a.get(`/overview?preset=custom&from=${from}&to=${to}`);
     expect(after.status).toBe(200);
     const s = after.body.data.summary;
     expect(s.expense).toBe(0);
@@ -70,7 +70,7 @@ describe('Zephyr: money put into a property is an investment, not profit or loss
     const spend = await a.post('/ledger', { entry_date: day(-1), type: 'expense', category_id: cat.id, amount: 7000 });
     expect(spend.status).toBe(201);
 
-    const res = await a.get(`/overview?from=${day(-30)}&to=${day(0)}`);
+    const res = await a.get(`/overview?preset=custom&from=${day(-30)}&to=${day(0)}`);
     expect(res.body.data.summary.expense).toBe(7000);
     expect(res.body.data.summary.profit).toBe(-7000);
     expect(res.body.data.summary.invested).toBe(40000);
