@@ -82,25 +82,33 @@ async function collect(orgId, q) {
   };
 
   if (measure === 'projects' || measure === 'requirements') {
-    // "Projects won" follows the Monthly Performance Review: a requirement is won when a candidate on it is closed, counted once per
-    // requirement in the month that seat was closed (else the candidate's joining date). Months are UTC months, as in that report.
+    // "Projects won" follows the Monthly Performance Review: every seat closed counts, one per closed seat (a requirement with three
+    // seats closed in a month counts three), in the month the seat closed (else its joining date). Read from the seats themselves, so
+    // a seat closed without a closed candidate on it counts too; an older seat still marked open that has a closed candidate counts in
+    // the month of that candidate's joining date. Months are UTC months, as in that report.
     const utcRange = { gte: new Date(`${months[0].key}-01T00:00:00.000Z`), lte: new Date(Date.UTC(ly, lm, 0, 23, 59, 59, 999)) };
-    const won = await prisma.submission.findMany({
+    const seats = await prisma.requirementSeat.findMany({
       where: {
-        stage: 'closed',
-        OR: [{ seat: { closed_at: utcRange } }, { seat: { closed_at: null }, actual_joining_date: utcRange }],
-        seat: { requirement: { deleted_at: null, account: { deleted_at: null, org_id: orgId }, ...(q.req_type ? { req_type: q.req_type } : {}) } },
+        OR: [
+          { seat_status: 'closed', OR: [{ closed_at: utcRange }, { closed_at: null, joined_at: utcRange }] },
+          { seat_status: { not: 'closed' }, submissions: { some: { stage: 'closed', actual_joining_date: utcRange } } },
+        ],
+        requirement: { deleted_at: null, account: { deleted_at: null, org_id: orgId }, ...(q.req_type ? { req_type: q.req_type } : {}) },
       },
-      select: { actual_joining_date: true, seat: { select: { closed_at: true, requirement: { select: { id: true, title: true, req_type: true, account_id: true } } } } },
+      select: {
+        id: true, seat_label: true, seat_status: true, closed_at: true, joined_at: true,
+        requirement: { select: { id: true, title: true, req_type: true, account_id: true } },
+        submissions: { where: { stage: 'closed', actual_joining_date: utcRange }, select: { actual_joining_date: true }, orderBy: { actual_joining_date: 'asc' }, take: 1 },
+      },
     });
-    const seen = new Set();
-    for (const s of won) {
-      const r = s.seat?.requirement;
-      const when = s.seat.closed_at || s.actual_joining_date;
-      const key = `${r?.id}|${plainMonth(when)}`;
-      if (!r || seen.has(key)) continue;
-      seen.add(key);
-      add(r.account_id, plainMonth(when), { kind: 'requirement', id: r.id, title: r.title, subtitle: r.req_type ? r.req_type.replace(/_/g, ' ') : null, date: plainDay(when), date_label: 'Won on', path: `/requirements/${r.id}` });
+    for (const s of seats) {
+      const r = s.requirement;
+      const when = s.seat_status === 'closed' ? s.closed_at || s.joined_at : s.submissions[0]?.actual_joining_date;
+      if (!r || !when) continue;
+      add(r.account_id, plainMonth(when), {
+        kind: 'requirement', id: r.id, seat_id: s.id, title: s.seat_label ? `${r.title} · ${s.seat_label}` : r.title,
+        subtitle: r.req_type ? r.req_type.replace(/_/g, ' ') : null, date: plainDay(when), date_label: 'Won on', path: `/requirements/${r.id}`,
+      });
     }
   } else {
     const subs = await prisma.submission.findMany({

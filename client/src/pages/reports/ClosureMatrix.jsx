@@ -9,7 +9,7 @@ import Pill from '../../components/ui/Pill.jsx';
 import Drawer from '../../components/ui/Drawer.jsx';
 
 const MEASURES = [
-  { value: 'projects', label: 'Projects won', hint: 'Requirements with a closed candidate, counted once per requirement in the month the seat was closed (same as the Monthly Performance Review)' },
+  { value: 'projects', label: 'Projects won', hint: 'Every seat closed on the client’s requirements, one per closed seat (three seats closed on a requirement count three), in the month the seat was closed (same as the Monthly Performance Review)' },
   { value: 'joinings', label: 'Candidates joined', hint: 'Candidates who joined on the client’s requirements, by joining date' },
 ];
 const TYPES = [
@@ -72,7 +72,7 @@ function RecordsDrawer({ request, onClose, noun }) {
               <thead className="bg-tertiary-50"><tr><th className={th}>{data.measure === 'joinings' ? 'Candidate' : 'Requirement'}</th><th className={th}>Details</th><th className={th}>{noun}</th><th className={th}>Date</th></tr></thead>
               <tbody>
                 {data.records.map((r) => (
-                  <tr key={`${r.kind}-${r.id}`} className="border-t border-tertiary-100">
+                  <tr key={`${r.kind}-${r.seat_id || r.id}-${r.month}`} className="border-t border-tertiary-100">
                     <td className="px-3 py-2 font-medium"><Link to={r.path} className="text-primary-700 hover:underline" data-testid="closure-record-link">{r.title}</Link></td>
                     <td className="px-3 py-2 text-tertiary-600">{r.subtitle || '—'}</td>
                     <td className="px-3 py-2 text-tertiary-800">{r.party_id ? <Link to={`/accounts/${r.party_id}`} className="hover:underline">{r.party}</Link> : r.party}</td>

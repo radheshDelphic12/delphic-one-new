@@ -15,11 +15,11 @@ afterAll(async () => {
   await prisma.$disconnect();
 });
 
-// A won project = a requirement with a closed candidate (seat closed on `day`), as the Monthly Performance Review counts it.
+// A won project = a seat closed on `day` with a closed candidate on it, as the Monthly Performance Review counts it (one per closed seat).
 async function mkWon(client, day, reqType, title, { candidates = 1 } = {}) {
   const requirement = await prisma.requirement.create({ data: { org_id: org.id, account_id: client.id, title: title || unique('Won '), req_type: reqType, sales_owner_id: admin.id, status: 'closed', closed_at: new Date(`${day}T06:00:00Z`) } });
   for (let i = 0; i < candidates; i += 1) {
-    const seat = await prisma.requirementSeat.create({ data: { requirement_id: requirement.id, closed_at: new Date(`${day}T06:00:00Z`) } });
+    const seat = await prisma.requirementSeat.create({ data: { requirement_id: requirement.id, seat_status: 'closed', closed_at: new Date(`${day}T06:00:00Z`) } });
     const profile = await prisma.profile.create({ data: { org_id: org.id, name: unique('Won cand '), source: 'direct', added_by: admin.id, total_experience_years: 3, primary_skills: ['x'] } });
     await prisma.submission.create({ data: { requirement_seat_id: seat.id, profile_id: profile.id, stage: 'closed', submitted_by: admin.id } });
   }
@@ -86,6 +86,24 @@ describe('GET /reports/closure-matrix', () => {
     expect(vendors.measure).toBe('joinings');
     expect(vendors.rows.map((r) => [r.name, r.total])).toEqual([['Vendor A', 1], ['Vendor B', 0]]);
     expect((await get('/reports/closure-matrix?kind=vendor&vendor_type=bgv&date_from=2026-01-01&date_to=2026-02-28')).body.data.rows.map((r) => r.name)).toEqual(['Vendor A']);
+  });
+});
+
+describe('GET /reports/closure (closures by month / client)', () => {
+  test('a closed candidate counts when its seat closed in the period, joining date or not; client rows add up', async () => {
+    const acme = await mkAccount({ name: 'Acme' });
+    const beta = await mkAccount({ name: 'Beta' });
+    await mkWon(acme, '2026-02-05', 'recruitment', 'Acme two seats', { candidates: 2 }); // seats closed in Feb, no joining date yet
+    await mkJoining(acme.id, null, '2026-02-20'); // joined in Feb (seat still open)
+    await mkWon(beta, '2026-02-10', 'recruitment', 'Beta one');
+    await mkWon(beta, '2026-01-15', 'recruitment', 'Beta January'); // closed before the period
+
+    const res = await get('/reports/closure?date_from=2026-02-01&date_to=2026-02-28&group_by=client');
+    expect(res.status).toBe(200);
+    const byClient = Object.fromEntries(res.body.data.map((g) => [g.group_label, g.closures_count]));
+    expect(byClient).toEqual({ Acme: 3, Beta: 1 });
+    const byMonth = (await get('/reports/closure?date_from=2026-02-01&date_to=2026-02-28&group_by=month')).body.data;
+    expect(byMonth.map((g) => [g.group_label, g.closures_count])).toEqual([['Feb 2026', 4]]);
   });
 });
 
@@ -225,15 +243,28 @@ describe('GET /reports/closure-matrix/records (every number is clickable)', () =
     expect(all.records.map((r) => r.date)).toEqual([...all.records.map((r) => r.date)].sort().reverse());
   });
 
-  test('projects won match the Monthly Performance Review: once per requirement, month of the seat closing, a closed ticket alone does not count', async () => {
+  test('projects won match the Monthly Performance Review: one per closed seat, month of the seat closing, a closed ticket alone does not count', async () => {
     const acme = await mkAccount({ name: 'Acme' });
-    await mkWon(acme, '2026-01-31', 'recruitment', 'Two hires', { candidates: 2 });
-    // requirement marked closed in March but no candidate closed: not a project won
+    // three seats closed on one requirement count three, not one
+    const three = await mkWon(acme, '2026-01-31', 'recruitment', 'Three hires', { candidates: 3 });
+    // requirement marked closed in March but no seat closed: not a project won
     await prisma.requirement.create({ data: { org_id: org.id, account_id: acme.id, title: 'No hire', req_type: 'recruitment', sales_owner_id: admin.id, status: 'closed', closed_at: new Date('2026-03-05T06:00:00Z') } });
-    // closed candidate with no seat closing date: counted in the joining month
+    // a seat closed with no candidate on it counts in the month it closed
+    const bare = await prisma.requirement.create({ data: { org_id: org.id, account_id: acme.id, title: 'Seat only', req_type: 'recruitment', sales_owner_id: admin.id } });
+    await prisma.requirementSeat.create({ data: { requirement_id: bare.id, seat_label: 'Seat 1', seat_status: 'closed', closed_at: new Date('2026-03-10T06:00:00Z') } });
+    // an older seat still marked open with a closed candidate: counted in the joining month
     await mkJoining(acme.id, null, '2026-02-12');
+    // dropped / open seats with no closed candidate do not count
+    await prisma.requirementSeat.create({ data: { requirement_id: bare.id, seat_status: 'dropped' } });
     const d = (await get('/reports/closure-matrix?kind=client&date_from=2026-01-01&date_to=2026-03-31')).body.data;
-    expect(d.rows[0]).toMatchObject({ name: 'Acme', total: 2, counts: { '2026-01': 1, '2026-02': 1 } });
+    expect(d.rows[0]).toMatchObject({ name: 'Acme', total: 5, counts: { '2026-01': 3, '2026-02': 1, '2026-03': 1 } });
+    // the list behind January shows the three seats of the one requirement
+    const jan = (await get(`/reports/closure-matrix/records?kind=client&date_from=2026-01-01&date_to=2026-03-31&account_id=${acme.id}&month=2026-01`)).body.data;
+    expect(jan.total).toBe(3);
+    expect(jan.records.every((r) => r.id === three.id && r.seat_id)).toBe(true);
+    expect(new Set(jan.records.map((r) => r.seat_id)).size).toBe(3);
+    const mar = (await get(`/reports/closure-matrix/records?kind=client&date_from=2026-01-01&date_to=2026-03-31&account_id=${acme.id}&month=2026-03`)).body.data;
+    expect(mar.records.map((r) => r.title)).toEqual(['Seat only · Seat 1']);
   });
 
   test('joinings and closed requirements link to the candidate / requirement; vendors work the same way', async () => {

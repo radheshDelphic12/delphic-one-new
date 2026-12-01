@@ -1,7 +1,7 @@
 const prisma = require('../../config/db');
 const { STUCK_THRESHOLD_DAYS } = require('../../config/constants');
 const { ROUND_TYPES, computeMissingMandatoryRounds } = require('../submissions/stageMachines');
-const { seatClosedWhere } = require('./closureWhere');
+const { seatClosedWhere, closureWhere } = require('./closureWhere');
 
 function daysBetween(from, to) {
   return (new Date(to) - new Date(from)) / 86400000;
@@ -762,11 +762,15 @@ async function aging({ threshold_days = STUCK_THRESHOLD_DAYS, department_id }) {
   };
 }
 
+// A closed candidate counts as a closure when its seat closed in the period, or it joined in the period (same rule as the Dashboard
+// "Closures this month" tile): a closure with no joining date yet is no longer missing from the month / quarter / client / recruiter rows.
 async function closure({ date_from, date_to, group_by = 'month', department_id }) {
-  const rows = await prisma.submission.findMany({
+  const closedRange = optionalDateRange(date_from, date_to);
+  const joinedRange = dateOnlyRange(date_from, date_to);
+  const inClosedRange = (d) => Boolean(d) && (!closedRange || ((!closedRange.gte || d >= closedRange.gte) && (!closedRange.lte || d <= closedRange.lte)));
+  const rows = (await prisma.submission.findMany({
     where: {
-      stage: 'closed',
-      actual_joining_date: dateOnlyRange(date_from, date_to),
+      ...closureWhere(closedRange, joinedRange),
       ...(department_id ? { submitted_by_user: { department_id } } : {}),
     },
     include: {
@@ -774,10 +778,10 @@ async function closure({ date_from, date_to, group_by = 'month', department_id }
       profile: { select: { id: true, name: true } },
       submitted_by_user: { select: { id: true, name: true } },
     },
-  });
+  })).map((row) => ({ ...row, closure_date: inClosedRange(row.seat?.closed_at) ? row.seat.closed_at : row.actual_joining_date || row.seat?.closed_at }));
 
   const groupKey = (row) => {
-    const d = asIst(row.actual_joining_date);
+    const d = asIst(row.closure_date);
     if (group_by === 'client') return row.seat.requirement.account.name;
     if (group_by === 'recruiter') return row.submitted_by_user.name;
     if (group_by === 'quarter') return `Q${Math.floor(d.getUTCMonth() / 3) + 1} ${d.getUTCFullYear()}`;
@@ -794,7 +798,7 @@ async function closure({ date_from, date_to, group_by = 'month', department_id }
   return [...groups.entries()].map(([group_label, items]) => {
     const total_revenue = items.reduce((s, x) => s + Number(x.final_agreed_rate || 0), 0);
     const total_margin = items.reduce((s, x) => s + Number(x.margin || 0), 0);
-    const cycles = items.map((x) => (new Date(x.actual_joining_date) - new Date(x.created_at)) / 86400000);
+    const cycles = items.map((x) => (new Date(x.closure_date) - new Date(x.created_at)) / 86400000);
     const avg_cycle_days = cycles.length ? Number((cycles.reduce((a, b) => a + b, 0) / cycles.length).toFixed(1)) : 0;
 
     return {
@@ -808,6 +812,7 @@ async function closure({ date_from, date_to, group_by = 'month', department_id }
         client: x.seat.requirement.account,
         profile: x.profile,
         joined_at: x.actual_joining_date,
+        closed_at: x.closure_date,
         final_agreed_rate: x.final_agreed_rate,
         margin: x.margin,
         recruiter: x.submitted_by_user,
