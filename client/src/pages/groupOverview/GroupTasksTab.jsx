@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { CalendarDays, CalendarRange, Check, ChevronLeft, ChevronRight, ListChecks, Pencil, Plus, Repeat, Trash2 } from 'lucide-react';
+import { AlertTriangle, CalendarDays, CalendarRange, Check, ChevronLeft, ChevronRight, ListChecks, Pencil, Plus, Repeat, Trash2 } from 'lucide-react';
 import apiClient from '../../lib/apiClient.js';
 import useLiveData from '../../lib/useLiveData.js';
 import { useAlerts } from '../../lib/alerts/alertContext.jsx';
@@ -368,8 +368,24 @@ export default function GroupTasksTab() {
               <KpiCard label="Tasks this month" value={m.summary.total} icon={ListChecks} theme="blue" />
               <KpiCard label="Open" value={m.summary.open} icon={ListChecks} theme="orange" />
               <KpiCard label="Done" value={m.summary.done} icon={Check} theme="green" />
-              <KpiCard label="Overdue" value={m.summary.overdue} hint={`${m.summary.recurring} recurring · ${m.summary.one_time} one-time`} icon={CalendarDays} theme={m.summary.overdue ? 'red' : 'purple'} />
+              <KpiCard label="Overdue" value={m.summary.overdue + (m.summary.earlier_due || 0)} hint={m.summary.earlier_due ? `${m.summary.earlier_due} from earlier months · ${m.summary.overdue} this month` : `${m.summary.recurring} recurring · ${m.summary.one_time} one-time`} icon={CalendarDays} theme={m.summary.overdue + (m.summary.earlier_due || 0) ? 'red' : 'purple'} />
             </div>
+            {(m.earlier_due || []).length > 0 && (
+              <div className="overflow-hidden rounded-xl border border-danger-200" data-testid="earlier-due">
+                <div className="flex items-center justify-between bg-danger-50 px-3 py-1.5 text-xs font-semibold text-danger-700">
+                  <span className="inline-flex items-center gap-1.5"><AlertTriangle className="h-3.5 w-3.5" />Still due from earlier months</span>
+                  <span>{m.earlier_due.length} task{m.earlier_due.length === 1 ? '' : 's'}</span>
+                </div>
+                <div className="divide-y divide-tertiary-100">
+                  {m.earlier_due.map((i) => (
+                    <div key={i.key}>
+                      <p className="bg-white px-3 pt-1.5 text-[11px] font-medium text-danger-600">Due {dayTitle(i.date)}</p>
+                      <ul><TaskRow i={i} /></ul>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
             {view === 'list' ? (
               m.items.length === 0 ? <p className="rounded-xl border border-dashed p-6 text-center text-sm text-tertiary-400">Nothing due in {monthTitle(month)}. Use &quot;Add task&quot; to plan one.</p> : (
                 <div className="space-y-3">

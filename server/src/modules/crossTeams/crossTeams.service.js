@@ -27,7 +27,7 @@ async function shape(teams, orgs) {
   return teams.map((t) => ({
     id: t.id, org_group_id: t.org_group_id, name: t.name, description: t.description,
     companies: t.company_ids.map((id) => ({ id, name: orgName.get(id) || 'Company' })), all_companies: t.company_ids.length === 0,
-    lead: t.lead_user_id ? { id: t.lead_user_id, name: byId.get(t.lead_user_id)?.name || 'Unknown' } : null,
+    lead: t.lead_user_id ? { id: t.lead_user_id, name: byId.get(t.lead_user_id)?.name || 'Unknown', email: byId.get(t.lead_user_id)?.email || null } : null,
     members: t.members.map((m) => ({ user_id: m.user_id, name: byId.get(m.user_id)?.name || 'Unknown', email: byId.get(m.user_id)?.email || null, org_id: m.org_id, company: m.org_id ? orgName.get(m.org_id) || null : null }))
       .sort((a, b) => a.name.localeCompare(b.name)),
     member_count: t.members.length, updated_at: t.updated_at,
@@ -153,20 +153,41 @@ async function setPersonTeams(orgId, membershipId, teamIds) {
   return personTeams(orgId, membershipId);
 }
 
-/** The signed-in person's own teams (as a member or as the lead), with the lead, the companies and the other members, for the Dashboard. */
+// What an employee sees of a team: what it handles (its description), the lead and every member with a work email to reach them.
+async function forViewer(teams, userId) {
+  if (!teams.length) return [];
+  const orgs = await groupOrgs([...new Set(teams.map((t) => t.org_group_id))]);
+  return (await shape(teams, orgs)).map(({ id, name, description, companies, all_companies, lead, members, member_count }) => ({
+    id, name, description, companies, all_companies, lead, member_count,
+    is_lead: lead?.id === userId,
+    is_member: members.some((m) => m.user_id === userId) || lead?.id === userId,
+    members: members.map(({ user_id, name: memberName, email, company }) => ({ user_id, name: memberName, email, company, is_me: user_id === userId })),
+  }));
+}
+
+/** The signed-in person's own teams (as a member or as the lead), for the Dashboard. */
 async function myTeams(userId) {
   const teams = await prisma.crossFunctionalTeam.findMany({
     where: { deleted_at: null, OR: [{ members: { some: { user_id: userId } } }, { lead_user_id: userId }] },
     include: { members: true },
     orderBy: { name: 'asc' },
   });
-  if (!teams.length) return [];
-  const orgs = await groupOrgs([...new Set(teams.map((t) => t.org_group_id))]);
-  return (await shape(teams, orgs)).map(({ id, name, description, companies, all_companies, lead, members, member_count }) => ({
-    id, name, description, companies, all_companies, lead, member_count,
-    is_lead: lead?.id === userId,
-    members: members.map(({ user_id, name: memberName, company }) => ({ user_id, name: memberName, company, is_me: user_id === userId })),
-  }));
+  return forViewer(teams, userId);
 }
 
-module.exports = { teamSchema, teamUpdateSchema, membersSchema, personTeamsSchema, list, people, create, update, remove, setMembers, teamsForCompany, personTeams, setPersonTeams, myTeams };
+/**
+ * Every team open to this company (the teams of its group that cover it, or cover every company), so an employee knows whom to
+ * reach for what (laptops, payroll, travel...). Their own teams are marked.
+ */
+async function directory(orgId, userId) {
+  const org = await prisma.org.findUnique({ where: { id: orgId }, select: { org_group_id: true } });
+  if (!org?.org_group_id) return [];
+  const teams = await prisma.crossFunctionalTeam.findMany({
+    where: { org_group_id: org.org_group_id, deleted_at: null, OR: [{ company_ids: { isEmpty: true } }, { company_ids: { has: orgId } }] },
+    include: { members: true },
+    orderBy: { name: 'asc' },
+  });
+  return forViewer(teams, userId);
+}
+
+module.exports = { teamSchema, teamUpdateSchema, membersSchema, personTeamsSchema, list, people, create, update, remove, setMembers, teamsForCompany, personTeams, setPersonTeams, myTeams, directory };

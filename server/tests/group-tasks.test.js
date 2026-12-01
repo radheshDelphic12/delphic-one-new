@@ -163,6 +163,32 @@ describe('group tasks and the weekly company table', () => {
     expect(up.overdue.find((i) => i.title === 'Late').overdue).toBe(true);
   });
 
+  test('open tasks of every earlier month stay on the list (not only the month shown); a ticked one drops off', async () => {
+    const plus = (n) => iso(new Date(Date.now() + n * 86400000));
+    const monthStart = `${month}-01`;
+    const before = (days) => iso(new Date(Date.parse(`${monthStart}T00:00:00Z`) - days * 86400000));
+    await post('/group/tasks', { title: 'Old filing', due_date: before(80), org_id: b.id }); // ~3 months back
+    await post('/group/tasks', { title: 'Last month audit', due_date: before(5) });
+    const done = (await post('/group/tasks', { title: 'Already done', due_date: before(10) })).body.data;
+    await put(`/group/tasks/${done.id}/occurrences/${before(10)}`, { done: true });
+    await post('/group/tasks', { title: 'Later this year', due_date: plus(400) });
+
+    const list = (await get(`/group/tasks?month=${month}`)).body.data;
+    const titles = list.earlier_due.map((i) => i.title);
+    expect(titles).toEqual(expect.arrayContaining(['Old filing', 'Last month audit']));
+    expect(titles).not.toContain('Already done');
+    expect(list.earlier_due.every((i) => i.overdue && !i.done && i.date < monthStart)).toBe(true);
+    expect(list.summary.earlier_due).toBe(list.earlier_due.length);
+    // the company filter applies to them too
+    const onlyC = (await get(`/group/tasks?month=${month}&org_id=${c.id}`)).body.data;
+    expect(onlyC.earlier_due.map((i) => i.title)).toEqual(['Last month audit']);
+    // "done" view leaves them out
+    expect((await get(`/group/tasks?month=${month}&status=done`)).body.data.earlier_due).toEqual([]);
+    // the upcoming list carries every earlier open task, not only the last 30 days
+    const up = (await get('/group/tasks/upcoming?days=31')).body.data;
+    expect(up.overdue.map((i) => i.title)).toEqual(expect.arrayContaining(['Old filing', 'Last month audit']));
+  });
+
   test('weekly table: link companies to days, highlight today, show that week\'s tasks', async () => {
     const put1 = await put('/group/weekly-plan', { assignments: [{ org_id: a.id, weekdays: [1] }, { org_id: b.id, weekdays: [2, 5], note: 'Review calls' }, { org_id: c.id, weekdays: [3] }] });
     expect(put1.status).toBe(200);

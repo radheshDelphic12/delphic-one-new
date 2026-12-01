@@ -116,6 +116,27 @@ async function occurrences(groupIds, from, to, orgId) {
   return { items, tasks: rows.map((t) => taskOut(t, orgs, names)), orgs };
 }
 
+// The first day any task of these companies is due (a one-time task's due date, a recurring task's start), so "every earlier month"
+// has a floor. Null when there are no tasks.
+async function earliestTaskDay(groupIds, orgId) {
+  const where = { org_group_id: { in: groupIds }, deleted_at: null, ...(orgId ? { OR: [{ org_id: orgId }, { org_id: null }] } : {}) };
+  const [due, start] = await Promise.all([
+    prisma.groupTask.aggregate({ where, _min: { due_date: true } }),
+    prisma.groupTask.aggregate({ where, _min: { start_date: true } }),
+  ]);
+  const days = [due._min.due_date, start._min.start_date].filter(Boolean).map((d) => calc.dayOf(d));
+  return days.length ? days.sort()[0] : null;
+}
+
+/** Open (not done) occurrences of every month before `before` and before today: what is still due from earlier months. */
+async function dueFromEarlier(groupIds, before, today, orgId) {
+  const end = calc.addDays(before < today ? before : today, -1);
+  const floor = await earliestTaskDay(groupIds, orgId);
+  if (!floor || floor > end) return [];
+  const { items } = await occurrences(groupIds, floor, end, orgId);
+  return items.filter((i) => !i.done);
+}
+
 async function listMonth(groupIds, rawQuery) {
   const q = listQuerySchema.parse(rawQuery);
   const today = todayIst();
@@ -123,10 +144,16 @@ async function listMonth(groupIds, rawQuery) {
   const { from, to } = calc.monthRange(month);
   const { items, tasks } = await occurrences(groupIds, from, to, q.org_id);
   const shown = q.status === 'open' ? items.filter((i) => !i.done) : q.status === 'done' ? items.filter((i) => i.done) : items;
+  // still due from every earlier month (not only the month shown): an open task never drops off when a new month starts
+  const earlier = q.status === 'done' ? [] : await dueFromEarlier(groupIds, from, today, q.org_id);
   return {
     month, from, to, today,
     items: shown,
-    summary: { total: items.length, done: items.filter((i) => i.done).length, open: items.filter((i) => !i.done).length, overdue: items.filter((i) => i.overdue).length, recurring: items.filter((i) => i.recurring).length, one_time: items.filter((i) => !i.recurring).length },
+    earlier_due: earlier,
+    summary: {
+      total: items.length, done: items.filter((i) => i.done).length, open: items.filter((i) => !i.done).length, overdue: items.filter((i) => i.overdue).length,
+      recurring: items.filter((i) => i.recurring).length, one_time: items.filter((i) => !i.recurring).length, earlier_due: earlier.length,
+    },
     tasks,
   };
 }
@@ -138,9 +165,9 @@ async function upcoming(groupIds, rawQuery = {}) {
   const to = calc.addDays(today, days - 1);
   const orgId = rawQuery.org_id && z.string().uuid().safeParse(rawQuery.org_id).success ? rawQuery.org_id : undefined;
   const { items } = await occurrences(groupIds, today, to, orgId);
-  // anything still open and overdue from the last 30 days rides along at the top
-  const back = await occurrences(groupIds, calc.addDays(today, -30), calc.addDays(today, -1), orgId);
-  return { from: today, to, days, overdue: back.items.filter((i) => !i.done), items: items.filter((i) => !i.done) };
+  // anything still open from every earlier day (not only the last 30) rides along at the top
+  const overdue = await dueFromEarlier(groupIds, today, today, orgId);
+  return { from: today, to, days, overdue, items: items.filter((i) => !i.done) };
 }
 
 async function create(groupIds, userId, rawBody) {
