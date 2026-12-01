@@ -53,7 +53,7 @@ const assetBodySchema = z
   .transform((b) => ({ ...b, month: b.as_of ? b.as_of.slice(0, 7) : b.month }));
 
 const isSoon = (org) => Boolean(org.enabled_modules?.includes('coming_soon'));
-const kindOf = (org) => (org.enabled_modules?.includes('gulati') ? 'gulati' : org.enabled_modules?.includes('zephyr') ? 'zephyr' : org.enabled_modules?.includes('acconcy') ? 'acconcy' : org.enabled_modules?.includes('foundation') ? 'foundation' : org.enabled_modules?.includes('zklyrera') ? 'zklyrera' : org.enabled_modules?.includes('valterra') ? 'valterra' : org.enabled_modules?.includes('novarex') ? 'novarex' : 'delphic');
+const kindOf = (org) => (org.enabled_modules?.includes('portfolio') ? 'portfolio' : org.enabled_modules?.includes('gulati') ? 'gulati' : org.enabled_modules?.includes('zephyr') ? 'zephyr' : org.enabled_modules?.includes('acconcy') ? 'acconcy' : org.enabled_modules?.includes('foundation') ? 'foundation' : org.enabled_modules?.includes('zklyrera') ? 'zklyrera' : org.enabled_modules?.includes('valterra') ? 'valterra' : org.enabled_modules?.includes('novarex') ? 'novarex' : 'delphic');
 // Companies the Delphic valuation formula (profit x 240 + assets x 3) does not apply to.
 const noValuation = (org) => kindOf(org) === 'foundation';
 
@@ -110,6 +110,15 @@ async function computeCompanyMonths(org, from, to, state) {
     return t.months.map((m) => ({
       month: m.month, revenue: m.income, profit: m.surplus, expenses: m.expenses,
       asset_value: m.asset_value, asset_value_carried: false, profit_x: null, asset_value_x: null, valuation: null, closed: Boolean(m.closed),
+    }));
+  }
+  if (kind === 'portfolio') {
+    // A company Acconcy invests in: OUR share (company figure x the stake held) of its revenue, expenses and profit; the stake's current value
+    // is the asset value and the valuation (not the profit x 240 formula: it is a holding, not a business we run).
+    const pt = await require('../portfolio/portfolio.service').valuationTrend(org.id, { from, to, state });
+    return pt.months.map((m) => ({
+      month: m.month, revenue: m.revenue, profit: m.profit, expenses: m.expenses,
+      asset_value: m.asset_value, asset_value_carried: false, profit_x: null, asset_value_x: null, valuation: m.valuation, closed: Boolean(m.closed),
     }));
   }
   if (kind === 'acconcy') {
@@ -657,6 +666,10 @@ async function drilldown(org, query) {
     sec('campaigns', 'Campaigns', ['Campaign', 'Status', 'Allocated budget', 'Actual expenditure', 'Remaining budget', 'Funds received'], items.map((c) => [`${c.code} ${c.name}`, c.status, c.metrics.allocated_budget, c.metrics.actual_expenditure, c.metrics.remaining_allocated, c.metrics.funds_received]));
     const t = await foundationFinance.valuationTrend(org.id, { from: q.from, to: q.to, state: q.state });
     sec('months', 'Income and expenses by month', ['Month', 'Income (funds received)', 'Expenses (paid)', 'Surplus'], (t.months || []).map((m) => [m.month, m.income, m.expenses, m.surplus]));
+  } else if (kind === 'portfolio') {
+    const s = await require('../portfolio/portfolio.service').summary(org.id, { from: q.from, to: q.to });
+    const pct = s.stake?.share_pct || 0;
+    sec('months', `Company figures and our share (${pct}% held by ${s.stake?.holder?.name || 'the group'})`, ['Month', 'Revenue', 'Expenses', 'Profit', 'Our revenue', 'Our profit', 'Locked'], (s.rows || []).map((m) => [m.month, m.revenue, m.expenses, m.profit, m.our_revenue, m.our_profit, m.locked ? 'Yes' : 'No']));
   } else if (kind === 'acconcy') {
     const p = await acconcyFinance.pnl(org.id, { from: `${q.from}-01`, to: monthEndDay(q.to) });
     sec('deals', 'Deals', ['Deal', 'Service', 'Revenue', 'Net profit'], p.by_deal.map((d) => [d.code ? `${d.code} ${d.name || ''}`.trim() : 'Company-level', d.service_type || '', d.revenue, d.net_profit]));

@@ -69,6 +69,8 @@ export const NAV_ITEMS = [
   { to: '/leads', label: 'Leads', icon: Target, capability: 'viewLeads', module: 'leads' },
   { to: '/contracts', label: 'Contracts', icon: FileSignature, capability: 'viewContracts', module: 'contracts' },
   { to: '/projects', label: 'Self Projects', icon: HardHat, capability: 'viewProjects', module: 'projects' },
+  // a company Acconcy invests in: its own revenue / expenses / profit and our share (portfolio workspaces only)
+  { to: '/portfolio', label: 'Company P&L', icon: LineChart, module: 'portfolio' },
   // Project Management (Delphic Global): projects with their own tickets; every member sees the projects they belong to.
   { to: '/pm', label: 'Project Management', icon: KanbanSquare, masterOnly: true },
   { to: '/reports', label: 'Reports', icon: BarChart3, capability: 'viewReports', masterOnly: true },

@@ -98,9 +98,22 @@ export const acconcyApi = {
   deleteInvestee: (id, reason) => del(`/investees/${id}`, reason ? { reason } : {}),
   fundInvestee: async (id, body) => {
     const r = await post(`/investees/${id}/fund`, body);
-    await trackInWallet({ kind: 'investee_funding', reference_id: id, amount: body.amount, title: 'Investee funding', category: 'Investee funding' });
+    // money from a fund Acconcy manages is the fund's, not Acconcy's own cash
+    if (!body.fund_id) await trackInWallet({ kind: 'investee_funding', reference_id: id, amount: body.amount, title: 'Investee funding', category: 'Investee funding' });
     return r;
   },
+  funds: () => apiClient.get('/acconcy/funds').then((res) => res.data),
+  fundOptions: () => get('/funds/options'),
+  fund: (id) => get(`/funds/${id}`),
+  createFund: (body) => post('/funds', body),
+  updateFund: (id, body) => patch(`/funds/${id}`, body),
+  deleteFund: (id, reason) => del(`/funds/${id}`, reason ? { reason } : {}),
+  addFundInvestor: (id, body) => post(`/funds/${id}/investors`, body),
+  updateFundInvestor: (id, iid, body) => patch(`/funds/${id}/investors/${iid}`, body),
+  removeFundInvestor: (id, iid, reason) => del(`/funds/${id}/investors/${iid}`, reason ? { reason } : {}),
+  fundCall: (id, body) => post(`/funds/${id}/calls`, body),
+  fundDistribution: (id, body) => post(`/funds/${id}/distributions`, body),
+  undoFundEvent: (id, eid, reason) => del(`/funds/${id}/events/${eid}`, reason ? { reason } : {}),
   investment: (id) => get(`/investments/${id}`),
   createInvestment: (body) => post('/investments', body),
   updateInvestment: (id, body) => patch(`/investments/${id}`, body),

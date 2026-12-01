@@ -101,6 +101,7 @@ const AcconcyPeoplePage = lazyPage(() => import('../pages/acconcy/AcconcyPeopleP
 const AcconcyMyWorkPage = lazyPage(() => import('../pages/acconcy/AcconcyMyWorkPage.jsx'));
 const AcconcySettingsPage = lazyPage(() => import('../pages/acconcy/AcconcySettingsPage.jsx'));
 const FoundationHomePage = lazyPage(() => import('../pages/foundation/FoundationHomePage.jsx'));
+const PortfolioPnlPage = lazyPage(() => import('../pages/portfolio/PortfolioPnlPage.jsx'));
 const FoundationCampaignsPage = lazyPage(() => import('../pages/foundation/FoundationCampaignsPage.jsx'));
 const FoundationCampaignDetailPage = lazyPage(() => import('../pages/foundation/FoundationCampaignDetailPage.jsx'));
 const FoundationFundsPage = lazyPage(() => import('../pages/foundation/FoundationFundsPage.jsx'));
@@ -512,6 +513,7 @@ export default function App() {
         <Route path="acconcy/my-work" element={<RequireAcconcy><AcconcyMyWorkPage /></RequireAcconcy>} />
         <Route path="acconcy/settings" element={<RequireAcconcy><AcconcySettingsPage /></RequireAcconcy>} />
         <Route path="acconcy/*" element={<Navigate to="/acconcy" replace />} />
+        <Route path="portfolio" element={<PortfolioPnlPage />} />
         <Route path="foundation" element={<RequireFoundation><FoundationHomePage /></RequireFoundation>} />
         <Route path="foundation/campaigns" element={<RequireFoundation><FoundationCampaignsPage /></RequireFoundation>} />
         <Route path="foundation/campaigns/:id" element={<RequireFoundation><FoundationCampaignDetailPage /></RequireFoundation>} />

@@ -2273,6 +2273,11 @@ model Org {
   ax_ledger_entries          AxLedgerEntry[]
   ax_investments             AxInvestment[]
   ax_investees               AxInvestee[]
+  ax_funds                   AxFund[]
+  ax_fund_investors          AxFundInvestor[]
+  ax_fund_transactions       AxFundTransaction[]
+  pf_entries                 PfEntry[]
+  pf_month_locks             PfMonthLock[]
   company_jobs               CompanyJob[]
   company_job_applications   CompanyJobApplication[]
   ax_investment_realisations AxInvestmentRealisation[]
@@ -5729,6 +5734,9 @@ model AxInvestment {
   // The company this money went into (a round of funding for an investee); null for gold, silver and other holdings.
   investee_id      String?                   @db.Uuid
   investee         AxInvestee?               @relation(fields: [investee_id], references: [id], onDelete: SetNull)
+  // The fund this money came from (a fund Acconcy manages); null = Acconcy's own money.
+  fund_id          String?                   @db.Uuid
+  fund             AxFund?                   @relation(fields: [fund_id], references: [id], onDelete: SetNull)
   status           String                    @default("active")
   description      String?
   notes            String?
@@ -5742,6 +5750,116 @@ model AxInvestment {
   @@index([org_id, status])
   @@index([investee_id])
   @@map("ax_investments")
+}
+
+// Portfolio workspace (a company Acconcy invests in): its revenue and expenses, entered for a week, a month, a quarter or a year.
+// period: week | month | quarter | year; period_start: that period's first day (a quarter / year follows the Indian financial year).
+// kind: revenue | expense. Every figure is spread over the months the period covers (the month is the unit of record), see portfolio.calc.js.
+model PfEntry {
+  id           String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  org_id       String    @db.Uuid
+  org          Org       @relation(fields: [org_id], references: [id], onDelete: Cascade)
+  period       String
+  period_start DateTime  @db.Date
+  kind         String
+  category     String?
+  amount       Decimal   @db.Decimal(16, 2)
+  notes        String?
+  created_by   String?   @db.Uuid
+  created_at   DateTime  @default(now())
+  updated_at   DateTime  @default(now()) @updatedAt
+  deleted_at   DateTime?
+
+  @@index([org_id, period_start])
+  @@map("pf_entries")
+}
+
+// A locked (final) month of a portfolio workspace: its figures count in the group and can no longer be changed.
+model PfMonthLock {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  org_id    String   @db.Uuid
+  org       Org      @relation(fields: [org_id], references: [id], onDelete: Cascade)
+  month     String
+  locked_by String?  @db.Uuid
+  locked_at DateTime @default(now())
+
+  @@unique([org_id, month])
+  @@map("pf_month_locks")
+}
+
+// A fund Acconcy manages: investors commit money, capital is called from them as it is needed, the fund invests it in companies
+// (ax_investments.fund_id) and cash coming back is distributed to them. status: raising | investing | harvesting | closed.
+model AxFund {
+  id                 String              @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  org_id             String              @db.Uuid
+  org                Org                 @relation(fields: [org_id], references: [id], onDelete: Cascade)
+  code               String?
+  name               String
+  vintage_year       Int?
+  target_size        Decimal?            @db.Decimal(16, 2)
+  management_fee_pct Decimal?            @db.Decimal(6, 3)
+  carry_pct          Decimal?            @db.Decimal(6, 3)
+  hurdle_pct         Decimal?            @db.Decimal(6, 3)
+  status             String              @default("raising")
+  description        String?
+  notes              String?
+  created_by         String?             @db.Uuid
+  created_at         DateTime            @default(now())
+  updated_at         DateTime            @default(now()) @updatedAt
+  deleted_at         DateTime?
+  investors          AxFundInvestor[]
+  transactions       AxFundTransaction[]
+  investments        AxInvestment[]
+
+  @@index([org_id])
+  @@map("ax_funds")
+}
+
+// An investor in a fund and the amount they committed. investor_type: individual | family_office | company | institution | other.
+model AxFundInvestor {
+  id            String              @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  org_id        String              @db.Uuid
+  org           Org                 @relation(fields: [org_id], references: [id], onDelete: Cascade)
+  fund_id       String              @db.Uuid
+  fund          AxFund              @relation(fields: [fund_id], references: [id], onDelete: Cascade)
+  name          String
+  investor_type String              @default("individual")
+  email         String?
+  phone         String?
+  commitment    Decimal             @db.Decimal(16, 2)
+  committed_on  DateTime?           @db.Date
+  notes         String?
+  created_by    String?             @db.Uuid
+  created_at    DateTime            @default(now())
+  updated_at    DateTime            @default(now()) @updatedAt
+  deleted_at    DateTime?
+  transactions  AxFundTransaction[]
+
+  @@index([fund_id])
+  @@map("ax_fund_investors")
+}
+
+// One investor's share of a capital call (money in) or a distribution (money out). Rows of one call / distribution share event_id.
+model AxFundTransaction {
+  id          String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  org_id      String         @db.Uuid
+  org         Org            @relation(fields: [org_id], references: [id], onDelete: Cascade)
+  fund_id     String         @db.Uuid
+  fund        AxFund         @relation(fields: [fund_id], references: [id], onDelete: Cascade)
+  investor_id String         @db.Uuid
+  investor    AxFundInvestor @relation(fields: [investor_id], references: [id], onDelete: Cascade)
+  kind        String
+  event_id    String         @db.Uuid
+  txn_date    DateTime       @db.Date
+  amount      Decimal        @db.Decimal(16, 2)
+  notes       String?
+  created_by  String?        @db.Uuid
+  created_at  DateTime       @default(now())
+  deleted_at  DateTime?
+
+  @@index([fund_id])
+  @@index([event_id])
+  @@map("ax_fund_transactions")
 }
 
 // A company Acconcy funds or takes over (a startup, a business). stage: discussion -> committed -> funded | taken_over -> exited
@@ -5765,6 +5883,8 @@ model AxInvestee {
   lead_id             String?        @db.Uuid
   deal_id             String?        @db.Uuid
   decided_at          DateTime?      @db.Date
+  // The company's own workspace (a "portfolio" workspace in the group), made when the company is added here.
+  portfolio_org_id    String?        @unique @db.Uuid
   discussion_notes    String?
   notes               String?
   created_by          String?        @db.Uuid

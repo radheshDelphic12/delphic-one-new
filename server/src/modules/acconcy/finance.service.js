@@ -213,7 +213,8 @@ async function assetValueAt(orgId, month, include) {
   const end = toDate(monthEnd(month));
   const [assets, invs] = await Promise.all([
     prisma.axAsset.findMany({ where: { org_id: orgId, deleted_at: null, status: 'active', as_of_date: { lte: end } }, select: { value: true } }),
-    include ? prisma.axInvestment.findMany({ where: { org_id: orgId, deleted_at: null, investment_date: { lte: end } }, include: { realisations: { where: { deleted_at: null, realised_date: { lte: end } } } } }) : [],
+    // investments made with a managed fund's money are the fund investors', not Acconcy's own assets
+    include ? prisma.axInvestment.findMany({ where: { org_id: orgId, deleted_at: null, fund_id: null, investment_date: { lte: end } }, include: { realisations: { where: { deleted_at: null, realised_date: { lte: end } } } } }) : [],
   ]);
   const assetsTotal = round2(calc.sum(assets, (a) => a.value));
   const invTotal = round2(calc.sum(invs, (i) => invCalc.holding(i, i.realisations).current_value));

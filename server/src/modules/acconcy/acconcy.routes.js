@@ -21,6 +21,7 @@ const account = require('./account.service');
 const finance = require('./finance.service');
 const investments = require('./investments.service');
 const investees = require('./investees.service');
+const funds = require('./funds.service');
 const salaries = require('./salaries.service');
 const { SERVICE_TYPES } = require('./serviceTypes');
 
@@ -62,6 +63,16 @@ const ERRORS = {
   future_month: [422, 'A month can only be used once it has started'],
   already_closed: [409, 'That month is already closed'],
   bad_dates: [422, 'The end date must be on or after the start date'],
+  fund_not_found: [422, 'Fund not found'],
+  fund_short_of_cash: [409, 'The fund does not hold that much cash. Call capital from its investors first'],
+  fund_has_activity: [409, 'This fund already has capital calls, distributions or investments; it cannot be deleted'],
+  investor_has_activity: [409, 'This investor already has capital calls or distributions; they cannot be removed'],
+  commitment_below_called: [422, 'The commitment cannot be less than what this investor has already paid in'],
+  fund_no_investors: [422, 'Add the investors of the fund before calling capital'],
+  call_exceeds_uncalled: [422, 'That is more than the investors still owe (uncalled commitment)'],
+  fund_nothing_called: [422, 'Nothing has been paid in to this fund yet'],
+  distribution_exceeds_cash: [422, 'That is more than the cash the fund holds'],
+  call_already_spent: [409, 'The fund has already spent this money; it cannot be undone'],
 };
 function failFor(res, result) {
   if (result.error === 'invalid') return fail(res, 422, result.message || 'Invalid request');
@@ -185,6 +196,19 @@ router.get('/investees/:id', can('investments'), A(async (req, res) => send('inv
 router.patch('/investees/:id', can('investments'), A(async (req, res) => send('investee')(res, await investees.update(orgId(req), actor(req), req.params.id, investees.updateSchema.parse(req.body)))));
 router.delete('/investees/:id', can('delete'), A(async (req, res) => idOk(res, await investees.remove(orgId(req), actor(req), req.params.id, req.query.reason), { ok: true })));
 router.post('/investees/:id/fund', can('investments'), A(async (req, res) => send('investee')(res, await investees.fund(orgId(req), actor(req), ctxOf(req), req.params.id, investees.fundSchema.parse(req.body)))));
+// --- funds Acconcy manages for its investors (VC funds): investors, capital calls, distributions ---
+router.get('/funds', can('investments'), A(async (req, res) => { const r = await funds.list(orgId(req)); return ok(res, r.data, { totals: r.totals }); }));
+router.get('/funds/options', can('investments'), A(async (req, res) => ok(res, await funds.options(orgId(req)))));
+router.post('/funds', can('investments'), A(async (req, res) => send('fund', 201)(res, await funds.create(orgId(req), actor(req), funds.fundCreateSchema.parse(req.body)))));
+router.get('/funds/:id', can('investments'), A(async (req, res) => send('fund')(res, await funds.get(orgId(req), req.params.id))));
+router.patch('/funds/:id', can('investments'), A(async (req, res) => send('fund')(res, await funds.update(orgId(req), actor(req), req.params.id, funds.fundUpdateSchema.parse(req.body)))));
+router.delete('/funds/:id', can('delete'), A(async (req, res) => idOk(res, await funds.remove(orgId(req), actor(req), req.params.id, req.query.reason), { ok: true })));
+router.post('/funds/:id/investors', can('investments'), A(async (req, res) => send('fund', 201)(res, await funds.addInvestor(orgId(req), actor(req), req.params.id, funds.investorCreateSchema.parse(req.body)))));
+router.patch('/funds/:id/investors/:iid', can('investments'), A(async (req, res) => send('fund')(res, await funds.updateInvestor(orgId(req), actor(req), req.params.id, req.params.iid, funds.investorUpdateSchema.parse(req.body)))));
+router.delete('/funds/:id/investors/:iid', can('investments'), A(async (req, res) => send('fund')(res, await funds.removeInvestor(orgId(req), actor(req), req.params.id, req.params.iid, req.query.reason))));
+router.post('/funds/:id/calls', can('investments'), A(async (req, res) => send('fund', 201)(res, await funds.capitalCall(orgId(req), actor(req), ctxOf(req), req.params.id, funds.moneyEventSchema.parse(req.body)))));
+router.post('/funds/:id/distributions', can('investments'), A(async (req, res) => send('fund', 201)(res, await funds.distribute(orgId(req), actor(req), ctxOf(req), req.params.id, funds.moneyEventSchema.parse(req.body)))));
+router.delete('/funds/:id/events/:eid', can('investments'), A(async (req, res) => send('fund')(res, await funds.removeEvent(orgId(req), actor(req), ctxOf(req), req.params.id, req.params.eid, req.query.reason))));
 router.get('/assets', can('investments', 'valuation'), A(async (req, res) => { const r = await investments.listAssets(orgId(req), investments.assetListSchema.parse(req.query)); return ok(res, r.data, { total_active: r.total_active }); }));
 router.post('/assets', can('valuation'), A(async (req, res) => send('asset', 201)(res, await investments.createAsset(orgId(req), actor(req), ctxOf(req), investments.createAssetSchema.parse(req.body)))));
 router.patch('/assets/:id', can('valuation'), A(async (req, res) => send('asset')(res, await investments.updateAsset(orgId(req), actor(req), ctxOf(req), req.params.id, investments.updateAssetSchema.parse(req.body)))));

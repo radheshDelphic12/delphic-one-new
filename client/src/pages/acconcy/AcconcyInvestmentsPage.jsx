@@ -11,6 +11,7 @@ import Pill from '../../components/ui/Pill.jsx';
 import SectionTabs from '../../components/ui/SectionTabs.jsx';
 import FilterBar from '../../components/zephyr/FilterBar.jsx';
 import AcconcyInvesteesTab from './AcconcyInvesteesTab.jsx';
+import AcconcyFundsTab from './AcconcyFundsTab.jsx';
 import AcconcyDocuments from '../../components/acconcy/AcconcyDocuments.jsx';
 import { Area, DateInput, Detail, Empty, Kpi, Money, Num, Section, Select, Text, dayOf, today, toBody, withReason } from '../../components/acconcy/ui.jsx';
 import { dateLabel } from '../../lib/format.js';
@@ -411,8 +412,8 @@ export default function AcconcyInvestmentsPage() {
   if (!axCan(me, 'investments')) return <Navigate to="/acconcy" replace />;
   return (
     <div className="mt-4 space-y-4">
-      <SectionTabs tabs={[{ key: 'investments', label: 'Investments', description: 'Investments the company has made.' }, { key: 'companies', label: 'Portfolio companies', description: 'Companies the firm holds a stake in.' }, { key: 'assets', label: 'Assets', description: 'Assets the company owns.' }]} value={tab} onChange={setTab} />
-      {tab === 'investments' ? <InvestmentsTab me={me} /> : tab === 'companies' ? <AcconcyInvesteesTab me={me} /> : <AssetsTab me={me} />}
+      <SectionTabs tabs={[{ key: 'investments', label: 'Investments', description: 'Investments the company has made.' }, { key: 'companies', label: 'Portfolio companies', description: 'Companies the firm holds a stake in.' }, { key: 'funds', label: 'Funds', description: 'Funds the firm manages for its investors: commitments, capital calls, distributions and returns.' }, { key: 'assets', label: 'Assets', description: 'Assets the company owns.' }]} value={tab} onChange={setTab} />
+      {tab === 'investments' ? <InvestmentsTab me={me} /> : tab === 'companies' ? <AcconcyInvesteesTab me={me} /> : tab === 'funds' ? <AcconcyFundsTab me={me} /> : <AssetsTab me={me} />}
     </div>
   );
 }

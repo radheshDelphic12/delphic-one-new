@@ -214,7 +214,8 @@ async function realise(orgId, actorId, ctx, id, input) {
   const fullyOut = input.full || held.remaining_cost - cost <= 0.005;
   const created = await prisma.$transaction(async (tx) => {
     const r = await tx.axInvestmentRealisation.create({ data: { org_id: orgId, investment_id: id, realised_date: toDate(input.realised_date), amount_received: input.amount_received, cost_released: cost, notes: input.notes ?? null, created_by: actorId } });
-    if (gain !== 0) {
+    // money of a fund Acconcy manages: the gain belongs to the fund's investors (it shows in the fund), not to Acconcy's revenue
+    if (gain !== 0 && !row.fund_id) {
       const entry = await tx.axLedgerEntry.create({
         data: {
           org_id: orgId,

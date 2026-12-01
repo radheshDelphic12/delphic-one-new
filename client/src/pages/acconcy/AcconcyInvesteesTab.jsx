@@ -22,6 +22,7 @@ function InvesteeForm({ initial, onSubmit, onCancel, saving }) {
   const expected = v.proposed_amount !== '' && v.expected_return_pct !== '' ? (Number(v.proposed_amount) * Number(v.expected_return_pct)) / 100 : null;
   return (
     <form onSubmit={(e) => { e.preventDefault(); const body = toBody(v, { numbers: NUMS }); body.name = v.name.trim(); onSubmit(body); }} className="space-y-4">
+      {!initial && <p className="rounded-lg bg-primary-50 px-3 py-2 text-xs text-primary-800">Saving makes a workspace for this company in the group (shown under Acconcy in the group chart), where its revenue, expenses and profit are entered.</p>}
       <Section title="Company">
         <Text label="Company name" className="sm:col-span-2" value={v.name} onChange={set('name')} required maxLength={200} autoFocus />
         <Text label="Sector" value={v.sector} onChange={set('sector')} maxLength={120} />
@@ -47,8 +48,12 @@ function InvesteeForm({ initial, onSubmit, onCancel, saving }) {
 }
 
 function FundForm({ company, onSubmit, onCancel, saving }) {
-  const [v, setV] = useState({ investment_date: today(), amount: company.proposed_amount ?? '', equity_pct: company.proposed_stake_pct ?? '', current_value: '', takeover: false, notes: '' });
+  const [v, setV] = useState({ investment_date: today(), amount: company.proposed_amount ?? '', equity_pct: company.proposed_stake_pct ?? '', current_value: '', takeover: false, notes: '', fund_id: '' });
   const set = (k) => (val) => setV((c) => ({ ...c, [k]: val }));
+  // funds Acconcy manages: the money can come from one of them instead of Acconcy's own
+  const [funds, setFunds] = useState([]);
+  useEffect(() => { acconcyApi.fundOptions().then(setFunds).catch(() => setFunds([])); }, []);
+  const fund = funds.find((f) => f.id === v.fund_id);
   return (
     <form onSubmit={(e) => { e.preventDefault(); onSubmit({ ...toBody(v, { numbers: ['amount', 'equity_pct', 'current_value'] }), takeover: v.takeover }); }} className="space-y-3">
       <p className="text-sm text-tertiary-600">Records the money put into <b>{company.name}</b> as an investment round. The company moves to {v.takeover ? 'Taken over' : 'Funded'}.</p>
@@ -57,6 +62,8 @@ function FundForm({ company, onSubmit, onCancel, saving }) {
         <Num label="Amount invested" value={v.amount} onChange={set('amount')} required min="0.01" />
         <Num label="Stake bought in this round %" value={v.equity_pct} onChange={set('equity_pct')} max="100" />
         <Num label="Current value" value={v.current_value} onChange={set('current_value')} hint="Blank = the amount invested" />
+        {funds.length > 0 && <Select label="Money from" className="sm:col-span-2" value={v.fund_id} onChange={set('fund_id')} blank="Acconcy's own money" options={funds.map((f) => ({ value: f.id, label: `${f.name} (cash ${Math.round(f.cash).toLocaleString('en-IN')})` }))} />}
+        {fund && v.amount !== '' && Number(v.amount) > fund.cash && <p className="text-xs text-danger-600 sm:col-span-2">{fund.name} holds only {Math.round(fund.cash).toLocaleString('en-IN')} in cash. Call capital from its investors first (Investments &gt; Funds).</p>}
         <label className="flex items-center gap-2 text-sm sm:col-span-2"><input type="checkbox" checked={v.takeover} onChange={(e) => set('takeover')(e.target.checked)} />This is a takeover</label>
         <Area label="Notes" className="sm:col-span-2" rows={2} value={v.notes} onChange={set('notes')} maxLength={4000} />
       </div>
@@ -258,6 +265,16 @@ export default function AcconcyInvesteesTab({ me }) {
               <Detail label="Returned in cash"><Money v={company.amount_received} /></Detail>
               <Detail label="Gain / loss"><span className={gainTone(company.gain_loss)}><Money v={company.gain_loss} signed /> {pctLabel(company.gain_loss_pct)}</span></Detail>
             </Section>
+            {company.workspace && (
+              <Section title="Company workspace" hint={`Its own workspace in the group: open "${company.workspace.name}" from the workspace menu to enter its revenue and expenses. Last 12 months shown; our share = its figure x the stake held.`}>
+                <Detail label="Workspace">{company.workspace.name}{company.workspace.status !== 'active' && <span className="ml-1 text-xs text-tertiary-500">(inactive)</span>}</Detail>
+                <Detail label="Locked months">{company.workspace.totals.locked_months} of {company.workspace.totals.months}</Detail>
+                <Detail label="Revenue"><Money v={company.workspace.totals.revenue} /></Detail>
+                <Detail label="Profit"><Money v={company.workspace.totals.profit} signed /></Detail>
+                <Detail label="Our share of revenue"><Money v={company.workspace.totals.our_revenue} /></Detail>
+                <Detail label="Our share of profit"><Money v={company.workspace.totals.our_profit} signed /></Detail>
+              </Section>
+            )}
             {company.discussion_notes && <Section title="Discussion notes" cols={1}><p className="whitespace-pre-wrap text-sm text-tertiary-700">{company.discussion_notes}</p></Section>}
             <section className="space-y-2">
               <h4 className="font-heading text-sm font-semibold text-tertiary-800">Funding rounds</h4>
@@ -265,7 +282,7 @@ export default function AcconcyInvesteesTab({ me }) {
                 <ul className="divide-y rounded-xl border bg-white text-sm">
                   {company.rounds.map((r) => (
                     <li key={r.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2" data-testid="investee-round">
-                      <div><p className="font-medium text-tertiary-900">{r.name}</p><p className="text-xs text-tertiary-500">{dateLabel(r.investment_date)} · stake {pctLabel(r.equity_pct)}</p></div>
+                      <div><p className="font-medium text-tertiary-900">{r.name}</p><p className="text-xs text-tertiary-500">{dateLabel(r.investment_date)} · stake {pctLabel(r.equity_pct)}{r.fund ? ` · from ${r.fund.name}` : ''}</p></div>
                       <div className="text-right text-xs"><p><Money v={r.amount} /> invested · now <Money v={r.current_value} /></p><p className="text-tertiary-500">returned <Money v={r.amount_received} /> · <span className={gainTone(r.gain_loss)}><Money v={r.gain_loss} signed /></span></p></div>
                       {canEdit && r.status !== 'realised' && <button type="button" className="btn-secondary px-2.5 py-1 text-xs" onClick={() => setDrawer({ mode: 'return', company, round: r })}>Record return</button>}
                     </li>

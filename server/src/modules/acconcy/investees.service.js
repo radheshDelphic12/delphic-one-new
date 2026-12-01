@@ -4,6 +4,8 @@ const { writeAudit } = require('./audit');
 const calc = require('./deal.calc');
 const inv = require('./investment.calc');
 const investments = require('./investments.service');
+const funds = require('./funds.service');
+const portfolioWorkspace = require('../portfolio/workspace.service');
 
 // The companies Acconcy funds or takes over. A round of money put in is an ax_investments row (type venture) linked by investee_id,
 // so cost, current value and the cash coming back (a sale or a dividend, recorded as a realisation) keep the existing arithmetic and
@@ -48,6 +50,8 @@ const fundSchema = z.object({
   equity_pct: optNum(100),
   current_value: optNum(1e13),
   takeover: z.boolean().default(false),
+  // the money comes from a fund Acconcy manages (blank = Acconcy's own money)
+  fund_id: uuidOrNull,
   notes: text(4000),
   reason: reasonField,
 });
@@ -79,11 +83,11 @@ function shape(row) {
     // what has come back plus what it is worth now, per rupee put in
     multiple: t.invested > 0 ? Math.round(((t.current_value + received) / t.invested) * 100) / 100 : null,
     expected_return_amount: row.proposed_amount != null && row.expected_return_pct != null ? calc.round2((Number(row.proposed_amount) * Number(row.expected_return_pct)) / 100) : null,
-    rounds: perRound.map(({ r, h }) => ({ id: r.id, code: r.code, name: r.name, investment_date: calc.dayOf(r.investment_date), amount: h.amount, current_value: h.current_value, equity_pct: n(r.equity_pct), status: r.status, amount_received: h.amount_received, gain_loss: h.gain_loss })),
+    rounds: perRound.map(({ r, h }) => ({ id: r.id, code: r.code, name: r.name, investment_date: calc.dayOf(r.investment_date), amount: h.amount, current_value: h.current_value, equity_pct: n(r.equity_pct), status: r.status, amount_received: h.amount_received, gain_loss: h.gain_loss, fund: r.fund ? { id: r.fund.id, name: r.fund.name } : null })),
   };
 }
 
-const INCLUDE = { investments: { where: { deleted_at: null }, include: { realisations: { where: { deleted_at: null } } }, orderBy: { investment_date: 'asc' } } };
+const INCLUDE = { investments: { where: { deleted_at: null }, include: { realisations: { where: { deleted_at: null } }, fund: { select: { id: true, name: true } } }, orderBy: { investment_date: 'asc' } } };
 
 async function list(orgId, q = {}) {
   const rows = await prisma.axInvestee.findMany({
@@ -108,9 +112,17 @@ async function list(orgId, q = {}) {
   };
 }
 
-async function get(orgId, id) {
+async function get(orgId, id, { withWorkspace = true } = {}) {
   const row = await prisma.axInvestee.findFirst({ where: { id, org_id: orgId, deleted_at: null }, include: INCLUDE });
-  return row ? { investee: shape(row) } : { error: 'not_found' };
+  if (!row) return { error: 'not_found' };
+  const out = shape(row);
+  // the company's own workspace and what it reports there (last 12 months; our share = its figure x the stake held)
+  if (withWorkspace && row.portfolio_org_id) {
+    const ws = await prisma.org.findUnique({ where: { id: row.portfolio_org_id }, select: { id: true, name: true, status: true } });
+    const pnl = await require('../portfolio/portfolio.service').summary(row.portfolio_org_id, {});
+    out.workspace = ws ? { ...ws, from: pnl.from, to: pnl.to, totals: pnl.totals } : null;
+  }
+  return { investee: out };
 }
 
 async function checkLinks(orgId, input) {
@@ -125,6 +137,8 @@ async function create(orgId, actorId, input) {
   const { reason, decided_at, ...rest } = input;
   const row = await prisma.axInvestee.create({ data: { org_id: orgId, created_by: actorId, ...rest, decided_at: toDate(decided_at) } });
   await writeAudit(null, { orgId, actorId, entity: 'investee', entityId: row.id, action: 'create', after: snap(row), reason });
+  // the company gets its own workspace in the group (and a place in the group chart under Acconcy)
+  await portfolioWorkspace.ensureWorkspace(row.id, actorId);
   return get(orgId, row.id);
 }
 
@@ -137,6 +151,8 @@ async function update(orgId, actorId, id, input) {
   await prisma.axInvestee.update({ where: { id }, data: { ...rest, ...(decided_at !== undefined ? { decided_at: toDate(decided_at) } : {}) } });
   const after = await prisma.axInvestee.findUnique({ where: { id } });
   await writeAudit(null, { orgId, actorId, entity: 'investee', entityId: id, action: 'update', before: snap(before), after: snap(after), reason });
+  if (after.portfolio_org_id) await portfolioWorkspace.syncById(id);
+  else await portfolioWorkspace.ensureWorkspace(id, actorId); // a company added before workspaces existed gets one on its next edit
   return get(orgId, id);
 }
 
@@ -146,6 +162,7 @@ async function remove(orgId, actorId, id, reason) {
   if (before.investments.length) return { error: 'investee_has_investments' };
   await prisma.axInvestee.update({ where: { id }, data: { deleted_at: new Date() } });
   await writeAudit(null, { orgId, actorId, entity: 'investee', entityId: id, action: 'delete', before: snap(before), reason });
+  await portfolioWorkspace.syncById(id);
   return { ok: true };
 }
 
@@ -155,6 +172,11 @@ async function fund(orgId, actorId, ctx, id, input) {
   const investee = await prisma.axInvestee.findFirst({ where: { id, org_id: orgId, deleted_at: null }, include: INCLUDE });
   if (!investee) return { error: 'not_found' };
   if (investee.stage === 'dropped') return { error: 'investee_dropped' };
+  if (input.fund_id) {
+    const cash = await funds.cashOf(orgId, input.fund_id);
+    if (cash === null) return { error: 'fund_not_found' };
+    if (input.amount > cash + 0.005) return { error: 'fund_short_of_cash' };
+  }
   const round = investee.investments.length + 1;
   const made = await investments.create(orgId, actorId, ctx, {
     name: `${investee.name} - round ${round}`,
@@ -167,6 +189,7 @@ async function fund(orgId, actorId, ctx, id, input) {
     current_value: input.current_value ?? input.amount,
     equity_pct: input.equity_pct ?? null,
     notes: input.notes ?? null,
+    fund_id: input.fund_id || null,
     reason: input.reason,
   });
   if (made.error) return made;
@@ -174,6 +197,8 @@ async function fund(orgId, actorId, ctx, id, input) {
   const stage = input.takeover ? 'taken_over' : HELD.includes(investee.stage) ? investee.stage : 'funded';
   await prisma.axInvestee.update({ where: { id }, data: { stage, stake_pct: equity > 0 ? equity : investee.stake_pct, decided_at: investee.decided_at || toDate(input.investment_date) } });
   await writeAudit(null, { orgId, actorId, entity: 'investee', entityId: id, action: 'fund', before: { stage: investee.stage }, after: { stage, amount: input.amount, round }, reason: input.reason });
+  if (investee.portfolio_org_id) await portfolioWorkspace.syncById(id);
+  else await portfolioWorkspace.ensureWorkspace(id, actorId);
   return get(orgId, id);
 }
 
