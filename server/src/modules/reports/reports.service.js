@@ -1,7 +1,7 @@
 const prisma = require('../../config/db');
 const { STUCK_THRESHOLD_DAYS } = require('../../config/constants');
 const { ROUND_TYPES, computeMissingMandatoryRounds } = require('../submissions/stageMachines');
-const { seatClosedWhere, closureWhere } = require('./closureWhere');
+const { seatClosedWhere, closureWhere, closureDateOf } = require('./closureWhere');
 
 function daysBetween(from, to) {
   return (new Date(to) - new Date(from)) / 86400000;
@@ -767,7 +767,6 @@ async function aging({ threshold_days = STUCK_THRESHOLD_DAYS, department_id }) {
 async function closure({ date_from, date_to, group_by = 'month', department_id }) {
   const closedRange = optionalDateRange(date_from, date_to);
   const joinedRange = dateOnlyRange(date_from, date_to);
-  const inClosedRange = (d) => Boolean(d) && (!closedRange || ((!closedRange.gte || d >= closedRange.gte) && (!closedRange.lte || d <= closedRange.lte)));
   const rows = (await prisma.submission.findMany({
     where: {
       ...closureWhere(closedRange, joinedRange),
@@ -778,7 +777,7 @@ async function closure({ date_from, date_to, group_by = 'month', department_id }
       profile: { select: { id: true, name: true } },
       submitted_by_user: { select: { id: true, name: true } },
     },
-  })).map((row) => ({ ...row, closure_date: inClosedRange(row.seat?.closed_at) ? row.seat.closed_at : row.actual_joining_date || row.seat?.closed_at }));
+  })).map((row) => ({ ...row, closure_date: closureDateOf(row, closedRange) }));
 
   const groupKey = (row) => {
     const d = asIst(row.closure_date);
@@ -1223,15 +1222,17 @@ const dur = (fromDate, toDate) => {
   return { ms, label: formatDuration(ms), from, to };
 };
 
-// A joining = a submission that reached `closed` with a joining date in range.
+// A joining = a closed candidate whose seat closed in the range, or who joined in the range (same rule as the Dashboard closures): a
+// closed slot with no joining date yet counts too, in the month its seat closed (else the month of the joining date).
 async function joinings({ date_from, date_to }) {
-  const range = dateOnlyRange(date_from, date_to);
+  const closedRange = optionalDateRange(date_from, date_to);
   const rows = await prisma.submission.findMany({
-    where: { stage: 'closed', actual_joining_date: range },
+    where: closureWhere(closedRange, dateOnlyRange(date_from, date_to)),
     select: {
       actual_joining_date: true,
       seat: {
         select: {
+          closed_at: true,
           requirement: {
             select: {
               sales_owner_id: true,
@@ -1264,7 +1265,7 @@ async function joinings({ date_from, date_to }) {
   const bySalesPoc = new Map();
 
   for (const r of rows) {
-    const mk = monthKey(r.actual_joining_date);
+    const mk = monthKey(closureDateOf(r, closedRange));
     const p = r.profile || {};
 
     // by sales POC (the sales owner of the requirement this joining closed on)
@@ -1927,6 +1928,7 @@ module.exports = {
   recruiterReports,
   // shared with drilldown.service so a drill-down uses the exact same IST day/range rules
   dayKey,
+  monthKey,
   reportFrom,
   reportTo,
   optionalDateRange,

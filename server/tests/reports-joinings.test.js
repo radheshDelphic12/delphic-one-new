@@ -135,3 +135,24 @@ describe('GET /reports/joinings', () => {
     expect(rows.every((r) => r.month === 'Sep 2026')).toBe(true);
   });
 });
+
+describe('a closed slot with no joining date counts (seat closed in the period)', () => {
+  test('counted in the month its seat closed, in every table, and the drill-down lists it', async () => {
+    const seat = await prisma.requirementSeat.findUnique({ where: { id: seatId } });
+    const extraSeat = await prisma.requirementSeat.create({ data: { requirement_id: seat.requirement_id, seat_status: 'closed', closed_at: new Date('2026-09-20T06:00:00Z') } });
+    const p = await mkProfile({ added_by: sourcerB.id, source: 'vendor', vendor_account_id: vendorAccountId });
+    const sub = await prisma.submission.create({ data: { requirement_seat_id: extraSeat.id, profile_id: p.id, submitted_by: sourcerB.id, stage: 'closed' } });
+
+    const body = (await getJoinings(adminToken)).body;
+    expect(table(body, 'by_sourcer').rows.find((r) => r.month === 'Sep 2026' && r.sourcer === 'Sourcer B').joinings).toBe(2);
+    expect(table(body, 'by_vendor').rows.find((r) => r.month === 'Sep 2026').joinings).toBe(2);
+
+    const drill = await authed(request(app).get('/api/v1/reports/drilldown').query({ report: 'joinings', table: 'by_sourcer', metric: 'joinings', person_id: sourcerB.id, month: '2026-09', date_from: '2026-08-01', date_to: '2026-09-30' }), adminToken);
+    expect(drill.status).toBe(200);
+    expect(drill.body.data.total).toBe(2);
+    expect(drill.body.data.rows.map((r) => r.id)).toContain(sub.id);
+    // outside the period it is not counted
+    const aug = await authed(request(app).get('/api/v1/reports/joinings').query({ date_from: '2026-08-01', date_to: '2026-08-31' }), adminToken);
+    expect(table(aug.body, 'by_sourcer').rows.some((r) => r.sourcer === 'Sourcer B')).toBe(false);
+  });
+});

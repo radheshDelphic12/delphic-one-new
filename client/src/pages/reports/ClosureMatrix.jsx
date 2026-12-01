@@ -10,7 +10,7 @@ import Drawer from '../../components/ui/Drawer.jsx';
 
 const MEASURES = [
   { value: 'projects', label: 'Projects won', hint: 'Every seat closed on the client’s requirements, one per closed seat (three seats closed on a requirement count three), in the month the seat was closed (same as the Monthly Performance Review)' },
-  { value: 'joinings', label: 'Candidates joined', hint: 'Candidates who joined on the client’s requirements, by joining date' },
+  { value: 'joinings', label: 'Candidates joined', hint: 'Closed candidates on the client’s requirements, in the month their seat closed (joining date or not), else the month they joined' },
 ];
 const TYPES = [
   { value: '', label: 'All project types' },
@@ -174,7 +174,7 @@ export default function ClosureMatrix({ kind }) {
       </div>
 
       <p className="text-xs text-tertiary-500">
-        {isVendor ? 'Candidates sourced from each vendor who joined, by joining date.' : MEASURES.find((m) => m.value === measure)?.hint + '.'} Every {noun.toLowerCase()} is listed, whatever its status.
+        {isVendor ? 'Closed candidates sourced from each vendor, in the month their seat closed (joining date or not), else the month they joined.' : MEASURES.find((m) => m.value === measure)?.hint + '.'} Every {noun.toLowerCase()} is listed, whatever its status.
       </p>
 
       <div className="overflow-auto rounded-2xl border border-tertiary-100 bg-white shadow-card" style={{ maxHeight: '68vh' }}>

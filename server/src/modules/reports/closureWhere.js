@@ -22,4 +22,16 @@ function closureWhere(range, joinedRange) {
   return { stage: 'closed', OR: [{ seat: { closed_at: range } }, { actual_joining_date: joinedRange }] };
 }
 
-module.exports = { seatClosedWhere, closureWhere };
+/**
+ * The date a closure (a row matched by closureWhere) is counted on: the day its seat closed when that is inside the window, else
+ * its joining date. Reports group by this date and their drill-downs filter by it, so a count and its list agree.
+ * @param {{actual_joining_date?: Date|null, seat?: {closed_at?: Date|null}}} sub
+ * @param {{gte?: Date, lte?: Date}|undefined} range the same instant range given to closureWhere
+ */
+function closureDateOf(sub, range) {
+  const closed = sub.seat?.closed_at || null;
+  const inside = closed && (!range || ((!range.gte || closed >= range.gte) && (!range.lte || closed <= range.lte)));
+  return inside ? closed : sub.actual_joining_date || closed;
+}
+
+module.exports = { seatClosedWhere, closureWhere, closureDateOf };

@@ -1,8 +1,9 @@
 const prisma = require('../../config/db');
 const {
-  dayKey, reportFrom, reportTo, optionalDateRange, dateOnlyRange,
+  dayKey, monthKey, reportFrom, reportTo, optionalDateRange, dateOnlyRange,
   recruiterSeatsClosedWhere, salesSeatsClosedWhere, salesClosedRequirementsWhere,
 } = require('./reports.service');
+const { closureWhere, closureDateOf } = require('./closureWhere');
 
 /**
  * Report drill-down: the individual records behind one count in a report table.
@@ -530,12 +531,23 @@ function hrRounds(q, { by }) {
   return rounds(label[q.metric] || label.scheduled, where);
 }
 
-function joinedSubmissions(q, title, extraWhere) {
-  return submissions(
-    title,
-    { stage: 'closed', actual_joining_date: rangeOf(q, { dateOnly: true }), ...extraWhere },
-    { dateLabel: 'Joined on', dateOf: (s) => s.actual_joining_date }
-  );
+// The Joinings report counts a closed candidate whose seat closed in the range or who joined in it, on its closure date (seat closed,
+// else joining date), grouped by month. The list takes the same rows and keeps those whose closure date is in the clicked month / day.
+async function joinedSubmissions(q, title, extraWhere) {
+  const closedRange = optionalDateRange(q.date_from, q.date_to);
+  const rows = await prisma.submission.findMany({
+    where: { ...closureWhere(closedRange, dateOnlyRange(q.date_from, q.date_to)), ...extraWhere },
+    select: { id: true, actual_joining_date: true, seat: { select: { closed_at: true } } },
+  });
+  const dateById = new Map();
+  for (const r of rows) {
+    const when = closureDateOf(r, closedRange);
+    if (!when) continue;
+    if (q.month && /^\d{4}-\d{2}$/.test(q.month) && monthKey(when).sort !== q.month) continue;
+    if (q.date && dayKey(when) !== q.date) continue;
+    dateById.set(r.id, when);
+  }
+  return submissions(title, { id: { in: [...dateById.keys()] } }, { dateLabel: 'Seat closed / joined on', dateOf: (s) => dateById.get(s.id) });
 }
 
 /** Who may open a drill-down — the same roles that may open the report itself. */

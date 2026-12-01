@@ -289,6 +289,17 @@ describe('GET /reports/closure-matrix/records (every number is clickable)', () =
     expect(reqs.records).toEqual([expect.objectContaining({ kind: 'requirement', id: closed.id, title: 'Closed role', path: `/requirements/${closed.id}`, date_label: 'Won on' })]);
   });
 
+  test('candidates joined: a closed slot with no joining date counts in the month its seat closed, and the list matches', async () => {
+    const acme = await mkAccount({ name: 'Acme' });
+    await mkJoining(acme.id, null, '2026-02-12'); // joined in Feb
+    await mkWon(acme, '2026-03-05', 'recruitment', 'No joining date yet'); // seat closed in March, no joining date
+    const m = await matrix('client', '&measure=joinings');
+    expect(m.rows.find((r) => r.name === 'Acme')).toMatchObject({ total: 2, counts: { '2026-02': 1, '2026-03': 1 } });
+    const mar = (await get(base('client', `&measure=joinings&account_id=${acme.id}&month=2026-03`))).body.data;
+    expect(mar.total).toBe(1);
+    expect(mar.records[0]).toMatchObject({ kind: 'joining', date: '2026-03-05', date_label: 'Seat closed on', subtitle: 'No joining date yet' });
+  });
+
   test('bad input and no login are refused', async () => {
     expect((await get(base('client', '&month=2026-13x'))).status).toBe(422);
     expect((await get(base('client', '&account_id=not-a-uuid'))).status).toBe(422);

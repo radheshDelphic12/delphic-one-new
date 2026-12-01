@@ -1,5 +1,6 @@
 const { z } = require('zod');
 const prisma = require('../../config/db');
+const { closureWhere, closureDateOf } = require('./closureWhere');
 
 // Client-wise / vendor-wise matrix: one row per client (or vendor) of every stage, one column per month, a count in each cell.
 //   Client measures: projects (a project won = a requirement with a closed candidate, once per requirement and month, as in the Monthly
@@ -111,20 +112,25 @@ async function collect(orgId, q) {
       });
     }
   } else {
+    // A closed candidate counts when its seat closed in the months shown, or it joined in them (same rule as the Dashboard closures
+    // and the Joinings report): a closed slot with no joining date yet counts too, in the month the seat closed (else the joining month).
+    const closedRange = { gte: new Date(`${months[0].key}-01T00:00:00.000Z`), lte: new Date(Date.UTC(ly, lm, 0, 23, 59, 59, 999)) };
     const subs = await prisma.submission.findMany({
       where: {
-        stage: 'closed',
-        actual_joining_date: { gte: new Date(`${months[0].key}-01T00:00:00.000Z`), lte: new Date(Date.UTC(ly, lm, 0)) },
+        ...closureWhere(closedRange, { gte: closedRange.gte, lte: new Date(Date.UTC(ly, lm, 0)) }),
         ...(q.req_type ? { seat: { requirement: { req_type: q.req_type } } } : {}),
         ...(q.kind === 'vendor' ? { profile: { vendor_account_id: { not: null } } } : {}),
       },
-      select: { id: true, actual_joining_date: true, seat: { select: { requirement: { select: { id: true, title: true, account_id: true } } } }, profile: { select: { name: true, vendor_account_id: true } } },
+      select: { id: true, actual_joining_date: true, seat: { select: { closed_at: true, requirement: { select: { id: true, title: true, account_id: true } } } }, profile: { select: { name: true, vendor_account_id: true } } },
     });
     for (const s of subs) {
       const owner = q.kind === 'vendor' ? s.profile?.vendor_account_id : s.seat?.requirement?.account_id;
-      add(owner, plainMonth(s.actual_joining_date), {
+      const when = closureDateOf(s, closedRange);
+      if (!when) continue;
+      const bySeat = s.seat?.closed_at && when === s.seat.closed_at;
+      add(owner, plainMonth(when), {
         kind: 'joining', id: s.id, title: s.profile?.name || 'Candidate', subtitle: s.seat?.requirement?.title || null,
-        date: plainDay(s.actual_joining_date), date_label: 'Joined on', path: `/submissions/${s.id}`,
+        date: plainDay(when), date_label: bySeat ? 'Seat closed on' : 'Joined on', joined_on: s.actual_joining_date ? plainDay(s.actual_joining_date) : null, path: `/submissions/${s.id}`,
       });
     }
   }
