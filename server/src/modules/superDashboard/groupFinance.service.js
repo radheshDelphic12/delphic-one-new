@@ -2,6 +2,7 @@ const { z } = require('zod');
 const prisma = require('../../config/db');
 const { num, round2 } = require('../../lib/vertical');
 const financialsService = require('../financials/financials.service');
+const reportStart = require('../../lib/groupReportStart');
 const gulatiFinance = require('../gulati/finance.service');
 const acconcyFinance = require('../acconcy/finance.service');
 const foundationFinance = require('../foundation/finance.service');
@@ -227,8 +228,7 @@ const projectionQuerySchema = z
 async function projection(orgGroupIds, query = {}) {
   const q = projectionQuerySchema.parse(query);
   const now = currentMonth();
-  const to = q.to || now;
-  const from = q.from || at(idx(to) - 11);
+  const { from, to } = reportStart.clampRange(q.from || at(idx(q.to || now) - 11), q.to || now, await reportStart.startMonthFor(orgGroupIds));
   const orgs = await groupOrgs(orgGroupIds, q.org_ids);
   const startIdx = Math.min(idx(to) + 1, idx(now));
   const futureKeys = Array.from({ length: q.horizon }, (_, k) => at(startIdx + k));
@@ -351,8 +351,8 @@ function alertsFor(company, thresholds, nowMonth) {
 async function overview(orgGroupIds, query = {}) {
   const q = overviewQuerySchema.parse(query);
   const now = currentMonth();
-  const to = q.to || now;
-  const from = q.from || at(idx(to) - 11);
+  // nothing before the group's reports start month (Group Dashboard > Group reports from)
+  const { from, to } = reportStart.clampRange(q.from || at(idx(q.to || now) - 11), q.to || now, await reportStart.startMonthFor(orgGroupIds));
   const thresholds = { ...DEFAULT_THRESHOLDS, ...Object.fromEntries(Object.entries(q).filter(([k, v]) => k in DEFAULT_THRESHOLDS && v !== undefined)) };
   const orgs = await groupOrgs(orgGroupIds, q.org_ids);
 

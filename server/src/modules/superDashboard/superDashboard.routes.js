@@ -20,6 +20,8 @@ const { fail } = require('../../utils/response');
 // profitability.service.rollup, never live OLTP tables directly.
 const router = express.Router();
 router.use(authenticate, authorizeGroupSuperadmin);
+// nothing before the group's reports start month is shown in its reports (Group Dashboard > Group reports from)
+router.use(require('../../lib/groupReportStart').clampGroupQuery);
 // Group travel > deployments (client onsite deployments, budgets, approvals, expenses): its own module
 router.use('/group/deployments', require('../deployments/deployments.routes').groupRouter);
 
@@ -160,6 +162,24 @@ router.post('/group/travel/:id/meetings/new', asyncHandler(async (req, res) => t
 router.patch('/group/travel/:id/meetings/:key', asyncHandler(async (req, res) => travelResult(res, await groupTravel.updateMeeting(req.user.org_group_ids, req.user.id, req.params.id, req.params.key, req.body), 'trip')));
 router.delete('/group/travel/:id/meetings/:key', asyncHandler(async (req, res) => travelResult(res, await groupTravel.unlinkMeeting(req.user.org_group_ids, req.user.id, req.params.id, req.params.key), 'trip')));
 
+// Group Dashboard > "Group reports from": the month the group's reports start at. Every group superadmin of the group reads it and may change it;
+// null clears it (everything shown again). Each change is in the audit log.
+router.get('/group/report-start', asyncHandler(async (req, res) => {
+  const rs = require('../../lib/groupReportStart');
+  return ok(res, { month: await rs.startMonthFor(req.user.org_group_ids) });
+}));
+router.put('/group/report-start', asyncHandler(async (req, res) => {
+  const rs = require('../../lib/groupReportStart');
+  const prismaDb = require('../../config/db');
+  const month = req.body ? req.body.month : undefined;
+  if (month !== null && (typeof month !== 'string' || !rs.MONTH_RE.test(month))) return fail(res, 422, 'Pick a month (YYYY-MM), or clear it');
+  const groups = await prismaDb.orgGroup.findMany({ where: { id: { in: req.user.org_group_ids } }, select: { id: true, reports_start_month: true } });
+  await prismaDb.orgGroup.updateMany({ where: { id: { in: groups.map((g) => g.id) } }, data: { reports_start_month: month } });
+  const anyOrg = await prismaDb.org.findFirst({ where: { org_group_id: { in: groups.map((g) => g.id) } }, select: { id: true } });
+  await prismaDb.auditLog.create({ data: { org_id: anyOrg ? anyOrg.id : null, actor_id: req.user.id, action: 'group_reports_start_month', entity_type: 'org_group', entity_id: groups[0] ? groups[0].id : req.user.id, reason: month ? `Group reports start at ${month}` : 'Group reports start month cleared', snapshot: { before: groups.map((g) => g.reports_start_month), after: month } } });
+  rs.forget();
+  return ok(res, { month });
+}));
 router.get('/group/tasks', asyncHandler(async (req, res) => ok(res, await groupTasks.listMonth(req.user.org_group_ids, req.query))));
 router.get('/group/tasks/upcoming', asyncHandler(async (req, res) => ok(res, await groupTasks.upcoming(req.user.org_group_ids, req.query))));
 router.post('/group/tasks', asyncHandler(async (req, res) => taskResult(res, await groupTasks.create(req.user.org_group_ids, req.user.id, req.body), 'task', 201)));

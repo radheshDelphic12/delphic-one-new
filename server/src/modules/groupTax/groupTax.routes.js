@@ -11,7 +11,7 @@ const service = require('./groupTax.service');
 
 // Group Dashboard > GST & TDS (docs/features/GROUP-TAX-TRACKING.md). Group superadmin only.
 const router = express.Router();
-router.use(authenticate, authorizeGroupSuperadmin);
+router.use(authenticate, authorizeGroupSuperadmin, require('../../lib/groupReportStart').clampGroupQuery);
 
 const uuid = z.string().uuid();
 const month = z.string().regex(/^\d{4}-\d{2}$/, 'Use YYYY-MM');

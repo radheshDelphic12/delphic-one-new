@@ -93,7 +93,7 @@ async function sendEntries(res, data, format) {
 
 // ------------------------------------------------------------------------------------------------ group superadmin
 const group = express.Router();
-group.use(authenticate, authorizeGroupSuperadmin);
+group.use(authenticate, authorizeGroupSuperadmin, require('../../lib/groupReportStart').clampGroupQuery);
 const A = asyncHandler;
 const gids = (req) => req.user.org_group_ids;
 

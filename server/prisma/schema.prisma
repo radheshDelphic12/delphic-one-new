@@ -2099,6 +2099,8 @@ model OrgGroup {
   // What this group is: owner (our own group), customer, trial (a customer on trial) or demo. A database check keeps it to these four.
   // Every group that existed before the SaaS launch work is ours, so the default is 'owner'.
   kind       String   @default("owner")
+  // Group Dashboard > "Group reports from": the month the group's reports start at (YYYY-MM); nothing before it is shown there.
+  reports_start_month String?
   created_at DateTime @default(now())
   updated_at DateTime @default(now()) @updatedAt
 

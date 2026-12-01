@@ -1,4 +1,5 @@
 import GroupCrossTeamsTab from './GroupCrossTeamsTab.jsx';
+import GroupReportStartBar from './GroupReportStartBar.jsx';
 import GroupSeatingTab from './GroupSeatingTab.jsx';
 import GroupMapTab from './GroupMapTab.jsx';
 import GroupDirectoryTab from './GroupDirectoryTab.jsx';
@@ -188,11 +189,15 @@ export default function GroupOverviewPage() {
   const { pathname } = useLocation();
   const requested = pathname === '/group-overview/settings' ? 'settings' : params.get('section') || 'finance';
   const section = TABS.some((t) => t.key === requested) ? requested : 'finance';
+  // a new "Group reports from" month reloads the open section
+  const [startKey, setStartKey] = useState(0);
 
   return (
     <div className="space-y-4">
       <GroupHero />
+      <GroupReportStartBar onChanged={() => setStartKey((k) => k + 1)} />
       <GroupTabs tabs={TABS} value={section} onChange={(key) => navigate(key === 'settings' ? '/group-overview/settings' : `/group-overview?section=${key}`)} />
+      <div key={startKey} className="space-y-4">
       {section === 'finance' && <GroupFinanceTab />}
       {section === 'dashboard' && <GroupDashboardTab />}
       {section === 'cash' && <GroupCashTab />}
@@ -214,6 +219,7 @@ export default function GroupOverviewPage() {
       {section === 'logs' && <GroupLogsTab />}
       {section === 'debt' && <GroupDebtTab />}
       {section === 'settings' && <GroupSettingsTab />}
+      </div>
     </div>
   );
 }
