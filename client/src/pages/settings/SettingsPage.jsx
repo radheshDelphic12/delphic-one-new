@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { Activity, Bell, Briefcase, Building2, IdCard, KeyRound, LogOut, Mail, Pencil, Phone, ShieldCheck, Trash2, UserMinus, UserRound } from 'lucide-react';
+import { Activity, Bell, Briefcase, Building2, Image, IdCard, KeyRound, LogOut, Mail, Pencil, Phone, ShieldCheck, Trash2, UserMinus, UserRound } from 'lucide-react';
 import apiClient from '../../lib/apiClient.js';
 import { useAuth } from '../../lib/authContext.jsx';
 import { useAlerts } from '../../lib/alerts/alertContext.jsx';
@@ -19,6 +19,7 @@ import PersonalDetailsSection from '../../components/PersonalDetailsSection.jsx'
 import ReportingSection from '../../components/ReportingSection.jsx';
 import ResignationCard from '../../components/resignation/ResignationCard.jsx';
 import ResignationsTab from './ResignationsTab.jsx';
+import CompanyLogoTab from './CompanyLogoTab.jsx';
 import SectionTabs from '../../components/ui/SectionTabs.jsx';
 
 const BASE_TABS = [
@@ -34,6 +35,7 @@ const RESIGNATIONS_TAB = { key: 'resignations', label: 'Resignations', icon: Use
 const DELETED_TAB = { key: 'deleted', label: 'Deleted records', icon: Trash2 };
 const ROLES_TAB = { key: 'roles', label: 'Roles & permissions', icon: KeyRound };
 const PERMISSIONS_TAB = { key: 'permissions', label: 'Permissions', icon: KeyRound };
+const COMPANY_TAB = { key: 'company', label: 'Company', icon: Image };
 
 const ENTITY_PATH = {
   account: (id) => `/accounts/${id}`,
@@ -303,9 +305,10 @@ export default function SettingsPage() {
   const canSeeDeleted = userCan(user, 'deleteRecords') && !user?.active_org?.enabled_modules?.includes('zephyr') && !user?.active_org?.enabled_modules?.includes('gulati') && !user?.active_org?.enabled_modules?.includes('foundation') && !user?.active_org?.enabled_modules?.includes('zklyrera') && !user?.active_org?.enabled_modules?.includes('valterra') && !user?.active_org?.enabled_modules?.includes('novarex') && !user?.active_org?.enabled_modules?.includes('acconcy');
   // Zephyr has no HR profile (reporting line, bank, emergency contact, documents), so "My details" is hidden there.
   const hideDetails = isZephyrOrg(user);
-  // Roles & permissions: the Super Admin (and the Group Super Admin, in the company they have open).
+  // Roles & permissions: the Super Admin, the Group Super Admin and the company's own Admin (a customer / demo company's Admin gives their
+  // people access themselves); a company Admin cannot change a Super Admin's role (the server refuses it).
   const onPermissions = isPermissionMode(user);
-  const canManageRoles = !onPermissions && user?.role === 'admin' && Boolean(user?.is_superadmin || user?.is_group_superadmin);
+  const canManageRoles = !onPermissions && user?.role === 'admin';
   // Permissions: the Super Admin and the company Admin (in a company that moved); the Super Admin also in a company that has not yet (Migration).
   const canManagePermissions = onPermissions ? isAdminUser(user) : Boolean(user?.access?.level === 'super_admin');
   // Resignations: a manager sees their team's requests; HR (People edit) sees everyone's.
@@ -320,8 +323,10 @@ export default function SettingsPage() {
     const base = hideDetails ? BASE_TABS.filter((t) => t.key !== 'details') : showResignations ? [...BASE_TABS, RESIGNATIONS_TAB] : BASE_TABS;
     const withDeleted = canSeeDeleted ? [...base, DELETED_TAB] : base;
     const withRoles = canManageRoles ? [...withDeleted, ROLES_TAB] : withDeleted;
-    return canManagePermissions ? [...withRoles, PERMISSIONS_TAB] : withRoles;
-  }, [canSeeDeleted, canManageRoles, canManagePermissions, hideDetails, showResignations]
+    const withPerms = canManagePermissions ? [...withRoles, PERMISSIONS_TAB] : withRoles;
+    // Company (logo): the workspace's Admin and the Super Admin
+    return isAdminUser(user) ? [...withPerms, COMPANY_TAB] : withPerms;
+  }, [canSeeDeleted, canManageRoles, canManagePermissions, hideDetails, showResignations, user]
   );
   const active = useMemo(
     () => (TABS.some((t) => t.key === requested) ? requested : 'account'),
@@ -345,6 +350,7 @@ export default function SettingsPage() {
       {active === 'deleted' && canSeeDeleted && <div className="space-y-8"><DeletedRecordsPanel /><RecycleBinPanel /></div>}
       {active === 'roles' && canManageRoles && <RolesPermissionsPanel />}
       {active === 'permissions' && canManagePermissions && <PermissionsPanel />}
+      {active === 'company' && isAdminUser(user) && <CompanyLogoTab />}
     </div>
   );
 }

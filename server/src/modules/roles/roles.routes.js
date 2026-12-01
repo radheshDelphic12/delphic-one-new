@@ -11,10 +11,13 @@ const service = require('./roles.service');
 const router = express.Router();
 router.use(authenticate, requireOrgMembership);
 
+// The Super Admin, the Group Super Admin and the company's own Admin manage the roles of that company (a customer / demo company's Admin
+// too, so they can give their people access without asking us). A company Admin cannot change a Super Admin's role (see /assign).
 async function authorizeRoleManager(req, res, next) {
   try {
     const u = await prisma.user.findUnique({ where: { id: req.user.id }, select: { is_superadmin: true, is_group_superadmin: true, active: true } });
-    if (!u || !u.active || !(u.is_superadmin || u.is_group_superadmin) || req.user.role !== 'admin') return fail(res, 403, 'Only a Super Admin can manage roles');
+    if (!u || !u.active || req.user.role !== 'admin') return fail(res, 403, 'Only an Admin can manage roles');
+    req.isSuperRoleManager = Boolean(u.is_superadmin || u.is_group_superadmin);
     return next();
   } catch (err) {
     return next(err);
@@ -50,6 +53,11 @@ router.post('/mapping-apply', authorizeRoleManager, asyncHandler(async (req, res
 router.post('/assign', authorizeRoleManager, asyncHandler(async (req, res) => {
   const b = assignBody.parse(req.body);
   const membershipId = b.org_membership_id || (await prisma.orgMembership.findUnique({ where: { person_id_org_id: { person_id: b.user_id, org_id: req.user.org_id } }, select: { id: true } }))?.id;
+  // a company Admin cannot change the role of a Super Admin / Group Super Admin
+  if (membershipId && !req.isSuperRoleManager) {
+    const target = await prisma.orgMembership.findFirst({ where: { id: membershipId, org_id: req.user.org_id }, select: { person: { select: { is_superadmin: true, is_group_superadmin: true } } } });
+    if (target?.person?.is_superadmin || target?.person?.is_group_superadmin) return fail(res, 403, 'Only a Super Admin can change the role of a Super Admin');
+  }
   return respond(res, await service.assign(req.user.org_id, membershipId || null, b.role_id));
 }));
 router.get('/:id/members', authorizeRoleManager, asyncHandler(async (req, res) => ok(res, await service.members(req.user.org_id, req.params.id))));

@@ -222,6 +222,22 @@ router.post(
 );
 
 // Edit a location; is_default: true makes it THE default (the flag moves).
+// Settings > Company: the open workspace's logo (shown in the sidebar, the workspace menu and letters). Its Admin (and a Super Admin, who is
+// Admin of every group company) sets it: a PNG / JPEG / WebP image of up to ~65 KB, sent as a data URL; null removes it.
+const LOGO_RE = /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/;
+router.patch(
+  '/current/logo',
+  requireOrgMembership,
+  authorize('admin'),
+  asyncHandler(async (req, res) => {
+    const logo = req.body ? req.body.logo_url : undefined;
+    if (logo !== null && (typeof logo !== 'string' || logo.length > 90000 || !LOGO_RE.test(logo))) return fail(res, 422, 'Upload a PNG, JPEG or WebP image of up to 65 KB');
+    const org = await prisma.org.update({ where: { id: req.user.org_id }, data: { logo_url: logo }, select: { id: true, name: true, logo_url: true } });
+    await prisma.auditLog.create({ data: { org_id: org.id, actor_id: req.user.id, action: logo ? 'company_logo_set' : 'company_logo_remove', entity_type: 'org', entity_id: org.id, reason: 'Settings > Company', snapshot: { has_logo: Boolean(logo) } } });
+    return ok(res, org);
+  })
+);
+
 router.patch(
   '/locations/:id',
   requireOrgMembership,

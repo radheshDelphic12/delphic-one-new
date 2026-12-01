@@ -36,9 +36,15 @@ const patch = (p, t, b) => authed(request(app).patch(p), t).send(b || {});
 const mkAccount = (owner, data = {}) => prisma.account.create({ data: { type: 'client', name: unique('Acme '), stage: 'active', owner_id: owner.id, origin_owner_id: owner.id, org_id: org.id, ...data } });
 
 describe('managing roles', () => {
-  test('only a Super Admin manages roles; the catalogue and the ten starter roles exist; names are unique', async () => {
+  test('an Admin manages roles (not an employee); the catalogue and the ten starter roles exist; names are unique', async () => {
     const plain = await personWith(null, 'Plain', 'admin');
-    expect((await authed(request(app).get('/api/v1/roles'), plain.token)).status).toBe(403);
+    // the company's own Admin manages roles (a customer / demo company's Admin gives access themselves); an employee does not
+    expect((await authed(request(app).get('/api/v1/roles'), plain.token)).status).toBe(200);
+    const emp = await personWith(null, 'Plain Emp', 'employee');
+    expect((await authed(request(app).get('/api/v1/roles'), emp.token)).status).toBe(403);
+    // ... but a company Admin cannot change the role of a Super Admin
+    const supMembership = await prisma.orgMembership.findFirst({ where: { org_id: org.id, person: { is_superadmin: true } }, select: { id: true } });
+    if (supMembership) expect((await post('/api/v1/roles/assign', plain.token, { org_membership_id: supMembership.id, role_id: null })).status).toBe(403);
     const list = (await authed(request(app).get('/api/v1/roles'), superToken)).body.data;
     expect(list.map((r) => r.name).sort()).toEqual(['Admin', 'BDE', 'HR', 'HR Admin', 'HR Super Admin', 'IT Employee', 'Sales', 'Sales Admin', 'Sales Super Admin', 'Super Admin']);
     expect((await authed(request(app).get('/api/v1/roles/catalog'), plain.token)).body.data.some((m) => m.module === 'financials')).toBe(true);
