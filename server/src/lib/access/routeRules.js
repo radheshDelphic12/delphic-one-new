@@ -176,6 +176,7 @@ const RULES = [
   [/^\/group-marketing(\/|$)/, 'admin'], // group superadmin (the route checks)
   [/^\/seating(\/|$)/, { GET: ['people.view', 'hr_settings.view', 'hr_settings.update'], '*': 'hr_settings.update' }], // People > Seating
   [/^\/cross-teams(\/|$)/, { GET: 'open', '*': 'people.update' }], // the teams of the company; setting an employee's teams needs People > Edit
+  [/^\/portfolio(\/|$)/, { GET: 'open', '*': 'admin' }], // a portfolio company's P&L (Acconcy investee workspace): everyone in it reads, its Admin enters figures and locks months
   // Group Travel > client deployments, the door for everyone else (/deployments): a person's own deployments, onsite logs and expenses,
   // the approval steps that name them, and the Finance queue. The service limits each call to what the person is part of (and the
   // Finance routes to people who hold Finance work); the group admin's door is /super-dashboard/group/deployments (admin above).
