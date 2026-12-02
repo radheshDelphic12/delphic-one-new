@@ -280,8 +280,15 @@ describe('monthly register', () => {
     expect(removed.status).toBe(200);
     expect(await codeOn('2026-09-08')).toMatchObject({ code: 'A', record_id: null });
 
-    const future = await get('/register?year=2026&month=12', ctx.admin);
-    expect(future.body.data.people[0].days.find((d) => d.date === '2026-12-02').code).toBe(''); // future working day stays blank
+    // a month two months ahead of today (never a fixed date, which turns into the past): a working day in it stays blank, nobody is absent
+    const ahead = new Date();
+    ahead.setDate(1);
+    ahead.setMonth(ahead.getMonth() + 2);
+    while ([0, 6].includes(ahead.getDay())) ahead.setDate(ahead.getDate() + 1);
+    const pad = (n) => String(n).padStart(2, '0');
+    const aheadDay = `${ahead.getFullYear()}-${pad(ahead.getMonth() + 1)}-${pad(ahead.getDate())}`;
+    const future = await get(`/register?year=${ahead.getFullYear()}&month=${ahead.getMonth() + 1}`, ctx.admin);
+    expect(future.body.data.people[0].days.find((d) => d.date === aheadDay).code).toBe(''); // future working day stays blank
     expect(future.body.data.people[0].totals.absent).toBe(0);
   });
 });

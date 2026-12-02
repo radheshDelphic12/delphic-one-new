@@ -126,7 +126,7 @@ async function history(orgId, submissionId) {
 async function preview(orgId, user, submissionId) {
   const sub = await loadSubmission(orgId, submissionId);
   if (!sub) return { error: 'not_found' };
-  if (!mayShare(user, sub)) return { error: 'forbidden' };
+  if (!mayShare(user, sub)) return { error: 'not_yours' };
   const check = await checkResume(sub.profile);
   const account = sub.seat?.requirement?.account || null;
   const contacts = accountContacts(account);
@@ -149,7 +149,7 @@ async function preview(orgId, user, submissionId) {
 async function send(orgId, user, submissionId, { to, subject, message, cc_me }) {
   const sub = await loadSubmission(orgId, submissionId);
   if (!sub) return { error: 'not_found' };
-  if (!mayShare(user, sub)) return { error: 'forbidden' };
+  if (!mayShare(user, sub)) return { error: 'not_yours' };
   const check = await checkResume(sub.profile);
   if (!check.ok) return { error: 'resume_invalid', issues: check.issues };
 

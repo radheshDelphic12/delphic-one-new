@@ -47,7 +47,7 @@ const ERROR_STATUS = {
   ratings_required: [400, 'Rate every skill out of 10 to finish this round (at least one skill)'],
   candidate_email_missing: [400, 'This candidate has no email on the profile'],
   mandatory_rounds_pending: [400, 'All mandatory interview rounds must be completed with feedback before the offer'],
-  forbidden: [403, 'You do not own this record'],
+  not_yours: [403, 'You do not own this record'],
   bad_email: [422, 'One of the email addresses is not valid'],
   no_recipients: [422, 'Pick at least one person to send the profile to'],
   too_many_recipients: [422, 'A profile can be sent to at most ' + profileShare.MAX_RECIPIENTS + ' people at once'],
