@@ -1,0 +1,282 @@
+[
+{
+"org": "delphic",
+"path": "/accounts",
+"file": "hr-accounts.png"
+},
+{
+"org": "delphic",
+"path": "/pipeline",
+"file": "hr-pipeline.png"
+},
+{
+"org": "delphic",
+"path": "/requirements",
+"file": "hr-requirements.png"
+},
+{
+"org": "delphic",
+"path": "/profiles",
+"file": "hr-profiles.png"
+},
+{
+"org": "delphic",
+"path": "/submissions",
+"file": "hr-submissions.png"
+},
+{
+"org": "delphic",
+"path": "/people",
+"file": "pp-directory.png"
+},
+{
+"org": "delphic",
+"path": "/people",
+"file": "pp-orgchart.png",
+"click": "Org Chart"
+},
+{
+"org": "delphic",
+"path": "/attendance",
+"file": "pp-attendance.png"
+},
+{
+"org": "delphic",
+"path": "/attendance",
+"file": "pp-timesheets.png",
+"click": "Project Timesheets"
+},
+{
+"org": "delphic",
+"path": "/payroll",
+"file": "pp-payroll.png",
+"click": "Payroll Runs"
+},
+{
+"org": "delphic",
+"path": "/payroll",
+"file": "pp-structures.png",
+"click": "Salary Structures"
+},
+{
+"org": "delphic",
+"path": "/finance",
+"file": "fn-invoicing.png",
+"click": "Invoicing"
+},
+{
+"org": "delphic",
+"path": "/finance",
+"file": "fn-billing.png",
+"click": "Billing Setup"
+},
+{
+"org": "delphic",
+"path": "/analytics",
+"file": "fn-analytics.png"
+},
+{
+"org": "delphic",
+"path": "/financials",
+"file": "fn-financials.png"
+},
+{
+"org": "delphic",
+"path": "/reports",
+"file": "fn-reports.png"
+},
+{
+"org": "delphic",
+"path": "/pm",
+"file": "pm-projects.png"
+},
+{
+"org": "delphic",
+"path": "/pm",
+"file": "pm-detail.png",
+"run": "const l=p.locator('a[href^=\"/pm/projects/\"]').first(); await l.click(); await p.waitForTimeout(2500);"
+},
+{
+"org": "delphic",
+"path": "/group-overview",
+"file": "gr-group.png"
+},
+{
+"org": "delphic",
+"path": "/group-overview",
+"file": "gr-orgchart.png",
+"click": "Org Chart"
+},
+{
+"org": "delphic",
+"path": "/group-overview",
+"file": "gr-map.png",
+"click": "Map"
+},
+{
+"org": "zephyr",
+"path": "/zephyr",
+"file": "re-home.png"
+},
+{
+"org": "zephyr",
+"path": "/zephyr/properties",
+"file": "re-properties.png"
+},
+{
+"org": "zephyr",
+"path": "/zephyr/projects",
+"file": "re-projects.png"
+},
+{
+"org": "zephyr",
+"path": "/zephyr/rent",
+"file": "re-rent.png"
+},
+{
+"org": "zephyr",
+"path": "/zephyr/leads",
+"file": "re-leads.png"
+},
+{
+"org": "zephyr",
+"path": "/zephyr/overview",
+"file": "re-profit.png",
+"run": "await p.selectOption('select:has(option[value=financial_year])','financial_year').catch(()=>{});"
+},
+{
+"org": "gulati",
+"path": "/gulati",
+"file": "tr-home.png"
+},
+{
+"org": "gulati",
+"path": "/gulati/deals",
+"file": "tr-deals.png"
+},
+{
+"org": "gulati",
+"path": "/gulati/finance",
+"file": "tr-finance.png"
+},
+{
+"org": "gulati",
+"path": "/gulati/leads",
+"file": "tr-leads.png"
+},
+{
+"org": "acconcy",
+"path": "/acconcy",
+"file": "vc-home.png"
+},
+{
+"org": "acconcy",
+"path": "/acconcy/deals",
+"file": "vc-deals.png"
+},
+{
+"org": "acconcy",
+"path": "/acconcy/investments",
+"file": "vc-investments.png"
+},
+{
+"org": "acconcy",
+"path": "/acconcy/investments",
+"file": "vc-funds.png",
+"click": "Funds"
+},
+{
+"org": "acconcy",
+"path": "/acconcy/investments",
+"file": "vc-portfolio.png",
+"click": "Portfolio companies"
+},
+{
+"org": "acconcy",
+"path": "/acconcy/financials",
+"file": "vc-financials.png"
+},
+{
+"org": "foundation",
+"path": "/foundation",
+"file": "fo-home.png"
+},
+{
+"org": "foundation",
+"path": "/foundation/campaigns",
+"file": "fo-campaigns.png"
+},
+{
+"org": "foundation",
+"path": "/foundation/funds",
+"file": "fo-funds.png"
+},
+{
+"org": "foundation",
+"path": "/foundation/initiatives",
+"file": "fo-initiatives.png"
+},
+{
+"org": "zklyrera",
+"path": "/zklyrera",
+"file": "sp-home.png",
+"run": "await p.selectOption('select:has(option[value=financial_year])','financial_year');"
+},
+{
+"org": "zklyrera",
+"path": "/zklyrera/investments",
+"file": "sp-investments.png"
+},
+{
+"org": "zklyrera",
+"path": "/zklyrera/financials",
+"file": "sp-financials.png"
+},
+{
+"org": "valterra",
+"path": "/valterra",
+"file": "mn-home.png",
+"run": "await p.selectOption('select:has(option[value=financial_year])','financial_year');"
+},
+{
+"org": "valterra",
+"path": "/valterra/sites",
+"file": "mn-sites.png"
+},
+{
+"org": "valterra",
+"path": "/valterra/investments",
+"file": "mn-investments.png"
+},
+{
+"org": "novarex",
+"path": "/novarex",
+"file": "ph-home.png",
+"run": "await p.selectOption('select:has(option[value=financial_year])','financial_year');"
+},
+{
+"org": "novarex",
+"path": "/novarex/outlets",
+"file": "ph-outlets.png"
+},
+{
+"org": "novarex",
+"path": "/novarex/products",
+"file": "ph-products.png"
+},
+{
+"org": "novarex",
+"path": "/novarex/stock",
+"file": "ph-stock.png"
+},
+{
+"org": "novarex",
+"path": "/novarex/sales",
+"file": "ph-sales.png"
+},
+{
+"org": "novarex",
+"path": "/novarex/franchise",
+"file": "ph-franchise.png"
+}
+]

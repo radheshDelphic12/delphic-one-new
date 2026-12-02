@@ -253,8 +253,8 @@ export default function PmProjectDetailPage() {
           {meta.is_manager && <button type="button" className="inline-flex items-center gap-1.5 rounded-xl border border-danger-200 px-3 py-2 text-sm text-danger-600 hover:bg-danger-50" onClick={async () => { if (!await confirmAction('Delete this project with all its tickets? This cannot be undone.')) return; try { await pmApi.deleteProject(id); pushSuccess('Project deleted'); navigate('/pm'); } catch (e) { pushError(pmError(e, 'Could not delete'), 'Failed'); } }}><Trash2 className="h-4 w-4" />Delete</button>}
         </div>
       </div>
-      <div className="grid gap-3 sm:grid-cols-4">
-        {[['Progress', `${project.progress.percent}%`], ['Open', project.progress.open], ['Blocked', project.progress.blocked], ['Overdue', project.progress.overdue]].map(([l, v]) => (
+      <div className="grid gap-3 sm:grid-cols-3 lg:grid-cols-6">
+        {[['Progress', `${project.progress.percent}%`], ['Not started', project.progress.todo ?? 0], ['In progress', project.progress.in_progress ?? 0], ['Blocked', project.progress.blocked], ['Done', project.progress.done], ['Overdue', project.progress.overdue]].map(([l, v]) => (
           <div key={l} className="rounded-xl border bg-white p-3"><div className="text-xs text-tertiary-500">{l}</div><div className="text-lg font-semibold text-tertiary-900">{v}</div>{l === 'Progress' && <ProgressBar percent={project.progress.percent} className="mt-2" />}</div>
         ))}
       </div>

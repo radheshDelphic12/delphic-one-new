@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { Navigate, useNavigate } from 'react-router-dom';
-import { Loader2 } from 'lucide-react';
+import { Link, Navigate, useNavigate } from 'react-router-dom';
+import { ArrowRight, Loader2 } from 'lucide-react';
 import { useAuth } from '../../lib/authContext.jsx';
 import { DEFAULT_DEV_PASSWORD, isQuickLoginEnabled } from '../../lib/testAccounts.js';
 import { detectWorkspaceSlug, getRecentWorkspaces, rememberWorkspace } from '../../lib/workspace.js';
@@ -128,41 +128,57 @@ export default function LoginPage() {
 
   return (
     <div className={`flex min-h-screen flex-col lg:flex-row ${showDevBar ? 'pb-28 lg:pb-0' : ''}`}>
-      {/* Brand column: owns the illustration */}
-      <section className="relative flex flex-col justify-between overflow-hidden bg-gradient-to-br from-primary-800 via-primary-700 to-[#0c2f58] px-6 pb-8 pt-10 text-white sm:px-10 lg:min-h-screen lg:w-[52%] lg:px-14 lg:py-12 xl:px-20">
-        <div className="flex items-center gap-3">
-          <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-white p-1.5 shadow-soft sm:h-12 sm:w-12">
-            <img src="/Delphic_D-logo_transparent.png" alt="" className="h-full w-full object-contain" />
-          </span>
-          <p className="font-login text-[1.65rem] font-semibold leading-none tracking-tight sm:text-3xl">Delphic one</p>
+      {/* Brand column: light, so the logo sits on it as designed */}
+      <section className="relative flex flex-col justify-between overflow-hidden bg-gradient-to-br from-[#E6F0FC] via-[#C6DDF7] to-[#93BDEC] px-6 pb-8 pt-9 sm:px-10 lg:min-h-screen lg:w-[52%] lg:px-14 lg:py-12 xl:px-20">
+        <div className="pointer-events-none absolute -right-40 -top-40 h-[30rem] w-[30rem] rounded-full bg-[#0088E0]/20" aria-hidden="true" />
+        <div className="pointer-events-none absolute -bottom-52 -left-32 h-[28rem] w-[28rem] rounded-full bg-[#0048A8]/15" aria-hidden="true" />
+        <svg className="pointer-events-none absolute inset-x-0 bottom-0 hidden w-full lg:block" viewBox="0 0 800 200" preserveAspectRatio="none" aria-hidden="true">
+          <path d="M0 150 C 200 60, 420 190, 800 40 L800 200 L0 200 Z" fill="#0088E0" fillOpacity="0.12" />
+          <path d="M0 175 C 240 110, 460 205, 800 100 L800 200 L0 200 Z" fill="#0048A8" fillOpacity="0.12" />
+        </svg>
+
+        <div className="relative">
+          <img src="/delphic-one-logo.png" alt="Delphic One" className="h-12 w-auto sm:h-14 xl:h-16" />
         </div>
 
-        <div className="mt-12 max-w-md space-y-2.5 sm:mt-14 lg:mt-16">
-          <span className="inline-block rounded-full bg-white/15 px-2.5 py-0.5 text-xs font-medium text-white">
-            New · Multi-company
+        <div className="relative mt-10 max-w-lg space-y-4 sm:mt-12 lg:mt-14">
+          <span className="inline-flex items-center gap-2 rounded-full border border-[#0048A8]/15 bg-white/80 px-3 py-1 text-xs font-semibold text-[#0048A8] shadow-sm">
+            <span className="h-1.5 w-1.5 rounded-full bg-[#0088E0]" aria-hidden="true" />
+            One platform for every part of your business
           </span>
-          <h1 className="font-login text-base font-medium leading-relaxed text-white/85 sm:text-lg">
-            All your companies, one sign-in.
+          <h1 className="font-login text-3xl font-extrabold leading-tight tracking-tight text-[#06306F] sm:text-4xl">
+            Run your whole business{' '}
+            <span className="bg-gradient-to-r from-[#0048A8] to-[#0088E0] bg-clip-text text-transparent">from one place.</span>
           </h1>
-          <p className="max-w-sm text-sm leading-relaxed text-white/55">
-            Run every Delphic company from one account and switch between them without signing out.
+          <p className="max-w-md text-[15px] leading-relaxed text-slate-600">
+            People, projects, finance and reporting for every company you run, with one secure sign-in.
           </p>
+          <ul className="flex flex-wrap gap-2 pt-1" aria-label="What is included">
+            {['People & HR', 'Projects', 'Finance', 'Reports', 'Multi-company'].map((t) => (
+              <li key={t} className="rounded-full border border-slate-200 bg-white/90 px-3 py-1 text-xs font-medium text-slate-700 shadow-sm">{t}</li>
+            ))}
+          </ul>
+          <Link to="/product" className="mt-3 group relative inline-flex h-[52px] items-center gap-3 overflow-hidden rounded-full bg-[#0048A8] pl-7 pr-2 text-[15px] font-semibold tracking-tight text-white shadow-[0_10px_24px_-8px_rgba(0,72,168,0.75),inset_0_1px_0_rgba(255,255,255,0.28)] transition duration-300 hover:-translate-y-0.5 hover:bg-[#003d92] hover:shadow-[0_16px_32px_-10px_rgba(0,72,168,0.85),inset_0_1px_0_rgba(255,255,255,0.32)] active:translate-y-0 focus:outline-none focus-visible:ring-4 focus-visible:ring-[#0088E0]/40">
+            <span className="pointer-events-none absolute inset-x-0 top-0 h-1/2 bg-gradient-to-b from-white/15 to-transparent" aria-hidden="true" />
+            <span className="relative">Explore Delphic One</span>
+            <span className="relative flex h-9 w-9 items-center justify-center rounded-full bg-white text-[#0048A8] shadow-sm transition duration-300 group-hover:translate-x-0.5"><ArrowRight className="h-[18px] w-[18px]" strokeWidth={2.5} aria-hidden="true" /></span>
+          </Link>
         </div>
 
-        <div className="pointer-events-none mt-2 hidden flex-1 items-end justify-center lg:flex" aria-hidden="true">
-          <img src="/undraw_dashboard_p93p.svg" alt="" className="w-full max-w-xl object-contain opacity-90" />
+        <div className="pointer-events-none relative mt-12 hidden min-h-0 flex-1 items-end justify-center pt-4 lg:flex" aria-hidden="true">
+          <img src="/undraw_dashboard_p93p.svg" alt="" className="max-h-[38vh] w-full max-w-md object-contain" />
         </div>
 
-        <p className="mt-6 hidden text-xs text-white/40 lg:mt-8 lg:block">© {new Date().getFullYear()} Delphic · Delphic one</p>
+        <p className="relative mt-6 hidden text-xs text-slate-500 lg:mt-8 lg:block">© {new Date().getFullYear()} Delphic One</p>
       </section>
 
       {/* Sign-in */}
-      <main className="flex flex-1 items-center justify-center bg-white px-4 py-10 sm:px-8 lg:px-12 xl:px-16">
-        <div className="w-full max-w-[400px]">
+      <main className="flex flex-1 items-center justify-center bg-[#F4F8FD] px-4 py-10 sm:px-8 lg:px-12 xl:px-16">
+        <div className="w-full max-w-[420px] rounded-3xl border border-slate-100 bg-white p-7 shadow-[0_20px_60px_-20px_rgba(0,72,168,0.25)] sm:p-9">
           {!choosingOrg ? (
             <>
-              <h2 className="font-login text-lg font-semibold tracking-tight text-tertiary-900 sm:text-xl">Sign in</h2>
-              <p className="mt-1 text-sm leading-relaxed text-tertiary-500">Use your Delphic email to continue</p>
+              <h2 className="font-login text-2xl font-bold tracking-tight text-[#06306F]">Welcome back</h2>
+              <p className="mt-1 text-sm leading-relaxed text-tertiary-500">Sign in with your work email to continue</p>
 
               <form ref={formRef} onSubmit={handleSubmit} noValidate className="mt-5 space-y-4">
                 <div>
@@ -180,7 +196,7 @@ export default function LoginPage() {
                       if (errors.email || errors.form) setErrors({});
                     }}
                     className={INPUT_CLASS}
-                    placeholder="you@delphic.in"
+                    placeholder="you@company.com"
                   />
                   {errors.email ? <p className="mt-1.5 text-xs text-red-600">{errors.email}</p> : null}
                 </div>
@@ -205,11 +221,15 @@ export default function LoginPage() {
                   ) : null}
                 </div>
 
-                <button type="submit" disabled={submitting} className="btn-primary mt-1 w-full py-3 text-sm shadow-soft">
+                <button type="submit" disabled={submitting} className="mt-1 inline-flex w-full items-center justify-center gap-2 rounded-xl bg-[#0048A8] py-3 text-sm font-semibold text-white shadow-lg shadow-[#0048A8]/25 transition hover:bg-[#003a8a] focus:outline-none focus-visible:ring-4 focus-visible:ring-[#0088E0]/40 disabled:opacity-60">
                   {submitting && !pendingQuick ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : null}
                   {submitting && !pendingQuick ? 'Signing in…' : 'Sign in'}
                 </button>
               </form>
+              <p className="mt-6 text-center text-sm text-tertiary-500">
+                New to Delphic One?{' '}
+                <Link to="/product" className="font-semibold text-[#0048A8] hover:underline">See what it can do</Link>
+              </p>
             </>
           ) : (
             <>

@@ -262,18 +262,19 @@ async function nameMap(orgId, membershipIds) {
 
 function summarize(tickets, categoryOf, today = new Date()) {
   const t0 = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate()));
-  let done = 0; let blocked = 0; let overdue = 0; let inProgress = 0;
+  let done = 0; let blocked = 0; let overdue = 0; let inProgress = 0; let todo = 0;
   for (const t of tickets) {
     const c = categoryOf(t.status_key);
     if (c === 'done') done += 1;
     else {
       if (c === 'blocked') blocked += 1;
       if (c === 'in_progress') inProgress += 1;
+      if (c === 'todo') todo += 1;
       if (t.due_date && new Date(t.due_date) < t0) overdue += 1;
     }
   }
   const total = tickets.length;
-  return { total, done, open: total - done, in_progress: inProgress, blocked, overdue, percent: total ? Math.round((done / total) * 100) : 0 };
+  return { total, done, open: total - done, todo, in_progress: inProgress, blocked, overdue, percent: total ? Math.round((done / total) * 100) : 0 };
 }
 
 async function categoryResolver(orgId) {
