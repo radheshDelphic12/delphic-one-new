@@ -9,6 +9,7 @@ const pnlService = require('./projectPnl.service');
 const invoices = require('./invoices.service');
 const vendorPayout = require('./vendorPayout');
 const invoicePdf = require('./invoices.pdf');
+const invoiceEmail = require('./invoiceEmail.service');
 const adjustments = require('./adjustments.service');
 const vendorAdjustments = require('./vendorAdjustments.service');
 const resourceBilling = require('./resourceBilling.service');
@@ -89,6 +90,11 @@ const ERRORS = {
   already_paid: [409, 'This vendor payment is already paid'],
   invoice_not_found: [404, 'That invoice was not found for this account'],
   invoice_cancelled: [409, 'That invoice is cancelled'],
+  bad_email: [422, 'One of the email addresses is not valid'],
+  no_recipients: [422, 'Pick at least one person to send the invoice to'],
+  too_many_recipients: [422, 'An invoice can be emailed to at most ' + invoiceEmail.MAX_RECIPIENTS + ' people at once'],
+  pdf_too_large: [422, 'The invoice PDF is too large to email (over 3 MB)'],
+  not_queued: [500, 'The email could not be queued. Try again'],
   already_cancelled: [409, 'This credit note is already cancelled'],
   mixed_currencies: [422, 'This vendor has invoices in more than one currency for that month; pay it from Live Analytics > Vendor payments'],
   nothing_to_pay: [422, 'There is nothing to pay for this vendor and month'],
@@ -746,6 +752,37 @@ router.get(
     if (result.error) return failFor(res, result.error);
     res.set({ 'Content-Type': 'application/pdf', 'Content-Disposition': `attachment; filename="${String(result.invoice.invoice_number || 'invoice').replace(/[^A-Za-z0-9._-]+/g, '-')}.pdf"`, 'Cache-Control': 'private, no-store' });
     return res.send(await invoicePdf.clientInvoicePdf(req.user.org_id, result.invoice));
+  })
+);
+
+// Email the invoice PDF to the customer (GET: the customer's contacts, the exact text and earlier emails; POST: send it, and mark a draft sent when asked).
+const emailInvoiceSchema = z.object({
+  to: z.array(z.string().trim().max(200)).min(1).max(10),
+  subject: z.string().trim().max(200).optional(),
+  message: z.string().trim().max(2000).optional(),
+  cc_me: z.boolean().optional(),
+  mark_sent: z.boolean().optional(),
+});
+
+router.get(
+  '/invoices/:id/email',
+  requireOrgMembership,
+  canMethod('financials', 'admin'),
+  asyncHandler(async (req, res) => {
+    const result = await invoiceEmail.preview(req.user.org_id, req.user, req.params.id);
+    if (result.error) return failFor(res, result.error);
+    return ok(res, result);
+  })
+);
+
+router.post(
+  '/invoices/:id/email',
+  requireOrgMembership,
+  canMethod('financials', 'admin'),
+  asyncHandler(async (req, res) => {
+    const result = await invoiceEmail.send(req.user.org_id, req.user, req.params.id, emailInvoiceSchema.parse(req.body || {}));
+    if (result.error) return failFor(res, result.error, result);
+    return ok(res, result);
   })
 );
 

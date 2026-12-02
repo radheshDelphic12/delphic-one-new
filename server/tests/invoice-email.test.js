@@ -1,0 +1,120 @@
+// Email invoice to the customer (Finance > Invoicing): the invoice PDF goes to the customer's contacts, a draft can be marked sent in
+// the same step, and every send is audited and shown in the invoice's email history.
+const { app, prisma, request, cleanDatabase, createUser, loginAs, createOrg, createOrgMembership, authed, unique } = require('./helpers');
+const outbox = require('../src/lib/email/outbox');
+
+const AUG = { period_month: 8, period_year: 2026 };
+let ctx; let invoice;
+
+async function seed() {
+  const org = await createOrg({ name: 'Delphic', slug: unique('delphic-') });
+  const adminUser = await createUser({ role: 'admin', name: 'Finance Admin' });
+  await createOrgMembership(adminUser.id, org.id, { role: 'admin' });
+  const adminToken = (await loginAs(adminUser)).access_token;
+  await prisma.calendar.create({ data: { org_id: org.id, name: 'Company Calendar', is_default: true } });
+  const customer = await prisma.account.create({
+    data: { type: 'client', name: 'Miicare', stage: 'active', owner_id: adminUser.id, org_id: org.id, industry: 'IT', poc_name: 'Meera Accounts', poc_email: 'meera@miicare.test', additional_contacts: [{ name: 'Raj CFO', email: 'raj@miicare.test' }] },
+  });
+  const empUser = await createUser({ role: 'employee', name: 'An Employee' });
+  await createOrgMembership(empUser.id, org.id, { role: 'employee' });
+  const empToken = (await loginAs(empUser)).access_token;
+  return { org, adminUser, adminToken, customer, empToken };
+}
+
+async function makeInvoice() {
+  const res = await authed(request(app).post('/api/v1/calendars/projects'), ctx.adminToken).send({ name: 'Miicare Platform', service_category: 'managed_services', client_account_id: ctx.customer.id });
+  const patch = await authed(request(app).patch(`/api/v1/billing/projects/${res.body.data.id}`), ctx.adminToken).send({ agreement_start_date: '2026-01-01', agreement_end_date: null, billing: { rate_type: 'monthly', rate: 50000, currency: 'INR' } });
+  const created = await authed(request(app).post('/api/v1/billing/invoices'), ctx.adminToken).send({ client_account_id: patch.body.data.id, ...AUG, invoice_number: 'MII/2026/08', invoice_date: '2026-09-01' });
+  if (created.status !== 201) throw new Error(`invoice failed: ${created.status} ${JSON.stringify(created.body)}`);
+  return created.body.data;
+}
+
+const get = (token = ctx.adminToken) => authed(request(app).get(`/api/v1/billing/invoices/${invoice.id}/email`), token);
+const post = (body, token = ctx.adminToken) => authed(request(app).post(`/api/v1/billing/invoices/${invoice.id}/email`), token).send(body);
+
+beforeEach(async () => {
+  await cleanDatabase();
+  ctx = await seed();
+  invoice = await makeInvoice();
+}, 120000);
+afterAll(async () => { await prisma.$disconnect(); });
+
+describe('Email invoice to the customer', () => {
+  test('the preview lists the customer\'s contacts, the exact text and the PDF name, and sends nothing', async () => {
+    const res = await get();
+    expect(res.status).toBe(200);
+    const d = res.body.data;
+    expect(d.customer).toMatchObject({ name: 'Miicare' });
+    expect(d.contacts.map((c) => c.email)).toEqual(['meera@miicare.test', 'raj@miicare.test']);
+    expect(d.invoice).toMatchObject({ number: 'MII/2026/08', status: 'draft', currency: 'INR' });
+    expect(d.mark_sent_offered).toBe(true);
+    expect(d.pdf_name).toBe('MII-2026-08.pdf');
+    expect(d.subject).toBe('Invoice MII/2026/08 from Delphic');
+    expect(d.body_text).toContain('Dear Meera Accounts,');
+    expect(d.body_text).toContain('invoice MII/2026/08');
+    expect(await prisma.emailOutbox.count({ where: { kind: 'invoice_email' } })).toBe(0);
+  });
+
+  test('sending a draft queues one mail per recipient with the PDF attached, marks the invoice sent, logs it and shows delivery', async () => {
+    const res = await post({ to: ['meera@miicare.test', 'raj@miicare.test'], message: 'Thank you for your business.', cc_me: true });
+    expect(res.status).toBe(200);
+    expect(res.body.data).toMatchObject({ queued: 2, marked_sent: true });
+    const rows = await prisma.emailOutbox.findMany({ where: { kind: 'invoice_email' }, orderBy: { created_at: 'asc' } });
+    expect(rows.map((r) => r.to_email)).toEqual(['meera@miicare.test', 'raj@miicare.test']);
+    expect(rows.map((r) => r.cc_email)).toEqual([ctx.adminUser.email, null]);
+    expect(rows[0]).toMatchObject({ attachment_name: 'MII-2026-08.pdf', subject: 'Invoice MII/2026/08 from Delphic' });
+    expect(rows[0].body_text).toContain('Thank you for your business.');
+    const sentMail = [];
+    await outbox.processQueue({ transport: { sendMail: async (m) => { sentMail.push(m); } } });
+    expect(sentMail).toHaveLength(2);
+    expect(sentMail[0].attachments[0]).toMatchObject({ filename: 'MII-2026-08.pdf', contentType: 'application/pdf' });
+    expect(sentMail[0].attachments[0].content.slice(0, 4).toString()).toBe('%PDF');
+    const after = await prisma.clientInvoice.findUnique({ where: { id: invoice.id } });
+    expect(after.status).toBe('sent');
+    expect(after.sent_at).toBeTruthy();
+    expect(await prisma.auditLog.count({ where: { action: 'invoice_emailed', entity_id: invoice.id } })).toBe(1);
+    const history = (await get()).body.data.history;
+    expect(history).toHaveLength(1);
+    expect(history[0]).toMatchObject({ by: 'Finance Admin', marked_sent: true, delivery: 'sent' });
+    expect((await get()).body.data.mark_sent_offered).toBe(false);
+  });
+
+  test('a draft can be emailed without marking it sent; an invoice already sent can be emailed again (a resend)', async () => {
+    const first = await post({ to: ['meera@miicare.test'], mark_sent: false });
+    expect(first.body.data).toMatchObject({ queued: 1, marked_sent: false });
+    expect((await prisma.clientInvoice.findUnique({ where: { id: invoice.id } })).status).toBe('draft');
+    await authed(request(app).post(`/api/v1/billing/invoices/${invoice.id}/status`), ctx.adminToken).send({ status: 'sent' });
+    const sentAt = (await prisma.clientInvoice.findUnique({ where: { id: invoice.id } })).sent_at;
+    const again = await post({ to: ['raj@miicare.test'] });
+    expect(again.status).toBe(200);
+    expect(again.body.data.marked_sent).toBe(false); // already sent: nothing to mark
+    expect((await prisma.clientInvoice.findUnique({ where: { id: invoice.id } })).sent_at).toEqual(sentAt);
+    expect((await get()).body.data.history).toHaveLength(2);
+  });
+
+  test('if marking the draft sent fails after the mail is queued, the send is still logged and answered as done (so it is not sent twice)', async () => {
+    const billing = require('../src/modules/billing/billing.service');
+    const spy = jest.spyOn(billing, 'transitionInvoice').mockRejectedValueOnce(new Error('boom'));
+    const res = await post({ to: ['meera@miicare.test'] });
+    spy.mockRestore();
+    expect(res.status).toBe(200);
+    expect(res.body.data).toMatchObject({ queued: 1, marked_sent: false, mark_error: 'mark_sent_failed' });
+    expect((await prisma.clientInvoice.findUnique({ where: { id: invoice.id } })).status).toBe('draft');
+    expect(await prisma.emailOutbox.count({ where: { kind: 'invoice_email' } })).toBe(1);
+    const log = await prisma.auditLog.findFirst({ where: { action: 'invoice_emailed', entity_id: invoice.id } });
+    expect(log.snapshot).toMatchObject({ marked_sent: false, mark_error: 'mark_sent_failed' });
+  });
+
+  test('bad recipients, a cancelled invoice and a person without finance access are all refused; nothing is queued', async () => {
+    expect((await post({ to: ['nobody'] })).status).toBe(422);
+    expect((await post({ to: [] })).status).toBe(422);
+    expect((await post({ to: ['a@x.test', 'b@x.test', 'c@x.test', 'd@x.test', 'e@x.test', 'f@x.test', 'g@x.test'] })).status).toBe(422);
+    expect((await get(ctx.empToken)).status).toBe(403);
+    expect((await post({ to: ['meera@miicare.test'] }, ctx.empToken)).status).toBe(403);
+    expect((await authed(request(app).get('/api/v1/billing/invoices/00000000-0000-4000-8000-000000000000/email'), ctx.adminToken)).status).toBe(404);
+    await prisma.clientInvoice.update({ where: { id: invoice.id }, data: { cancelled_at: new Date(), cancel_reason: 'wrong customer' } });
+    expect((await post({ to: ['meera@miicare.test'] })).status).toBe(409);
+    expect(await prisma.emailOutbox.count({ where: { kind: 'invoice_email' } })).toBe(0);
+    expect(await prisma.auditLog.count({ where: { action: 'invoice_emailed' } })).toBe(0);
+  });
+});
