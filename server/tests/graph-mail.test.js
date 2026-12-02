@@ -26,6 +26,13 @@ describe('graph mail', () => {
     expect(buildMessage({ ...mail, html: undefined }).message.body).toEqual({ contentType: 'Text', content: 'Hello\nthere' });
   });
 
+  test('several To and CC addresses go in one message (one mail thread); a comma inside a quoted name does not split', () => {
+    const body = buildMessage({ ...mail, to: '"Rao, Asha" <asha@alpha.test>, raj@alpha.test', cc: ['owner@x.test', 'Me <me@x.test>'] });
+    expect(body.message.toRecipients).toEqual([{ emailAddress: { address: 'asha@alpha.test', name: 'Rao, Asha' } }, { emailAddress: { address: 'raj@alpha.test' } }]);
+    expect(body.message.ccRecipients).toEqual([{ emailAddress: { address: 'owner@x.test' } }, { emailAddress: { address: 'me@x.test', name: 'Me' } }]);
+    expect(buildMessage({ ...mail, cc: null }).message.ccRecipients).toBeUndefined();
+  });
+
   test('sends as the From mailbox with an app token that is fetched once and reused', async () => {
     const calls = [];
     const fetchFn = async (url, init) => {

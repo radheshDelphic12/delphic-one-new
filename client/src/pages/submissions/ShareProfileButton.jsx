@@ -38,6 +38,22 @@ export default function ShareProfileButton({ submissionId, onShared }) {
             <p className="mt-0.5 text-tertiary-500">The email carries the candidate summary and the resume. Pay, rates and margin are never included.</p>
           </div>
         )}
+        initialExtra={{ attach: '' }}
+        renderOptions={(d, extra, setExtra) => (d.client_cvs?.length ? (
+          <fieldset className="space-y-1.5 rounded-lg border border-tertiary-100 px-3 py-2">
+            <legend className="px-1 text-xs font-semibold uppercase tracking-wide text-tertiary-500">Attach</legend>
+            <label className="flex items-center gap-2 text-tertiary-700"><input type="radio" name="share-attach" checked={!extra.attach} onChange={() => setExtra({ ...extra, attach: '' })} />The candidate&apos;s own resume</label>
+            {d.client_cvs.map((c) => (
+              <label key={c.id} className="flex items-center gap-2 text-tertiary-700"><input type="radio" name="share-attach" checked={extra.attach === c.id} onChange={() => setExtra({ ...extra, attach: c.id })} />{c.label} <span className="text-xs text-tertiary-400">{new Date(c.at).toLocaleDateString()}</span></label>
+            ))}
+          </fieldset>
+        ) : null)}
+        extraPayload={(extra) => (extra.attach ? { attach_document_id: extra.attach } : {})}
+        attachment={(d, extra) => {
+          const cv = extra.attach && d.client_cvs?.find((c) => c.id === extra.attach);
+          if (cv) return { url: `/submissions/${submissionId}/share-email/attachment?document_id=${cv.id}`, name: `${cv.label}.${cv.ext}` };
+          return d.resume?.name ? { url: `/submissions/${submissionId}/share-email/attachment`, name: d.resume.name } : null;
+        }}
         onSent={onShared}
       />
     </>

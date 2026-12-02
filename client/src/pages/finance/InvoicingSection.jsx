@@ -19,6 +19,10 @@ import UndoReasonModal from '../../components/payments/UndoReasonModal.jsx';
 import EmailComposeModal from '../../components/EmailComposeModal.jsx';
 import { cancelledInvoiceColumns } from '../analytics/ClientInvoices.jsx';
 
+// The customer an invoice is for: the one printed on a combined invoice, else the project's client.
+const clientOf = (r) => r.line_items?.project?.client_name || r.project?.client_name || r.line_items?.bill_to?.name || r.client_account?.name || '';
+const NO_FILTERS = { year: '', month: '', client: '', status: '', pay: '', q: '', collect: '', dueBy: '' };
+
 function money(n) {
   return Number(n || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
@@ -165,6 +169,7 @@ export default function InvoicingSection() {
   const paymentDialog = usePaymentDialog();
   const [paymentsFor, setPaymentsFor] = useState(null);
   const [emailFor, setEmailFor] = useState(null);
+  const [remindFor, setRemindFor] = useState(null);
   const [chaseFor, setChaseFor] = useState(null); // the invoice whose due date / follow-ups are open
   async function transition(row, status) {
     try {
@@ -189,18 +194,20 @@ export default function InvoicingSection() {
   }
 
   // Month by month: which invoices are paid, partly paid or unpaid; filters combine, totals follow them (one line per currency).
-  const [filters, setFilters] = useState({ year: '', month: '', status: '', pay: '', q: '', collect: '', dueBy: '' });
+  const [filters, setFilters] = useState(NO_FILTERS);
   const setFilter = (k) => (e) => setFilters((f) => ({ ...f, [k]: e.target.value }));
+  const clients = useMemo(() => [...new Set(rows.map(clientOf).filter(Boolean))].sort((a, b) => a.localeCompare(b)), [rows]);
   const years = useMemo(() => [...new Set(rows.map((r) => r.period_year))].sort((a, b) => b - a), [rows]);
   const shown = useMemo(() => rows.filter((r) => (
     (!filters.year || String(r.period_year) === filters.year)
     && (!filters.month || String(r.period_month) === filters.month)
+    && (!filters.client || clientOf(r) === filters.client)
     && (!filters.status || r.status === filters.status)
     && (!filters.pay || r.payment_status === filters.pay)
     && (!filters.collect || (filters.collect === 'overdue' && r.overdue) || (filters.collect === 'followup_due' && r.followup_due) || (filters.collect === 'no_due_date' && r.status === 'sent' && r.payment_status !== 'paid' && !r.due_date))
     // "due till a date": sent and not fully paid, with a due date on or before the chosen day (overdue ones included)
     && (!filters.dueBy || (r.status !== 'draft' && r.payment_status !== 'paid' && r.due_date && String(r.due_date).slice(0, 10) <= filters.dueBy))
-    && (!filters.q || `${r.invoice_number || ''} ${r.line_items?.project?.name || ''} ${r.client_account?.name || ''}`.toLowerCase().includes(filters.q.toLowerCase()))
+    && (!filters.q || `${r.invoice_number || ''} ${r.line_items?.project?.name || ''} ${r.client_account?.name || ''} ${clientOf(r)}`.toLowerCase().includes(filters.q.toLowerCase()))
   )), [rows, filters]);
   const totals = useMemo(() => {
     const by = new Map();
@@ -248,6 +255,7 @@ export default function InvoicingSection() {
           {!(row.payments_count > 0) && <button type="button" className="btn-ghost text-xs text-danger-600" onClick={() => setCancelling(row)}>Cancel invoice</button>}
           {row.status === 'sent' && <button type="button" className="btn-ghost text-xs" onClick={() => recordPayment(row)}>{row.payment_status === 'partly_paid' ? 'Record payment' : 'Mark paid'}</button>}
           {row.payments_count > 0 && <button type="button" className="btn-ghost text-xs" onClick={() => setPaymentsFor(row)}>Payments</button>}
+          {row.status === 'sent' && row.payment_status !== 'paid' && <button type="button" className="btn-ghost inline-flex items-center gap-1 text-xs text-amber-700" data-testid="invoice-reminder" onClick={() => setRemindFor(row)}><Mail className="h-3.5 w-3.5" /> Send reminder</button>}
           {row.status === 'sent' && row.payment_status !== 'paid' && <button type="button" className="btn-ghost text-xs" data-testid="invoice-followup" onClick={() => setChaseFor(row)}>Follow-up{row.followup_count ? ` (${row.followup_count})` : ''}</button>}
         </div>
       ),
@@ -274,6 +282,31 @@ export default function InvoicingSection() {
           <label className="flex items-center gap-2 text-tertiary-700"><input type="checkbox" checked={Boolean(extra.mark_sent)} onChange={(e) => setExtra({ ...extra, mark_sent: e.target.checked })} />Also mark this invoice as sent</label>
         ) : null)}
         extraPayload={(extra) => ({ mark_sent: extra.mark_sent })}
+        attachment={(d) => (emailFor ? { url: `/billing/invoices/${emailFor.id}/pdf`, name: d.pdf_name || 'invoice.pdf' } : null)}
+        onSent={load}
+      />
+      <EmailComposeModal
+        open={Boolean(remindFor)}
+        onClose={() => setRemindFor(null)}
+        title={`Payment reminder${remindFor?.invoice_number ? ` · ${remindFor.invoice_number}` : ''}`}
+        previewUrl={remindFor ? `/billing/invoices/${remindFor.id}/email?mode=reminder` : ''}
+        sendUrl={remindFor ? `/billing/invoices/${remindFor.id}/email` : ''}
+        sendLabel="Send reminder"
+        initialExtra={{ next: '' }}
+        renderTop={(d) => (
+          <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+            <p className="font-semibold">{d.invoice.number || 'Invoice'}{d.customer ? ` · ${d.customer.name}` : ''}</p>
+            <p className="mt-0.5">Pending {d.invoice.currency} {money(d.invoice.pending_amount ?? d.invoice.total_amount)}{d.invoice.due_date ? ` · due ${d.invoice.due_date}` : ''}{d.invoice.overdue ? ` · ${d.invoice.days_overdue} day${d.invoice.days_overdue === 1 ? '' : 's'} overdue` : ''} · the invoice PDF <b>{d.pdf_name}</b> is attached again</p>
+            <p className="mt-0.5 text-amber-800">The reminder is also written into this invoice&apos;s follow-ups.</p>
+          </div>
+        )}
+        renderOptions={(d, extra, setExtra) => (
+          <label className="flex flex-wrap items-center gap-2 text-tertiary-700">Next follow-up on <span className="text-xs text-tertiary-400">(optional)</span>
+            <input type="date" className="rounded-lg border border-tertiary-200 px-2 py-1 text-sm" value={extra.next || ''} onChange={(e) => setExtra({ ...extra, next: e.target.value })} data-testid="reminder-next" />
+          </label>
+        )}
+        extraPayload={(extra) => ({ mode: 'reminder', ...(extra.next ? { next_followup_date: extra.next } : {}) })}
+        attachment={(d) => (remindFor ? { url: `/billing/invoices/${remindFor.id}/pdf`, name: d.pdf_name || 'invoice.pdf' } : null)}
         onSent={load}
       />
       <InvoicePaymentsModal invoice={paymentsFor} canUndo={Boolean(user?.is_group_superadmin)} onClose={() => setPaymentsFor(null)} onChanged={load} />
@@ -282,7 +315,8 @@ export default function InvoicingSection() {
         <button type="button" className="btn-primary inline-flex items-center gap-2" onClick={() => setGenerateOpen(true)}><Plus className="h-4 w-4" /> Generate invoice</button>
       </div>
       <div className="flex flex-wrap items-end gap-2" data-testid="invoicing-filters">
-        <input value={filters.q} onChange={setFilter('q')} placeholder="Search invoice or project…" className="w-52 rounded-xl border border-tertiary-200 px-3 py-1.5 text-sm" />
+        <input value={filters.q} onChange={setFilter('q')} placeholder="Search invoice, project or client…" className="w-52 rounded-xl border border-tertiary-200 px-3 py-1.5 text-sm" />
+        <select value={filters.client} onChange={setFilter('client')} aria-label="Client" data-testid="invoicing-client-filter" className="max-w-[14rem] rounded-xl border border-tertiary-200 px-3 py-1.5 text-sm"><option value="">All clients</option>{clients.map((c) => <option key={c} value={c}>{c}</option>)}</select>
         <select value={filters.year} onChange={setFilter('year')} aria-label="Year" className="rounded-xl border border-tertiary-200 px-3 py-1.5 text-sm"><option value="">All years</option>{years.map((y) => <option key={y} value={y}>{y}</option>)}</select>
         <select value={filters.month} onChange={setFilter('month')} aria-label="Month" className="rounded-xl border border-tertiary-200 px-3 py-1.5 text-sm"><option value="">All months</option>{['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'].map((m, i) => <option key={m} value={i + 1}>{m}</option>)}</select>
         <select value={filters.status} onChange={setFilter('status')} aria-label="Status" className="rounded-xl border border-tertiary-200 px-3 py-1.5 text-sm"><option value="">Any status</option><option value="draft">Draft</option><option value="sent">Sent</option><option value="paid">Paid</option></select>
@@ -291,7 +325,7 @@ export default function InvoicingSection() {
         <label className="flex items-center gap-1.5 text-xs text-tertiary-600">Due till
           <input type="date" value={filters.dueBy} onChange={setFilter('dueBy')} aria-label="Due till" data-testid="invoicing-due-by" className="rounded-xl border border-tertiary-200 px-2.5 py-1.5 text-sm" title="Invoices not yet fully paid whose due date is on or before this day" />
         </label>
-        {anyFilter && <button type="button" className="btn-ghost text-xs" onClick={() => setFilters({ year: '', month: '', status: '', pay: '', q: '', collect: '', dueBy: '' })}>Clear filters</button>}
+        {anyFilter && <button type="button" className="btn-ghost text-xs" onClick={() => setFilters(NO_FILTERS)}>Clear filters</button>}
       </div>
       {totals.length > 0 && (
         <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3" data-testid="invoicing-totals">

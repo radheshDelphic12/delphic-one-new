@@ -88,32 +88,61 @@ describe('Share profile on email', () => {
     expect(await prisma.emailOutbox.count({ where: { kind: 'profile_shared' } })).toBe(0); // a preview sends nothing
   });
 
-  test('sending queues one mail per recipient with the resume attached as a copy, logs it, and the history shows delivery', async () => {
+  test('our own people are suggested for CC: the sender, the account owner (sales here) and the recruiter, once each', async () => {
+    const res = await get();
+    expect(res.body.data.cc_suggestions).toEqual([
+      { email: recruiter.email, name: 'Riya Recruiter', role: 'You' },
+      { email: sales.email, name: 'Sana Sales', role: 'Account owner' },
+    ]);
+  });
+
+  test('sending queues ONE mail to everyone (one thread) with the CC list on it and the resume attached as a copy; logged, history shows delivery', async () => {
     const doc = await addDocument({ name: 'cv.pdf' });
     const original = path.join(env.uploadDir, path.basename(doc.file_url));
-    const res = await post({ to: ['priya@client.test', 'hari@client.test', 'new.person@elsewhere.test'], message: 'Strong fit for your Java opening.', cc_me: true });
+    const res = await post({ to: ['priya@client.test', 'hari@client.test'], cc: ['new.person@elsewhere.test', sales.email, 'PRIYA@client.test'], message: 'Strong fit for your Java opening.', cc_me: true });
     expect(res.status).toBe(200);
-    expect(res.body.data.queued).toBe(3);
-    const rows = await prisma.emailOutbox.findMany({ where: { kind: 'profile_shared' }, orderBy: { created_at: 'asc' } });
-    expect(rows.map((r) => r.to_email)).toEqual(['priya@client.test', 'hari@client.test', 'new.person@elsewhere.test']);
-    // the sender is copied on the first mail only
-    expect(rows.map((r) => r.cc_email)).toEqual([recruiter.email, null, null]);
+    expect(res.body.data).toMatchObject({ queued: 1, to: ['priya@client.test', 'hari@client.test'] });
+    // someone already in To is not repeated in CC; the sender joins CC (cc_me)
+    expect(res.body.data.cc).toEqual(['new.person@elsewhere.test', sales.email, recruiter.email]);
+    const rows = await prisma.emailOutbox.findMany({ where: { kind: 'profile_shared' } });
+    expect(rows).toHaveLength(1);
+    expect(rows[0].to_email).toBe('priya@client.test, hari@client.test');
+    expect(rows[0].cc_email).toBe(`new.person@elsewhere.test, ${sales.email}, ${recruiter.email}`);
     expect(rows[0].attachment_name).toBe('Anita Candidate - Resume.pdf');
+    expect(rows[0].body_text).toContain('Dear Priya Client and Hari HR,');
     expect(rows[0].body_text).toContain('Strong fit for your Java opening.');
     expect(rows[0].attachment_path).not.toBe(original);
     const sentMail = [];
     await outbox.processQueue({ transport: { sendMail: async (m) => { sentMail.push(m); } } });
-    expect(sentMail).toHaveLength(3);
+    expect(sentMail).toHaveLength(1);
+    expect(sentMail[0].to).toBe('priya@client.test, hari@client.test');
+    expect(sentMail[0].cc).toBe(`new.person@elsewhere.test, ${sales.email}, ${recruiter.email}`);
     expect(sentMail[0].attachments[0]).toMatchObject({ filename: 'Anita Candidate - Resume.pdf', contentType: 'application/pdf' });
     expect(Buffer.compare(sentMail[0].attachments[0].content, PDF)).toBe(0);
     // the outbox deletes its own copy; the candidate's real resume stays on the profile
     expect(fs.existsSync(original)).toBe(true);
     expect(fs.existsSync(rows[0].attachment_path)).toBe(false);
     const log = await prisma.auditLog.findFirst({ where: { action: 'profile_shared_email', entity_id: submissionId } });
-    expect(log.snapshot.to).toHaveLength(3);
+    expect(log.snapshot).toMatchObject({ to: ['priya@client.test', 'hari@client.test'], cc: ['new.person@elsewhere.test', sales.email, recruiter.email] });
     const history = (await get()).body.data.history;
     expect(history).toHaveLength(1);
     expect(history[0]).toMatchObject({ by: 'Riya Recruiter', delivery: 'sent' });
+  });
+
+  test('the attachment can be previewed before mailing: the same file the mail would carry, only for those who may share it', async () => {
+    const none = await authed(request(app).get(`/api/v1/submissions/${submissionId}/share-email/attachment`), recruiterToken);
+    expect(none.status).toBe(422);
+    await addDocument({ name: 'cv.pdf' });
+    const res = await authed(request(app).get(`/api/v1/submissions/${submissionId}/share-email/attachment`), recruiterToken).buffer(true).parse((r, cb) => { const chunks = []; r.on('data', (c) => chunks.push(c)); r.on('end', () => cb(null, Buffer.concat(chunks))); });
+    expect(res.status).toBe(200);
+    expect(res.headers['content-type']).toMatch(/application\/pdf/);
+    expect(res.headers['content-disposition']).toMatch(/^inline; filename="Anita Candidate - Resume.pdf"/);
+    expect(Buffer.compare(res.body, PDF)).toBe(0);
+    expect((await authed(request(app).get(`/api/v1/submissions/${submissionId}/share-email/attachment`), otherToken)).status).toBe(403);
+    // a document that is not a client CV of this submission is not served
+    const stranger = await prisma.document.findFirst({ where: { entity_type: 'profile' } });
+    expect((await authed(request(app).get(`/api/v1/submissions/${submissionId}/share-email/attachment?document_id=${stranger.id}`), recruiterToken)).status).toBe(404);
+    expect(await prisma.emailOutbox.count({ where: { kind: 'profile_shared' } })).toBe(0); // looking sends nothing
   });
 
   test('bad or missing recipients are refused; so is someone who does not own the submission', async () => {

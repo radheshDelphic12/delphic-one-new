@@ -38,9 +38,16 @@ test('add desks, seat people (one desk each), free a desk, delete a free desk; t
   expect((await api('patch', `/seats/${seat('A-1').id}`).send({ active: false })).status).toBe(409);
   expect((await api('delete', `/seats/${seat('A-4').id}`)).status).toBe(200);
   expect((await api('put', `/seats/${seat('A-1').id}/person`).send({ org_membership_id: null })).status).toBe(200);
+  // cabins: added as cabins, or a desk turned into one; the summary counts them and the free ones
+  expect((await api('post', '/seats').send({ location_id: office.id, labels: ['Cabin 1'], kind: 'cabin', zone: 'Cabins' })).body.data).toMatchObject({ added: 1 });
+  expect((await api('patch', `/seats/${seat('A-2').id}`).send({ kind: 'cabin', zone: 'Cabins', label: 'Cabin 2' })).status).toBe(200);
+  expect((await api('patch', `/seats/${seat('A-3').id}`).send({ label: 'Cabin 2' })).status).toBe(409);
+  o = (await api('get', `?location_id=${office.id}`)).body.data;
+  expect(o.seats.filter((s) => s.kind === 'cabin').map((s) => s.label).sort()).toEqual(['Cabin 1', 'Cabin 2']);
+  expect(o.summary).toMatchObject({ cabins: 2, cabins_free: 2 });
   // an employee without HR settings cannot change desks
   const emp = await createUser({ role: 'employee', withOrg: false });
   await createOrgMembership(emp.id, org.id, { role: 'employee' });
   expect((await authed(request(app).post('/api/v1/seating/seats'), (await loginAs(emp)).access_token).send({ location_id: office.id, count: 1 })).status).toBeGreaterThanOrEqual(401);
   await prisma.$disconnect();
-});
+}, 120000);

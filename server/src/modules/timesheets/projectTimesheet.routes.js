@@ -93,4 +93,58 @@ router.get(
   })
 );
 
+// Email the timesheet to the client (the project's contacts): only whoever may see others' timesheets, for one project at a time.
+const timesheetEmail = require('./timesheetEmail.service');
+const EMAIL_ERRORS = {
+  project_not_found: [404, 'Project not found'],
+  member_not_found: [404, 'Employee not found'],
+  nothing_logged: [404, 'No hours logged on this project in this month'],
+  bad_email: [422, 'One of the email addresses is not valid'],
+  no_recipients: [422, 'Pick at least one person to send the timesheet to'],
+  too_many_recipients: [422, `A timesheet can be sent to at most ${timesheetEmail.MAX_RECIPIENTS} people at once`],
+  too_many_cc: [422, `At most ${timesheetEmail.MAX_CC} people can be in CC`],
+  file_too_large: [422, 'The timesheet is too large to email (over 3 MB)'],
+  not_queued: [500, 'The email could not be queued. Try again'],
+};
+const emailSendSchema = z.object({
+  to: z.array(z.string().trim().max(200)).min(1).max(10),
+  cc: z.array(z.string().trim().max(200)).max(15).optional(),
+  subject: z.string().trim().max(200).optional(),
+  message: z.string().trim().max(2000).optional(),
+});
+
+async function emailTarget(req) {
+  const q = querySchema.parse(req.query);
+  if (!canViewOthers(req.user)) return { status: 403, message: 'Only those who manage project timesheets can email them to a client' };
+  if (!q.project_id || q.project_id === 'all' || !z.string().uuid().safeParse(q.project_id).success) return { status: 422, message: 'Select one project' };
+  const target = await resolveTarget(req, q.org_membership_id);
+  if (target.status) return target;
+  return { q: { projectId: q.project_id, membershipId: target.membershipId, month: q.month, year: q.year, statuses: q.statuses } };
+}
+
+const emailFail = (res, r) => {
+  const [status, message] = EMAIL_ERRORS[r.error] || [400, 'Bad request'];
+  return fail(res, status, r.error === 'bad_email' && r.email ? `"${r.email}" is not a valid email address` : message);
+};
+
+router.get(
+  '/email',
+  asyncHandler(async (req, res) => {
+    const t = await emailTarget(req);
+    if (t.status) return fail(res, t.status, t.message);
+    const r = await timesheetEmail.preview(req.user.org_id, req.user, t.q);
+    return r.error ? emailFail(res, r) : ok(res, r);
+  })
+);
+
+router.post(
+  '/email',
+  asyncHandler(async (req, res) => {
+    const t = await emailTarget(req);
+    if (t.status) return fail(res, t.status, t.message);
+    const r = await timesheetEmail.send(req.user.org_id, req.user, t.q, emailSendSchema.parse(req.body || {}));
+    return r.error ? emailFail(res, r) : ok(res, r);
+  })
+);
+
 module.exports = router;

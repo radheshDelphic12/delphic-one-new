@@ -8841,6 +8841,20 @@ model AiInterviewSettings {
   @@map("ai_interview_settings")
 }
 
+// Client CV (Pipeline > a submission > "Create client CV"): an extra feature, OFF until an admin switches it on for the company
+// (Hiring setup > Client CV). One row per org; defaults apply until a row exists.
+model ClientCvSettings {
+  id                    String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  org_id                String   @unique @db.Uuid
+  is_enabled            Boolean  @default(false)
+  default_target_percent Int     @default(80)
+  updated_by            String?  @db.Uuid
+  created_at            DateTime @default(now())
+  updated_at            DateTime @default(now()) @updatedAt
+
+  @@map("client_cv_settings")
+}
+
 // ---------------------------------------------------------------------------------------------------------------------
 // Project Management (Delphic Global): projects with their own tickets. Independent of contracts; a project can be linked to
 // actual contracts later (pm_project_contracts) without touching its tickets. People / org / contract ids are plain uuids on
@@ -10719,6 +10733,7 @@ model OfficeSeat {
   location_id       String    @db.Uuid
   label             String
   zone              String?
+  kind              String    @default("desk") // desk | cabin (a private room for one person)
   active            Boolean   @default(true)
   org_membership_id String?   @unique @db.Uuid
   assigned_at       DateTime?
@@ -10728,6 +10743,46 @@ model OfficeSeat {
   @@unique([location_id, label])
   @@index([org_id, location_id])
   @@map("office_seats")
+}
+
+// People > Meeting rooms: the bookable rooms of an office (HR settings manage them, everyone books).
+model OfficeRoom {
+  id          String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  org_id      String        @db.Uuid
+  location_id String        @db.Uuid
+  name        String
+  capacity    Int           @default(4)
+  floor       String?
+  amenities   String[]      @default([])
+  active      Boolean       @default(true)
+  created_at  DateTime      @default(now())
+  updated_at  DateTime      @default(now()) @updatedAt
+  bookings    RoomBooking[]
+
+  @@unique([location_id, name])
+  @@index([org_id, location_id])
+  @@map("office_rooms")
+}
+
+// A booking of a meeting room for a time slot; two live bookings of one room never overlap (checked under a row lock).
+model RoomBooking {
+  id           String     @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  org_id       String     @db.Uuid
+  room_id      String     @db.Uuid
+  room         OfficeRoom @relation(fields: [room_id], references: [id], onDelete: Cascade)
+  title        String
+  note         String?
+  attendees    Int?
+  start_at     DateTime
+  end_at       DateTime
+  booked_by    String     @db.Uuid
+  cancelled_at DateTime?
+  cancelled_by String?    @db.Uuid
+  created_at   DateTime   @default(now())
+
+  @@index([room_id, start_at])
+  @@index([org_id, start_at])
+  @@map("office_room_bookings")
 }
 
 // Cross-functional teams across the group (Group Dashboard): a team can span several companies (company_ids, empty = all) and its

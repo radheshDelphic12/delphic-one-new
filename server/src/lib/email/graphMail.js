@@ -28,6 +28,28 @@ const recipient = (value) => {
   return { emailAddress: { address, ...(name ? { name } : {}) } };
 };
 
+/**
+ * One address or several: an array, or one string such as `"Asha Rao" <asha@a.test>, b@b.test` (the comma inside quotes or <> does
+ * not split). Several people in one message are in one mail thread; a message per person would be one thread each.
+ */
+function splitAddresses(value) {
+  const parts = [];
+  for (const v of Array.isArray(value) ? value : [value]) {
+    const text = String(v || '');
+    let depth = 0;
+    let quoted = false;
+    let current = '';
+    for (const ch of text) {
+      if (ch === '"') quoted = !quoted;
+      else if (!quoted && ch === '<') depth += 1;
+      else if (!quoted && ch === '>') depth = Math.max(0, depth - 1);
+      if (ch === ',' && !quoted && depth === 0) { parts.push(current); current = ''; } else current += ch;
+    }
+    parts.push(current);
+  }
+  return parts.map((p) => p.trim()).filter(Boolean);
+}
+
 /** Builds the Graph `sendMail` body from a nodemailer-style message ({ to, cc, subject, text, html, icalEvent }). */
 function buildMessage(mail) {
   const html = Boolean(mail.html);
@@ -35,8 +57,8 @@ function buildMessage(mail) {
     message: {
       subject: mail.subject,
       body: { contentType: html ? 'HTML' : 'Text', content: html ? mail.html : mail.text || '' },
-      toRecipients: [recipient(mail.to)],
-      ...(mail.cc ? { ccRecipients: [recipient(mail.cc)] } : {}),
+      toRecipients: splitAddresses(mail.to).map(recipient),
+      ...(splitAddresses(mail.cc).length ? { ccRecipients: splitAddresses(mail.cc).map(recipient) } : {}),
       ...(mail.icalEvent || (mail.attachments && mail.attachments.length)
         ? {
           attachments: [
@@ -91,4 +113,4 @@ function createGraphTransport(options, fetchFn = fetch) {
   };
 }
 
-module.exports = { graphOptionsFromEnv, createGraphTransport, buildMessage, parseAddress };
+module.exports = { graphOptionsFromEnv, createGraphTransport, buildMessage, parseAddress, splitAddresses };

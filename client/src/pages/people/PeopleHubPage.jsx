@@ -2,7 +2,7 @@ import HubTabs from '../../components/layout/HubTabs.jsx';
 import HubHeading from '../../components/layout/HubHeading.jsx';
 import { useSearchParams } from 'react-router-dom';
 import { useState } from 'react';
-import { Armchair, FilePenLine, FileText, FolderCheck, Gauge, Laptop, Megaphone, Network, Settings2, UserCog, UsersRound } from 'lucide-react';
+import { Armchair, DoorOpen, FilePenLine, FileText, FolderCheck, Gauge, Laptop, Megaphone, Network, Settings2, UserCog, UsersRound } from 'lucide-react';
 import { useAuth } from '../../lib/authContext.jsx';
 import { allowed, isAdminUser } from '../../lib/access.js';
 import PeopleListPage from './PeopleListPage.jsx';
@@ -15,12 +15,15 @@ import PoliciesPage from './PoliciesPage.jsx';
 import LettersPage from './LettersPage.jsx';
 import DocumentsPage from '../documents/DocumentsPage.jsx';
 import SeatingPage from './SeatingPage.jsx';
+import MeetingRoomsPage from './MeetingRoomsPage.jsx';
 import AnnouncementsCard from '../dashboard/AnnouncementsCard.jsx';
 
 const BASE_TABS = [
   { key: 'directory', label: 'Directory', icon: UsersRound, need: 'basic.people_directory' },
   { key: 'org-chart', label: 'Org Chart', icon: Network, need: 'basic.org_chart' },
   { key: 'policies', label: 'Policies', icon: FileText, need: 'basic.policies' },
+  // Book a meeting room of your office (everyone); HR settings add and change the rooms.
+  { key: 'rooms', label: 'Meeting rooms', icon: DoorOpen, need: 'basic.home' },
 ];
 const ADMIN_TABS = [
   { key: 'capacity', label: 'Capacity & Allocation', icon: Gauge, need: 'allocations.view' },
@@ -44,7 +47,8 @@ const TAB_HELP = {
   assets: 'Laptops and other company assets issued to employees.',
   letters: 'Offer, appointment and other HR letters.',
   documents: 'Agreements and other documents on file for every client, vendor and employee, documents to sign, and storage.',
-  seating: 'Desks of each office: who sits where, who is in today, free desks and the room left for hiring.',
+  rooms: 'Meeting rooms of each office: see who has booked them when, book a free slot and cancel your own booking.',
+  seating: 'Desks and cabins of each office: who sits where, who is in today, free desks and the room left for hiring.',
   'hr-settings': 'Holiday calendars and other HR configuration.',
 };
 const SELF_HEADED = new Set(['policies', 'announcements']);
@@ -93,6 +97,7 @@ export default function PeopleHubPage() {
       {section === 'assets' && tabs.some((t) => t.key === 'assets') && <AssetsPage />}
       {section === 'letters' && tabs.some((t) => t.key === 'letters') && <LettersPage />}
       {section === 'documents' && tabs.some((t) => t.key === 'documents') && <DocumentsPage />}
+      {section === 'rooms' && <MeetingRoomsPage />}
       {section === 'seating' && tabs.some((t) => t.key === 'seating') && <SeatingPage />}
       {section === 'hr-settings' && tabs.some((t) => t.key === 'hr-settings') && <HrSettingsPage />}
     </div>

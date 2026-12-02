@@ -93,6 +93,8 @@ const ERRORS = {
   bad_email: [422, 'One of the email addresses is not valid'],
   no_recipients: [422, 'Pick at least one person to send the invoice to'],
   too_many_recipients: [422, 'An invoice can be emailed to at most ' + invoiceEmail.MAX_RECIPIENTS + ' people at once'],
+  too_many_cc: [422, 'At most ' + invoiceEmail.MAX_CC + ' people can be kept in CC'],
+  reminder_not_due: [409, 'A payment reminder is for an invoice that has been sent and is not fully paid yet'],
   pdf_too_large: [422, 'The invoice PDF is too large to email (over 3 MB)'],
   not_queued: [500, 'The email could not be queued. Try again'],
   already_cancelled: [409, 'This credit note is already cancelled'],
@@ -755,9 +757,13 @@ router.get(
   })
 );
 
-// Email the invoice PDF to the customer (GET: the customer's contacts, the exact text and earlier emails; POST: send it, and mark a draft sent when asked).
+// Email the invoice PDF to the customer, or (mode=reminder) a payment reminder for a sent, unpaid invoice. GET: the customer's contacts, who is kept in CC,
+// the exact text and earlier emails; POST: send ONE email to everyone (a draft is marked sent when asked; a reminder is logged as a follow-up).
 const emailInvoiceSchema = z.object({
+  mode: z.enum(['invoice', 'reminder']).default('invoice'),
   to: z.array(z.string().trim().max(200)).min(1).max(10),
+  cc: z.array(z.string().trim().max(200)).max(15).optional(),
+  next_followup_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
   subject: z.string().trim().max(200).optional(),
   message: z.string().trim().max(2000).optional(),
   cc_me: z.boolean().optional(),
@@ -769,7 +775,7 @@ router.get(
   requireOrgMembership,
   canMethod('financials', 'admin'),
   asyncHandler(async (req, res) => {
-    const result = await invoiceEmail.preview(req.user.org_id, req.user, req.params.id);
+    const result = await invoiceEmail.preview(req.user.org_id, req.user, req.params.id, req.query.mode === 'reminder' ? 'reminder' : 'invoice');
     if (result.error) return failFor(res, result.error);
     return ok(res, result);
   })

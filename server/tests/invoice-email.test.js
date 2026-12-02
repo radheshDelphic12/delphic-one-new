@@ -55,18 +55,18 @@ describe('Email invoice to the customer', () => {
     expect(await prisma.emailOutbox.count({ where: { kind: 'invoice_email' } })).toBe(0);
   });
 
-  test('sending a draft queues one mail per recipient with the PDF attached, marks the invoice sent, logs it and shows delivery', async () => {
-    const res = await post({ to: ['meera@miicare.test', 'raj@miicare.test'], message: 'Thank you for your business.', cc_me: true });
+  test('sending a draft queues ONE mail to all recipients (one thread) with the CC on it and the PDF attached, marks it sent, logs it', async () => {
+    const res = await post({ to: ['meera@miicare.test', 'raj@miicare.test'], cc: ['ca@outside.test'], message: 'Thank you for your business.', cc_me: true });
     expect(res.status).toBe(200);
-    expect(res.body.data).toMatchObject({ queued: 2, marked_sent: true });
-    const rows = await prisma.emailOutbox.findMany({ where: { kind: 'invoice_email' }, orderBy: { created_at: 'asc' } });
-    expect(rows.map((r) => r.to_email)).toEqual(['meera@miicare.test', 'raj@miicare.test']);
-    expect(rows.map((r) => r.cc_email)).toEqual([ctx.adminUser.email, null]);
-    expect(rows[0]).toMatchObject({ attachment_name: 'MII-2026-08.pdf', subject: 'Invoice MII/2026/08 from Delphic' });
+    expect(res.body.data).toMatchObject({ queued: 1, marked_sent: true, to: ['meera@miicare.test', 'raj@miicare.test'], cc: ['ca@outside.test', ctx.adminUser.email] });
+    const rows = await prisma.emailOutbox.findMany({ where: { kind: 'invoice_email' } });
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ to_email: 'meera@miicare.test, raj@miicare.test', cc_email: `ca@outside.test, ${ctx.adminUser.email}`, attachment_name: 'MII-2026-08.pdf', subject: 'Invoice MII/2026/08 from Delphic' });
+    expect(rows[0].body_text).toContain('Dear Meera Accounts and Raj CFO,');
     expect(rows[0].body_text).toContain('Thank you for your business.');
     const sentMail = [];
     await outbox.processQueue({ transport: { sendMail: async (m) => { sentMail.push(m); } } });
-    expect(sentMail).toHaveLength(2);
+    expect(sentMail).toHaveLength(1);
     expect(sentMail[0].attachments[0]).toMatchObject({ filename: 'MII-2026-08.pdf', contentType: 'application/pdf' });
     expect(sentMail[0].attachments[0].content.slice(0, 4).toString()).toBe('%PDF');
     const after = await prisma.clientInvoice.findUnique({ where: { id: invoice.id } });
@@ -103,6 +103,43 @@ describe('Email invoice to the customer', () => {
     expect(await prisma.emailOutbox.count({ where: { kind: 'invoice_email' } })).toBe(1);
     const log = await prisma.auditLog.findFirst({ where: { action: 'invoice_emailed', entity_id: invoice.id } });
     expect(log.snapshot).toMatchObject({ marked_sent: false, mark_error: 'mark_sent_failed' });
+  });
+
+  test('the preview keeps our side in CC: the sender and the customer account owner', async () => {
+    const d = (await get()).body.data;
+    expect(d.cc_suggestions).toEqual([{ email: ctx.adminUser.email, name: 'Finance Admin', role: 'You' }]); // the admin owns the account too: listed once
+  });
+
+  test('a payment reminder is only for a sent, unpaid invoice; it states what is pending, attaches the PDF and is logged as a follow-up', async () => {
+    const remind = (body) => authed(request(app).post(`/api/v1/billing/invoices/${invoice.id}/email`), ctx.adminToken).send({ mode: 'reminder', ...body });
+    expect((await authed(request(app).get(`/api/v1/billing/invoices/${invoice.id}/email?mode=reminder`), ctx.adminToken)).status).toBe(409); // still a draft
+    expect((await remind({ to: ['meera@miicare.test'] })).status).toBe(409);
+    await authed(request(app).post(`/api/v1/billing/invoices/${invoice.id}/status`), ctx.adminToken).send({ status: 'sent' });
+    await prisma.clientInvoice.update({ where: { id: invoice.id }, data: { due_date: new Date('2026-09-15'), next_followup_date: new Date('2026-12-20') } });
+    const pre = (await authed(request(app).get(`/api/v1/billing/invoices/${invoice.id}/email?mode=reminder`), ctx.adminToken)).body.data;
+    expect(pre.mode).toBe('reminder');
+    expect(pre.subject.startsWith('Payment reminder: Invoice MII/2026/08 - INR ')).toBe(true);
+    expect(pre.subject.endsWith(' pending')).toBe(true);
+    expect(pre.body_text).toContain('is still unpaid');
+    expect(pre.body_text).toContain('Due date: 2026-09-15 (');
+    expect(pre.body_text).toContain(' days overdue)');
+    expect(pre.mark_sent_offered).toBe(false);
+    const res = await remind({ to: ['meera@miicare.test', 'raj@miicare.test'], cc: ['ca@outside.test'] });
+    expect(res.status).toBe(200);
+    expect(res.body.data).toMatchObject({ queued: 1, followup_logged: true });
+    const row = await prisma.emailOutbox.findFirst({ where: { kind: 'invoice_reminder' } });
+    expect(row).toMatchObject({ to_email: 'meera@miicare.test, raj@miicare.test', cc_email: 'ca@outside.test', attachment_name: 'MII-2026-08.pdf' });
+    const fu = await prisma.invoiceFollowup.findFirst({ where: { invoice_id: invoice.id } });
+    expect(fu.note).toBe('Payment reminder emailed to meera@miicare.test, raj@miicare.test (cc ca@outside.test)');
+    // the next follow-up date is kept unless a new one is chosen
+    expect((await prisma.clientInvoice.findUnique({ where: { id: invoice.id } })).next_followup_date.toISOString().slice(0, 10)).toBe('2026-12-20');
+    await remind({ to: ['meera@miicare.test'], next_followup_date: '2026-12-27' });
+    expect((await prisma.clientInvoice.findUnique({ where: { id: invoice.id } })).next_followup_date.toISOString().slice(0, 10)).toBe('2026-12-27');
+    const history = (await get()).body.data.history;
+    expect(history.map((h) => h.kind)).toEqual(['reminder', 'reminder']);
+    // a fully paid invoice gets no reminder
+    await prisma.clientInvoice.update({ where: { id: invoice.id }, data: { status: 'paid' } });
+    expect((await remind({ to: ['meera@miicare.test'] })).status).toBe(409);
   });
 
   test('bad recipients, a cancelled invoice and a person without finance access are all refused; nothing is queued', async () => {

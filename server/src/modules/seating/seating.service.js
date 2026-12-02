@@ -13,8 +13,9 @@ const addSchema = z.object({
   count: z.coerce.number().int().min(1).max(500).optional(),
   start: z.coerce.number().int().min(1).max(100000).default(1),
   zone: z.string().trim().max(60).nullable().optional(),
+  kind: z.enum(['desk', 'cabin']).default('desk'),
 }).refine((v) => (v.labels && v.labels.length) || v.count, 'Give the desk numbers or how many to add');
-const updateSchema = z.object({ label: z.string().trim().min(1).max(30).optional(), zone: z.string().trim().max(60).nullable().optional(), active: z.boolean().optional() });
+const updateSchema = z.object({ label: z.string().trim().min(1).max(30).optional(), zone: z.string().trim().max(60).nullable().optional(), kind: z.enum(['desk', 'cabin']).optional(), active: z.boolean().optional() });
 const assignSchema = z.object({ org_membership_id: uuid.nullable() });
 
 const today = () => new Date(`${new Date().toISOString().slice(0, 10)}T00:00:00Z`);
@@ -38,7 +39,7 @@ async function overview(orgId, locationId) {
   const card = (p) => ({ id: p.id, name: p.person?.name || 'Unknown', designation: p.designation?.name || null, department: p.department?.name || null, status: p.employment_status, in_office_today: inOffice(p.id), today: todayBy.get(p.id)?.status || null });
   const seatRows = seats.map((s) => {
     const p = s.org_membership_id ? byId.get(s.org_membership_id) : null;
-    return { id: s.id, label: s.label, zone: s.zone, active: s.active, person: p ? card(p) : null, assigned_elsewhere: Boolean(s.org_membership_id && !p) };
+    return { id: s.id, label: s.label, zone: s.zone, kind: s.kind, active: s.active, person: p ? card(p) : null, assigned_elsewhere: Boolean(s.org_membership_id && !p) };
   });
   const seated = new Set(seats.map((s) => s.org_membership_id).filter(Boolean));
   const now = new Date();
@@ -53,7 +54,8 @@ async function overview(orgId, locationId) {
     locations, location: loc, seats: seatRows, unseated,
     joining: joining.map(card),
     summary: {
-      seats: activeSeats.length, occupied: activeSeats.length - free, free, people: working.length, unseated: unseated.length,
+      seats: activeSeats.length, occupied: activeSeats.length - free, free, people: working.length,
+      cabins: activeSeats.filter((x) => x.kind === 'cabin').length, cabins_free: activeSeats.filter((x) => x.kind === 'cabin' && !x.person && !x.assigned_elsewhere).length, unseated: unseated.length,
       in_office_today: working.filter((p) => inOffice(p.id)).length, joining_soon: joiningSoon, open_positions: openPositions,
       // free desks once the people already at the office without a desk and those joining are seated; negative = desks to add
       free_after_planned: free - unseated.length - joiningSoon,
@@ -66,7 +68,7 @@ async function addSeats(orgId, input) {
   const loc = await prisma.location.findFirst({ where: { id: input.location_id, org_id: orgId }, select: { id: true } });
   if (!loc) return { error: 'location_not_found' };
   const labels = input.labels?.length ? input.labels : Array.from({ length: input.count }, (_, i) => `${input.prefix || ''}${input.start + i}`);
-  const res = await prisma.officeSeat.createMany({ data: [...new Set(labels)].map((label) => ({ org_id: orgId, location_id: loc.id, label, zone: input.zone || null })), skipDuplicates: true });
+  const res = await prisma.officeSeat.createMany({ data: [...new Set(labels)].map((label) => ({ org_id: orgId, location_id: loc.id, label, zone: input.zone || null, kind: input.kind || 'desk' })), skipDuplicates: true });
   return { added: res.count, skipped: labels.length - res.count };
 }
 
@@ -135,7 +137,7 @@ async function groupOverview(groupIds, locationId) {
   const card = (m) => ({ id: m.id, name: m.person?.name || 'Unknown', company: orgName.get(m.org_id) || null, org_id: m.org_id, designation: m.designation?.name || null, department: m.department?.name || null, status: m.employment_status, in_office_today: inOffice(m.id), today: todayBy.get(m.id)?.status || null });
   const seatRows = seats.map((st) => {
     const m = st.org_membership_id ? byId.get(st.org_membership_id) : null;
-    return { id: st.id, label: st.label, zone: st.zone, active: st.active, person: m ? card(m) : null };
+    return { id: st.id, label: st.label, zone: st.zone, kind: st.kind, active: st.active, person: m ? card(m) : null };
   });
   // anyone with a desk anywhere in the group
   const seatedAnywhere = new Set((await prisma.officeSeat.findMany({ where: { org_id: { in: orgIds }, org_membership_id: { not: null } }, select: { org_membership_id: true } })).map((x) => x.org_membership_id));

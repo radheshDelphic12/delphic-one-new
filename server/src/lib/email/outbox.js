@@ -41,16 +41,23 @@ function defaultHtml({ subject, text, kind }) {
  * Queue one email. Never throws (like notify()) — a mail problem must not roll
  * back the business transaction that triggered it. `client` may be a `tx`.
  */
+// `to` and `cc` are one { email, name } or a list of them. Several people go in ONE message (comma-joined in the row), so they share
+// one mail thread; an address in To is not repeated in Cc.
+const people = (v) => (Array.isArray(v) ? v : v ? [v] : []).filter((p) => p?.email);
+
 async function enqueue(client, { orgId = null, kind, to, cc, subject, text, html, ics, attachment }) {
   try {
-    if (!to?.email) return null;
+    const toList = people(to);
+    if (!toList.length) return null;
+    const toSet = new Set(toList.map((p) => p.email.toLowerCase()));
+    const ccList = people(cc).filter((p) => !toSet.has(p.email.toLowerCase()));
     return await client.emailOutbox.create({
       data: {
         org_id: orgId,
         kind,
-        to_email: to.email,
-        to_name: to.name || null,
-        cc_email: cc?.email || null,
+        to_email: toList.map((p) => p.email).join(', '),
+        to_name: toList.length === 1 ? toList[0].name || null : null,
+        cc_email: ccList.length ? ccList.map((p) => p.email).join(', ') : null,
         subject,
         body_text: text,
         body_html: html || defaultHtml({ subject, text, kind }),
@@ -91,7 +98,7 @@ async function processQueue({ limit = 25, transport = getTransport() } = {}) {
     try {
       await transport.sendMail({
         from: env.notifications.email.from || 'Delphic One <no-reply@delphic.local>',
-        to: row.to_name ? `"${row.to_name.replace(/"/g, '')}" <${row.to_email}>` : row.to_email,
+        to: row.to_name && !row.to_email.includes(',') ? `"${row.to_name.replace(/"/g, '')}" <${row.to_email}>` : row.to_email,
         cc: row.cc_email || undefined,
         subject: row.subject,
         text: row.body_text,

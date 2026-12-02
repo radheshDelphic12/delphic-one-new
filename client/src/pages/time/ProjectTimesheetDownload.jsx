@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
-import { Download, FileSpreadsheet, TriangleAlert } from 'lucide-react';
+import { Download, FileSpreadsheet, Send, TriangleAlert } from 'lucide-react';
 import apiClient from '../../lib/apiClient.js';
+import EmailComposeModal from '../../components/EmailComposeModal.jsx';
 import { useAlerts } from '../../lib/alerts/alertContext.jsx';
 import { apiErrorMessage } from '../../lib/alerts/apiErrorMessage.js';
 
@@ -38,7 +39,11 @@ export default function ProjectTimesheetDownload({ month, year, members }) {
   const [projectId, setProjectId] = useState('');
   const [projects, setProjects] = useState(null); // null = loading
   const [busy, setBusy] = useState(false);
+  const [emailing, setEmailing] = useState(false);
   const needsMember = Array.isArray(members);
+  // the admin view can email one project's sheet to the client (same file as the download)
+  const canEmail = needsMember && Boolean(memberId) && Boolean(projectId) && projectId !== 'all';
+  const emailQuery = new URLSearchParams({ month: String(month), year: String(year), statuses, project_id: projectId, org_membership_id: memberId }).toString();
 
   useEffect(() => {
     if (needsMember && !memberId) {
@@ -113,7 +118,31 @@ export default function ProjectTimesheetDownload({ month, year, members }) {
         <button type="button" className="btn-primary inline-flex items-center gap-1.5" disabled={!projectId || busy} onClick={download}>
           <Download className="h-4 w-4" /> {busy ? 'Preparing…' : 'Download'}
         </button>
+        {needsMember && (
+          <button type="button" className="btn-secondary inline-flex items-center gap-1.5" disabled={!canEmail} title={projectId === 'all' ? 'Pick one project to email' : undefined} onClick={() => setEmailing(true)} data-testid="timesheet-email">
+            <Send className="h-4 w-4" /> Email to client
+          </button>
+        )}
       </div>
+      {canEmail && (
+        <EmailComposeModal
+          open={emailing}
+          onClose={() => setEmailing(false)}
+          title="Email timesheet to the client"
+          previewUrl={`/timesheets/project-timesheet/email?${emailQuery}`}
+          sendUrl={`/timesheets/project-timesheet/email?${emailQuery}`}
+          sendLabel="Send timesheet"
+          renderTop={(d) => (
+            <div className="rounded-lg border border-tertiary-100 bg-tertiary-50/60 px-3 py-2 text-xs text-tertiary-700">
+              <p className="font-semibold text-tertiary-900">{d.employee} · {d.project}{d.client ? ` · ${d.client}` : ''} · {d.period}</p>
+              <p className="mt-0.5">{d.logged_days} day{d.logged_days === 1 ? '' : 's'} logged ({d.statuses_label})</p>
+              {d.statuses !== 'approved' && <p className="mt-0.5 text-amber-800">This includes hours not approved yet. Choose &quot;Approved only&quot; to send just the approved hours.</p>}
+              {d.missing_dates?.length > 0 && <p className="mt-0.5 text-amber-800">{d.missing_dates.length} day{d.missing_dates.length === 1 ? '' : 's'} show as &quot;Not Logged&quot;: {d.missing_dates.map(dayLabel).join(', ')}</p>}
+            </div>
+          )}
+          attachment={(d) => ({ url: `/timesheets/project-timesheet/download?${emailQuery}`, name: d.file_name })}
+        />
+      )}
       {empty && <p className="text-xs text-tertiary-500">No hours logged in this month{statuses === 'both' ? '' : ' with this status'}, so there is no project timesheet to download.</p>}
       {needsMember && !memberId && <p className="text-xs text-tertiary-500">Select an IT employee to download their project timesheet.</p>}
       {missingDates.length > 0 && (

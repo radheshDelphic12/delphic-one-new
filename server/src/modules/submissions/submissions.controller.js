@@ -48,6 +48,9 @@ const ERROR_STATUS = {
   candidate_email_missing: [400, 'This candidate has no email on the profile'],
   mandatory_rounds_pending: [400, 'All mandatory interview rounds must be completed with feedback before the offer'],
   not_yours: [403, 'You do not own this record'],
+  too_many_cc: [422, 'At most ' + profileShare.MAX_CC + ' people can be kept in CC'],
+  cv_not_found: [404, 'That client CV was not found on this submission'],
+  cv_too_large: [422, 'That client CV file is empty or larger than the 3 MB the mail can carry'],
   bad_email: [422, 'One of the email addresses is not valid'],
   no_recipients: [422, 'Pick at least one person to send the profile to'],
   too_many_recipients: [422, 'A profile can be sent to at most ' + profileShare.MAX_RECIPIENTS + ' people at once'],
@@ -175,9 +178,11 @@ const sharePreview = asyncHandler(async (req, res) => {
 
 const shareSendSchema = z.object({
   to: z.array(z.string().trim().max(200)).min(1).max(10),
+  cc: z.array(z.string().trim().max(200)).max(15).optional(),
   subject: z.string().trim().max(200).optional(),
   message: z.string().trim().max(2000).optional(),
   cc_me: z.boolean().optional(),
+  attach_document_id: z.string().uuid().optional(),
 });
 
 const shareSend = asyncHandler(async (req, res) => {
@@ -188,4 +193,14 @@ const shareSend = asyncHandler(async (req, res) => {
   return ok(res, result);
 });
 
-module.exports = { sharePreview, shareSend, candidateFeedbackMessage, interviewPlan, list, getOne, create, update, changeStage, changeStageOverride, changeSeat, history, rateChanges, addRound, skipRound, updateRound };
+// the file that would be attached, shown inline so the sender can check it before mailing
+const shareAttachment = asyncHandler(async (req, res) => {
+  const documentId = typeof req.query.document_id === 'string' && /^[0-9a-f-]{36}$/i.test(req.query.document_id) ? req.query.document_id : undefined;
+  const result = await profileShare.attachmentFile(req.user.org_id, req.user, req.params.id, { document_id: documentId });
+  if (result.error === 'resume_invalid') return fail(res, 422, result.issues.join(' '));
+  if (result.error) return mapError(res, result.error);
+  res.set({ 'Content-Type': result.type, 'Content-Disposition': `inline; filename="${result.name.replace(/[^\w .-]+/g, '')}"`, 'Cache-Control': 'private, no-store' });
+  return res.sendFile(require('path').resolve(result.path));
+});
+
+module.exports = { sharePreview, shareSend, shareAttachment, candidateFeedbackMessage, interviewPlan, list, getOne, create, update, changeStage, changeStageOverride, changeSeat, history, rateChanges, addRound, skipRound, updateRound };

@@ -175,6 +175,8 @@ const RULES = [
   [/^\/month-locks(\/|$)/, 'admin'], // Group Dashboard > Month lock: group superadmin (the route checks)
   [/^\/group-marketing(\/|$)/, 'admin'], // group superadmin (the route checks)
   [/^\/seating(\/|$)/, { GET: ['people.view', 'hr_settings.view', 'hr_settings.update'], '*': 'hr_settings.update' }], // People > Seating
+  [/^\/meeting-rooms\/bookings(\/|$)/, 'open'], // everyone books; cancelling is the booker's or HR's (the service checks)
+  [/^\/meeting-rooms(\/|$)/, { GET: 'open', '*': 'hr_settings.update' }], // People > Meeting rooms: rooms are managed by HR settings
   [/^\/cross-teams(\/|$)/, { GET: 'open', '*': 'people.update' }], // the teams of the company; setting an employee's teams needs People > Edit
   [/^\/portfolio(\/|$)/, { GET: 'open', '*': 'admin' }], // a portfolio company's P&L (Acconcy investee workspace): everyone in it reads, its Admin enters figures and locks months
   // Group Travel > client deployments, the door for everyone else (/deployments): a person's own deployments, onsite logs and expenses,
@@ -202,6 +204,7 @@ const RULES = [
   [/^\/requirements(\/|$)/, { GET: ['requirements.view', 'pipeline.view', 'submissions.create'], '*': ['requirements.create', 'requirements.update', 'requirements.delete'] }],
   [/^\/seats(\/|$)/, ['submissions.update', 'requirements.update']],
   [/^\/assessments(\/|$)/, { GET: ['requirements.view', 'pipeline.view', 'submissions.create'], '*': ['requirements.update', 'submissions.create'] }],
+  [/^\/client-cv(\/|$)/, { GET: 'open', '*': 'admin' }], // the on / off switch (Hiring setup > Client CV): everyone reads it, an admin changes it
   [/^\/ai-interviews(\/|$)/, { GET: ['requirements.view', 'pipeline.view', 'submissions.create'], '*': ['requirements.update', 'submissions.create'] }],
   [/^\/interview-templates(\/|$)/, { GET: ['requirements.view', 'pipeline.view', 'submissions.create'], '*': ['requirements.update'] }],
   [/^\/profiles(\/|$)/, { GET: ['profiles.view', 'submissions.create', 'submissions.view', 'pipeline.view'], '*': ['profiles.create', 'profiles.update', 'profiles.delete', 'submissions.create'] }],

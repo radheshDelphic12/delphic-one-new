@@ -1,0 +1,79 @@
+/** People > Meeting rooms: HR adds rooms to an office, everyone books a free slot, a clash is refused, the booker (or HR) cancels. */
+const { app, prisma, request, cleanDatabase, createUser, createOrgMembership, loginAs, authed } = require('./helpers');
+
+let org; let office; let adminToken; let empToken; let otherToken; let emp;
+const hour = 3600 * 1000;
+// whole hours from now, so every slot is in the future whatever time the test runs
+const at = (h) => new Date(Math.ceil(Date.now() / hour) * hour + h * hour).toISOString();
+const api = (token, m, url) => authed(request(app)[m](`/api/v1/meeting-rooms${url}`), token);
+
+beforeEach(async () => {
+  await cleanDatabase();
+  await prisma.$executeRawUnsafe('TRUNCATE TABLE office_rooms CASCADE');
+  const admin = await createUser({ role: 'admin' });
+  adminToken = (await loginAs(admin)).access_token;
+  org = await prisma.org.findUnique({ where: { id: (await prisma.orgMembership.findFirst({ where: { person_id: admin.id } })).org_id } });
+  office = await prisma.location.create({ data: { org_id: org.id, name: 'Pune HQ' } });
+  const member = async (name) => { const u = await createUser({ role: 'employee', name, withOrg: false }); await createOrgMembership(u.id, org.id, { role: 'employee' }); return u; };
+  emp = await member('Esha Employee');
+  empToken = (await loginAs(emp)).access_token;
+  otherToken = (await loginAs(await member('Omar Other'))).access_token;
+}, 120000);
+afterAll(async () => { await prisma.$disconnect(); });
+
+test('HR adds rooms (names unique per office); an employee cannot add or change rooms', async () => {
+  const add = await api(adminToken, 'post', '/rooms').send({ location_id: office.id, name: 'Board room', capacity: 10, floor: '2', amenities: ['TV', 'Whiteboard'] });
+  expect(add.status).toBe(201);
+  expect((await api(adminToken, 'post', '/rooms').send({ location_id: office.id, name: 'Board room' })).status).toBe(409);
+  expect((await api(empToken, 'post', '/rooms').send({ location_id: office.id, name: 'Huddle' })).status).toBe(403);
+  expect((await api(empToken, 'patch', `/rooms/${add.body.data.id}`).send({ capacity: 2 })).status).toBe(403);
+  const o = (await api(empToken, 'get', `?location_id=${office.id}`)).body.data;
+  expect(o.can_manage).toBe(false);
+  expect(o.rooms).toEqual([expect.objectContaining({ name: 'Board room', capacity: 10, floor: '2', amenities: ['TV', 'Whiteboard'], busy_now: false })]);
+  // a switched-off room is hidden from employees and cannot be booked
+  await api(adminToken, 'patch', `/rooms/${add.body.data.id}`).send({ active: false });
+  expect((await api(empToken, 'get', `?location_id=${office.id}`)).body.data.rooms).toHaveLength(0);
+  expect((await api(adminToken, 'get', `?location_id=${office.id}`)).body.data.rooms).toHaveLength(1);
+  expect((await api(empToken, 'post', '/bookings').send({ room_id: add.body.data.id, title: 'Sync', start_at: at(1), end_at: at(2) })).status).toBe(409);
+});
+
+test('booking: a free slot is taken, an overlapping one is refused, back-to-back is fine; bad times and too many people are refused', async () => {
+  const room = (await api(adminToken, 'post', '/rooms').send({ location_id: office.id, name: 'Huddle', capacity: 4 })).body.data;
+  const book = (token, body) => api(token, 'post', '/bookings').send({ room_id: room.id, title: 'Meeting', ...body });
+  expect((await book(empToken, { title: 'Client call', start_at: at(2), end_at: at(3), attendees: 3 })).status).toBe(201);
+  const clash = await book(otherToken, { start_at: at(2.5), end_at: at(4) });
+  expect(clash.status).toBe(409);
+  expect(clash.body.message).toMatch(/already booked.*Client call/);
+  expect((await book(otherToken, { start_at: at(1), end_at: at(2) })).status).toBe(201); // ends as the other starts
+  expect((await book(otherToken, { start_at: at(3), end_at: at(4) })).status).toBe(201); // starts as the other ends
+  expect((await book(otherToken, { start_at: at(6), end_at: at(5) })).status).toBe(422);
+  expect((await book(otherToken, { start_at: at(6), end_at: at(19) })).status).toBe(422); // over 12 hours
+  expect((await book(otherToken, { start_at: at(-3), end_at: at(-2) })).status).toBe(422); // in the past
+  expect((await book(otherToken, { start_at: at(8), end_at: at(9), attendees: 5 })).status).toBe(422);
+
+  const o = (await api(empToken, 'get', `?location_id=${office.id}&from=${encodeURIComponent(at(0))}&to=${encodeURIComponent(at(24))}`)).body.data;
+  expect(o.bookings.map((b) => b.title)).toEqual(['Meeting', 'Client call', 'Meeting']);
+  expect(o.bookings[1]).toMatchObject({ booked_by: 'Esha Employee', mine: true, can_cancel: true });
+  expect(o.bookings[0]).toMatchObject({ mine: false, can_cancel: false });
+  expect(o.mine).toEqual([expect.objectContaining({ title: 'Client call', room: 'Huddle', office: 'Pune HQ' })]);
+});
+
+test('two people booking the same slot at the same moment: exactly one gets it', async () => {
+  const room = (await api(adminToken, 'post', '/rooms').send({ location_id: office.id, name: 'Focus' })).body.data;
+  const body = { room_id: room.id, title: 'Race', start_at: at(5), end_at: at(6) };
+  const results = await Promise.all([api(empToken, 'post', '/bookings').send(body), api(otherToken, 'post', '/bookings').send(body)]);
+  expect(results.map((r) => r.status).sort()).toEqual([201, 409]);
+  expect(await prisma.roomBooking.count({ where: { room_id: room.id, cancelled_at: null } })).toBe(1);
+});
+
+test('cancel: the booker or HR may, someone else may not; the slot is free again; a room with meetings to come is not deleted', async () => {
+  const room = (await api(adminToken, 'post', '/rooms').send({ location_id: office.id, name: 'Board' })).body.data;
+  const mine = (await api(empToken, 'post', '/bookings').send({ room_id: room.id, title: 'Review', start_at: at(2), end_at: at(3) })).body.data;
+  expect((await api(otherToken, 'post', `/bookings/${mine.id}/cancel`)).status).toBe(403);
+  expect((await api(adminToken, 'delete', `/rooms/${room.id}`)).status).toBe(409);
+  expect((await api(empToken, 'post', `/bookings/${mine.id}/cancel`)).status).toBe(200);
+  expect((await api(empToken, 'post', `/bookings/${mine.id}/cancel`)).status).toBe(404);
+  const again = (await api(otherToken, 'post', '/bookings').send({ room_id: room.id, title: 'Retake', start_at: at(2), end_at: at(3) })).body.data;
+  expect((await api(adminToken, 'post', `/bookings/${again.id}/cancel`)).status).toBe(200); // HR cancels anyone's
+  expect((await api(adminToken, 'delete', `/rooms/${room.id}`)).status).toBe(200);
+});

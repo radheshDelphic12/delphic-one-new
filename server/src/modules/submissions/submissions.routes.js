@@ -5,6 +5,7 @@ const { authenticate, authorizeSuperadmin, loadSuperadminFlag } = require('../..
 const { requireProductWorkspace } = require('../../middleware/requireMasterWorkspace');
 const lockCheck = require('../../middleware/lockCheck');
 const controller = require('./submissions.controller');
+const clientCv = require('../clientCv/clientCv.controller');
 
 const router = express.Router();
 
@@ -25,6 +26,11 @@ router.post('/:id/seat', canOn('submissions.update', async (req) => (await prism
 // Share the profile and resume with the client by email (the person who owns the submission, the requirement's sales owner, an admin).
 router.get('/:id/share-email', canOn('submissions.update', async (req) => (await prisma.submission.findUnique({ where: { id: req.params.id }, select: { submitted_by: true } }))?.submitted_by, 'recruiter', 'sales', 'admin'), controller.sharePreview);
 router.post('/:id/share-email', canOn('submissions.update', async (req) => (await prisma.submission.findUnique({ where: { id: req.params.id }, select: { submitted_by: true } }))?.submitted_by, 'recruiter', 'sales', 'admin'), controller.shareSend);
+router.get('/:id/share-email/attachment', canOn('submissions.update', async (req) => (await prisma.submission.findUnique({ where: { id: req.params.id }, select: { submitted_by: true } }))?.submitted_by, 'recruiter', 'sales', 'admin'), controller.shareAttachment);
+// Client CV (an extra feature, off until an admin switches it on): the AI drafts it, the numbers are plain rules, the files are a PDF and a Word.
+router.post('/:id/client-cv/generate', canOn('submissions.update', async (req) => (await prisma.submission.findUnique({ where: { id: req.params.id }, select: { submitted_by: true } }))?.submitted_by, 'recruiter', 'sales', 'admin'), clientCv.generate);
+router.post('/:id/client-cv/analyse', canOn('submissions.update', async (req) => (await prisma.submission.findUnique({ where: { id: req.params.id }, select: { submitted_by: true } }))?.submitted_by, 'recruiter', 'sales', 'admin'), clientCv.analyse);
+router.post('/:id/client-cv/render', canOn('submissions.update', async (req) => (await prisma.submission.findUnique({ where: { id: req.params.id }, select: { submitted_by: true } }))?.submitted_by, 'recruiter', 'sales', 'admin'), clientCv.render);
 router.post('/:id/candidate-feedback-message', can('meetings.schedule', 'recruiter', 'sales', 'admin'), controller.candidateFeedbackMessage);
 router.post('/:id/interview-rounds', can('meetings.schedule', 'recruiter', 'sales', 'admin'), controller.addRound);
 router.post('/:id/interview-rounds/skip', can('meetings.schedule', 'recruiter', 'sales', 'admin'), controller.skipRound);

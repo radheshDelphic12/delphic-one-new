@@ -6,6 +6,7 @@ import { useAuth } from '../../lib/authContext.jsx';
 import Drawer from '../../components/ui/Drawer.jsx';
 import { FIELD_INPUT } from '../../components/ui/formLayout.jsx';
 import AiInterviewTab from './AiInterviewTab.jsx';
+import ClientCvTab from './ClientCvTab.jsx';
 
 const TABS = [
   { key: 'templates', label: 'Interview templates' },
@@ -13,6 +14,7 @@ const TABS = [
   { key: 'tests', label: 'Tests' },
   { key: 'analytics', label: 'Tests & interviews' },
   { key: 'ai', label: 'AI interview' },
+  { key: 'client-cv', label: 'Client CV' },
 ];
 const CATEGORIES = [
   { value: 'behavioural', label: 'Behavioural' },
@@ -490,6 +492,7 @@ export default function HiringSetupPage() {
       {tab === 'tests' && <TestsTab onChanged={loadTests} isAdmin={isAdmin} />}
       {tab === 'analytics' && <AnalyticsTab />}
       {tab === 'ai' && <AiInterviewTab isAdmin={isAdmin} />}
+      {tab === 'client-cv' && <ClientCvTab isAdmin={isAdmin} />}
     </div>
   );
 }

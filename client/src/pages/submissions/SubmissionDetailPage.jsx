@@ -21,6 +21,7 @@ import InterviewRoundsPanel from './InterviewRoundsPanel.jsx';
 import InterviewPlanPanel from './InterviewPlanPanel.jsx';
 import AiInterviewCard from './AiInterviewCard.jsx';
 import ShareProfileButton from './ShareProfileButton.jsx';
+import ClientCvButton from './ClientCvButton.jsx';
 import SubmissionStageOverrideDrawer from './SubmissionStageOverrideDrawer.jsx';
 import EditJobSeatModal from './EditJobSeatModal.jsx';
 import {
@@ -379,6 +380,7 @@ export default function SubmissionDetailPage() {
               </Link>
             </>
           )}
+          <ClientCvButton submissionId={submission.id} />
           <ShareProfileButton submissionId={submission.id} />
           {user?.role === 'admin' && submission.is_locked && (
             <UnlockButton entityType="submission" entityId={submission.id} onUnlocked={load} />

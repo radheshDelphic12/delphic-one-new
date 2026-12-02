@@ -4,7 +4,7 @@ const prisma = require('../../config/db');
 const env = require('../../config/env');
 const logger = require('../../config/logger');
 const { enqueue } = require('../../lib/email/outbox');
-const { accountContacts, isEmail } = require('../../lib/email/accountContacts');
+const { accountContacts, cleanRecipients, greetingName, internalCc } = require('../../lib/email/accountContacts');
 const { decide } = require('../../lib/permissions');
 
 // "Share profile on email" (Pipeline > a submission): the candidate's profile and resume go to the client's contacts. The resume is
@@ -15,6 +15,7 @@ const { decide } = require('../../lib/permissions');
 const RESUME_EXT = ['.pdf', '.doc', '.docx'];
 const MAX_RESUME_BYTES = 3 * 1024 * 1024; // the mail provider's simple attachment limit (candidate CVs are kept to 1 MB anyway)
 const MAX_RECIPIENTS = 6;
+const MAX_CC = 10;
 
 const mb = (bytes) => `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 const label = (v) => String(v || '').trim();
@@ -118,8 +119,18 @@ async function history(orgId, submissionId) {
   const actors = new Map((await prisma.user.findMany({ where: { id: { in: [...new Set(rows.map((r) => r.actor_id))] } }, select: { id: true, name: true } })).map((u) => [u.id, u.name]));
   return rows.map((r) => {
     const sent = (r.snapshot?.outbox_ids || []).map((id) => status.get(id)).filter(Boolean);
-    return { id: r.id, at: r.created_at, by: actors.get(r.actor_id) || null, to: r.snapshot?.to || [], resume: r.snapshot?.resume || null, delivery: sent.length && sent.every((s) => s === 'sent') ? 'sent' : sent.some((s) => s === 'failed') ? 'failed' : sent.some((s) => s === 'skipped') ? 'skipped' : 'queued' };
+    return { id: r.id, at: r.created_at, by: actors.get(r.actor_id) || null, to: r.snapshot?.to || [], cc: r.snapshot?.cc || [], resume: r.snapshot?.resume || null, delivery: sent.length && sent.every((s) => s === 'sent') ? 'sent' : sent.some((s) => s === 'failed') ? 'failed' : sent.some((s) => s === 'skipped') ? 'skipped' : 'queued' };
   });
+}
+
+/** Who on our side is kept in CC by default: the sender, the client's account owner, the requirement's sales owner and whoever made the submission. */
+function internalPeople(user, sub) {
+  const requirement = sub.seat?.requirement;
+  return internalCc(prisma, user, [
+    { id: requirement?.account?.owner_id, role: 'Account owner' },
+    { id: requirement?.sales_owner_id, role: 'Sales owner' },
+    { id: sub.submitted_by, role: 'Recruiter' },
+  ]);
 }
 
 /** What the share screen needs: the resume check, the client's contacts, the exact text that would go, and what was shared before. */
@@ -137,57 +148,95 @@ async function preview(orgId, user, submissionId) {
     client: account?.name || null,
     resume: publicResume(check),
     contacts,
+    // kept in CC by default (the sender can untick); the mail goes out as ONE email so everyone shares a thread
+    cc_suggestions: await internalPeople(user, sub),
     subject: defaultSubject(sub),
     message_default: label(composeText({ sub, recipientName: '', message: '', sender: user, orgName }).split('\n')[2]),
     body_text: composeText({ sub, recipientName: contacts[0]?.name || '', message: '', sender: user, orgName }),
     sender: { name: user.name || null, email: user.email || null },
+    // client CVs already made for this submission (the dialog offers one as the attachment instead of the original resume)
+    client_cvs: await clientCvs(sub.id),
     history: await history(orgId, submissionId),
   };
 }
 
-/** Validates the resume again, then queues one email per recipient with the resume attached (a copy: the outbox deletes its file once sent). */
-async function send(orgId, user, submissionId, { to, subject, message, cc_me }) {
+async function clientCvs(submissionId) {
+  const rows = await prisma.document.findMany({ where: { entity_type: 'submission', entity_id: submissionId, label: { startsWith: 'Client CV' } }, orderBy: { uploaded_at: 'desc' }, take: 20 });
+  return rows.map((d) => ({ id: d.id, label: d.label, ext: path.extname(d.file_url).slice(1), size: d.file_size_bytes, at: d.uploaded_at }));
+}
+
+/** What goes as the attachment: the candidate's resume, or a client CV made for this submission. The send and the preview both use it. */
+async function pickAttachment(sub, check, documentId) {
+  if (!documentId) return { att: check.file };
+  const doc = await prisma.document.findFirst({ where: { id: documentId, entity_type: 'submission', entity_id: sub.id, label: { startsWith: 'Client CV' } } });
+  if (!doc) return { error: 'cv_not_found' };
+  const ext = path.extname(doc.file_url).toLowerCase();
+  const diskPath = path.join(env.uploadDir, path.basename(doc.file_url));
+  if (!fs.existsSync(diskPath)) return { error: 'cv_not_found' };
+  const size = fs.statSync(diskPath).size;
+  if (size === 0 || size > MAX_RESUME_BYTES) return { error: 'cv_too_large', size };
+  return { att: { name: `${label(sub.profile.name).replace(/[^\w .-]+/g, '').trim() || 'Candidate'} - Profile${ext}`, size, ext, diskPath } };
+}
+
+const MIME = { '.pdf': 'application/pdf', '.doc': 'application/msword', '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' };
+
+/** The exact file that would be attached, so the sender can look at it before mailing. Same checks as the send. */
+async function attachmentFile(orgId, user, submissionId, { document_id } = {}) {
+  const sub = await loadSubmission(orgId, submissionId);
+  if (!sub) return { error: 'not_found' };
+  if (!mayShare(user, sub)) return { error: 'not_yours' };
+  const check = await checkResume(sub.profile);
+  // a resume with other problems (too big, wrong type) can still be looked at; only a missing file cannot
+  if (!document_id && (!check.file || !fs.existsSync(check.file.diskPath))) return { error: 'resume_invalid', issues: check.issues };
+  const picked = await pickAttachment(sub, check, document_id);
+  if (picked.error) return picked;
+  return { path: picked.att.diskPath, name: picked.att.name, type: MIME[picked.att.ext] || 'application/octet-stream' };
+}
+
+/** Validates the resume again, then queues ONE email to everyone with the resume attached (a copy: the outbox deletes its file once sent). */
+async function send(orgId, user, submissionId, { to, cc, subject, message, cc_me, attach_document_id }) {
   const sub = await loadSubmission(orgId, submissionId);
   if (!sub) return { error: 'not_found' };
   if (!mayShare(user, sub)) return { error: 'not_yours' };
   const check = await checkResume(sub.profile);
   if (!check.ok) return { error: 'resume_invalid', issues: check.issues };
+  // the resume check above still applies when a client CV goes instead
+  const picked = await pickAttachment(sub, check, attach_document_id);
+  if (picked.error) return picked;
+  const { att } = picked;
 
   const contacts = accountContacts(sub.seat?.requirement?.account || null);
-  const nameOf = new Map(contacts.map((c) => [c.email, c.name]));
-  const seen = new Set();
-  const recipients = [];
-  for (const raw of to || []) {
-    const email = String(raw || '').trim().toLowerCase();
-    if (!isEmail(email)) return { error: 'bad_email', email: String(raw || '').trim() };
-    if (seen.has(email)) continue;
-    seen.add(email);
-    recipients.push({ email, name: nameOf.get(email) || null });
-  }
+  const internal = await internalPeople(user, sub);
+  const nameOf = new Map([...contacts, ...internal].map((c) => [c.email, c.name]));
+  const toClean = cleanRecipients(to, nameOf);
+  if (toClean.error) return toClean;
+  const recipients = toClean.people;
   if (!recipients.length) return { error: 'no_recipients' };
   if (recipients.length > MAX_RECIPIENTS) return { error: 'too_many_recipients', max: MAX_RECIPIENTS };
+  // CC: whoever was picked, plus the sender when asked (older callers); an address already in To is not repeated
+  const ccClean = cleanRecipients([...(cc || []), ...(cc_me && user.email ? [user.email] : [])], nameOf);
+  if (ccClean.error) return ccClean;
+  const toSet = new Set(recipients.map((r) => r.email));
+  const ccPeople = ccClean.people.filter((p) => !toSet.has(p.email));
+  if (ccPeople.length > MAX_CC) return { error: 'too_many_cc', max: MAX_CC };
 
+  // ONE email to everyone (To) with the CC list on it: all of them are in the same mail thread, and a reply-all reaches all
   const orgName = await orgNameOf(orgId);
   const mailSubject = label(subject) || defaultSubject(sub);
   fs.mkdirSync(env.uploadDir, { recursive: true });
-  const outboxIds = [];
-  for (let i = 0; i < recipients.length; i += 1) {
-    const r = recipients[i];
-    const copy = path.join(env.uploadDir, `share-${sub.id}-${Date.now()}-${i}${check.file.ext}`);
-    fs.copyFileSync(check.file.diskPath, copy);
-    const row = await enqueue(prisma, {
-      orgId,
-      kind: 'profile_shared',
-      to: { email: r.email, name: r.name },
-      // the sender gets one copy (on the first mail) so they see exactly what the client received
-      cc: cc_me && i === 0 && user.email ? { email: user.email, name: user.name } : undefined,
-      subject: mailSubject,
-      text: composeText({ sub, recipientName: r.name, message, sender: user, orgName }),
-      attachment: { path: copy, name: check.file.name },
-    });
-    if (row) outboxIds.push(row.id); else fs.promises.unlink(copy).catch(() => {});
-  }
-  if (!outboxIds.length) return { error: 'not_queued' };
+  const copy = path.join(env.uploadDir, `share-${sub.id}-${Date.now()}${att.ext}`);
+  fs.copyFileSync(att.diskPath, copy);
+  const row = await enqueue(prisma, {
+    orgId,
+    kind: 'profile_shared',
+    to: recipients,
+    cc: ccPeople,
+    subject: mailSubject,
+    text: composeText({ sub, recipientName: greetingName(recipients), message, sender: user, orgName }),
+    attachment: { path: copy, name: att.name },
+  });
+  if (!row) { fs.promises.unlink(copy).catch(() => {}); return { error: 'not_queued' }; }
+  const outboxIds = [row.id];
 
   // best effort: the mail is already queued, so a failure to write the log must not turn the send into an error (it would be sent twice)
   try {
@@ -198,14 +247,14 @@ async function send(orgId, user, submissionId, { to, subject, message, cc_me }) 
         action: 'profile_shared_email',
         entity_type: 'submission',
         entity_id: sub.id,
-        reason: `Profile of ${sub.profile.name} emailed to ${recipients.map((r) => r.email).join(', ')}`,
-        snapshot: { to: recipients.map((r) => r.email), subject: mailSubject, resume: { name: check.file.name, size: check.file.size }, outbox_ids: outboxIds, profile_id: sub.profile_id },
+        reason: `Profile of ${sub.profile.name} emailed to ${recipients.map((r) => r.email).join(', ')}${ccPeople.length ? ` (cc ${ccPeople.map((r) => r.email).join(', ')})` : ''}`,
+        snapshot: { to: recipients.map((r) => r.email), cc: ccPeople.map((r) => r.email), subject: mailSubject, resume: { name: att.name, size: att.size, client_cv: Boolean(attach_document_id) }, outbox_ids: outboxIds, profile_id: sub.profile_id },
       },
     });
   } catch (err) {
     logger.error('profile_share_audit_failed', { err });
   }
-  return { queued: outboxIds.length, to: recipients.map((r) => r.email), resume: publicResume(check) };
+  return { queued: 1, to: recipients.map((r) => r.email), cc: ccPeople.map((r) => r.email), resume: publicResume(check) };
 }
 
-module.exports = { preview, send, checkResume, history, MAX_RECIPIENTS };
+module.exports = { preview, send, attachmentFile, checkResume, history, loadSubmission, mayShare, MAX_RECIPIENTS, MAX_CC };

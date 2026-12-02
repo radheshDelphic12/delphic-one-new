@@ -4,18 +4,22 @@ const prisma = require('../../config/db');
 const env = require('../../config/env');
 const logger = require('../../config/logger');
 const { enqueue } = require('../../lib/email/outbox');
-const { accountContacts, isEmail } = require('../../lib/email/accountContacts');
+const { accountContacts, cleanRecipients, greetingName, internalCc } = require('../../lib/email/accountContacts');
 const invoices = require('./invoices.service');
 const invoicePdf = require('./invoices.pdf');
 const billing = require('./billing.service');
+const followups = require('./invoiceFollowups.service');
 
-// "Email invoice" (Finance > Invoicing): the invoice PDF goes to the customer's contacts, one mail per recipient. Sending a draft
-// can mark it sent in the same step, which is what "Mark sent" used to do without telling the customer anything. The text is built
-// here from the invoice, never taken from the browser. Every send is audited and shows in the invoice's email history.
+// "Email invoice" and "Send payment reminder" (Finance > Invoicing): the invoice PDF goes to the customer's contacts in ONE email (everyone
+// is in the same mail thread, a reply-all reaches all) with our own people kept in CC. Sending a draft can mark it sent in the same
+// step. A payment reminder is the same mail for a sent invoice that is still unpaid: it names what is pending and how late it is, and
+// it is written into the invoice's follow-ups. The text is built here from the invoice, never taken from the browser; every send is audited.
 
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 const MAX_EMAIL_BYTES = 3 * 1024 * 1024; // the mail provider's simple attachment limit
 const MAX_RECIPIENTS = 6;
+const MAX_CC = 10;
+const ACTIONS = { invoice: 'invoice_emailed', reminder: 'invoice_reminder_emailed' };
 
 const money = (n, currency) => `${currency} ${Number(n || 0).toLocaleString(currency === 'INR' ? 'en-IN' : 'en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const label = (v) => String(v || '').trim();
@@ -25,94 +29,122 @@ const fileSafe = (v) => label(v).replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^-+|
 async function customerOf(orgId, invoice) {
   const id = invoice.line_items?.bill_to?.account_id || invoice.client_account?.client_account?.id || invoice.client_account?.id || null;
   if (!id) return null;
-  return prisma.account.findFirst({ where: { id, org_id: orgId }, select: { id: true, name: true, poc_name: true, poc_email: true, poc_designation: true, additional_contacts: true } });
+  return prisma.account.findFirst({ where: { id, org_id: orgId }, select: { id: true, name: true, owner_id: true, poc_name: true, poc_email: true, poc_designation: true, additional_contacts: true } });
 }
 
-function composeText({ invoice, recipientName, message, sender, orgName }) {
+/** A payment reminder only makes sense for an invoice that has been sent and is not fully paid. */
+const reminderDue = (invoice) => invoice.status === 'sent' && invoice.payment_status !== 'paid';
+
+function composeText({ mode, invoice, recipientName, message, sender, orgName }) {
   const number = label(invoice.invoice_number) || 'attached';
   const project = invoice.project?.name || invoice.line_items?.project?.name || '';
   const period = invoice.period_month && invoice.period_year ? `${MONTHS[invoice.period_month - 1]} ${invoice.period_year}` : '';
-  const intro = label(message) || `Please find attached invoice ${number}${invoice.invoice_date ? ` dated ${invoice.invoice_date}` : ''} for ${money(invoice.total_amount ?? invoice.amount, invoice.currency)}${project ? ` (${project}${period ? `, ${period}` : ''})` : period ? ` (${period})` : ''}.`;
+  const total = money(invoice.total_amount ?? invoice.amount, invoice.currency);
+  const what = `${number}${invoice.invoice_date ? ` dated ${invoice.invoice_date}` : ''} for ${total}${project ? ` (${project}${period ? `, ${period}` : ''})` : period ? ` (${period})` : ''}`;
+  const greeting = `Dear ${label(recipientName) || 'Sir / Madam'},`;
+  const closing = ['Regards,', label(sender?.name) || 'Accounts team', orgName];
+  if (mode === 'reminder') {
+    const pending = invoice.pending_amount != null ? money(invoice.pending_amount, invoice.currency) : total;
+    const late = invoice.overdue && invoice.days_overdue > 0 ? ` (${invoice.days_overdue} day${invoice.days_overdue === 1 ? '' : 's'} overdue)` : '';
+    return [
+      greeting, '',
+      label(message) || `This is a gentle reminder that invoice ${what} is still unpaid.`,
+      '', `Amount pending: ${pending}`,
+      ...(invoice.due_date ? [`Due date: ${invoice.due_date}${late}`] : []),
+      '',
+      'The invoice is attached again for your reference. If you have already made the payment, please share the payment details so we can update our records; otherwise, please arrange the payment at the earliest.',
+      '', ...closing,
+    ].join('\n');
+  }
   return [
-    `Dear ${label(recipientName) || 'Sir / Madam'},`,
-    '',
-    intro,
+    greeting, '',
+    label(message) || `Please find attached invoice ${what}.`,
     ...(invoice.due_date ? ['', `Due date: ${invoice.due_date}`] : []),
-    '',
-    'The payment details are on the invoice. Please write to us if you have any questions.',
-    '',
-    'Regards,',
-    label(sender?.name) || 'Accounts team',
-    orgName,
+    '', 'The payment details are on the invoice. Please write to us if you have any questions.',
+    '', ...closing,
   ].join('\n');
 }
 
-const defaultSubject = (invoice, orgName) => `Invoice ${label(invoice.invoice_number) || ''}${orgName ? ` from ${orgName}` : ''}`.replace(/\s+/g, ' ').trim();
+function defaultSubject(mode, invoice, orgName) {
+  const number = label(invoice.invoice_number);
+  if (mode === 'reminder') return `Payment reminder: Invoice ${number}${invoice.pending_amount != null ? ` - ${money(invoice.pending_amount, invoice.currency)} pending` : ''}`.replace(/\s+/g, ' ').trim();
+  return `Invoice ${number}${orgName ? ` from ${orgName}` : ''}`.replace(/\s+/g, ' ').trim();
+}
+
 const orgNameOf = async (orgId) => (await prisma.org.findUnique({ where: { id: orgId }, select: { name: true } }))?.name || '';
 
-/** Past emails of this invoice, newest first, with whether each mail has left the outbox. */
+/** Our people kept in CC by default: the sender and the customer's account owner (they chase the payment and answer the customer). */
+const internalPeople = (user, customer) => internalCc(prisma, user, [{ id: customer?.owner_id, role: 'Account owner' }]);
+
+/** Past emails and reminders of this invoice, newest first, with whether each mail has left the outbox. */
 async function history(orgId, invoiceId) {
-  const rows = await prisma.auditLog.findMany({ where: { org_id: orgId, entity_type: 'client_invoice', entity_id: invoiceId, action: 'invoice_emailed' }, orderBy: { created_at: 'desc' }, take: 20 });
+  const rows = await prisma.auditLog.findMany({ where: { org_id: orgId, entity_type: 'client_invoice', entity_id: invoiceId, action: { in: Object.values(ACTIONS) } }, orderBy: { created_at: 'desc' }, take: 20 });
   const ids = rows.flatMap((r) => r.snapshot?.outbox_ids || []);
   const status = new Map((await prisma.emailOutbox.findMany({ where: { id: { in: ids } }, select: { id: true, status: true } })).map((o) => [o.id, o.status]));
   const actors = new Map((await prisma.user.findMany({ where: { id: { in: [...new Set(rows.map((r) => r.actor_id))] } }, select: { id: true, name: true } })).map((u) => [u.id, u.name]));
   return rows.map((r) => {
     const states = (r.snapshot?.outbox_ids || []).map((id) => status.get(id)).filter(Boolean);
-    return { id: r.id, at: r.created_at, by: actors.get(r.actor_id) || null, to: r.snapshot?.to || [], marked_sent: Boolean(r.snapshot?.marked_sent), delivery: states.length && states.every((s) => s === 'sent') ? 'sent' : states.some((s) => s === 'failed') ? 'failed' : states.some((s) => s === 'skipped') ? 'skipped' : 'queued' };
+    return {
+      id: r.id, at: r.created_at, by: actors.get(r.actor_id) || null, kind: r.action === ACTIONS.reminder ? 'reminder' : 'invoice', to: r.snapshot?.to || [], cc: r.snapshot?.cc || [], marked_sent: Boolean(r.snapshot?.marked_sent),
+      delivery: states.length && states.every((s) => s === 'sent') ? 'sent' : states.some((s) => s === 'failed') ? 'failed' : states.some((s) => s === 'skipped') ? 'skipped' : 'queued',
+    };
   });
 }
 
-async function load(orgId, invoiceId) {
+async function load(orgId, invoiceId, mode) {
   const got = await invoices.getClientInvoice(orgId, invoiceId);
   if (got.error) return got;
   if (got.invoice.cancelled_at) return { error: 'invoice_cancelled' };
+  if (mode === 'reminder' && !reminderDue(got.invoice)) return { error: 'reminder_not_due' };
   return got;
 }
 
-/** What the email screen needs: the customer's contacts, the exact text, the PDF name and the earlier emails of this invoice. */
-async function preview(orgId, user, invoiceId) {
-  const got = await load(orgId, invoiceId);
+/** What the email screen needs: the customer's contacts, who is kept in CC, the exact text, the PDF name and the earlier emails. */
+async function preview(orgId, user, invoiceId, mode = 'invoice') {
+  const got = await load(orgId, invoiceId, mode);
   if (got.error) return got;
   const invoice = got.invoice;
   const customer = await customerOf(orgId, invoice);
   const contacts = accountContacts(customer);
   const orgName = await orgNameOf(orgId);
   return {
-    invoice: { id: invoice.id, number: invoice.invoice_number || null, date: invoice.invoice_date || null, due_date: invoice.due_date || null, currency: invoice.currency, total_amount: invoice.total_amount ?? invoice.amount, status: invoice.status, sent: Boolean(invoice.sent_at), project: invoice.project?.name || null },
+    mode,
+    invoice: { id: invoice.id, number: invoice.invoice_number || null, date: invoice.invoice_date || null, due_date: invoice.due_date || null, currency: invoice.currency, total_amount: invoice.total_amount ?? invoice.amount, pending_amount: invoice.pending_amount ?? null, overdue: Boolean(invoice.overdue), days_overdue: invoice.days_overdue || 0, status: invoice.status, sent: Boolean(invoice.sent_at), project: invoice.project?.name || null },
     customer: customer ? { id: customer.id, name: customer.name } : null,
     contacts,
-    subject: defaultSubject(invoice, orgName),
-    message_default: composeText({ invoice, recipientName: '', message: '', sender: user, orgName }).split('\n')[2],
-    body_text: composeText({ invoice, recipientName: contacts[0]?.name || '', message: '', sender: user, orgName }),
+    cc_suggestions: await internalPeople(user, customer),
+    subject: defaultSubject(mode, invoice, orgName),
+    message_default: composeText({ mode, invoice, recipientName: '', message: '', sender: user, orgName }).split('\n')[2],
+    body_text: composeText({ mode, invoice, recipientName: contacts[0]?.name || '', message: '', sender: user, orgName }),
     pdf_name: `${fileSafe(invoice.invoice_number)}.pdf`,
     sender: { name: user.name || null, email: user.email || null },
-    mark_sent_offered: invoice.status === 'draft',
+    mark_sent_offered: mode === 'invoice' && invoice.status === 'draft',
     history: await history(orgId, invoiceId),
   };
 }
 
-/** Queues one email per recipient with the invoice PDF attached; a draft is marked sent in the same step when asked to. */
-async function send(orgId, user, invoiceId, { to, subject, message, cc_me, mark_sent }) {
-  const got = await load(orgId, invoiceId);
+/** Queues ONE email to every recipient (CC on it) with the invoice PDF attached; a draft is marked sent in the same step when asked to. */
+async function send(orgId, user, invoiceId, { mode = 'invoice', to, cc, subject, message, cc_me, mark_sent, next_followup_date }) {
+  const got = await load(orgId, invoiceId, mode);
   if (got.error) return got;
   const invoice = got.invoice;
 
   const customer = await customerOf(orgId, invoice);
-  const nameOf = new Map(accountContacts(customer).map((c) => [c.email, c.name]));
-  const seen = new Set();
-  const recipients = [];
-  for (const raw of to || []) {
-    const email = String(raw || '').trim().toLowerCase();
-    if (!isEmail(email)) return { error: 'bad_email', email: String(raw || '').trim() };
-    if (seen.has(email)) continue;
-    seen.add(email);
-    recipients.push({ email, name: nameOf.get(email) || null });
-  }
+  const internal = await internalPeople(user, customer);
+  const nameOf = new Map([...accountContacts(customer), ...internal].map((c) => [c.email, c.name]));
+  const toClean = cleanRecipients(to, nameOf);
+  if (toClean.error) return toClean;
+  const recipients = toClean.people;
   if (!recipients.length) return { error: 'no_recipients' };
   if (recipients.length > MAX_RECIPIENTS) return { error: 'too_many_recipients', max: MAX_RECIPIENTS };
+  const ccClean = cleanRecipients([...(cc || []), ...(cc_me && user.email ? [user.email] : [])], nameOf);
+  if (ccClean.error) return ccClean;
+  const toSet = new Set(recipients.map((r) => r.email));
+  const ccPeople = ccClean.people.filter((p) => !toSet.has(p.email));
+  if (ccPeople.length > MAX_CC) return { error: 'too_many_cc', max: MAX_CC };
 
   // marking a draft sent changes the month's figures, so a locked month stops it before anything is mailed
-  const markSent = invoice.status === 'draft' && mark_sent !== false;
+  const markSent = mode === 'invoice' && invoice.status === 'draft' && mark_sent !== false;
   if (markSent) {
     const frozen = await require('../calculations/financialLock').assertOpen(orgId, invoice.period_month, invoice.period_year);
     if (frozen) return frozen;
@@ -121,31 +153,26 @@ async function send(orgId, user, invoiceId, { to, subject, message, cc_me, mark_
   const pdf = await invoicePdf.clientInvoicePdf(orgId, invoice);
   if (pdf.length > MAX_EMAIL_BYTES) return { error: 'pdf_too_large', bytes: pdf.length };
   const orgName = await orgNameOf(orgId);
-  const mailSubject = label(subject) || defaultSubject(invoice, orgName);
+  const mailSubject = label(subject) || defaultSubject(mode, invoice, orgName);
   const fileName = `${fileSafe(invoice.invoice_number)}.pdf`;
 
   fs.mkdirSync(env.uploadDir, { recursive: true });
-  const outboxIds = [];
-  for (let i = 0; i < recipients.length; i += 1) {
-    const r = recipients[i];
-    // one file per mail: the outbox deletes its file once that mail is sent
-    const file = path.join(env.uploadDir, `invoice-${invoice.id}-${Date.now()}-${i}.pdf`);
-    fs.writeFileSync(file, pdf);
-    const row = await enqueue(prisma, {
-      orgId,
-      kind: 'invoice_email',
-      to: { email: r.email, name: r.name },
-      cc: cc_me && i === 0 && user.email ? { email: user.email, name: user.name } : undefined,
-      subject: mailSubject,
-      text: composeText({ invoice, recipientName: r.name, message, sender: user, orgName }),
-      attachment: { path: file, name: fileName },
-    });
-    if (row) outboxIds.push(row.id); else fs.promises.unlink(file).catch(() => {});
-  }
-  if (!outboxIds.length) return { error: 'not_queued' };
+  // one mail, so one file (the outbox deletes its file once that mail is sent)
+  const file = path.join(env.uploadDir, `invoice-${invoice.id}-${Date.now()}.pdf`);
+  fs.writeFileSync(file, pdf);
+  const row = await enqueue(prisma, {
+    orgId,
+    kind: mode === 'reminder' ? 'invoice_reminder' : 'invoice_email',
+    to: recipients,
+    cc: ccPeople,
+    subject: mailSubject,
+    text: composeText({ mode, invoice, recipientName: greetingName(recipients), message, sender: user, orgName }),
+    attachment: { path: file, name: fileName },
+  });
+  if (!row) { fs.promises.unlink(file).catch(() => {}); return { error: 'not_queued' }; }
 
-  // The mail is already queued, so a problem marking the invoice sent must not hide that (the sender would send it again and the
-  // customer would get two): the send is audited and answered as done, with `mark_error` saying the invoice is still a draft.
+  // The mail is already queued, so a problem after this point must not hide that (the sender would send it again and the customer
+  // would get two): it is audited and answered as done, with `mark_error` saying the invoice is still a draft.
   let markedSent = false;
   let markError = null;
   if (markSent) {
@@ -158,23 +185,34 @@ async function send(orgId, user, invoiceId, { to, subject, message, cc_me, mark_
       logger.error('invoice_email_mark_sent_failed', { invoice_id: invoice.id, err });
     }
   }
-  // best effort: the mail is already queued, so a failure to write the log must not turn the send into an error (it would be sent twice)
+  // a reminder is a chase: it goes into the invoice's follow-ups (the next follow-up date stays unless a new one was chosen)
+  let followupLogged = false;
+  if (mode === 'reminder') {
+    try {
+      const keep = invoice.next_followup_date ? String(invoice.next_followup_date).slice(0, 10) : null;
+      const r = await followups.add('client_invoice', { orgId }, user, invoice.id, { note: `Payment reminder emailed to ${recipients.map((p) => p.email).join(', ')}${ccPeople.length ? ` (cc ${ccPeople.map((p) => p.email).join(', ')})` : ''}`, next_followup_date: next_followup_date || keep });
+      followupLogged = !r.error;
+    } catch (err) {
+      logger.error('invoice_reminder_followup_failed', { invoice_id: invoice.id, err });
+    }
+  }
+  // best effort: the mail is already queued, so a failure to write the log must not turn the send into an error
   try {
     await prisma.auditLog.create({
       data: {
         org_id: orgId,
         actor_id: user.id,
-        action: 'invoice_emailed',
+        action: ACTIONS[mode] || ACTIONS.invoice,
         entity_type: 'client_invoice',
         entity_id: invoice.id,
-        reason: `Invoice ${invoice.invoice_number || ''} emailed to ${recipients.map((r) => r.email).join(', ')}`.replace(/\s+/g, ' '),
-        snapshot: { to: recipients.map((r) => r.email), subject: mailSubject, pdf: { name: fileName, bytes: pdf.length }, outbox_ids: outboxIds, marked_sent: markedSent, mark_error: markError },
+        reason: `${mode === 'reminder' ? 'Payment reminder for invoice' : 'Invoice'} ${invoice.invoice_number || ''} emailed to ${recipients.map((r) => r.email).join(', ')}${ccPeople.length ? ` (cc ${ccPeople.map((r) => r.email).join(', ')})` : ''}`.replace(/\s+/g, ' '),
+        snapshot: { mode, to: recipients.map((r) => r.email), cc: ccPeople.map((r) => r.email), subject: mailSubject, pdf: { name: fileName, bytes: pdf.length }, outbox_ids: [row.id], marked_sent: markedSent, mark_error: markError, followup_logged: followupLogged },
       },
     });
   } catch (err) {
     logger.error('invoice_email_audit_failed', { err });
   }
-  return { queued: outboxIds.length, to: recipients.map((r) => r.email), marked_sent: markedSent, mark_error: markError };
+  return { queued: 1, to: recipients.map((r) => r.email), cc: ccPeople.map((r) => r.email), marked_sent: markedSent, mark_error: markError, followup_logged: followupLogged };
 }
 
-module.exports = { preview, send, history, MAX_RECIPIENTS };
+module.exports = { preview, send, history, MAX_RECIPIENTS, MAX_CC };
