@@ -44,30 +44,64 @@ function drawHeader(doc, { logo, companyName }) {
   doc.fillColor(BLUE).font('Helvetica-Bold').fontSize(18).text(companyName || '', MARGIN.left, top + 18, { width: CONTENT_WIDTH, align: 'center', lineBreak: false });
 }
 
+const PAGE_NO_GAP = 30; // the page number line under the footer
+const FOOT = { name: 6.8, address: 6.4, gap: 8 };
+
+/**
+ * Where the footer's parts go: the legal name, the registration line and every office with its FULL address (wrapped, never cut),
+ * in 2 or 3 columns; each row of offices is as tall as its longest address. Measured, so the page body stops above it.
+ */
+function footerLayout(doc, { head, companyName }) {
+  const legal = head?.legal_name || companyName || '';
+  const reg = head?.registration_info || '';
+  const offices = head?.offices || [];
+  const cols = offices.length <= 2 ? Math.max(offices.length, 1) : offices.length === 4 ? 2 : 3;
+  const colWidth = CONTENT_WIDTH / cols;
+  const textWidth = colWidth - 10;
+  const cells = offices.map((o) => {
+    const place = o.address || [o.city, o.country].filter(Boolean).join(', ');
+    const mine = Boolean(head?.office?.id && o.id === head.office.id);
+    doc.font(mine ? 'Helvetica-Bold' : 'Helvetica').fontSize(FOOT.name);
+    const nameH = doc.heightOfString(o.name || ' ', { width: textWidth });
+    doc.font('Helvetica').fontSize(FOOT.address);
+    const placeH = place ? doc.heightOfString(place, { width: textWidth, lineGap: 0.6 }) : 0;
+    return { o, place, mine, nameH, h: nameH + (place ? 1 + placeH : 0) };
+  });
+  const rows = [];
+  for (let i = 0; i < cells.length; i += cols) rows.push(cells.slice(i, i + cols));
+  const rowHeights = rows.map((r) => Math.max(...r.map((c) => c.h)) + 5);
+  doc.font('Helvetica').fontSize(7);
+  const regH = reg ? doc.heightOfString(reg, { width: CONTENT_WIDTH, align: 'center' }) + 3 : 0;
+  const height = 6 + (legal ? 11 : 0) + regH + (rows.length ? 3 : 0) + rowHeights.reduce((a, h) => a + h, 0);
+  return { legal, reg, regH, cols, colWidth, textWidth, rows, rowHeights, height };
+}
+
 /** The foot of a page: the legal name, the registration line and every office (the issuing one in bold), then the page number. */
 function drawFooter(doc, { head, companyName, pageNo, pages }) {
-  const top = PAGE.height - 112;
+  const f = footerLayout(doc, { head, companyName });
+  const top = PAGE.height - PAGE_NO_GAP - f.height;
   doc.save().lineWidth(0.6).strokeColor(LINE).moveTo(MARGIN.left, top).lineTo(PAGE.width - MARGIN.right, top).stroke().restore();
   let y = top + 6;
-  const legal = head?.legal_name || companyName;
-  if (legal) { doc.fillColor(INK).font('Helvetica-Bold').fontSize(8.5).text(legal, MARGIN.left, y, { width: CONTENT_WIDTH, align: 'center', lineBreak: false }); y += 11; }
-  if (head?.registration_info) { doc.fillColor(GREY).font('Helvetica').fontSize(7).text(head.registration_info, MARGIN.left, y, { width: CONTENT_WIDTH, align: 'center', lineBreak: false, ellipsis: true }); y += 10; }
-  const offices = head?.offices || [];
-  if (offices.length) {
-    const cols = offices.length <= 4 ? 2 : 3;
-    const colWidth = CONTENT_WIDTH / cols;
-    const rowHeight = 19;
-    y += 3;
-    offices.forEach((o, i) => {
-      const x = MARGIN.left + (i % cols) * colWidth;
-      const yy = y + Math.floor(i / cols) * rowHeight;
-      const place = o.address || [o.city, o.country].filter(Boolean).join(', ');
-      const mine = head?.office?.id && o.id === head.office.id;
-      doc.fillColor(mine ? INK : GREY).font(mine ? 'Helvetica-Bold' : 'Helvetica').fontSize(6.6).text(o.name, x, yy, { width: colWidth - 8, lineBreak: false, ellipsis: true });
-      if (place) doc.fillColor(GREY).font('Helvetica').fontSize(6.4).text(place, x, yy + 7.5, { width: colWidth - 8, height: 9, ellipsis: true });
+  if (f.legal) { doc.fillColor(INK).font('Helvetica-Bold').fontSize(8.5).text(f.legal, MARGIN.left, y, { width: CONTENT_WIDTH, align: 'center', lineBreak: false }); y += 11; }
+  if (f.reg) { doc.fillColor(GREY).font('Helvetica').fontSize(7).text(f.reg, MARGIN.left, y, { width: CONTENT_WIDTH, align: 'center' }); y += f.regH; }
+  if (f.rows.length) y += 3;
+  f.rows.forEach((row, r) => {
+    row.forEach((c, i) => {
+      const x = MARGIN.left + i * f.colWidth;
+      doc.fillColor(c.mine ? INK : GREY).font(c.mine ? 'Helvetica-Bold' : 'Helvetica').fontSize(FOOT.name).text(c.o.name || '', x, y, { width: f.textWidth });
+      if (c.place) doc.fillColor(GREY).font('Helvetica').fontSize(FOOT.address).text(c.place, x, y + c.nameH + 1, { width: f.textWidth, lineGap: 0.6 });
     });
-  }
+    y += f.rowHeights[r];
+  });
   doc.fillColor(GREY).font('Helvetica').fontSize(7.5).text(`Page ${pageNo} of ${pages}`, MARGIN.left, PAGE.height - 24, { width: CONTENT_WIDTH, align: 'right', lineBreak: false });
+}
+
+/** The page body's bottom margin: above the footer (which grows with long addresses), never less than the usual 128 pt. */
+function bottomMarginFor(ctx) {
+  const probe = new PDFDocument({ size: 'A4', autoFirstPage: true });
+  const h = footerLayout(probe, ctx).height;
+  probe.end();
+  return Math.max(MARGIN.bottom, Math.ceil(PAGE_NO_GAP + h + 14));
 }
 
 /** Header, footer and the CANCELLED stamp on every page, once the pages are known (so the footer can say "Page 2 of 3"). */
@@ -86,13 +120,14 @@ function decoratePages(doc, ctx) {
 
 function letterPdf(letter, { companyName = '', logo = null } = {}) {
   return new Promise((resolve, reject) => {
-    const doc = new PDFDocument({ size: 'A4', bufferPages: true, margins: MARGIN, info: { Title: `${letter.kind} letter ${letter.serial_number}` } });
+    const head = letter.letterhead || null;
+    const margins = { ...MARGIN, bottom: bottomMarginFor({ head, companyName }) };
+    const doc = new PDFDocument({ size: 'A4', bufferPages: true, margins, info: { Title: `${letter.kind} letter ${letter.serial_number}` } });
     const chunks = [];
     doc.on('data', (c) => chunks.push(c));
     doc.on('end', () => resolve(Buffer.concat(chunks)));
     doc.on('error', reject);
 
-    const head = letter.letterhead || null;
     const officeName = head?.office?.name || null;
 
     // Ref, date and the issuing office

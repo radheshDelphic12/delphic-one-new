@@ -21,10 +21,20 @@ function toBlocks(html) {
   const lists = [];
   let quote = 0;
   let cur = null;
+  let table = null; // { rows: [[{ header, runs }]] } while inside a <table>
+  let cell = null;
   const open = (tag, extra = {}) => { cur = { kind: 'text', tag, runs: [], list: null, quote: quote > 0, ...extra }; };
   const close = () => { if (cur && cur.runs.some((r) => r.text.trim() !== '' || r.text.includes('\n'))) blocks.push(cur); else if (cur && cur.tag !== 'li') blocks.push({ ...cur, runs: [], empty: true }); cur = null; };
+  // a new paragraph / line inside a table cell is a line break in that cell
+  const cellBreak = () => { if (cell && cell.runs.length && !cell.runs[cell.runs.length - 1].text.endsWith('\n')) cell.runs.push({ text: '\n' }); };
   const push = (text) => {
     if (!text) return;
+    if (table) {
+      if (!cell) return; // stray spaces between cells
+      const t = cell.runs.length ? text : text.replace(/^\s+/, '');
+      if (t) cell.runs.push({ text: t, bold: style.bold > 0 || cell.header, italic: style.italic > 0, underline: style.underline > 0, strike: style.strike > 0, link: null });
+      return;
+    }
     if (!cur) open('p');
     cur.runs.push({ text, bold: style.bold > 0 || /^h[1-4]$/.test(cur.tag), italic: style.italic > 0, underline: style.underline > 0 || style.link.length > 0, strike: style.strike > 0, link: style.link[style.link.length - 1] || null });
   };
@@ -33,12 +43,33 @@ function toBlocks(html) {
     const m = /^<\s*(\/)?\s*([a-z0-9]+)([^>]*)>/i.exec(t);
     if (!m) continue;
     const closing = Boolean(m[1]); const tag = m[2].toLowerCase(); const attrs = m[3] || '';
+    if (table) {
+      if (tag === 'table') {
+        if (!closing) continue; // a table inside a table is read as part of it
+        const rows = table.rows.map((r) => r.map((c) => ({ ...c, runs: trimRuns(c.runs) }))).filter((r) => r.some((c) => c.runs.length));
+        if (rows.length) blocks.push({ kind: 'table', rows });
+        table = null; cell = null;
+        continue;
+      }
+      if (tag === 'tr') { if (!closing) table.rows.push([]); cell = null; continue; }
+      if (tag === 'td' || tag === 'th') {
+        if (closing) { cell = null; continue; }
+        if (!table.rows.length) table.rows.push([]);
+        cell = { header: tag === 'th', runs: [] };
+        table.rows[table.rows.length - 1].push(cell);
+        continue;
+      }
+      if (tag === 'br' || ((BLOCK.has(tag) || tag === 'ul' || tag === 'ol') && !closing)) { cellBreak(); continue; }
+      if (BLOCK.has(tag) || ['ul', 'ol', 'tbody', 'thead', 'tfoot', 'hr', 'blockquote', 'colgroup', 'col'].includes(tag)) continue;
+    } else if (tag === 'table' && !closing) { close(); table = { rows: [] }; cell = null; continue; }
     if (tag === 'br') { push('\n'); continue; }
     if (tag === 'hr') { close(); blocks.push({ kind: 'hr' }); continue; }
     if (tag === 'ul' || tag === 'ol') { close(); if (closing) { lists.pop(); if (!lists.length) blocks.push({ kind: 'gap' }); } else lists.push({ ordered: tag === 'ol', n: 0 }); continue; }
     if (tag === 'blockquote') { close(); quote += closing ? -1 : 1; if (quote < 0) quote = 0; if (!closing) open('blockquote'); continue; }
     if (BLOCK.has(tag) || tag === 'table' || tag === 'tbody' || tag === 'thead') {
       if (!BLOCK.has(tag)) continue;
+      // a paragraph inside a list item (as the editor and Word write it) stays part of that item, so it keeps its number / bullet
+      if ((tag === 'p' || tag === 'div') && cur && cur.list && (closing || !cur.runs.length)) continue;
       close();
       if (!closing) {
         const list = tag === 'li' && lists.length ? lists[lists.length - 1] : null;
@@ -69,6 +100,18 @@ function toBlocks(html) {
   return out;
 }
 
+/** Drops the empty lines and spaces at the start and end of a table cell, and the spaces around its line breaks. */
+function trimRuns(runs) {
+  const out = runs.map((r) => ({ ...r }));
+  while (out.length && out[0].text.trim() === '') out.shift();
+  while (out.length && out[out.length - 1].text.trim() === '') out.pop();
+  if (out.length) {
+    out[0].text = out[0].text.replace(/^\s+/, '');
+    out[out.length - 1].text = out[out.length - 1].text.replace(/\s+$/, '');
+  }
+  return out.map((r) => ({ ...r, text: r.text.replace(/ *\n */g, '\n') }));
+}
+
 const fontFor = (r) => (r.bold && r.italic ? 'Helvetica-BoldOblique' : r.bold ? 'Helvetica-Bold' : r.italic ? 'Helvetica-Oblique' : 'Helvetica');
 
 /** Draws the blocks from the current position. `ink` / `blue` are colours; the page bottom is taken from the document margins. */
@@ -77,6 +120,7 @@ function drawBlocks(doc, html, { ink, blue, line, left, width }) {
   const bottom = () => doc.page.height - doc.page.margins.bottom;
   for (const b of blocks) {
     if (b.kind === 'gap') { doc.moveDown(0.4); continue; }
+    if (b.kind === 'table') { drawTable(doc, b, { ink, line, left, width, bottom }); continue; }
     if (b.kind === 'hr') {
       if (doc.y > bottom() - 20) doc.addPage();
       doc.moveDown(0.3);
@@ -107,6 +151,70 @@ function drawBlocks(doc, html, { ink, blue, line, left, width }) {
     doc.x = left;
     doc.moveDown(b.list ? 0.3 : b.tag.startsWith('h') ? 0.6 : 0.8);
   }
+}
+
+const CELL_PAD = { x: 7, y: 5 };
+const CELL_SIZE = 10;
+const HEAD_FILL = '#eef4fb';
+const cellText = (c) => c.runs.map((r) => r.text).join('');
+const cellFont = (c) => (c.runs.some((r) => r.bold) ? 'Helvetica-Bold' : 'Helvetica');
+
+/**
+ * A table written in the letter (for example the salary break-up): a bordered grid with the header row shaded (a row of <th>, or a
+ * first row written all in bold), each column as wide as its content needs, rows kept whole across pages with the header repeated.
+ */
+function drawTable(doc, t, { ink, line, left, width, bottom }) {
+  const cols = Math.max(...t.rows.map((r) => r.length));
+  const rows = t.rows.map((r) => [...r, ...Array.from({ length: cols - r.length }, () => ({ header: false, runs: [] }))]);
+  const allBold = (r) => r.some((c) => c.runs.length) && r.every((c) => c.runs.every((x) => x.bold || !x.text.trim()));
+  const headRows = rows.length > 1 && (rows[0].some((c) => c.header) || allBold(rows[0])) ? 1 : 0;
+  // column widths: each column's longest line (between a floor and a cap), shared out over the table width
+  doc.fontSize(CELL_SIZE);
+  const want = Array.from({ length: cols }, (_, i) => Math.max(...rows.map((r) => {
+    doc.font(cellFont(r[i]));
+    return Math.max(...cellText(r[i]).split('\n').map((l) => doc.widthOfString(l)));
+  })) + CELL_PAD.x * 2);
+  const capped = want.map((w) => Math.min(Math.max(w, 60), width * 0.65));
+  const total = capped.reduce((a, w) => a + w, 0);
+  const widths = capped.map((w) => (w / total) * width);
+  const heightOf = (r) => Math.max(...r.map((c, i) => {
+    doc.font(cellFont(c)).fontSize(CELL_SIZE);
+    return doc.heightOfString(cellText(c) || ' ', { width: widths[i] - CELL_PAD.x * 2, lineGap: 2 });
+  })) + CELL_PAD.y * 2;
+  const drawRow = (r, y, head) => {
+    const h = heightOf(r);
+    let x = left;
+    r.forEach((c, i) => {
+      if (head) doc.save().rect(x, y, widths[i], h).fill(HEAD_FILL).restore();
+      doc.save().lineWidth(0.6).strokeColor(line).rect(x, y, widths[i], h).stroke().restore();
+      const runs = c.runs.length ? c.runs : [{ text: ' ' }];
+      runs.forEach((run, k) => {
+        doc.fillColor(ink).font(fontFor(head ? { ...run, bold: true } : run)).fontSize(CELL_SIZE);
+        const opts = { continued: k < runs.length - 1, underline: Boolean(run.underline), strike: Boolean(run.strike), lineGap: 2, width: widths[i] - CELL_PAD.x * 2 };
+        if (k === 0) doc.text(run.text, x + CELL_PAD.x, y + CELL_PAD.y, opts); else doc.text(run.text, opts);
+      });
+      x += widths[i];
+    });
+    return h;
+  };
+  doc.moveDown(0.2);
+  const head = rows.slice(0, headRows);
+  const headHeight = head.reduce((a, r) => a + heightOf(r), 0);
+  let y = doc.y;
+  if (y + headHeight + (rows[headRows] ? heightOf(rows[headRows]) : 0) > bottom()) { doc.addPage(); y = doc.page.margins.top; }
+  head.forEach((r) => { y += drawRow(r, y, true); });
+  rows.slice(headRows).forEach((r) => {
+    const h = heightOf(r);
+    if (y + h > bottom()) {
+      doc.addPage();
+      y = doc.page.margins.top;
+      head.forEach((hr) => { y += drawRow(hr, y, true); });
+    }
+    y += drawRow(r, y, false);
+  });
+  doc.x = left;
+  doc.y = y;
+  doc.moveDown(0.9);
 }
 
 module.exports = { isHtml, escapeHtml, toBlocks, drawBlocks };
