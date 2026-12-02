@@ -22,6 +22,9 @@ router.post('/:id/stage', canOn('submissions.update', async (req) => (await pris
 router.post('/:id/stage/override', authorizeSuperadmin, controller.changeStageOverride);
 // Edit job / seat (a closed, locked submission: admin / superadmin only, checked in the service)
 router.post('/:id/seat', canOn('submissions.update', async (req) => (await prisma.submission.findUnique({ where: { id: req.params.id }, select: { submitted_by: true } }))?.submitted_by, 'recruiter', 'admin'), loadSuperadminFlag, controller.changeSeat);
+// Share the profile and resume with the client by email (the person who owns the submission, the requirement's sales owner, an admin).
+router.get('/:id/share-email', canOn('submissions.update', async (req) => (await prisma.submission.findUnique({ where: { id: req.params.id }, select: { submitted_by: true } }))?.submitted_by, 'recruiter', 'sales', 'admin'), controller.sharePreview);
+router.post('/:id/share-email', canOn('submissions.update', async (req) => (await prisma.submission.findUnique({ where: { id: req.params.id }, select: { submitted_by: true } }))?.submitted_by, 'recruiter', 'sales', 'admin'), controller.shareSend);
 router.post('/:id/candidate-feedback-message', can('meetings.schedule', 'recruiter', 'sales', 'admin'), controller.candidateFeedbackMessage);
 router.post('/:id/interview-rounds', can('meetings.schedule', 'recruiter', 'sales', 'admin'), controller.addRound);
 router.post('/:id/interview-rounds/skip', can('meetings.schedule', 'recruiter', 'sales', 'admin'), controller.skipRound);

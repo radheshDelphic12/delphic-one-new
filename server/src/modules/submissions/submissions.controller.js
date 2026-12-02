@@ -4,6 +4,7 @@ const prisma = require('../../config/db');
 const service = require('./submissions.service');
 const { z } = require('zod');
 const { getPlan, sendCandidateFeedbackMessage } = require('../interviewTemplates/interviewTemplates.service');
+const profileShare = require('./profileShare.service');
 const {
   createSchema,
   updateSchema,
@@ -46,6 +47,11 @@ const ERROR_STATUS = {
   ratings_required: [400, 'Rate every skill out of 10 to finish this round (at least one skill)'],
   candidate_email_missing: [400, 'This candidate has no email on the profile'],
   mandatory_rounds_pending: [400, 'All mandatory interview rounds must be completed with feedback before the offer'],
+  forbidden: [403, 'You do not own this record'],
+  bad_email: [422, 'One of the email addresses is not valid'],
+  no_recipients: [422, 'Pick at least one person to send the profile to'],
+  too_many_recipients: [422, 'A profile can be sent to at most ' + profileShare.MAX_RECIPIENTS + ' people at once'],
+  not_queued: [500, 'The email could not be queued. Try again'],
 };
 
 function mapError(res, error) {
@@ -159,4 +165,27 @@ const updateRound = asyncHandler(async (req, res) => {
   return ok(res, result.round);
 });
 
-module.exports = { candidateFeedbackMessage, interviewPlan, list, getOne, create, update, changeStage, changeStageOverride, changeSeat, history, rateChanges, addRound, skipRound, updateRound };
+// Share profile on email: the resume check, the client's contacts and the exact text (GET), then the send (POST). The resume is
+// validated again on send; a profile whose resume fails is not emailed.
+const sharePreview = asyncHandler(async (req, res) => {
+  const result = await profileShare.preview(req.user.org_id, req.user, req.params.id);
+  if (result.error) return mapError(res, result.error);
+  return ok(res, result);
+});
+
+const shareSendSchema = z.object({
+  to: z.array(z.string().trim().max(200)).min(1).max(10),
+  subject: z.string().trim().max(200).optional(),
+  message: z.string().trim().max(2000).optional(),
+  cc_me: z.boolean().optional(),
+});
+
+const shareSend = asyncHandler(async (req, res) => {
+  const body = shareSendSchema.parse(req.body || {});
+  const result = await profileShare.send(req.user.org_id, req.user, req.params.id, body);
+  if (result.error === 'resume_invalid') return fail(res, 422, result.issues.join(' '));
+  if (result.error) return mapError(res, result.error);
+  return ok(res, result);
+});
+
+module.exports = { sharePreview, shareSend, candidateFeedbackMessage, interviewPlan, list, getOne, create, update, changeStage, changeStageOverride, changeSeat, history, rateChanges, addRound, skipRound, updateRound };

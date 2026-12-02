@@ -1,6 +1,6 @@
 import CreditNotesPanel from './CreditNotesPanel.jsx';
 import { useEffect, useMemo, useState } from 'react';
-import { Plus, Printer, RefreshCw } from 'lucide-react';
+import { Mail, Plus, Printer, RefreshCw } from 'lucide-react';
 import usePaymentDialog, { isPaymentCancelled } from '../../components/payments/usePaymentDialog.jsx';
 import InvoicePaymentsModal from '../../components/payments/InvoicePaymentsModal.jsx';
 import apiClient from '../../lib/apiClient.js';
@@ -16,6 +16,7 @@ import EmptyState from '../../components/ui/EmptyState.jsx';
 import SearchableSelect from '../../components/ui/SearchableSelect.jsx';
 import InvoiceCollectionDrawer from '../../components/payments/InvoiceCollectionDrawer.jsx';
 import UndoReasonModal from '../../components/payments/UndoReasonModal.jsx';
+import EmailComposeModal from '../../components/EmailComposeModal.jsx';
 import { cancelledInvoiceColumns } from '../analytics/ClientInvoices.jsx';
 
 function money(n) {
@@ -163,6 +164,7 @@ export default function InvoicingSection() {
 
   const paymentDialog = usePaymentDialog();
   const [paymentsFor, setPaymentsFor] = useState(null);
+  const [emailFor, setEmailFor] = useState(null);
   const [chaseFor, setChaseFor] = useState(null); // the invoice whose due date / follow-ups are open
   async function transition(row, status) {
     try {
@@ -241,6 +243,7 @@ export default function InvoicingSection() {
       render: (row) => (
         <div className="flex gap-2">
           <button type="button" className="btn-ghost inline-flex items-center gap-1 text-xs" onClick={() => downloadInvoice(row)}><Printer className="h-3.5 w-3.5" /> View / download</button>
+          {row.status !== 'paid' && <button type="button" className="btn-ghost inline-flex items-center gap-1 text-xs text-primary-700" data-testid="invoice-email" onClick={() => setEmailFor(row)}><Mail className="h-3.5 w-3.5" /> {row.status === 'sent' ? 'Resend email' : 'Email invoice'}</button>}
           {row.status === 'draft' && <button type="button" className="btn-ghost text-xs" onClick={() => transition(row, 'sent')}>Mark sent (shared)</button>}
           {!(row.payments_count > 0) && <button type="button" className="btn-ghost text-xs text-danger-600" onClick={() => setCancelling(row)}>Cancel invoice</button>}
           {row.status === 'sent' && <button type="button" className="btn-ghost text-xs" onClick={() => recordPayment(row)}>{row.payment_status === 'partly_paid' ? 'Record payment' : 'Mark paid'}</button>}
@@ -254,6 +257,25 @@ export default function InvoicingSection() {
   return (
     <div className="space-y-3">
       {paymentDialog.dialog}
+      <EmailComposeModal
+        open={Boolean(emailFor)}
+        onClose={() => setEmailFor(null)}
+        title={`Email invoice${emailFor?.invoice_number ? ` ${emailFor.invoice_number}` : ''}`}
+        previewUrl={emailFor ? `/billing/invoices/${emailFor.id}/email` : ''}
+        sendUrl={emailFor ? `/billing/invoices/${emailFor.id}/email` : ''}
+        sendLabel={emailFor?.status === 'sent' ? 'Resend email' : 'Send email'}
+        renderTop={(d) => (
+          <div className="rounded-lg border border-tertiary-100 bg-tertiary-50/60 px-3 py-2 text-xs text-tertiary-700">
+            <p className="font-semibold text-tertiary-900">{d.invoice.number || 'Invoice'}{d.customer ? ` · ${d.customer.name}` : ''}</p>
+            <p className="mt-0.5">{d.invoice.currency} {money(d.invoice.total_amount)}{d.invoice.due_date ? ` · due ${d.invoice.due_date}` : ''} · the PDF <b>{d.pdf_name}</b> is attached</p>
+          </div>
+        )}
+        renderOptions={(d, extra, setExtra) => (d.mark_sent_offered ? (
+          <label className="flex items-center gap-2 text-tertiary-700"><input type="checkbox" checked={Boolean(extra.mark_sent)} onChange={(e) => setExtra({ ...extra, mark_sent: e.target.checked })} />Also mark this invoice as sent</label>
+        ) : null)}
+        extraPayload={(extra) => ({ mark_sent: extra.mark_sent })}
+        onSent={load}
+      />
       <InvoicePaymentsModal invoice={paymentsFor} canUndo={Boolean(user?.is_group_superadmin)} onClose={() => setPaymentsFor(null)} onChanged={load} />
       <div className="flex justify-end gap-2">
         <button type="button" className="btn-secondary inline-flex items-center gap-2" onClick={() => setComputeOpen(true)}><RefreshCw className="h-4 w-4" /> Compute revenue</button>

@@ -1,4 +1,5 @@
 const fs = require('fs');
+const path = require('path');
 const nodemailer = require('nodemailer');
 const env = require('../../config/env');
 const logger = require('../../config/logger');
@@ -8,6 +9,19 @@ const { createGraphTransport } = require('./graphMail');
 const { renderEmailHtml } = require('./template');
 
 const MAX_ATTEMPTS = 5;
+
+// The attachment's type from its extension, so a PDF resume or invoice opens as a PDF in the recipient's mail app.
+const MIME_BY_EXT = {
+  '.pdf': 'application/pdf',
+  '.doc': 'application/msword',
+  '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  '.xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.zip': 'application/zip',
+};
+const mimeOf = (name) => MIME_BY_EXT[path.extname(String(name || '')).toLowerCase()] || 'application/octet-stream';
 
 let cachedTransport;
 function getTransport() {
@@ -83,7 +97,7 @@ async function processQueue({ limit = 25, transport = getTransport() } = {}) {
         text: row.body_text,
         html: row.body_html || undefined,
         icalEvent: row.ics ? { method: methodOf(row.ics), content: row.ics } : undefined,
-        attachments: row.attachment_path ? [{ filename: row.attachment_name || 'attachment', content: fs.readFileSync(row.attachment_path), contentType: /\.zip$/i.test(row.attachment_name || '') ? 'application/zip' : 'application/octet-stream' }] : undefined,
+        attachments: row.attachment_path ? [{ filename: row.attachment_name || 'attachment', content: fs.readFileSync(row.attachment_path), contentType: mimeOf(row.attachment_name) }] : undefined,
       });
       // the file only had to live until it was sent
       if (row.attachment_path) fs.promises.unlink(row.attachment_path).catch(() => {});
