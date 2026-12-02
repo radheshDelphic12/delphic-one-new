@@ -48,6 +48,7 @@ function GenerateDrawer({ open, templates, onClose, onIssued }) {
   const [picked, setPicked] = useState(null);
   const [free, setFree] = useState({ name: '', email: '', address: '' });
   const [issuedOn, setIssuedOn] = useState(today());
+  const [joiningDate, setJoiningDate] = useState(''); // the date of joining on the letter; starts as the employee's record, can differ
   const [typed, setTyped] = useState({});
   const [preview, setPreview] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -66,7 +67,7 @@ function GenerateDrawer({ open, templates, onClose, onIssued }) {
 
   useEffect(() => {
     if (!open) return;
-    setTemplateId(''); setType('employee'); setQuery(''); setFound([]); setPicked(null); setFree({ name: '', email: '', address: '' }); setIssuedOn(today()); setTyped({}); setPreview(null);
+    setTemplateId(''); setType('employee'); setQuery(''); setFound([]); setPicked(null); setFree({ name: '', email: '', address: '' }); setIssuedOn(today()); setJoiningDate(''); setTyped({}); setPreview(null);
   }, [open]);
 
   useEffect(() => {
@@ -83,7 +84,10 @@ function GenerateDrawer({ open, templates, onClose, onIssued }) {
     return free.name.trim() ? { type, name: free.name.trim(), email: free.email || undefined, address: free.address || undefined } : null;
   }, [type, picked, free]);
 
-  const body = useMemo(() => (templateId && recipient ? { template_id: templateId, recipient, fields: typed, issued_on: issuedOn, ...(officeId ? { location_id: officeId } : {}) } : null), [templateId, recipient, typed, issuedOn, officeId]);
+  // picking an employee starts the joining date at their record; HR changes it when the letter carries another date
+  useEffect(() => { setJoiningDate(type === 'employee' && picked?.joined_at ? picked.joined_at : ''); }, [type, picked]);
+
+  const body = useMemo(() => (templateId && recipient ? { template_id: templateId, recipient, fields: typed, issued_on: issuedOn, ...(joiningDate ? { joining_date: joiningDate } : {}), ...(officeId ? { location_id: officeId } : {}) } : null), [templateId, recipient, typed, issuedOn, joiningDate, officeId]);
 
   useEffect(() => {
     if (!open || !body) { setPreview(null); return undefined; }
@@ -168,6 +172,12 @@ function GenerateDrawer({ open, templates, onClose, onIssued }) {
             </label>
           )}
           <label className={label}>Date of the letter<input type="date" className={input} value={issuedOn} onChange={(e) => setIssuedOn(e.target.value)} /></label>
+          {preview?.uses_joining_date && (
+            <label className={label}>Date of joining
+              <input type="date" className={input} aria-label="Date of joining" data-testid="letter-joining-date" value={joiningDate} onChange={(e) => setJoiningDate(e.target.value)} />
+              <span className="mt-0.5 block text-[11px] text-tertiary-500">{preview.record_joining_date ? (joiningDate && joiningDate !== preview.record_joining_date ? `Differs from the record (${preview.record_joining_date}); only this letter uses it.` : 'Taken from the employee record. Change it if this letter has a different date of joining.') : 'Goes into the letter wherever it says joining date.'}</span>
+            </label>
+          )}
 
           {toType.length > 0 && (
             <div className="space-y-2 rounded-xl border border-primary-100 bg-primary-50/30 p-3">

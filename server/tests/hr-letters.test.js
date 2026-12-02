@@ -231,6 +231,23 @@ describe('issuing letters', () => {
     expect((await get('/', { org_membership_id: m.id })).body.data).toHaveLength(4);
   });
 
+  test('the date of joining on a letter can differ from the record: the form offers the record date, the chosen one goes in the letter', async () => {
+    const m = await employee('Asha Rao');
+    const t = (await offerTemplate()).body.data;
+    const input = { template_id: t.id, recipient: { type: 'employee', org_membership_id: m.id }, fields: { ctc: '1' }, issued_on: '2026-11-11' };
+    const pre = (await post('/preview', input)).body.data;
+    expect(pre).toMatchObject({ uses_joining_date: true, record_joining_date: '2026-03-02' });
+    expect(pre.fields_to_type).toEqual(['ctc']);
+    const issued = await post('/', { ...input, joining_date: '2026-11-05' });
+    expect(issued.status).toBe(201);
+    expect(issued.body.data.body).toContain('joining on 5 November 2026');
+    expect(await prisma.orgMembership.findUnique({ where: { id: m.id }, select: { joined_at: true } })).toEqual({ joined_at: new Date('2026-03-02T00:00:00Z') }); // the record is not changed
+    // a candidate has no record: the date is picked on the form, or the letter cannot be issued
+    const cand = { template_id: t.id, recipient: { type: 'candidate', name: 'Ravi Kumar' }, fields: { ctc: '1', designation: 'Analyst', employee_name: 'Ravi Kumar' } };
+    expect((await post('/', cand)).body.errors.missing).toEqual(['joining_date']);
+    expect((await post('/', { ...cand, joining_date: '2026-12-15' })).body.data.body).toContain('joining on 15 December 2026');
+  });
+
   test('two letters issued at the same moment never share a number', async () => {
     const m = await employee('Asha Rao');
     const t = (await offerTemplate()).body.data;

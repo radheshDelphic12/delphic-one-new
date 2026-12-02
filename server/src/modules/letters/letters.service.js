@@ -49,6 +49,8 @@ const letterInputSchema = z.object({
   // the office the letter is issued for (its legal name, serial prefix and address go on the letter); blank = the default office
   location_id: z.string().uuid().nullable().optional(),
   issued_on: day.optional(),
+  // the date of joining written on the letter when it differs from the record (an appointment letter often has its own); blank = the record's
+  joining_date: day.nullable().optional(),
 });
 
 const todayStr = () => new Date().toISOString().slice(0, 10);
@@ -172,6 +174,7 @@ async function resolveRecipient(orgId, r) {
     if (!m) return { error: 'recipient_not_found' };
     return {
       recipient: { type: 'employee', org_membership_id: m.id, name: m.person?.name || '', email: m.person?.email || null, address: r.address || null },
+      joined_at: ymd(m.joined_at),
       values: {
         employee_name: m.person?.name, employee_code: m.employee_code, designation: m.designation?.name, department: m.department?.name, joining_date: render.longDate(m.joined_at),
         last_working_day: render.longDate(m.left_at), manager_name: m.manager?.person?.name, work_email: m.person?.email,
@@ -215,6 +218,7 @@ async function compose(orgId, input, { serial } = {}) {
     company_name: legalName, company_address: office?.address || undefined, office_name: office?.name, office_address: office?.address || undefined, date: render.longDate(issuedOn), serial_number: serial || '[serial number]',
     recipient_name: resolved.recipient.name, recipient_email: resolved.recipient.email, recipient_address: resolved.recipient.address,
     ...Object.fromEntries(Object.entries(typed).filter(([, v]) => String(v).trim() !== '')), // what HR typed wins over the record
+    ...(input.joining_date ? { joining_date: render.longDate(input.joining_date) } : {}), // the date picked on the form wins over the record
   };
   const subject = render.fill(template.subject || '', values);
   const body = render.fill(template.body, values);
@@ -227,7 +231,7 @@ async function compose(orgId, input, { serial } = {}) {
     office: office ? { id: office.id, name: office.name, city: office.city, country: office.country, address: office.address } : null,
     offices: offices.map((o) => ({ id: o.id, name: o.name, city: o.city, country: o.country, address: o.address })),
   };
-  return { office, letterhead, template, recipient: resolved.recipient, issuedOn, values, subject: subject.text, body: body.text, missing, needs, manual: needs.filter((k) => !(k in resolved.values) && !['company_name', 'date', 'serial_number', 'recipient_name', 'recipient_email', 'recipient_address'].includes(k)) };
+  return { office, letterhead, template, recipient: resolved.recipient, issuedOn, values, subject: subject.text, body: body.text, missing, needs, manual: needs.filter((k) => !(k in resolved.values) && !['company_name', 'date', 'joining_date', 'serial_number', 'recipient_name', 'recipient_email', 'recipient_address'].includes(k)), record_joining_date: resolved.joined_at || null };
 }
 
 async function preview(orgId, input) {
@@ -237,7 +241,7 @@ async function preview(orgId, input) {
   // what HR is asked to type, with the labels and hints the template gave its own fields
   const defined = new Map((Array.isArray(c.template.custom_fields) ? c.template.custom_fields : []).map((f) => [f.key, f]));
   const field_info = c.manual.map((key) => ({ key, label: defined.get(key)?.label || key.replace(/_/g, ' '), hint: defined.get(key)?.hint || null, custom: defined.has(key) }));
-  return { preview: { subject: c.subject, body: c.body, missing: c.missing, fields_needed: c.needs, fields_to_type: c.manual, field_info, example_serial: build(1), office: c.office ? { id: c.office.id, name: c.office.name, legal_name: c.office.legal_name || null } : null, recipient: c.recipient, issued_on: c.issuedOn } };
+  return { preview: { subject: c.subject, body: c.body, missing: c.missing, fields_needed: c.needs, uses_joining_date: c.needs.includes('joining_date'), record_joining_date: c.record_joining_date, fields_to_type: c.manual, field_info, example_serial: build(1), office: c.office ? { id: c.office.id, name: c.office.name, legal_name: c.office.legal_name || null } : null, recipient: c.recipient, issued_on: c.issuedOn } };
 }
 
 // ---- issuing -----------------------------------------------------------------------------------------------------------------
