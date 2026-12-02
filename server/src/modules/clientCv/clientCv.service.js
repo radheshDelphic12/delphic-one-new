@@ -168,6 +168,46 @@ async function generate(orgId, user, submissionId, { target_percent }) {
   return { cv, requirements, analysis: present(a, target), job: { title: ctx.requirement?.title || null, client: ctx.requirement?.account?.name || null }, resume: { name: ctx.check.file.name }, usage: reply.usage };
 }
 
+/**
+ * A CV the recruiter writes by hand (no AI, so it also works without AI credits): the name, a headline from the profile, the
+ * profile's own skills and certifications, an empty role to fill in, and the job's requirements to measure it against.
+ */
+async function start(orgId, user, submissionId, { target_percent }) {
+  const ctx = await context(orgId, user, submissionId);
+  if (ctx.error) return ctx;
+  const p = ctx.sub.profile;
+  const skills = [];
+  if ((p.primary_skills || []).length) skills.push({ group: 'Core skills', items: p.primary_skills });
+  if ((p.secondary_skills || []).length) skills.push({ group: 'Other skills', items: p.secondary_skills });
+  const raw = {
+    headline: [p.current_designation || ctx.requirement?.title, Number(p.total_experience_years) > 0 ? `${Number(p.total_experience_years)} years of experience` : null].filter(Boolean).join(' · '),
+    summary: '',
+    skills,
+    experience: [{ title: p.current_designation || 'Role', company: p.current_company || '', period: '', location: '', bullets: [] }],
+    certifications: p.certifications || [],
+  };
+  const cv = normalizeCv(raw, p.name);
+  const requirements = normalizeRequirements(structuredRequirements(ctx.requirement));
+  const target = target_percent || ctx.settings.default_target_percent;
+  const a = analyse({ cv, requirements, source: ctx.source, confirmed: [] });
+  return { cv, requirements, analysis: present(a, target), job: { title: ctx.requirement?.title || null, client: ctx.requirement?.account?.name || null }, resume: { name: ctx.check.file.name }, manual: true };
+}
+
+/** The last client CV saved for this submission, to open and edit again (a new save makes new files; the old ones stay). */
+async function latest(orgId, user, submissionId) {
+  const ctx = await context(orgId, user, submissionId);
+  if (ctx.error) return ctx;
+  const row = await prisma.auditLog.findFirst({ where: { org_id: orgId, action: 'client_cv_created', entity_type: 'submission', entity_id: ctx.sub.id }, orderBy: { created_at: 'desc' } });
+  const snap = row?.snapshot || null;
+  if (!snap?.cv) return { saved: null };
+  const cv = normalizeCv(snap.cv, ctx.sub.profile.name);
+  const requirements = normalizeRequirements(snap.requirements);
+  const confirmed = list(snap.confirmed_with_candidate, 60, 80);
+  const target = snap.target_percent || ctx.settings.default_target_percent;
+  const a = analyse({ cv, requirements, source: ctx.source, confirmed });
+  return { saved: { cv, requirements, confirmed, target_percent: target, saved_at: row.created_at, analysis: present(a, target), job: { title: ctx.requirement?.title || null, client: ctx.requirement?.account?.name || null } } };
+}
+
 /** The numbers for a CV the recruiter edited (or after confirming terms): no AI, no file. */
 async function reanalyse(orgId, user, submissionId, { cv: rawCv, requirements: rawReqs, confirmed, target_percent }) {
   const ctx = await context(orgId, user, submissionId);
@@ -208,10 +248,10 @@ async function render(orgId, user, submissionId, { cv: rawCv, requirements: rawR
     data: {
       org_id: orgId, actor_id: user.id, action: 'client_cv_created', entity_type: 'submission', entity_id: ctx.sub.id,
       reason: `Client CV for ${ctx.sub.profile.name} created (${a.match.percent}% match, ATS ${a.ats.score}, target ${target}%)`,
-      snapshot: { match_percent: a.match.percent, ats_score: a.ats.score, target_percent: target, confirmed_with_candidate: confirmed, gaps: a.match.gaps.map((r) => r.term), documents: documents.map((d) => d.id) },
+      snapshot: { match_percent: a.match.percent, ats_score: a.ats.score, target_percent: target, confirmed_with_candidate: confirmed, gaps: a.match.gaps.map((r) => r.term), documents: documents.map((d) => d.id), cv, requirements: normalizeRequirements(rawReqs) }, // cv + requirements: to open and edit it again
     },
   }).catch((err) => logger.error('client_cv_audit_failed', { err }));
   return { documents, analysis: present(a, target) };
 }
 
-module.exports = { getSettings, updateSettings, generate, reanalyse, render, normalizeCv, normalizeRequirements, analyse, DEFAULT_TARGET };
+module.exports = { getSettings, updateSettings, generate, start, latest, reanalyse, render, normalizeCv, normalizeRequirements, analyse, DEFAULT_TARGET };

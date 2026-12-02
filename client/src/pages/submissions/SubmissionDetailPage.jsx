@@ -333,6 +333,7 @@ export default function SubmissionDetailPage() {
   const stageNeedsReason = (to) =>
     requiresBackoutReason(to) || requiresRejectionReason(to) || isBackwardTarget(to);
 
+  const profileId = submission.profile?.id || submission.profile_id || null;
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -345,8 +346,11 @@ export default function SubmissionDetailPage() {
           />
           <div className="mt-1 flex flex-wrap items-center gap-2">
             <h1 className="font-heading text-xl font-semibold text-tertiary-900">
-              {submission.profile?.name || 'Submission'}
+              {profileId ? (
+                <Link to={`/profiles/${profileId}`} className="hover:text-primary-700 hover:underline" title="Open the candidate's profile" data-testid="submission-profile-link">{submission.profile?.name || 'Candidate'}</Link>
+              ) : (submission.profile?.name || 'Submission')}
             </h1>
+            {profileId && <Link to={`/profiles/${profileId}`} className="btn-secondary px-2.5 py-1 text-xs" data-testid="submission-view-profile">View profile</Link>}
             <Badge value={submission.stage} />
             {submission.is_locked && (
               <span className="rounded bg-tertiary-100 px-2 py-0.5 text-xs text-tertiary-600">Locked</span>
@@ -509,7 +513,7 @@ export default function SubmissionDetailPage() {
           <h2 className="text-sm font-semibold text-tertiary-800">Candidate</h2>
           <dl className="mt-3 grid grid-cols-2 gap-x-3 gap-y-2 text-sm">
             <dt className="text-tertiary-500">Name</dt>
-            <dd>{submission.profile?.name || '—'}</dd>
+            <dd>{profileId ? <Link to={`/profiles/${profileId}`} className="font-medium text-primary-700 hover:underline">{submission.profile?.name || 'Open profile'}</Link> : (submission.profile?.name || '—')}</dd>
             <dt className="text-tertiary-500">Company</dt>
             <dd>{submission.profile?.current_company || '—'}</dd>
             <dt className="text-tertiary-500">Experience</dt>

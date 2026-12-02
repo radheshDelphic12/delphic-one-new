@@ -34,6 +34,19 @@ const generate = asyncHandler(async (req, res) => {
   return result.error ? failFor(res, result) : ok(res, result);
 });
 
+// write the CV by hand (no AI): starts from the profile and the job
+const start = asyncHandler(async (req, res) => {
+  const body = z.object({ target_percent: target.optional() }).parse(req.body || {});
+  const result = await service.start(req.user.org_id, req.user, req.params.id, body);
+  return result.error ? failFor(res, result) : ok(res, result);
+});
+
+// the last client CV saved for this submission, to edit again
+const latest = asyncHandler(async (req, res) => {
+  const result = await service.latest(req.user.org_id, req.user, req.params.id);
+  return result.error ? failFor(res, result) : ok(res, result);
+});
+
 const analyse = asyncHandler(async (req, res) => {
   const result = await service.reanalyse(req.user.org_id, req.user, req.params.id, editBody.parse(req.body || {}));
   return result.error ? failFor(res, result) : ok(res, result);
@@ -51,4 +64,4 @@ const putSettings = asyncHandler(async (req, res) => {
   return ok(res, await service.updateSettings(req.user.org_id, req.user, body));
 });
 
-module.exports = { generate, analyse, render, getSettings, putSettings };
+module.exports = { generate, start, latest, analyse, render, getSettings, putSettings };

@@ -1,5 +1,5 @@
-import { useMemo, useState } from 'react';
-import { AlertTriangle, CheckCircle2, Download, FileText, Loader2, RefreshCw, Sparkles } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { AlertTriangle, CheckCircle2, Download, FileText, History, Loader2, PenLine, Plus, RefreshCw, Sparkles, Trash2 } from 'lucide-react';
 import apiClient, { downloadAuthenticatedFile } from '../../lib/apiClient.js';
 import { useAlerts } from '../../lib/alerts/alertContext.jsx';
 import { apiErrorMessage } from '../../lib/alerts/apiErrorMessage.js';
@@ -37,14 +37,41 @@ export default function ClientCvDrawer({ open, onClose, submissionId, defaultTar
   const [dirty, setDirty] = useState(false);
   const [documents, setDocuments] = useState([]);
   const [job, setJob] = useState(null);
+  const [saved, setSaved] = useState(null); // the last client CV saved for this submission (to edit again)
+
+  useEffect(() => {
+    if (!open || !submissionId) return undefined;
+    let live = true;
+    apiClient.get(`/submissions/${submissionId}/client-cv/latest`).then(({ data }) => { if (live) setSaved(data.data.saved || null); }).catch(() => { if (live) setSaved(null); });
+    return () => { live = false; };
+  }, [open, submissionId]);
 
   function close() { setStep('setup'); setCv(null); setAnalysis(null); setConfirmed([]); setDirty(false); setDocuments([]); onClose(); }
+
+  function load(d, { conf = [], tgt } = {}) {
+    setCv(d.cv); setRequirements(d.requirements); setAnalysis(d.analysis); setJob(d.job || null); setConfirmed(conf); setDirty(false); if (tgt) setTarget(tgt); setStep('review');
+  }
+
+  // write it by hand from the profile and the job (no AI)
+  async function startManual() {
+    setBusy(true);
+    try {
+      const { data } = await apiClient.post(`${base}/start`, { target_percent: Number(target) || defaultTarget });
+      load(data.data);
+    } catch (err) {
+      pushError(apiErrorMessage(err, 'Could not start the CV'), 'Not started');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function editSaved() { load(saved, { conf: saved.confirmed || [], tgt: saved.target_percent }); }
 
   async function generate() {
     setBusy(true);
     try {
       const { data } = await apiClient.post(`${base}/generate`, { target_percent: Number(target) || defaultTarget }, { timeout: 180000 });
-      setCv(data.data.cv); setRequirements(data.data.requirements); setAnalysis(data.data.analysis); setJob(data.data.job); setConfirmed([]); setDirty(false); setStep('review');
+      load(data.data);
     } catch (err) {
       pushError(apiErrorMessage(err, 'The CV could not be created'), 'Not created');
     } finally {
@@ -97,11 +124,20 @@ export default function ClientCvDrawer({ open, onClose, submissionId, defaultTar
   const edit = (patch) => { setCv((c) => ({ ...c, ...patch })); setDirty(true); };
   const editSkillGroup = (index, text) => edit({ skills: cv.skills.map((g, i) => (i === index ? { ...g, items: text.split(',').map((s) => s.trim()).filter(Boolean) } : g)) });
   const editBullets = (index, text) => edit({ experience: cv.experience.map((e, i) => (i === index ? { ...e, bullets: lines(text) } : e)) });
+  const editRole = (index, patch) => edit({ experience: cv.experience.map((e, i) => (i === index ? { ...e, ...patch } : e)) });
+  const addRole = () => edit({ experience: [...(cv.experience || []), { title: '', company: '', period: '', location: '', bullets: [] }] });
+  const removeRole = (index) => edit({ experience: cv.experience.filter((_, i) => i !== index) });
+  const renameGroup = (index, group) => edit({ skills: cv.skills.map((g, i) => (i === index ? { ...g, group } : g)) });
+  const addGroup = () => edit({ skills: [...(cv.skills || []), { group: 'Skills', items: [] }] });
+  const removeGroup = (index) => edit({ skills: cv.skills.filter((_, i) => i !== index) });
+  const editEdu = (index, patch) => edit({ education: (cv.education || []).map((e, i) => (i === index ? { ...e, ...patch } : e)) });
+  const addEdu = () => edit({ education: [...(cv.education || []), { degree: '', institution: '', year: '' }] });
+  const removeEdu = (index) => edit({ education: cv.education.filter((_, i) => i !== index) });
   const blocked = Boolean(analysis?.unverified?.length);
   const gaps = useMemo(() => (analysis?.gaps || []).filter((g) => !confirmed.some((c) => c.toLowerCase() === g.term.toLowerCase())), [analysis, confirmed]);
 
   const footer = step === 'setup' ? (
-    <><button type="button" className="btn-secondary" onClick={close}>Cancel</button><button type="button" className="btn-primary inline-flex items-center gap-2" disabled={busy} onClick={generate} data-testid="cv-generate">{busy ? <><Loader2 className="h-4 w-4 animate-spin" />Reading the resume...</> : <><Sparkles className="h-4 w-4" />Create CV</>}</button></>
+    <><button type="button" className="btn-secondary" onClick={close}>Cancel</button><button type="button" className="btn-secondary inline-flex items-center gap-2" disabled={busy} onClick={startManual} data-testid="cv-manual"><PenLine className="h-4 w-4" />Write it myself</button><button type="button" className="btn-primary inline-flex items-center gap-2" disabled={busy} onClick={generate} data-testid="cv-generate">{busy ? <><Loader2 className="h-4 w-4 animate-spin" />Reading the resume...</> : <><Sparkles className="h-4 w-4" />Create with AI</>}</button></>
   ) : step === 'review' ? (
     <><button type="button" className="btn-secondary" onClick={close}>Close</button>
       <button type="button" className="btn-secondary inline-flex items-center gap-2" disabled={busy || !dirty} onClick={() => recheck()}><RefreshCw className="h-4 w-4" />Check numbers again</button>
@@ -112,7 +148,17 @@ export default function ClientCvDrawer({ open, onClose, submissionId, defaultTar
     <Drawer open={open} onClose={close} title="Create client CV" size="xl" tone="create" footer={footer}>
       {step === 'setup' && (
         <div className="space-y-4 text-sm text-tertiary-700">
-          <p>The AI reads the candidate&apos;s resume and writes a client-ready CV in one professional template, leading with what this job asks for. You get a PDF to send and a Word file to edit.</p>
+          {saved && (
+            <div className="flex flex-wrap items-center gap-3 rounded-xl border border-primary-100 bg-primary-50/60 p-3" data-testid="cv-saved">
+              <History className="h-5 w-5 text-primary-600" />
+              <div className="min-w-0 flex-1">
+                <p className="font-semibold text-tertiary-900">A client CV is already saved for this submission</p>
+                <p className="text-xs text-tertiary-600">{saved.analysis.match_percent}% match · ATS {saved.analysis.ats.score}/100 · saved {new Date(saved.saved_at).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}. Open it to change anything; saving again makes new files and keeps the old ones.</p>
+              </div>
+              <button type="button" className="btn-primary inline-flex items-center gap-1.5 text-xs" onClick={editSaved} data-testid="cv-edit-saved"><PenLine className="h-3.5 w-3.5" />Edit this CV</button>
+            </div>
+          )}
+          <p>The AI reads the candidate&apos;s resume and writes a client-ready CV in one professional template, leading with what this job asks for. Or choose <b>Write it myself</b> to start from the profile and write the CV by hand (no AI needed). Either way you get a PDF to send and a Word file to edit.</p>
           <div className="rounded-lg border border-tertiary-100 bg-tertiary-50/60 p-3 text-xs leading-relaxed">
             <p className="font-semibold text-tertiary-900">What it will and will not do</p>
             <ul className="mt-1 list-disc space-y-0.5 pl-4">
@@ -192,16 +238,41 @@ export default function ClientCvDrawer({ open, onClose, submissionId, defaultTar
             <p className="text-xs font-semibold uppercase tracking-wide text-tertiary-500">The CV (edit anything, then check the numbers again)</p>
             <label className="block"><span className="mb-1 block text-xs text-tertiary-500">Headline</span><input className={FIELD} value={cv.headline} onChange={(e) => edit({ headline: e.target.value })} /></label>
             <label className="block"><span className="mb-1 block text-xs text-tertiary-500">Professional summary</span><textarea className={FIELD} rows={3} value={cv.summary} onChange={(e) => edit({ summary: e.target.value })} /></label>
+
+            <div className="flex items-center justify-between pt-1"><p className="text-xs font-semibold text-tertiary-700">Skills</p><button type="button" className="btn-ghost inline-flex items-center gap-1 text-xs" onClick={addGroup}><Plus className="h-3.5 w-3.5" />Add skill group</button></div>
             {(cv.skills || []).map((g, i) => (
-              <label key={`${g.group}-${i}`} className="block"><span className="mb-1 block text-xs text-tertiary-500">Skills: {g.group || 'Skills'} (comma separated)</span><input className={FIELD} value={g.items.join(', ')} onChange={(e) => editSkillGroup(i, e.target.value)} /></label>
-            ))}
-            {(cv.experience || []).map((e, i) => (
-              <div key={`${e.company}-${i}`} className="rounded-lg border border-tertiary-100 p-3">
-                <p className="font-semibold text-tertiary-900">{e.title}{e.company ? ` · ${e.company}` : ''}{e.period ? <span className="ml-2 text-xs font-normal text-tertiary-500">{e.period}</span> : null}</p>
-                <textarea className={`${FIELD} mt-2`} rows={Math.min(8, Math.max(3, e.bullets.length + 1))} value={e.bullets.join('\n')} onChange={(ev) => editBullets(i, ev.target.value)} aria-label={`Bullets for ${e.title}`} />
-                <p className="mt-1 text-[11px] text-tertiary-400">One bullet per line</p>
+              <div key={`group-${i}`} className="grid gap-2 sm:grid-cols-[12rem_1fr_auto]">
+                <input className={FIELD} value={g.group} onChange={(e) => renameGroup(i, e.target.value)} aria-label="Skill group name" placeholder="Group, e.g. Cloud" />
+                <input className={FIELD} value={g.items.join(', ')} onChange={(e) => editSkillGroup(i, e.target.value)} aria-label={`Skills in ${g.group || 'group'}`} placeholder="Comma separated" />
+                <button type="button" className="btn-ghost text-red-600" onClick={() => removeGroup(i)} aria-label="Remove skill group"><Trash2 className="h-4 w-4" /></button>
               </div>
             ))}
+
+            <div className="flex items-center justify-between pt-1"><p className="text-xs font-semibold text-tertiary-700">Experience</p><button type="button" className="btn-ghost inline-flex items-center gap-1 text-xs" onClick={addRole} data-testid="cv-add-role"><Plus className="h-3.5 w-3.5" />Add role</button></div>
+            {(cv.experience || []).map((e, i) => (
+              <div key={`role-${i}`} className="space-y-2 rounded-lg border border-tertiary-100 p-3">
+                <div className="grid gap-2 sm:grid-cols-[1fr_1fr_9rem_auto]">
+                  <input className={FIELD} value={e.title} onChange={(ev) => editRole(i, { title: ev.target.value })} aria-label="Job title" placeholder="Job title" />
+                  <input className={FIELD} value={e.company} onChange={(ev) => editRole(i, { company: ev.target.value })} aria-label="Company" placeholder="Company" />
+                  <input className={FIELD} value={e.period} onChange={(ev) => editRole(i, { period: ev.target.value })} aria-label="Period" placeholder="2021 - Present" />
+                  <button type="button" className="btn-ghost text-red-600" onClick={() => removeRole(i)} aria-label="Remove role"><Trash2 className="h-4 w-4" /></button>
+                </div>
+                <textarea className={FIELD} rows={Math.min(8, Math.max(3, e.bullets.length + 1))} value={e.bullets.join('\n')} onChange={(ev) => editBullets(i, ev.target.value)} aria-label={`Bullets for ${e.title || 'role'}`} placeholder="What they did, one point per line" />
+                <p className="text-[11px] text-tertiary-400">One bullet per line</p>
+              </div>
+            ))}
+
+            <div className="flex items-center justify-between pt-1"><p className="text-xs font-semibold text-tertiary-700">Education</p><button type="button" className="btn-ghost inline-flex items-center gap-1 text-xs" onClick={addEdu}><Plus className="h-3.5 w-3.5" />Add education</button></div>
+            {(cv.education || []).map((e, i) => (
+              <div key={`edu-${i}`} className="grid gap-2 sm:grid-cols-[1fr_1fr_6rem_auto]">
+                <input className={FIELD} value={e.degree} onChange={(ev) => editEdu(i, { degree: ev.target.value })} aria-label="Degree" placeholder="Degree" />
+                <input className={FIELD} value={e.institution} onChange={(ev) => editEdu(i, { institution: ev.target.value })} aria-label="Institution" placeholder="Institution" />
+                <input className={FIELD} value={e.year} onChange={(ev) => editEdu(i, { year: ev.target.value })} aria-label="Year" placeholder="Year" />
+                <button type="button" className="btn-ghost text-red-600" onClick={() => removeEdu(i)} aria-label="Remove education"><Trash2 className="h-4 w-4" /></button>
+              </div>
+            ))}
+
+            <label className="block"><span className="mb-1 block text-xs font-semibold text-tertiary-700">Certifications (comma separated)</span><input className={FIELD} value={(cv.certifications || []).join(', ')} onChange={(e) => edit({ certifications: e.target.value.split(',').map((x) => x.trim()).filter(Boolean) })} /></label>
           </div>
           {dirty && <p className="text-xs text-amber-700">You changed the CV. Check the numbers again before creating the files.</p>}
         </div>

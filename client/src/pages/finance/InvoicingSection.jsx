@@ -21,7 +21,9 @@ import { cancelledInvoiceColumns } from '../analytics/ClientInvoices.jsx';
 
 // The customer an invoice is for: the one printed on a combined invoice, else the project's client.
 const clientOf = (r) => r.line_items?.project?.client_name || r.project?.client_name || r.line_items?.bill_to?.name || r.client_account?.name || '';
-const NO_FILTERS = { year: '', month: '', client: '', status: '', pay: '', q: '', collect: '', dueBy: '' };
+// The project an invoice is for (a combined invoice names one project; an older one only its account).
+const projectOf = (r) => r.line_items?.project?.name || r.project?.name || r.client_account?.name || '';
+const NO_FILTERS = { year: '', month: '', client: '', project: '', status: '', pay: '', q: '', collect: '', dueBy: '' };
 
 function money(n) {
   return Number(n || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -197,11 +199,14 @@ export default function InvoicingSection() {
   const [filters, setFilters] = useState(NO_FILTERS);
   const setFilter = (k) => (e) => setFilters((f) => ({ ...f, [k]: e.target.value }));
   const clients = useMemo(() => [...new Set(rows.map(clientOf).filter(Boolean))].sort((a, b) => a.localeCompare(b)), [rows]);
+  // projects of the chosen client (all projects when no client is picked)
+  const projects = useMemo(() => [...new Set(rows.filter((r) => !filters.client || clientOf(r) === filters.client).map(projectOf).filter(Boolean))].sort((a, b) => a.localeCompare(b)), [rows, filters.client]);
   const years = useMemo(() => [...new Set(rows.map((r) => r.period_year))].sort((a, b) => b - a), [rows]);
   const shown = useMemo(() => rows.filter((r) => (
     (!filters.year || String(r.period_year) === filters.year)
     && (!filters.month || String(r.period_month) === filters.month)
     && (!filters.client || clientOf(r) === filters.client)
+    && (!filters.project || projectOf(r) === filters.project)
     && (!filters.status || r.status === filters.status)
     && (!filters.pay || r.payment_status === filters.pay)
     && (!filters.collect || (filters.collect === 'overdue' && r.overdue) || (filters.collect === 'followup_due' && r.followup_due) || (filters.collect === 'no_due_date' && r.status === 'sent' && r.payment_status !== 'paid' && !r.due_date))
@@ -316,7 +321,8 @@ export default function InvoicingSection() {
       </div>
       <div className="flex flex-wrap items-end gap-2" data-testid="invoicing-filters">
         <input value={filters.q} onChange={setFilter('q')} placeholder="Search invoice, project or client…" className="w-52 rounded-xl border border-tertiary-200 px-3 py-1.5 text-sm" />
-        <select value={filters.client} onChange={setFilter('client')} aria-label="Client" data-testid="invoicing-client-filter" className="max-w-[14rem] rounded-xl border border-tertiary-200 px-3 py-1.5 text-sm"><option value="">All clients</option>{clients.map((c) => <option key={c} value={c}>{c}</option>)}</select>
+        <select value={filters.client} onChange={(e) => setFilters((f) => ({ ...f, client: e.target.value, project: '' }))} aria-label="Client" data-testid="invoicing-client-filter" className="max-w-[14rem] rounded-xl border border-tertiary-200 px-3 py-1.5 text-sm"><option value="">All clients</option>{clients.map((c) => <option key={c} value={c}>{c}</option>)}</select>
+        <select value={filters.project} onChange={setFilter('project')} aria-label="Project" data-testid="invoicing-project-filter" className="max-w-[14rem] rounded-xl border border-tertiary-200 px-3 py-1.5 text-sm"><option value="">All projects</option>{projects.map((c) => <option key={c} value={c}>{c}</option>)}</select>
         <select value={filters.year} onChange={setFilter('year')} aria-label="Year" className="rounded-xl border border-tertiary-200 px-3 py-1.5 text-sm"><option value="">All years</option>{years.map((y) => <option key={y} value={y}>{y}</option>)}</select>
         <select value={filters.month} onChange={setFilter('month')} aria-label="Month" className="rounded-xl border border-tertiary-200 px-3 py-1.5 text-sm"><option value="">All months</option>{['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'].map((m, i) => <option key={m} value={i + 1}>{m}</option>)}</select>
         <select value={filters.status} onChange={setFilter('status')} aria-label="Status" className="rounded-xl border border-tertiary-200 px-3 py-1.5 text-sm"><option value="">Any status</option><option value="draft">Draft</option><option value="sent">Sent</option><option value="paid">Paid</option></select>

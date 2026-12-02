@@ -128,6 +128,16 @@ function IndustrySection({ ind, index, onOpen }) {
  */
 export default function ProductPage() {
   const [open, setOpen] = useState(null);
+  const [printing, setPrinting] = useState(false);
+  // Save as PDF: load every screen first (they load lazily as you scroll), then open the browser's print dialog
+  async function saveAsPdf() {
+    setPrinting(true);
+    const imgs = [...document.querySelectorAll('.product-page img')];
+    imgs.forEach((i) => { i.loading = 'eager'; });
+    await Promise.all(imgs.map((i) => (i.complete && i.naturalWidth ? null : new Promise((r) => { i.addEventListener('load', r, { once: true }); i.addEventListener('error', r, { once: true }); setTimeout(r, 15000); }))));
+    setPrinting(false);
+    setTimeout(() => window.print(), 50);
+  }
   const [active, setActive] = useState('');
   const stripRef = useRef(null);
   // Highlight the section being read: in the top bar and in the industry strip (scrolled into view there).
@@ -153,11 +163,19 @@ export default function ProductPage() {
         html { scroll-behavior: smooth; }
         .chips::-webkit-scrollbar { display: none; }
         @media print {
+          /* the app hides everything outside a .print-area when printing; the whole booklet is printed */
+          body .product-page, body .product-page * { visibility: visible !important; }
+          .product-page { position: static !important; }
           .no-print { display: none !important; }
-          .product-section, .product-hero { break-inside: avoid-page; }
-          .product-shot { break-inside: avoid; }
+          /* a booklet: every section opens on a new page; a screen, a card or a feature never splits across pages */
+          .product-section { break-before: page; }
+          .product-shot, .product-page li, .product-page .rounded-2xl { break-inside: avoid; }
+          .product-page h2, .product-page h3 { break-after: avoid; }
+          /* gradient text does not print well: solid brand blue on paper */
+          .product-page .bg-clip-text { background: none !important; -webkit-text-fill-color: #0048A8 !important; color: #0048A8 !important; }
+          .product-page .backdrop-blur { backdrop-filter: none !important; }
           body { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-          @page { margin: 12mm; }
+          @page { margin: 10mm; }
         }
       `}</style>
 
@@ -172,7 +190,7 @@ export default function ProductPage() {
               );
             })}
           </nav>
-          <button type="button" onClick={() => window.print()} className="ml-auto inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border border-slate-200 bg-white p-2 sm:px-3.5 text-sm font-medium text-slate-700 transition hover:border-[#0088E0]/50 hover:text-[#0048A8] lg:ml-0"><Download className="h-4 w-4" aria-hidden="true" /><span className="sr-only sm:not-sr-only">Save as PDF</span></button>
+          <button type="button" onClick={saveAsPdf} disabled={printing} className="ml-auto inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border border-slate-200 bg-white p-2 sm:px-3.5 text-sm font-medium text-slate-700 transition hover:border-[#0088E0]/50 hover:text-[#0048A8] lg:ml-0"><Download className={`h-4 w-4 ${printing ? 'animate-bounce' : ''}`} aria-hidden="true" /><span className="sr-only sm:not-sr-only">{printing ? 'Preparing…' : 'Save as PDF'}</span></button>
           <Link to="/login" className="whitespace-nowrap rounded-full bg-[#0048A8] px-4 py-2 text-sm font-semibold sm:px-5 text-white shadow-[0_6px_16px_-6px_rgba(0,72,168,0.7),inset_0_1px_0_rgba(255,255,255,0.25)] transition hover:-translate-y-px hover:bg-[#003d92]">Sign in</Link>
         </div>
         <div className="border-t border-slate-100/80 bg-gradient-to-r from-[#F5F9FE] via-white to-[#F5F9FE]">

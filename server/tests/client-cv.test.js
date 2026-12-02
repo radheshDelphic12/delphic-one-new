@@ -186,6 +186,37 @@ describe('Creating the files', () => {
     expect(await prisma.document.count({ where: { entity_type: 'submission', label: { startsWith: 'Client CV' } } })).toBe(2);
   });
 
+  test('CV editing: write it by hand with no AI, save it, then open the saved CV again and save an edited copy', async () => {
+    await enable();
+    await addResume();
+    const fresh = await authed(request(app).get(`/api/v1/submissions/${submissionId}/client-cv/latest`), recruiterToken);
+    expect(fresh.status).toBe(200);
+    expect(fresh.body.data.saved).toBeNull();
+
+    const start = await call('start', { target_percent: 80 });
+    expect(start.status).toBe(200);
+    expect(aiCalls).toHaveLength(0); // no AI
+    expect(start.body.data).toMatchObject({ manual: true, cv: { name: 'Anita Candidate', skills: [{ group: 'Core skills', items: ['Java', 'Spring Boot'] }] } });
+    expect(start.body.data.requirements.map((r) => r.term)).toEqual(['Java', 'Spring Boot', 'Kubernetes']);
+
+    const cv = { ...start.body.data.cv, summary: 'Java developer for payments.', experience: [{ title: 'Senior Developer', company: 'Acme Payments', period: '2021 - 2026', bullets: ['Built Spring Boot microservices on AWS.'] }] };
+    const reqs = start.body.data.requirements.map((r) => ({ term: r.term, kind: r.kind }));
+    expect((await call('render', { cv, requirements: reqs, target_percent: 80 })).status).toBe(200);
+
+    const again = (await authed(request(app).get(`/api/v1/submissions/${submissionId}/client-cv/latest`), recruiterToken)).body.data.saved;
+    expect(again.cv.experience[0]).toMatchObject({ title: 'Senior Developer', company: 'Acme Payments' });
+    expect(again.cv.summary).toBe('Java developer for payments.');
+    expect(again.requirements.map((r) => r.term)).toEqual(['Java', 'Spring Boot', 'Kubernetes']);
+    expect(again.target_percent).toBe(80);
+
+    const edited = { ...again.cv, summary: 'Senior Java developer for payment services.' };
+    expect((await call('render', { cv: edited, requirements: again.requirements, target_percent: 80 })).status).toBe(200);
+    expect((await authed(request(app).get(`/api/v1/submissions/${submissionId}/client-cv/latest`), recruiterToken)).body.data.saved.cv.summary).toBe('Senior Java developer for payment services.');
+    expect(await prisma.document.count({ where: { entity_type: 'submission', label: { startsWith: 'Client CV' } } })).toBe(4); // the old files stay
+    // someone who does not own the submission cannot open it
+    expect((await authed(request(app).get(`/api/v1/submissions/${submissionId}/client-cv/latest`), otherToken)).status).toBe(403);
+  });
+
   test('a CV with no experience is refused', async () => {
     await enable();
     await addResume();
