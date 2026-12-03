@@ -3,7 +3,7 @@ const { app, prisma, request, cleanDatabase, createUser, createOrgMembership, lo
 
 test('add desks, seat people (one desk each), free a desk, delete a free desk; the summary counts the room for hiring', async () => {
   await cleanDatabase();
-  await prisma.$executeRawUnsafe('TRUNCATE TABLE office_seats');
+  await prisma.$executeRawUnsafe('TRUNCATE TABLE office_seats CASCADE');
   const admin = await createUser({ role: 'admin' });
   const token = (await loginAs(admin)).access_token;
   const org = await prisma.org.findUnique({ where: { id: (await prisma.orgMembership.findFirst({ where: { person_id: admin.id } })).org_id } });
@@ -28,11 +28,11 @@ test('add desks, seat people (one desk each), free a desk, delete a free desk; t
   await api('put', `/seats/${seat('A-3').id}/person`).send({ org_membership_id: ben.id });
   o = (await api('get', `?location_id=${office.id}`)).body.data;
   expect(seat('A-1').id).toBeTruthy();
-  expect(o.seats.find((s) => s.label === 'A-1').person).toMatchObject({ name: 'Asha', in_office_today: true });
-  expect(o.seats.find((s) => s.label === 'A-2').person).toBeNull();
-  expect(o.seats.find((s) => s.label === 'A-3').person.name).toBe('Ben');
+  expect(o.seats.find((s) => s.label === 'A-1').people).toEqual([expect.objectContaining({ name: 'Asha', in_office_today: true })]);
+  expect(o.seats.find((s) => s.label === 'A-2').people).toEqual([]);
+  expect(o.seats.find((s) => s.label === 'A-3').people.map((p) => p.name)).toEqual(['Ben']);
   expect(o.unseated.map((p) => p.name)).toEqual(['Cara']);
-  expect(o.summary).toMatchObject({ seats: 5, occupied: 2, free: 3, people: 3, unseated: 1, in_office_today: 1, joining_soon: 1, open_positions: 2, room_for_hiring: 1 });
+  expect(o.summary).toMatchObject({ seats: 5, places: 5, occupied: 2, free: 3, people: 3, unseated: 1, in_office_today: 1, joining_soon: 1, open_positions: 2, room_for_hiring: 1 });
   // a desk someone sits at cannot be deleted or switched off; a free one can
   expect((await api('delete', `/seats/${seat('A-1').id}`)).status).toBe(409);
   expect((await api('patch', `/seats/${seat('A-1').id}`).send({ active: false })).status).toBe(409);
@@ -45,6 +45,31 @@ test('add desks, seat people (one desk each), free a desk, delete a free desk; t
   o = (await api('get', `?location_id=${office.id}`)).body.data;
   expect(o.seats.filter((s) => s.kind === 'cabin').map((s) => s.label).sort()).toEqual(['Cabin 1', 'Cabin 2']);
   expect(o.summary).toMatchObject({ cabins: 2, cabins_free: 2 });
+  // a cabin seats several people up to its capacity: Asha and Ben share Cabin 1, Cara is refused while it is full
+  const cabin1 = o.seats.find((s) => s.label === 'Cabin 1');
+  expect(cabin1.capacity).toBe(1);
+  expect((await api('patch', `/seats/${cabin1.id}`).send({ capacity: 2 })).status).toBe(200);
+  const cara = (await prisma.orgMembership.findMany({ where: { org_id: org.id, location_id: office.id } })).find((m) => m.id !== asha.id && m.id !== ben.id && m.employment_status !== 'pending_onboarding');
+  expect((await api('put', `/seats/${cabin1.id}/person`).send({ org_membership_id: asha.id })).status).toBe(200);
+  expect((await api('put', `/seats/${cabin1.id}/person`).send({ org_membership_id: ben.id })).status).toBe(200); // Ben leaves A-3
+  expect((await api('put', `/seats/${cabin1.id}/person`).send({ org_membership_id: cara.id })).status).toBe(409);
+  o = (await api('get', `?location_id=${office.id}`)).body.data;
+  const c1 = o.seats.find((s) => s.label === 'Cabin 1');
+  expect(c1.people.map((p) => p.name).sort()).toEqual(['Asha', 'Ben']);
+  expect(c1.free).toBe(0);
+  expect(o.seats.find((s) => s.label === 'A-3').people).toEqual([]);
+  expect(o.summary).toMatchObject({ seats: 5, places: 6, occupied: 2, free: 4, cabins: 2, cabins_free: 1 });
+  // capacity cannot go below the people inside, a shared cabin cannot become a desk, and it cannot be deleted while people sit there
+  expect((await api('patch', `/seats/${cabin1.id}`).send({ capacity: 1 })).status).toBe(409);
+  expect((await api('patch', `/seats/${cabin1.id}`).send({ kind: 'desk' })).status).toBe(409);
+  expect((await api('delete', `/seats/${cabin1.id}`)).status).toBe(409);
+  // one person moves out, the other stays; then Cara gets the free place
+  expect((await api('delete', `/seats/${cabin1.id}/people/${ben.id}`)).status).toBe(200);
+  expect((await api('delete', `/seats/${cabin1.id}/people/${ben.id}`)).status).toBe(404);
+  expect((await api('put', `/seats/${cabin1.id}/person`).send({ org_membership_id: cara.id })).status).toBe(200);
+  o = (await api('get', `?location_id=${office.id}`)).body.data;
+  expect(o.seats.find((s) => s.label === 'Cabin 1').people.map((p) => p.name).sort()).toEqual(['Asha', 'Cara']);
+  expect(o.unseated.map((p) => p.name)).toEqual(['Ben']);
   // an employee without HR settings cannot change desks
   const emp = await createUser({ role: 'employee', withOrg: false });
   await createOrgMembership(emp.id, org.id, { role: 'employee' });

@@ -10758,23 +10758,35 @@ model GroupCampaignSpend {
   @@map("group_campaign_spends")
 }
 
-// People > Seating: a desk in an office and who sits there (one desk per person).
+// People > Seating: a desk or cabin in an office. A desk seats one person; a cabin seats up to its capacity.
 model OfficeSeat {
-  id                String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  org_id            String    @db.Uuid
-  location_id       String    @db.Uuid
-  label             String
-  zone              String?
-  kind              String    @default("desk") // desk | cabin (a private room for one person)
-  active            Boolean   @default(true)
-  org_membership_id String?   @unique @db.Uuid
-  assigned_at       DateTime?
-  created_at        DateTime  @default(now())
-  updated_at        DateTime  @default(now()) @updatedAt
+  id          String            @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  org_id      String            @db.Uuid
+  location_id String            @db.Uuid
+  label       String
+  zone        String?
+  kind        String            @default("desk") // desk | cabin
+  capacity    Int               @default(1) // always 1 for a desk
+  active      Boolean           @default(true)
+  created_at  DateTime          @default(now())
+  updated_at  DateTime          @default(now()) @updatedAt
+  occupants   OfficeSeatPerson[]
 
   @@unique([location_id, label])
   @@index([org_id, location_id])
   @@map("office_seats")
+}
+
+// Who sits at a desk or in a cabin; a person has one seat at most.
+model OfficeSeatPerson {
+  id                String     @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  seat_id           String     @db.Uuid
+  seat              OfficeSeat @relation(fields: [seat_id], references: [id], onDelete: Cascade)
+  org_membership_id String     @unique @db.Uuid
+  assigned_at       DateTime   @default(now())
+
+  @@index([seat_id])
+  @@map("office_seat_people")
 }
 
 // People > Meeting rooms: the bookable rooms of an office (HR settings manage them, everyone books).

@@ -55,7 +55,7 @@ const TAB_HELP = {
   letters: 'Offer, appointment and other HR letters.',
   documents: 'Agreements and other documents on file for every client, vendor and employee, documents to sign, and storage.',
   rooms: 'Meeting rooms of each office: see who has booked them when, book a free slot and cancel your own booking.',
-  seating: 'Desks and cabins of each office: who sits where, who is in today, free desks and the room left for hiring.',
+  seating: 'Desks and cabins of each office: who sits where, who is in today, free places and the room left for hiring.',
   'hr-settings': 'Holiday calendars and other HR configuration.',
 };
 const SELF_HEADED = new Set(['policies', 'announcements']);

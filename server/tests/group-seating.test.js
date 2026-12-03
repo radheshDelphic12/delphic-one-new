@@ -46,7 +46,7 @@ test('desks in a shared office take people from any group company; the company i
   expect((await g('put', `/seats/${d2.id}/person`).send({ org_membership_id: zedOutside.id })).status).toBe(404);
 
   d = (await g('get', `?location_id=${office.id}`)).body.data;
-  expect(d.seats.filter((x) => x.person).map((x) => [x.label, x.person.name, x.person.company])).toEqual([['D-1', 'Ann Alpha', 'Alpha Co'], ['D-2', 'Bob Beta', 'Beta Co']]);
+  expect(d.seats.filter((x) => x.people.length).map((x) => [x.label, x.people[0].name, x.people[0].company])).toEqual([['D-1', 'Ann Alpha', 'Alpha Co'], ['D-2', 'Bob Beta', 'Beta Co']]);
   expect(d.summary).toMatchObject({ seats: 3, occupied: 2, free: 1, unseated: 0 });
   expect(d.summary.by_company).toEqual(expect.arrayContaining([{ company: 'Alpha Co', count: 1 }, { company: 'Beta Co', count: 1 }]));
   expect(d.candidates.map((p) => p.name)).not.toContain('Bob Beta'); // has a desk now

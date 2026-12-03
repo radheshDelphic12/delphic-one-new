@@ -174,7 +174,7 @@ const TABS = [
   { key: 'companies', label: 'Companies & Stakes', icon: PieChart, description: 'Every business in the group: its status, owners and stakes.' },
   { key: 'offices', label: 'Offices', icon: MapPin, description: 'Offices of every company: headcount, employees and locations.' },
   { key: 'map', label: 'Map', icon: MapIcon, description: 'Offices, properties, client offices, projects, sites and outlets of every company on one map.' },
-  { key: 'seating', label: 'Seating', icon: Armchair, description: 'One seating plan for every office of the group: seat people of any company at any office, free desks and room for hiring.' },
+  { key: 'seating', label: 'Seating', icon: Armchair, description: 'One seating plan for every office of the group: seat people of any company at any office, free places and room for hiring.' },
   { key: 'group-charges', label: 'Billing Charges', icon: Receipt, description: 'Charges the group raises on its companies, such as office rent.' },
   { key: 'month-lock', label: 'Month lock', icon: Lock, description: 'Lock a month: nothing in it, or in any month before it, can be changed by anyone.' },
   { key: 'logs', label: 'Logs', icon: ScrollText },

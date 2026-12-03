@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Armchair, Plus, Trash2 } from 'lucide-react';
+import { Armchair, DoorClosed, Plus, Trash2, X } from 'lucide-react';
 import apiClient from '../../lib/apiClient.js';
 import { useAlerts } from '../../lib/alerts/alertContext.jsx';
 import { apiErrorMessage } from '../../lib/alerts/apiErrorMessage.js';
@@ -21,7 +21,8 @@ function Stat({ label, value, hint, tone = '' }) {
 
 /**
  * Group Dashboard > Seating: one seating plan for every office of every company of the group. An office belongs to one company, but
- * anybody from any group company can be given a desk there (a shared office), and every desk shows whose company the person is from.
+ * anybody from any group company can be given a desk there (a shared office), and every seat shows whose company the people are from.
+ * A desk seats one person, a cabin up to its capacity (cabins are added in People > Seating of the office's company).
  * The desks are the same as People > Seating of the office's company.
  */
 export default function GroupSeatingTab() {
@@ -40,7 +41,7 @@ export default function GroupSeatingTab() {
   const run = async (fn, msg) => { try { await fn(); if (msg) pushSuccess(msg); load(); } catch (err) { pushError(apiErrorMessage(err, 'Could not save'), 'Not saved'); } };
   const zones = useMemo(() => {
     const m = new Map();
-    for (const s of data?.seats || []) m.set(s.zone || 'Desks', [...(m.get(s.zone || 'Desks') || []), s]);
+    for (const s of data?.seats || []) { const z = s.zone || (s.kind === 'cabin' ? 'Cabins' : 'Desks'); m.set(z, [...(m.get(z) || []), s]); }
     return [...m.entries()];
   }, [data]);
   if (!data) return <p className="text-sm text-tertiary-500">Loading...</p>;
@@ -51,6 +52,7 @@ export default function GroupSeatingTab() {
   // the people of this office first, then everyone else of the group without a desk
   const candidates = [...data.unseated, ...(data.joining || []), ...data.candidates.filter((p) => !hereIds.has(p.id))]
     .filter((p) => (!company || p.org_id === company) && (!needle || `${p.name} ${p.company || ''} ${p.designation || ''}`.toLowerCase().includes(needle)));
+  const unseat = (seat, p) => run(() => apiClient.delete(`/group-seating/seats/${seat.id}/people/${p.id}`), `${p.name} moved out of ${seat.label}`);
   return (
     <div className="space-y-4" data-testid="group-seating">
       <div className="flex flex-wrap items-end justify-between gap-2">
@@ -63,30 +65,45 @@ export default function GroupSeatingTab() {
       </div>
       <p className="text-xs text-tertiary-500">Shared offices: seat anybody from any company of the group. The office belongs to {data.location.company || 'its company'}; its desks also show under that company&apos;s People &gt; Seating.</p>
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4" data-testid="group-seating-summary">
-        <Stat label="Desks" value={s.seats} hint={`${s.occupied} taken · ${s.free} free`} />
+        <Stat label="Desks & cabins" value={s.seats} hint={!s.seats ? 'none added yet' : `${s.places} place${s.places === 1 ? '' : 's'}: ${s.occupied} taken · ${s.free} free`} />
         <Stat label="Taken, by company" value={s.by_company.length} hint={s.by_company.map((c) => `${c.company} ${c.count}`).join(' · ') || 'nobody seated yet'} />
         <Stat label="In the office today" value={s.in_office_today} hint="of the people seated here" />
-        <Stat label="Room for hiring" value={s.room_for_hiring} hint={s.room_for_hiring < 0 ? `${-s.room_for_hiring} more desks needed for the office's people without a desk and those joining` : `free desks after seating the ${s.unseated} without a desk and ${s.joining_soon} joining`} tone={s.room_for_hiring < 0 ? 'border-danger-200 bg-danger-50/30' : ''} />
+        <Stat label="Room for hiring" value={s.room_for_hiring} hint={s.room_for_hiring < 0 ? `${-s.room_for_hiring} more places needed for the office's people without a seat and those joining` : `free places after seating the ${s.unseated} without a seat and ${s.joining_soon} joining`} tone={s.room_for_hiring < 0 ? 'border-danger-200 bg-danger-50/30' : ''} />
       </div>
 
       {data.seats.length === 0 ? <p className="rounded-2xl border border-dashed border-tertiary-200 p-6 text-center text-sm text-tertiary-500">No desks for this office yet. Add desks to start the seating map.</p> : zones.map(([zone, seats]) => (
         <section key={zone} className="rounded-2xl border border-tertiary-100 bg-white p-4 shadow-card">
-          <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-tertiary-500">{zone} · {seats.filter((x) => !x.person).length} free of {seats.length}</h3>
+          <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-tertiary-500">{zone} · {seats.reduce((t, x) => t + (x.active ? x.free : 0), 0)} free of {seats.reduce((t, x) => t + (x.active ? x.capacity : 0), 0)}</h3>
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-6 xl:grid-cols-8">
             {seats.map((seat) => (
-              <div key={seat.id} data-testid="group-seat" className={`relative rounded-xl border p-2 text-xs ${!seat.active ? 'border-dashed border-tertiary-200 bg-tertiary-50 text-tertiary-400' : seat.person ? (seat.person.in_office_today ? 'border-success-200 bg-success-50' : 'border-primary-100 bg-primary-50/50') : 'border-tertiary-200 bg-white'}`}>
-                <div className="flex items-center justify-between"><span className="inline-flex items-center gap-1 font-semibold text-tertiary-800"><Armchair className="h-3.5 w-3.5" />{seat.label}</span>
-                  {!seat.person && <button type="button" aria-label={`Delete desk ${seat.label}`} className="text-tertiary-300 hover:text-danger-600" onClick={async () => { if (await confirmAction(`Delete desk ${seat.label}?`)) run(() => apiClient.delete(`/group-seating/seats/${seat.id}`), 'Desk deleted'); }}><Trash2 className="h-3 w-3" /></button>}
+              <div key={seat.id} data-testid="group-seat" className={`relative rounded-xl border p-2 text-xs ${seat.kind === 'cabin' ? 'ring-1 ring-inset ring-amber-200 ' : ''}${!seat.active ? 'border-dashed border-tertiary-200 bg-tertiary-50 text-tertiary-400' : seat.people.length ? (seat.people.some((p) => p.in_office_today) ? 'border-success-200 bg-success-50' : 'border-primary-100 bg-primary-50/50') : 'border-tertiary-200 bg-white'}`}>
+                <div className="flex items-center justify-between gap-1"><span className="inline-flex min-w-0 items-center gap-1 font-semibold text-tertiary-800">{seat.kind === 'cabin' ? <DoorClosed className="h-3.5 w-3.5 shrink-0 text-amber-600" aria-label="Cabin" /> : <Armchair className="h-3.5 w-3.5 shrink-0" />}<span className="truncate">{seat.label}</span></span>
+                  <span className="flex shrink-0 items-center gap-1">
+                    {seat.kind === 'cabin' && <span className="rounded-full bg-white/80 px-1.5 text-[11px] font-semibold tabular-nums text-tertiary-600" title={`${seat.people.length + seat.others} of ${seat.capacity} places taken`}>{seat.people.length + seat.others} / {seat.capacity}</span>}
+                    {!seat.people.length && !seat.others && <button type="button" aria-label={`Delete ${seat.label}`} className="text-tertiary-300 hover:text-danger-600" onClick={async () => { if (await confirmAction(`Delete ${seat.kind === 'cabin' ? 'cabin' : 'desk'} ${seat.label}?`)) run(() => apiClient.delete(`/group-seating/seats/${seat.id}`), seat.kind === 'cabin' ? 'Cabin deleted' : 'Desk deleted'); }}><Trash2 className="h-3 w-3" /></button>}
+                  </span>
                 </div>
-                {seat.person ? (
+                {seat.kind !== 'cabin' && seat.people[0] ? (
                   <div className="mt-1">
-                    <p className="truncate font-medium text-tertiary-900" title={seat.person.name}>{seat.person.name}</p>
-                    <p className="truncate text-[11px] text-primary-800" title={seat.person.company || ''}>{seat.person.company}</p>
-                    <p className="truncate text-[11px] text-tertiary-500">{seat.person.designation || seat.person.department || ''}</p>
-                    <p className={`text-[11px] ${seat.person.in_office_today ? 'text-success-700' : 'text-tertiary-500'}`}>{seat.person.in_office_today ? 'In today' : seat.person.today ? seat.person.today.replace('_', ' ') : 'Not in yet'}</p>
+                    <p className="truncate font-medium text-tertiary-900" title={seat.people[0].name}>{seat.people[0].name}</p>
+                    <p className="truncate text-[11px] text-primary-800" title={seat.people[0].company || ''}>{seat.people[0].company}</p>
+                    <p className="truncate text-[11px] text-tertiary-500">{seat.people[0].designation || seat.people[0].department || ''}</p>
+                    <p className={`text-[11px] ${seat.people[0].in_office_today ? 'text-success-700' : 'text-tertiary-500'}`}>{seat.people[0].in_office_today ? 'In today' : seat.people[0].today ? seat.people[0].today.replace('_', ' ') : 'Not in yet'}</p>
                     <button type="button" className="mt-1 text-[11px] text-primary-700 hover:underline" onClick={() => run(() => apiClient.put(`/group-seating/seats/${seat.id}/person`, { org_membership_id: null }), 'Desk freed')}>Free desk</button>
                   </div>
-                ) : seat.active ? <button type="button" className="mt-2 text-[11px] font-medium text-primary-700 hover:underline" onClick={() => { setSeatFor(seat); setFind(''); setCompany(''); }} data-testid="group-seat-assign">Seat someone</button> : <p className="mt-1 text-[11px] text-tertiary-400">Switched off</p>}
+                ) : seat.kind === 'cabin' && seat.people.length > 0 ? (
+                  <ul className="mt-1 space-y-1">
+                    {seat.people.map((p) => (
+                      <li key={p.id} className="flex items-start gap-1">
+                        <span className={`mt-1 h-1.5 w-1.5 shrink-0 rounded-full ${p.in_office_today ? 'bg-success-500' : 'bg-tertiary-300'}`} title={p.in_office_today ? 'In today' : 'Not in yet'} />
+                        <span className="min-w-0 flex-1"><span className="block truncate font-medium text-tertiary-900" title={p.name}>{p.name}</span><span className="block truncate text-[11px] text-primary-800">{p.company}</span></span>
+                        <button type="button" aria-label={`Move ${p.name} out of ${seat.label}`} className="shrink-0 text-tertiary-300 hover:text-danger-600" onClick={() => unseat(seat, p)}><X className="h-3 w-3" /></button>
+                      </li>
+                    ))}
+                  </ul>
+                ) : null}
+                {seat.free > 0 && seat.active && <button type="button" className="mt-1.5 text-[11px] font-medium text-primary-700 hover:underline" onClick={() => { setSeatFor(seat); setFind(''); setCompany(''); }} data-testid="group-seat-assign">{seat.people.length ? 'Add someone' : 'Seat someone'}</button>}
+                {!seat.active && <p className="mt-1 text-[11px] text-tertiary-400">Switched off</p>}
               </div>
             ))}
           </div>
@@ -95,7 +112,7 @@ export default function GroupSeatingTab() {
 
       {data.unseated.length > 0 && (
         <section className="rounded-2xl border border-amber-200 bg-amber-50/40 p-4">
-          <h3 className="text-sm font-semibold text-tertiary-900">People of this office without a desk ({data.unseated.length})</h3>
+          <h3 className="text-sm font-semibold text-tertiary-900">People of this office without a seat ({data.unseated.length})</h3>
           <div className="mt-2 flex flex-wrap gap-1.5">{data.unseated.map((p) => <span key={p.id} className="rounded-full bg-white px-2.5 py-0.5 text-xs text-tertiary-800 shadow-sm">{p.name} · {p.company}{p.in_office_today ? ' · in today' : ''}</span>)}</div>
         </section>
       )}
@@ -110,7 +127,7 @@ export default function GroupSeatingTab() {
         <p className="mt-2 text-xs text-tertiary-500">Adds {add.prefix}{add.start} to {add.prefix}{Number(add.start) + Number(add.count || 1) - 1}. Desk numbers already in use are skipped.</p>
       </Modal>
 
-      <Modal open={Boolean(seatFor)} title={seatFor ? `Who sits at ${seatFor.label}?` : ''} onClose={() => setSeatFor(null)}>
+      <Modal open={Boolean(seatFor)} title={seatFor ? (seatFor.kind === 'cabin' ? `Add someone to ${seatFor.label} (${seatFor.people.length + seatFor.others} of ${seatFor.capacity} places taken)` : `Who sits at ${seatFor.label}?`) : ''} onClose={() => setSeatFor(null)}>
         <div className="grid grid-cols-2 gap-2">
           <input value={find} onChange={(e) => setFind(e.target.value)} placeholder="Find a person" className={inputCls} />
           <select value={company} onChange={(e) => setCompany(e.target.value)} className={inputCls} aria-label="Company" data-testid="group-seat-company">
@@ -119,10 +136,10 @@ export default function GroupSeatingTab() {
           </select>
         </div>
         <ul className="mt-2 max-h-72 divide-y divide-tertiary-100 overflow-y-auto">
-          {candidates.length === 0 && <li className="py-2 text-xs text-tertiary-500">Nobody without a desk matches.</li>}
+          {candidates.length === 0 && <li className="py-2 text-xs text-tertiary-500">Nobody without a seat matches.</li>}
           {candidates.slice(0, 200).map((p) => (
             <li key={p.id}>
-              <button type="button" className="flex w-full items-center justify-between gap-2 px-2 py-1.5 text-left text-sm hover:bg-primary-50" data-testid="group-seat-candidate" onClick={() => run(() => apiClient.put(`/group-seating/seats/${seatFor.id}/person`, { org_membership_id: p.id }), `${p.name} seated at ${seatFor.label}`).then(() => setSeatFor(null))}>
+              <button type="button" className="flex w-full items-center justify-between gap-2 px-2 py-1.5 text-left text-sm hover:bg-primary-50" data-testid="group-seat-candidate" onClick={() => run(() => apiClient.put(`/group-seating/seats/${seatFor.id}/person`, { org_membership_id: p.id }), `${p.name} seated ${seatFor.kind === 'cabin' ? 'in' : 'at'} ${seatFor.label}`).then(() => setSeatFor(null))}>
                 <span>{p.name}{hereIds.has(p.id) && <span className="ml-1.5 rounded-full bg-primary-50 px-1.5 text-[11px] text-primary-700">this office</span>}</span>
                 <span className="text-xs text-tertiary-500">{[p.company, p.status === 'pending_onboarding' ? 'joining' : p.designation].filter(Boolean).join(' · ')}</span>
               </button>

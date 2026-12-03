@@ -13,7 +13,9 @@ const mayView = canAny(['people.view', 'hr_settings.view', 'hr_settings.update']
 const mayEdit = can('hr_settings.update', 'admin');
 const ERRORS = {
   not_found: [404, 'Desk not found'], location_not_found: [404, 'Office not found'], label_taken: [409, 'That desk number is already used in this office'],
-  seat_taken: [409, 'Someone sits at this desk; move them first'], seat_inactive: [409, 'This desk is switched off'], person_not_found: [404, 'Person not found'],
+  seat_taken: [409, 'Someone sits here; move them first'], seat_inactive: [409, 'This desk is switched off'], person_not_found: [404, 'Person not found'],
+  seat_full: [409, 'This cabin is full; raise its capacity or move someone out first'], over_capacity: [409, 'More people sit here than that; move someone out first'],
+  not_seated_here: [404, 'That person does not sit here'],
 };
 const problem = (res, r) => { const [s, m] = ERRORS[r.error] || [400, 'Bad request']; return fail(res, s, m); };
 const uuid = z.string().uuid();
@@ -33,6 +35,10 @@ router.delete('/seats/:id', mayEdit, asyncHandler(async (req, res) => {
 }));
 router.put('/seats/:id/person', mayEdit, asyncHandler(async (req, res) => {
   const r = await service.assign(req.user.org_id, uuid.parse(req.params.id), service.assignSchema.parse(req.body || {}).org_membership_id);
+  return r.error ? problem(res, r) : ok(res, r);
+}));
+router.delete('/seats/:id/people/:membershipId', mayEdit, asyncHandler(async (req, res) => {
+  const r = await service.unassign(req.user.org_id, uuid.parse(req.params.id), uuid.parse(req.params.membershipId));
   return r.error ? problem(res, r) : ok(res, r);
 }));
 
@@ -55,6 +61,10 @@ group.delete('/seats/:id', asyncHandler(async (req, res) => {
 }));
 group.put('/seats/:id/person', asyncHandler(async (req, res) => {
   const r = await service.groupAssign(gids(req), uuid.parse(req.params.id), service.assignSchema.parse(req.body || {}).org_membership_id);
+  return r.error ? problem(res, r) : ok(res, r);
+}));
+group.delete('/seats/:id/people/:membershipId', asyncHandler(async (req, res) => {
+  const r = await service.groupUnassign(gids(req), uuid.parse(req.params.id), uuid.parse(req.params.membershipId));
   return r.error ? problem(res, r) : ok(res, r);
 }));
 
