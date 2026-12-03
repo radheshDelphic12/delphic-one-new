@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { CalendarClock, ChevronLeft, ChevronRight, Clock, DoorOpen, Pencil, Plus, Trash2, UserRound, Users, X } from 'lucide-react';
 import apiClient from '../../lib/apiClient.js';
@@ -12,6 +12,9 @@ import RoomsGuide from './RoomsGuide.jsx';
 const inputCls = 'mt-1 w-full rounded-xl border border-tertiary-200 px-3 py-2 text-sm focus:border-primary-500 focus:outline-none focus:ring-2 focus:ring-primary-100';
 const DAY_START = 8; // the timeline shows 08:00 to 21:00; bookings outside it are still listed under the room
 const DAY_END = 21;
+// width of one hour on the timeline: an hour's meeting shows its title and time, half an hour its title; the timeline scrolls sideways
+const HOUR_PX = 140;
+const NAME_COL = 224; // the rooms column (14rem), kept in view while the hours scroll
 const pad = (n) => String(n).padStart(2, '0');
 const ymd = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 const hm = (d) => `${pad(d.getHours())}:${pad(d.getMinutes())}`;
@@ -84,6 +87,18 @@ export default function MeetingRoomsPage() {
       .catch((err) => { setData({ locations: [], rooms: [], bookings: [], mine: [] }); pushError(apiErrorMessage(err, 'Could not load the meeting rooms'), 'Something went wrong'); });
   }, [date, locationId, pushError]);
   useEffect(() => { load(); }, [load]);
+
+  const scroller = useRef(null);
+  const scrolledFor = useRef('');
+  useEffect(() => {
+    const el = scroller.current;
+    const key = `${date}|${data?.location?.id || ''}`;
+    if (!el || !data?.rooms?.length || scrolledFor.current === key) return;
+    scrolledFor.current = key;
+    const n = new Date();
+    const at = date === ymd(n) ? Math.max(n.getHours() + n.getMinutes() / 60 - 1, DAY_START) : 9;
+    el.scrollLeft = Math.max(0, (at - DAY_START) * HOUR_PX);
+  }, [date, data]);
 
   const byRoom = useMemo(() => {
     const m = new Map();
@@ -179,8 +194,8 @@ export default function MeetingRoomsPage() {
       {data.rooms.length === 0 ? (
         <p className="rounded-2xl border border-dashed border-tertiary-200 p-6 text-center text-sm text-tertiary-500">No meeting rooms for this office yet.{data.can_manage ? ' Add the rooms people can book.' : ' HR adds the rooms people can book.'}</p>
       ) : (
-        <section className="overflow-x-auto rounded-2xl border border-tertiary-100 bg-white shadow-card">
-          <div className="min-w-[760px]">
+        <section className="overflow-hidden rounded-2xl border border-tertiary-100 bg-white shadow-card" data-testid="rooms-timeline">
+          <div>
             {/* title, legend and how to book */}
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-tertiary-100 px-4 py-3">
               <div>
@@ -194,9 +209,12 @@ export default function MeetingRoomsPage() {
                 <li className="inline-flex items-center gap-1.5"><span className="h-3 w-0.5 rounded bg-danger-500" />Now</li>
               </ul>
             </div>
+          </div>
+          <div ref={scroller} className="overflow-x-auto" data-testid="rooms-scroller">
+          <div style={{ width: `max(100%, ${NAME_COL + hours.length * HOUR_PX + 16}px)` }}>
             {/* hour scale */}
             <div className="grid grid-cols-[14rem_1fr] border-b border-tertiary-100 bg-tertiary-50/40">
-              <div className="px-4 py-2 text-[11px] font-semibold uppercase tracking-wide text-tertiary-400">Rooms</div>
+              <div className="sticky left-0 z-20 bg-[#f9fafb] px-4 py-2 text-[11px] font-semibold uppercase tracking-wide text-tertiary-400">Rooms</div>
               <div className="relative mr-4 h-8">
                 {hours.map((h, i) => (
                   <span key={h} className="absolute bottom-1.5 pl-1.5 text-[11px] font-medium tabular-nums text-tertiary-400" style={{ left: `${(i / hours.length) * 100}%` }}>{pad(h)}:00</span>
@@ -210,7 +228,7 @@ export default function MeetingRoomsPage() {
               const list = byRoom.get(room.id) || [];
               return (
                 <div key={room.id} className={`grid grid-cols-[14rem_1fr] border-b border-tertiary-100 last:border-b-0 ${room.active ? '' : 'opacity-60'}`} data-testid="room-row">
-                  <div className="flex items-center justify-between gap-2 px-4 py-3">
+                  <div className="sticky left-0 z-20 flex items-center justify-between gap-2 border-r border-tertiary-100 bg-white px-4 py-3">
                     <div className="flex min-w-0 items-center gap-3">
                       <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-primary-50 text-primary-600 ring-1 ring-inset ring-primary-100"><DoorOpen className="h-4 w-4" aria-hidden="true" /></span>
                       <div className="min-w-0">
@@ -254,8 +272,9 @@ export default function MeetingRoomsPage() {
                       const left = pos(b.start_at);
                       const width = Math.max(pos(b.end_at) - left, 0.6);
                       const minutes = (new Date(b.end_at) - new Date(b.start_at)) / 60000;
-                      // no room for words on a short meeting: a slim time bar; then the title; then title and time. Details in the popover.
-                      const size = minutes <= 35 ? 'bar' : minutes < 75 ? 'title' : 'full';
+                      // by width: a slim bar when no word fits (15 min), the title on up to two lines (30 min), title and time (45 min +)
+                      const px = (minutes / 60) * HOUR_PX;
+                      const size = px < 50 ? 'bar' : px < 88 ? 'title' : 'full';
                       const live = new Date(b.start_at) <= now && now < new Date(b.end_at);
                       const tone = live ? TONE.live : b.mine ? TONE.mine : TONE.other;
                       const open = tip?.id === b.id;
@@ -274,9 +293,9 @@ export default function MeetingRoomsPage() {
                           data-testid="room-booking"
                           data-size={size}
                         >
-                          {size !== 'bar' && <span className={`block truncate text-[11px] font-semibold leading-4 ${tone.title}`}>{live && <span className="mr-1 inline-block h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-500 align-middle" />}{b.title}</span>}
-                          {size === 'full' && <span className={`block truncate text-[10.5px] tabular-nums leading-4 ${tone.sub}`}>{hm24(b.start_at)} – {hm24(b.end_at)}{b.booked_by ? ` · ${b.booked_by}` : ''}</span>}
-                          {size === 'title' && <span className={`block truncate text-[10.5px] tabular-nums leading-4 ${tone.sub}`}>{hm24(b.start_at)}</span>}
+                          {/* a 30-minute meeting: the title over two lines, broken between words only, "..." when longer */}
+                          {size !== 'bar' && <span className={`font-semibold leading-4 ${size === 'title' ? 'line-clamp-2 break-normal text-[10.5px]' : 'block truncate text-[11px]'} ${tone.title}`}>{live && <span className="mr-1 inline-block h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-500 align-middle" />}{b.title}</span>}
+                          {size === 'full' && <span className={`block truncate text-[10.5px] tabular-nums leading-4 ${tone.sub}`}>{hm24(b.start_at)}–{hm24(b.end_at)}</span>}
                         </button>
                       );
                     })}
@@ -284,6 +303,7 @@ export default function MeetingRoomsPage() {
                 </div>
               );
             })}
+          </div>
           </div>
         </section>
       )}
@@ -322,6 +342,39 @@ export default function MeetingRoomsPage() {
           </div>
         </div>,
         document.body,
+      )}
+
+      {(data.bookings || []).length > 0 && (
+        <section className="overflow-hidden rounded-2xl border border-tertiary-100 bg-white shadow-card" data-testid="rooms-day-list">
+          <div className="flex items-center justify-between border-b border-tertiary-100 px-4 py-3">
+            <h3 className="text-sm font-semibold text-tertiary-900">All bookings · {longDay(date)}</h3>
+            <span className="rounded-full bg-tertiary-100 px-2 py-0.5 text-[11px] font-semibold text-tertiary-600">{data.bookings.length}</span>
+          </div>
+          <ul className="divide-y divide-tertiary-100">
+            {[...data.bookings].sort((a, b) => new Date(a.start_at) - new Date(b.start_at)).map((b) => {
+              const live = new Date(b.start_at) <= now && now < new Date(b.end_at);
+              const ended = new Date(b.end_at) <= now;
+              const roomName = data.rooms.find((r) => r.id === b.room_id)?.name || b.room || '';
+              return (
+                <li key={b.id} className={`flex flex-wrap items-center gap-x-4 gap-y-1 px-4 py-2.5 text-sm ${ended ? 'text-tertiary-400' : ''}`} data-testid="rooms-day-item">
+                  <span className={`w-28 shrink-0 font-semibold tabular-nums ${ended ? 'text-tertiary-400' : 'text-tertiary-900'}`}>{hm24(b.start_at)} – {hm24(b.end_at)}</span>
+                  <span className={`h-2 w-2 shrink-0 rounded-full ${live ? 'bg-emerald-500' : b.mine ? 'bg-primary-600' : 'bg-slate-500'}`} aria-hidden="true" />
+                  <span className="min-w-0 flex-1">
+                    <span className={`block break-words font-medium ${ended ? 'text-tertiary-500' : 'text-tertiary-900'}`}>{b.title}</span>
+                    <span className="mt-0.5 flex flex-wrap items-center gap-x-3 text-xs text-tertiary-500">
+                      <span className="inline-flex items-center gap-1"><DoorOpen className="h-3 w-3" aria-hidden="true" />{roomName}</span>
+                      {b.booked_by && <span className="inline-flex items-center gap-1"><UserRound className="h-3 w-3" aria-hidden="true" />{b.booked_by}{b.mine ? ' (you)' : ''}</span>}
+                      <span>{durationText((new Date(b.end_at) - new Date(b.start_at)) / 60000)}</span>
+                    </span>
+                  </span>
+                  {live && <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-emerald-700">In progress</span>}
+                  {ended && <span className="text-[11px]">Ended</span>}
+                  {b.can_cancel && !ended && <button type="button" className="rounded-lg border border-tertiary-200 px-2.5 py-1 text-xs font-medium text-danger-600 hover:border-red-200 hover:bg-danger-50" onClick={() => cancelBooking(b)}>Cancel</button>}
+                </li>
+              );
+            })}
+          </ul>
+        </section>
       )}
 
       {data.mine?.length > 0 && (
