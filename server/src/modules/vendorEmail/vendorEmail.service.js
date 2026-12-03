@@ -1,6 +1,7 @@
 const { z } = require('zod');
 const prisma = require('../../config/db');
 const { enqueue } = require('../../lib/email/outbox');
+const { applySalutation } = require('../../lib/email/salutation');
 
 // Requirements -> vendors. From the Requirements page the team picks one or more requirements and the active vendors to send
 // them to (filterable by specialization). The vendor's internal account owner is CC'd, the exact email is previewed before it
@@ -14,6 +15,7 @@ const selection = z.object({
   requirement_ids: z.array(z.string().uuid()).min(1).max(MAX_REQUIREMENTS),
   vendor_ids: z.array(z.string().uuid()).min(1).max(MAX_VENDORS),
   message: z.string().trim().max(2000).optional().nullable(),
+  salutation: z.string().max(200).optional(), // the greeting: absent = "Hello,", '' = none, text = that greeting
   // optional vendor rate per requirement id, typed by the sender (for example "INR 80,000 per month"); blank = not mentioned
   rates: z.record(z.string().uuid(), z.string().trim().max(120)).optional(),
   subject: z.string().trim().min(3).max(200).optional(),
@@ -60,7 +62,7 @@ function describe(r, rate) {
   return lines.join('\n');
 }
 
-function compose(requirements, sender, message, rates = {}) {
+function compose(requirements, sender, message, rates = {}, salutation) {
   const subject = requirements.length === 1 ? `Requirement: ${requirements[0].title}` : `${requirements.length} open requirements from Delphic`;
   const body = [
     'Hello,',
@@ -73,7 +75,7 @@ function compose(requirements, sender, message, rates = {}) {
     'Thanks,',
     sender.name || 'Delphic recruitment team',
   ].join('\n');
-  return { subject, body };
+  return { subject, body: applySalutation(body, salutation) };
 }
 
 async function load(orgId, input) {
@@ -106,7 +108,7 @@ async function preview(orgId, user, rawInput) {
   const input = selection.parse(rawInput);
   const { requirements, accounts } = await load(orgId, input);
   if (requirements.length !== new Set(input.requirement_ids).size) return { error: 'requirement_not_found' };
-  const { subject, body } = compose(requirements, user, input.message, input.rates);
+  const { subject, body } = compose(requirements, user, input.message, input.rates, input.salutation);
   const { ready, skipped } = plan(accounts, input.vendor_ids);
   return { subject: input.subject || subject, body_text: body, recipients: ready.map((r) => ({ account_id: r.account_id, vendor: r.vendor, to: r.to.email, cc: r.cc?.email || null })), skipped };
 }
@@ -116,7 +118,7 @@ async function send(orgId, user, rawInput) {
   const input = selection.parse(rawInput);
   const { requirements, accounts } = await load(orgId, input);
   if (requirements.length !== new Set(input.requirement_ids).size) return { error: 'requirement_not_found' };
-  const { subject: autoSubject, body } = compose(requirements, user, input.message, input.rates);
+  const { subject: autoSubject, body } = compose(requirements, user, input.message, input.rates, input.salutation);
   const subject = input.subject || autoSubject;
   const { ready, skipped } = plan(accounts, input.vendor_ids);
   if (!ready.length) return { error: 'no_recipients', skipped };

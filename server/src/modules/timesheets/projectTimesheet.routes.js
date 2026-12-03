@@ -112,6 +112,7 @@ const emailSendSchema = z.object({
   subject: z.string().trim().max(200).optional(),
   message: z.string().trim().max(2000).optional(),
   signature: z.string().max(800).optional(), // added under 'Regards,' only when the sender ticks 'Add my signature'
+  salutation: z.string().max(200).optional(), // the greeting: absent = the standard one, '' = none, text = that greeting
 });
 
 async function emailTarget(req) {

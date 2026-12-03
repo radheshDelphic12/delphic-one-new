@@ -96,6 +96,23 @@ describe('Email invoice to the customer', () => {
     expect(row.body_text.match(/Finance Admin/g)).toHaveLength(1);
   });
 
+  test('the greeting is optional: the standard one unless told, none when unticked, or the sender\'s own', async () => {
+    const latest = async () => (await prisma.emailOutbox.findFirst({ where: { kind: 'invoice_email' }, orderBy: { created_at: 'desc' } })).body_text;
+    await post({ to: ['meera@miicare.test'], mark_sent: false });
+    expect((await latest()).startsWith('Dear Meera Accounts,\n\nPlease find attached invoice')).toBe(true);
+    // unticked: the mail starts straight with the message
+    await post({ to: ['meera@miicare.test'], mark_sent: false, salutation: '' });
+    let text = await latest();
+    expect(text.startsWith('Please find attached invoice')).toBe(true);
+    expect(text).not.toContain('Dear');
+    // edited: that greeting, once, on one line
+    await post({ to: ['meera@miicare.test'], mark_sent: false, salutation: 'Hi Meera,\n' });
+    text = await latest();
+    expect(text.startsWith('Hi Meera,\n\nPlease find attached invoice')).toBe(true);
+    expect(text).not.toContain('Dear');
+    expect((await post({ to: ['meera@miicare.test'], salutation: 'x'.repeat(201) })).status).toBe(422);
+  });
+
   test('a draft can be emailed without marking it sent; an invoice already sent can be emailed again (a resend)', async () => {
     const first = await post({ to: ['meera@miicare.test'], mark_sent: false });
     expect(first.body.data).toMatchObject({ queued: 1, marked_sent: false });

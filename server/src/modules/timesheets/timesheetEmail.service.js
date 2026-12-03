@@ -1,5 +1,6 @@
 const fs = require('fs');
 const { signatureFor, applySignature } = require('../../lib/email/signature');
+const { applySalutation } = require('../../lib/email/salutation');
 const path = require('path');
 const prisma = require('../../config/db');
 const env = require('../../config/env');
@@ -97,7 +98,7 @@ async function preview(orgId, user, q) {
   };
 }
 
-async function send(orgId, user, q, { to, cc, subject, message, signature }) {
+async function send(orgId, user, q, { to, cc, subject, message, signature, salutation }) {
   const got = await load(orgId, q);
   if (got.error) return got;
   const { account, built } = got;
@@ -129,7 +130,7 @@ async function send(orgId, user, q, { to, cc, subject, message, signature }) {
     to: recipients,
     cc: ccPeople,
     subject: mailSubject,
-    text: applySignature(composeText({ ...base, recipientName: greetingName(recipients), message, sender: user, orgName }), signature),
+    text: applySignature(applySalutation(composeText({ ...base, recipientName: greetingName(recipients), message, sender: user, orgName }), salutation), signature),
     attachment: { path: file, name: built.fileName },
   });
   if (!row) { fs.promises.unlink(file).catch(() => {}); return { error: 'not_queued' }; }

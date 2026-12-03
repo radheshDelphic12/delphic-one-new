@@ -4,6 +4,7 @@ const JSZip = require('jszip');
 const prisma = require('../../config/db');
 const env = require('../../config/env');
 const { enqueue } = require('../../lib/email/outbox');
+const { applySalutation } = require('../../lib/email/salutation');
 const { payslipPdf, fnfStatementPdf } = require('./payslipPdf');
 
 // FnF statement of an exited employee: what is still payable to them (salary not yet paid, the last month, lines added by hand such as leave
@@ -146,7 +147,7 @@ async function packageZip(orgId, membershipId) {
 }
 
 /** Emails the package to the person (to their personal address: the work mailbox is usually closed on exit). */
-async function emailPackage(orgId, user, membershipId, { to_email, note }) {
+async function emailPackage(orgId, user, membershipId, { to_email, note, salutation }) {
   const pack = await packageZip(orgId, membershipId);
   if (pack.error) return pack;
   if (pack.buffer.length > MAX_EMAIL_BYTES) return { error: 'too_large', bytes: pack.buffer.length };
@@ -154,7 +155,7 @@ async function emailPackage(orgId, user, membershipId, { to_email, note }) {
   const file = path.join(env.uploadDir, `fnf-${membershipId}-${Date.now()}.zip`);
   fs.writeFileSync(file, pack.buffer);
   const org = await orgName(orgId);
-  const text = `Dear ${pack.employee.name || 'colleague'},\n\nPlease find attached the documents of your employment with ${org}: your Full & Final Settlement statement and your salary slips${pack.employee.joined_at ? ` since you joined on ${pack.employee.joined_at}` : ''} (${pack.payslips} salary slip${pack.payslips === 1 ? '' : 's'}).${note ? `\n\n${note}` : ''}\n\nWe wish you all the best.\n\nRegards,\n${user.name || 'HR team'}\n${org}`;
+  const text = applySalutation(`Dear ${pack.employee.name || 'colleague'},\n\nPlease find attached the documents of your employment with ${org}: your Full & Final Settlement statement and your salary slips${pack.employee.joined_at ? ` since you joined on ${pack.employee.joined_at}` : ''} (${pack.payslips} salary slip${pack.payslips === 1 ? '' : 's'}).${note ? `\n\n${note}` : ''}\n\nWe wish you all the best.\n\nRegards,\n${user.name || 'HR team'}\n${org}`, salutation);
   const row = await enqueue(prisma, { orgId, kind: 'fnf_documents', to: { email: to_email, name: pack.employee.name }, subject: `Your Full & Final settlement documents - ${org}`, text, attachment: { path: file, name: pack.name } });
   if (!row) { fs.promises.unlink(file).catch(() => {}); return { error: 'not_queued' }; }
   await prisma.auditLog.create({ data: { org_id: orgId, actor_id: user.id, action: 'fnf_documents_emailed', entity_type: 'fnf_record', entity_id: membershipId, reason: `Documents package emailed to ${to_email}`, snapshot: { to: to_email, payslips: pack.payslips, bytes: pack.buffer.length } } });

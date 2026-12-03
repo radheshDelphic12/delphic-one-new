@@ -5,6 +5,7 @@ import { useAuth } from '../../lib/authContext.jsx';
 import { useAlerts } from '../../lib/alerts/alertContext.jsx';
 import { apiErrorMessage } from '../../lib/alerts/apiErrorMessage.js';
 import Drawer from '../../components/ui/Drawer.jsx';
+import SalutationField, { salutationPayload } from '../../components/SalutationField.jsx';
 
 const input = 'mt-1 w-full rounded-xl border border-tertiary-200 px-3 py-2 text-sm focus:border-primary-500 focus:outline-none focus:ring-2 focus:ring-primary-100';
 const label = 'block text-xs font-medium text-tertiary-600';
@@ -33,7 +34,8 @@ export default function SendLetterDrawer({ letter, onClose, onDone }) {
         if (!live) return;
         const d = res.data;
         setData(d);
-        setV({ signer: d.default_signer_id || '', to: d.to.join(', '), cc: d.cc.join(', '), subject: d.subject, message: d.message, stamp: d.has_stamp });
+        const standard = `Dear ${d.letter.recipient_name},`;
+        setV({ signer: d.default_signer_id || '', to: d.to.join(', '), cc: d.cc.join(', '), subject: d.subject, message: d.message, stamp: d.has_stamp, greeting: { on: true, text: standard, standard } });
       })
       .catch((err) => { if (live) { pushError(apiErrorMessage(err, 'Could not open'), 'Something went wrong'); onClose(); } });
     return () => { live = false; };
@@ -51,7 +53,7 @@ export default function SendLetterDrawer({ letter, onClose, onDone }) {
   async function send() {
     setBusy(true);
     try {
-      const { data: res } = await apiClient.post(`/letters/${letter.id}/send`, { signer_user_id: v.signer, to: toList, cc: ccList, subject: v.subject.trim(), message: v.message.trim() || undefined, stamp: Boolean(v.stamp) });
+      const { data: res } = await apiClient.post(`/letters/${letter.id}/send`, { signer_user_id: v.signer, to: toList, cc: ccList, subject: v.subject.trim(), message: v.message.trim() || undefined, ...salutationPayload(v.greeting), stamp: Boolean(v.stamp) });
       if (res.data.status === 'sent') pushSuccess(`Signed and emailed to ${res.data.sent_to.join(', ')}`);
       else pushSuccess(`Sent to ${signerName} to sign. It is emailed to ${toList.join(', ')} as soon as it is signed.`);
       onDone?.();
@@ -123,6 +125,7 @@ export default function SendLetterDrawer({ letter, onClose, onDone }) {
           </label>
           {badEmail && <p className="text-xs text-red-600">&quot;{badEmail}&quot; is not a valid email address.</p>}
           <label className={label}>Subject<input className={input} value={v.subject} maxLength={200} onChange={set('subject')} /></label>
+          <SalutationField value={v.greeting} onChange={(greeting) => setV((c) => ({ ...c, greeting }))} />
           <label className={label}>Message<textarea className={input} rows={3} maxLength={2000} value={v.message} onChange={set('message')} /></label>
           <p className="text-[11px] text-tertiary-500">The signed PDF ({data.file_name}) is attached. Every send is recorded in the audit log.</p>
         </div>

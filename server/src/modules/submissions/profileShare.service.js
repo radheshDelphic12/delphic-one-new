@@ -1,5 +1,6 @@
 const fs = require('fs');
 const { signatureFor, applySignature } = require('../../lib/email/signature');
+const { applySalutation } = require('../../lib/email/salutation');
 const path = require('path');
 const prisma = require('../../config/db');
 const env = require('../../config/env');
@@ -196,7 +197,7 @@ async function attachmentFile(orgId, user, submissionId, { document_id } = {}) {
 }
 
 /** Validates the resume again, then queues ONE email to everyone with the resume attached (a copy: the outbox deletes its file once sent). */
-async function send(orgId, user, submissionId, { to, cc, subject, message, signature, cc_me, attach_document_id }) {
+async function send(orgId, user, submissionId, { to, cc, subject, message, signature, salutation, cc_me, attach_document_id }) {
   const sub = await loadSubmission(orgId, submissionId);
   if (!sub) return { error: 'not_found' };
   if (!mayShare(user, sub)) return { error: 'not_yours' };
@@ -234,7 +235,7 @@ async function send(orgId, user, submissionId, { to, cc, subject, message, signa
     to: recipients,
     cc: ccPeople,
     subject: mailSubject,
-    text: applySignature(composeText({ sub, recipientName: greetingName(recipients), message, sender: user, orgName }), signature),
+    text: applySignature(applySalutation(composeText({ sub, recipientName: greetingName(recipients), message, sender: user, orgName }), salutation), signature),
     attachment: { path: copy, name: att.name },
   });
   if (!row) { fs.promises.unlink(copy).catch(() => {}); return { error: 'not_queued' }; }

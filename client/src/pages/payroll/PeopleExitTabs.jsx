@@ -6,6 +6,7 @@ import DataTable from '../../components/ui/DataTable.jsx';
 import Modal from '../../components/ui/Modal.jsx';
 import Drawer from '../../components/ui/Drawer.jsx';
 import Pill from '../../components/ui/Pill.jsx';
+import SalutationField, { salutationPayload } from '../../components/SalutationField.jsx';
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const inputCls = 'mt-1 block w-full rounded-xl border border-tertiary-200 px-3 py-2 text-sm';
@@ -69,6 +70,7 @@ function FnfStatementDrawer({ row, onClose, onChanged }) {
   const [items, setItems] = useState([]);
   const [email, setEmail] = useState('');
   const [note, setNote] = useState('');
+  const [greeting, setGreeting] = useState({ on: true, text: '', standard: '' });
   const [busy, setBusy] = useState('');
   const [payForm, setPayForm] = useState({});
   const base = row ? `/payroll/fnf/${row.org_membership_id}` : null;
@@ -78,6 +80,9 @@ function FnfStatementDrawer({ row, onClose, onChanged }) {
     return apiClient.get(`${base}/statement`).then(({ data: res }) => { setData(res.data); setItems(res.data.items || []); }).catch((err) => pushError(apiErrorMessage(err, 'Could not build the statement'), 'Something went wrong'));
   }, [base, pushError]);
   useEffect(() => { setData(null); setEmail(''); setNote(''); setPayForm({}); load(); }, [load]);
+  // the mail opens "Dear <name>," (optional, editable)
+  const employeeName = data?.employee?.name;
+  useEffect(() => { const standard = `Dear ${employeeName || 'colleague'},`; setGreeting({ on: true, text: standard, standard }); }, [employeeName]);
 
   if (!row) return <Drawer open={false} title="" onClose={onClose} />;
   const dirty = JSON.stringify(items) !== JSON.stringify(data?.items || []);
@@ -187,9 +192,10 @@ function FnfStatementDrawer({ row, onClose, onChanged }) {
             <p className="mt-1 text-xs text-tertiary-500">The package holds this FnF statement and {data.payslips.length} salary slip{data.payslips.length === 1 ? '' : 's'} since joining. Email it to their personal address (the work mailbox is usually closed after exit), or download it above and share it yourself.</p>
             <div className="mt-2 grid gap-2 sm:grid-cols-[1fr_auto]">
               <input type="email" className="rounded-xl border border-tertiary-200 px-3 py-2 text-sm" placeholder="Personal email address" aria-label="Email to" value={email} onChange={(e) => setEmail(e.target.value)} />
-              <button type="button" className="btn-primary" data-testid="fnf-email" disabled={busy === 'mail' || !/^\S+@\S+\.\S+$/.test(email)} onClick={() => run('mail', () => apiClient.post(`${base}/email`, { to_email: email.trim(), ...(note.trim() ? { note: note.trim() } : {}) }), `The documents are queued to ${email.trim()}.`)}>{busy === 'mail' ? 'Queuing…' : 'Email documents'}</button>
+              <button type="button" className="btn-primary" data-testid="fnf-email" disabled={busy === 'mail' || !/^\S+@\S+\.\S+$/.test(email)} onClick={() => run('mail', () => apiClient.post(`${base}/email`, { to_email: email.trim(), ...(note.trim() ? { note: note.trim() } : {}), ...salutationPayload(greeting) }), `The documents are queued to ${email.trim()}.`)}>{busy === 'mail' ? 'Queuing…' : 'Email documents'}</button>
             </div>
             <textarea rows={2} className="mt-2 w-full rounded-xl border border-tertiary-200 px-3 py-2 text-sm" placeholder="A line for the mail (optional)" maxLength={500} value={note} onChange={(e) => setNote(e.target.value)} />
+            <SalutationField className="mt-2" value={greeting} onChange={setGreeting} />
           </section>
         </div>
       )}

@@ -6,6 +6,7 @@ const prisma = require('../../config/db');
 const env = require('../../config/env');
 const logger = require('../../config/logger');
 const { enqueue } = require('../../lib/email/outbox');
+const { applySalutation } = require('../../lib/email/salutation');
 const { letterPdf, logoFor } = require('./letters.pdf');
 
 // People > Letters > "Sign & send" (docs/features/LETTER-SIGN-AND-SEND.md). HR issues a letter, then ONE click:
@@ -26,6 +27,7 @@ const sendSchema = z.object({
   cc: z.array(z.string().trim().toLowerCase().max(200)).max(10).optional(),
   subject: z.string().trim().min(1).max(200),
   message: z.string().trim().max(2000).optional(),
+  salutation: z.string().max(200).optional(), // the greeting: absent = "Dear <name>,", '' = none, text = that greeting
   stamp: z.boolean().optional(),
 });
 
@@ -118,7 +120,7 @@ async function send(orgId, user, letterId, input) {
       doc_type: l.template_name, note: `Letter ${l.serial_number}. Once signed it is emailed to ${input.to.join(', ')}.`,
       original_path: original, original_name: fileName(l), original_size: pdf.length,
       signer_user_id: input.signer_user_id, requested_by: user.id,
-      letter_id: l.id, auto_send: { to: input.to, cc: input.cc || [], subject: input.subject, message: input.message || '', stamp: Boolean(input.stamp) },
+      letter_id: l.id, auto_send: { to: input.to, cc: input.cc || [], subject: input.subject, message: input.message || '', ...(input.salutation !== undefined ? { salutation: input.salutation } : {}), stamp: Boolean(input.stamp) },
     },
   });
   await audit(orgId, user.id, 'letter_sent_for_signature', l.id, `${l.serial_number} sent to be signed`, { request_id: req.id, signer_user_id: input.signer_user_id, to: input.to });
@@ -171,7 +173,7 @@ async function signAndSend(orgId, user, requestId) {
 
   const to = Array.isArray(send.to) ? send.to : [];
   const greeting = `Dear ${l.recipient_name},`;
-  const text = [greeting, '', send.message || `Please find attached your ${l.template_name}.`, '', 'Regards,', signerUser?.name || '', org?.name || ''].join('\n');
+  const text = applySalutation([greeting, '', send.message || `Please find attached your ${l.template_name}.`, '', 'Regards,', signerUser?.name || '', org?.name || ''].join('\n'), send.salutation);
   const mail = to.length ? await enqueue(prisma, { orgId, kind: 'letter_signed', to: to.map((email) => ({ email })), cc: (send.cc || []).map((email) => ({ email })), subject: send.subject || l.template_name, text, attachment: { path: signedPath, name: fileName(l) } }) : null;
   const now = new Date();
   await prisma.signatureRequest.update({ where: { id: r.id }, data: { status: 'signed', signed_path: signedPath, signed_size: pdf.length, signed_at: signedOn, attached_document_id: attachedId, sent_at: mail ? now : null } });

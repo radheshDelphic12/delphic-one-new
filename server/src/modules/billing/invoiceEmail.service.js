@@ -1,5 +1,6 @@
 const fs = require('fs');
 const { signatureFor, applySignature } = require('../../lib/email/signature');
+const { applySalutation } = require('../../lib/email/salutation');
 const path = require('path');
 const prisma = require('../../config/db');
 const env = require('../../config/env');
@@ -126,7 +127,7 @@ async function preview(orgId, user, invoiceId, mode = 'invoice') {
 }
 
 /** Queues ONE email to every recipient (CC on it) with the invoice PDF attached; a draft is marked sent in the same step when asked to. */
-async function send(orgId, user, invoiceId, { mode = 'invoice', to, cc, subject, message, signature, cc_me, mark_sent, next_followup_date }) {
+async function send(orgId, user, invoiceId, { mode = 'invoice', to, cc, subject, message, signature, salutation, cc_me, mark_sent, next_followup_date }) {
   const got = await load(orgId, invoiceId, mode);
   if (got.error) return got;
   const invoice = got.invoice;
@@ -168,7 +169,7 @@ async function send(orgId, user, invoiceId, { mode = 'invoice', to, cc, subject,
     to: recipients,
     cc: ccPeople,
     subject: mailSubject,
-    text: applySignature(composeText({ mode, invoice, recipientName: greetingName(recipients), message, sender: user, orgName }), signature),
+    text: applySignature(applySalutation(composeText({ mode, invoice, recipientName: greetingName(recipients), message, sender: user, orgName }), salutation), signature),
     attachment: { path: file, name: fileName },
   });
   if (!row) { fs.promises.unlink(file).catch(() => {}); return { error: 'not_queued' }; }

@@ -3,6 +3,9 @@ import apiClient from '../../lib/apiClient.js';
 import { useAlerts } from '../../lib/alerts/alertContext.jsx';
 import { apiErrorMessage } from '../../lib/alerts/apiErrorMessage.js';
 import Drawer from '../../components/ui/Drawer.jsx';
+import SalutationField, { salutationPayload } from '../../components/SalutationField.jsx';
+
+const STANDARD_GREETING = 'Hello,';
 
 const inputCls = 'mt-1 block w-full rounded-xl border border-tertiary-200 bg-white px-3 py-2 text-sm';
 const labelCls = 'block text-xs font-medium text-tertiary-600';
@@ -21,7 +24,9 @@ export default function VendorEmailDrawer({ open, requirements, onClose, onSent 
   const [search, setSearch] = useState('');
   const [picked, setPicked] = useState([]);
   const [message, setMessage] = useState('');
-  const [rates, setRates] = useState({});  const [preview, setPreview] = useState(null);
+  const [rates, setRates] = useState({});
+  const [greeting, setGreeting] = useState({ on: true, text: STANDARD_GREETING, standard: STANDARD_GREETING });
+  const [preview, setPreview] = useState(null);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
@@ -30,6 +35,7 @@ export default function VendorEmailDrawer({ open, requirements, onClose, onSent 
     setPicked([]);
     setPreview(null);
     setRates({});
+    setGreeting({ on: true, text: STANDARD_GREETING, standard: STANDARD_GREETING });
   }, [open]);
 
   useEffect(() => {
@@ -46,7 +52,7 @@ export default function VendorEmailDrawer({ open, requirements, onClose, onSent 
   const emailable = useMemo(() => vendors.filter((v) => v.can_email), [vendors]);
   const allPicked = emailable.length > 0 && emailable.every((v) => picked.includes(v.id));
   const toggle = (id) => setPicked((p) => (p.includes(id) ? p.filter((x) => x !== id) : [...p, id]));
-  const body = () => ({ requirement_ids: requirementIds, vendor_ids: picked, message: message.trim() || null, rates: Object.fromEntries(Object.entries(rates).filter(([, v]) => v.trim()).map(([k, v]) => [k, v.trim()])) });
+  const body = () => ({ requirement_ids: requirementIds, vendor_ids: picked, message: message.trim() || null, ...salutationPayload(greeting), rates: Object.fromEntries(Object.entries(rates).filter(([, v]) => v.trim()).map(([k, v]) => [k, v.trim()])) });
 
   async function showPreview() {
     setBusy(true);
@@ -127,6 +133,7 @@ export default function VendorEmailDrawer({ open, requirements, onClose, onSent 
               </label>
             ))}
           </div>
+          <SalutationField value={greeting} onChange={setGreeting} />
           <label className={labelCls}>Note at the top of the email (optional)<textarea rows={3} className={inputCls} value={message} onChange={(e) => setMessage(e.target.value)} /></label>
         </div>
       ) : (

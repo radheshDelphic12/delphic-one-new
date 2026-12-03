@@ -4,6 +4,7 @@ import apiClient from '../lib/apiClient.js';
 import { useAlerts } from '../lib/alerts/alertContext.jsx';
 import { apiErrorMessage } from '../lib/alerts/apiErrorMessage.js';
 import Modal from './ui/Modal.jsx';
+import SalutationField, { salutationPayload, withSalutation } from './SalutationField.jsx';
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const DELIVERY = {
@@ -41,6 +42,7 @@ export default function EmailComposeModal({ open, onClose, title, previewUrl, se
   const [showText, setShowText] = useState(false);
   const [useSignature, setUseSignature] = useState(false); // optional, off by default
   const [signature, setSignature] = useState('');
+  const [greeting, setGreeting] = useState({ on: true, text: '', standard: '' }); // optional, on by default
 
   useEffect(() => {
     if (!open) return undefined;
@@ -53,6 +55,8 @@ export default function EmailComposeModal({ open, onClose, title, previewUrl, se
         setData(d);
         setSubject(d.subject || '');
         setSignature(d.signature_default || '');
+        const standard = String(d.body_text || '').split('\n')[0] || '';
+        setGreeting({ on: true, text: standard, standard });
         setToPicked(d.contacts?.length ? [d.contacts[0].email] : []);
         setCcPicked([]);
         setCcInternal((d.cc_suggestions || []).map((p) => p.email));
@@ -69,13 +73,14 @@ export default function EmailComposeModal({ open, onClose, title, previewUrl, se
   // the text as it will read: the typed opening line replaces the default one
   const text = useMemo(() => {
     if (!data) return '';
-    const body = message.trim() && data.message_default ? data.body_text.replace(data.message_default, message.trim()) : data.body_text;
+    const opened = message.trim() && data.message_default ? data.body_text.replace(data.message_default, message.trim()) : data.body_text;
+    const body = withSalutation(opened, greeting);
     // the signature replaces the plain sign-off under "Regards," (as the server does)
     if (!useSignature || !signature.trim()) return body;
     const lines = body.split('\n');
     const at = lines.lastIndexOf('Regards,');
     return at === -1 ? `${body}\n\n${signature.trim()}` : [...lines.slice(0, at + 1), signature.trim()].join('\n');
-  }, [data, message, useSignature, signature]);
+  }, [data, message, greeting, useSignature, signature]);
 
   const toggle = (setter) => (email) => setter((list) => (list.includes(email) ? list.filter((e) => e !== email) : [...list, email]));
   const toggleTo = toggle(setToPicked);
@@ -91,7 +96,7 @@ export default function EmailComposeModal({ open, onClose, title, previewUrl, se
   async function send() {
     setBusy(true);
     try {
-      const { data: res } = await apiClient.post(sendUrl, { to, cc, subject: subject.trim() || undefined, message: message.trim() || undefined, ...(useSignature && signature.trim() ? { signature: signature.trim() } : {}), ...(extraPayload ? extraPayload(extra) : {}) });
+      const { data: res } = await apiClient.post(sendUrl, { to, cc, subject: subject.trim() || undefined, message: message.trim() || undefined, ...salutationPayload(greeting), ...(useSignature && signature.trim() ? { signature: signature.trim() } : {}), ...(extraPayload ? extraPayload(extra) : {}) });
       pushInfo(`One email queued to ${res.data.to.join(', ')}${res.data.cc?.length ? ` (cc ${res.data.cc.join(', ')})` : ''}`);
       // an invoice mail that went out but could not mark the invoice sent: say so, so nobody sends it twice
       if (res.data.mark_error) pushError('The email was queued, but the invoice could not be marked as sent. Do not send it again: use Mark sent on the invoice.', 'Invoice not marked sent');
@@ -173,6 +178,8 @@ export default function EmailComposeModal({ open, onClose, title, previewUrl, se
             <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-tertiary-500">Subject</span>
             <input className={input} value={subject} maxLength={200} onChange={(e) => setSubject(e.target.value)} />
           </label>
+
+          <SalutationField value={greeting} onChange={setGreeting} />
 
           <label className="block">
             <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-tertiary-500">Opening line <span className="font-normal normal-case text-tertiary-400">(optional - leave empty to use the standard one)</span></span>

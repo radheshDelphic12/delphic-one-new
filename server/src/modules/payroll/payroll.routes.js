@@ -298,7 +298,7 @@ router.delete('/fnf/:membershipId/payroll-entry', canMethod('financials', 'admin
 
 // FnF statement and the documents package (the statement + every salary slip since joining): view, edit the lines, download, email.
 const fnfItemsSchema = z.object({ items: z.array(z.object({ label: z.string().trim().min(1).max(120), kind: z.enum(['earning', 'deduction']), amount: z.coerce.number().positive().max(1e10), note: z.string().trim().max(200).optional() })).max(40) });
-const fnfEmailSchema = z.object({ to_email: z.string().trim().email().max(200), note: z.string().trim().max(500).optional() });
+const fnfEmailSchema = z.object({ to_email: z.string().trim().email().max(200), note: z.string().trim().max(500).optional(), salutation: z.string().max(200).optional() });
 const fnfProblem = (res, r) => {
   if (r.error === 'not_found') return fail(res, 404, 'Employee not found');
   if (r.error === 'not_exited') return fail(res, 422, 'The FnF statement is for employees who have exited');
