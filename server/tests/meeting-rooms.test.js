@@ -58,6 +58,31 @@ test('booking: a free slot is taken, an overlapping one is refused, back-to-back
   expect(o.mine).toEqual([expect.objectContaining({ title: 'Client call', room: 'Huddle', office: 'Pune HQ' })]);
 });
 
+test('fair use: one person holds at most 3 bookings of one room on a day; another room, another day or a cancelled one is fine', async () => {
+  const a = (await api(adminToken, 'post', '/rooms').send({ location_id: office.id, name: 'Room A', capacity: 4 })).body.data;
+  const b = (await api(adminToken, 'post', '/rooms').send({ location_id: office.id, name: 'Room B', capacity: 4 })).body.data;
+  // 10:00 India time, two days from now: every slot below is on the same India day
+  const ist = new Date(Date.now() + 330 * 60000);
+  const day = Date.UTC(ist.getUTCFullYear(), ist.getUTCMonth(), ist.getUTCDate() + 2) - 330 * 60000;
+  const slot = (h, len = 0.5) => ({ start_at: new Date(day + h * hour).toISOString(), end_at: new Date(day + (h + len) * hour).toISOString() });
+  const book = (room, h) => api(empToken, 'post', '/bookings').send({ room_id: room.id, title: `Sync ${h}`, ...slot(h) });
+  const first = await book(a, 10);
+  expect(first.status).toBe(201);
+  expect((await book(a, 11)).status).toBe(201);
+  expect((await book(a, 12)).status).toBe(201);
+  const fourth = await book(a, 13);
+  expect(fourth.status).toBe(422);
+  expect(fourth.body.message).toMatch(/3 bookings of this room/);
+  // another room the same day, and the same room the next day, are fine; someone else is not affected
+  expect((await book(b, 13)).status).toBe(201);
+  expect((await book(a, 24 + 10)).status).toBe(201);
+  expect((await api(otherToken, 'post', '/bookings').send({ room_id: a.id, title: 'Other', ...slot(14) })).status).toBe(201);
+  // cancelling one frees a place
+  expect((await api(empToken, 'post', `/bookings/${first.body.data.id}/cancel`)).status).toBe(200);
+  expect((await book(a, 15)).status).toBe(201);
+  expect((await api(empToken, 'get', `?location_id=${office.id}`)).body.data.rules).toMatchObject({ max_per_room_day: 3 });
+});
+
 test('two people booking the same slot at the same moment: exactly one gets it', async () => {
   const room = (await api(adminToken, 'post', '/rooms').send({ location_id: office.id, name: 'Focus' })).body.data;
   const body = { room_id: room.id, title: 'Race', start_at: at(5), end_at: at(6) };

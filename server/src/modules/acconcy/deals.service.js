@@ -5,7 +5,7 @@ const { writeAudit } = require('./audit');
 const people = require('./people.service');
 const parties = require('./parties.service');
 const calc = require('./deal.calc');
-const { SERVICE_KEYS, SERVICE_TYPES } = require('./serviceTypes');
+const { SERVICE_KEYS, labelOf, serviceError } = require('./serviceTypes');
 
 const STATUSES = ['planned', 'active', 'on_hold', 'completed', 'cancelled'];
 const DONE = ['completed', 'cancelled'];
@@ -67,6 +67,7 @@ async function nextCode(tx, orgId) {
 const dateProblem = (start, end) => (start && end && end < start ? 'The completion date cannot be before the start date' : null);
 
 async function checkRefs(orgId, input, before) {
+  if (input.service_type && input.service_type !== before?.service_type && (await serviceError(orgId, input.service_type))) return { error: 'invalid', message: 'This company does not offer that service' };
   if (input.party_id && input.party_id !== before?.party_id && !(await parties.partyOk(orgId, input.party_id, 'client'))) return { error: 'party_not_found' };
   if (input.vendor_id && input.vendor_id !== before?.vendor_id && !(await parties.partyOk(orgId, input.vendor_id, 'vendor'))) return { error: 'vendor_not_found' };
   if (input.assignee_id && input.assignee_id !== before?.assignee_id && !(await people.personOk(orgId, input.assignee_id, 'employee'))) return { error: 'invalid', message: 'The assigned employee must be an active employee on the roster' };
@@ -89,7 +90,7 @@ async function decorate(orgId, deals) {
   return deals.map((d) => ({
     ...d,
     deal_amount: num(d.deal_amount),
-    service_label: SERVICE_TYPES.find((t) => t.key === d.service_type)?.label || d.service_type,
+    service_label: labelOf(d.service_type),
     party: am.get(d.party_id) || null,
     vendor: am.get(d.vendor_id) || null,
     assignee: pm.get(d.assignee_id) || null,

@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { CalendarClock, ChevronLeft, ChevronRight, DoorOpen, Pencil, Plus, Trash2, Users, X } from 'lucide-react';
+import { createPortal } from 'react-dom';
+import { CalendarClock, ChevronLeft, ChevronRight, Clock, DoorOpen, Pencil, Plus, Trash2, UserRound, Users, X } from 'lucide-react';
 import apiClient from '../../lib/apiClient.js';
 import { useAlerts } from '../../lib/alerts/alertContext.jsx';
 import { apiErrorMessage } from '../../lib/alerts/apiErrorMessage.js';
 import { confirmAction } from '../../lib/confirmAction.js';
 import useSavedState from '../../lib/useSavedState.js';
 import Modal from '../../components/ui/Modal.jsx';
+import RoomsGuide from './RoomsGuide.jsx';
 
 const inputCls = 'mt-1 w-full rounded-xl border border-tertiary-200 px-3 py-2 text-sm focus:border-primary-500 focus:outline-none focus:ring-2 focus:ring-primary-100';
 const DAY_START = 8; // the timeline shows 08:00 to 21:00; bookings outside it are still listed under the room
@@ -15,7 +17,24 @@ const ymd = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate(
 const hm = (d) => `${pad(d.getHours())}:${pad(d.getMinutes())}`;
 const fmtTime = (iso) => new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 const fmtDay = (iso) => new Date(iso).toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' });
+// 24-hour clock for the timeline (short, the same width for every time)
+const hm24 = (v) => { const d = new Date(v); return `${pad(d.getHours())}:${pad(d.getMinutes())}`; };
+const longDay = (date) => new Date(`${date}T12:00`).toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+const durationText = (m) => (m >= 60 ? `${Math.floor(m / 60)} h${m % 60 ? ` ${Math.round(m % 60)} min` : ''}` : `${Math.round(m)} min`);
+// booking colours: yours, someone else's, and a meeting on right now
+const TONE = {
+  mine: { bar: 'bg-primary-600 shadow-sm shadow-primary-600/30', card: 'border-primary-600 bg-primary-50 hover:bg-primary-100', title: 'text-primary-900', sub: 'text-primary-700/80' },
+  other: { bar: 'bg-slate-500 shadow-sm shadow-slate-500/30', card: 'border-slate-500 bg-slate-100 hover:bg-slate-200/70', title: 'text-slate-800', sub: 'text-slate-500' },
+  live: { bar: 'bg-emerald-500 shadow-sm shadow-emerald-500/40', card: 'border-emerald-500 bg-emerald-50 hover:bg-emerald-100', title: 'text-emerald-900', sub: 'text-emerald-700/80' },
+};
 const shiftDay = (date, by) => { const d = new Date(`${date}T00:00`); d.setDate(d.getDate() + by); return ymd(d); };
+
+// where a booking's details popover goes: under the bar, or above it near the bottom of the window; kept inside the window sideways
+function tipPosition(rect) {
+  const W = 288;
+  const left = Math.max(8, Math.min(rect.left, window.innerWidth - W - 8));
+  return rect.bottom + 260 > window.innerHeight ? { left, bottom: window.innerHeight - rect.top + 6 } : { left, top: rect.bottom + 6 };
+}
 
 // the next half hour from now, for a new booking on today
 function nextSlot() {
@@ -37,6 +56,25 @@ export default function MeetingRoomsPage() {
   const [booking, setBooking] = useState(null); // the booking form: { room_id, date, start, end, title, attendees, note }
   const [roomForm, setRoomForm] = useState(null); // add / edit a room
   const [saving, setSaving] = useState(false);
+  // the booking whose details are shown: on hover (closes on leave) or pinned by a click / tap (closes on X, outside, Escape)
+  const [tip, setTip] = useState(null);
+  const [guideOpen, setGuideOpen] = useSavedState('rooms.guide.open', false); // "Rules & help", remembered per person
+  useEffect(() => {
+    if (!tip?.pinned) return undefined;
+    const close = () => setTip(null);
+    const onKey = (e) => { if (e.key === 'Escape') close(); };
+    const t = setTimeout(() => document.addEventListener('click', close), 0);
+    document.addEventListener('keydown', onKey);
+    return () => { clearTimeout(t); document.removeEventListener('click', close); document.removeEventListener('keydown', onKey); };
+  }, [tip?.pinned]);
+  // the popover is placed on the screen, so it closes when the page or the timeline scrolls
+  useEffect(() => {
+    if (!tip) return undefined;
+    const close = () => setTip(null);
+    window.addEventListener('scroll', close, true);
+    window.addEventListener('resize', close);
+    return () => { window.removeEventListener('scroll', close, true); window.removeEventListener('resize', close); };
+  }, [tip]);
 
   const load = useCallback(() => {
     const from = new Date(`${date}T00:00`);
@@ -136,29 +174,61 @@ export default function MeetingRoomsPage() {
         </div>
       </div>
 
+      <RoomsGuide open={guideOpen} onToggle={() => setGuideOpen((v) => !v)} rules={data.rules} canManage={data.can_manage} />
+
       {data.rooms.length === 0 ? (
         <p className="rounded-2xl border border-dashed border-tertiary-200 p-6 text-center text-sm text-tertiary-500">No meeting rooms for this office yet.{data.can_manage ? ' Add the rooms people can book.' : ' HR adds the rooms people can book.'}</p>
       ) : (
         <section className="overflow-x-auto rounded-2xl border border-tertiary-100 bg-white shadow-card">
-          <div className="min-w-[720px]">
-            <div className="grid grid-cols-[13rem_1fr] border-b border-tertiary-100 text-[11px] text-tertiary-400">
-              <div className="px-3 py-2 font-semibold uppercase tracking-wide text-tertiary-500">{fmtDay(`${date}T12:00`)}</div>
-              <div className="relative h-8">{hours.map((h, i) => <span key={h} className="absolute top-2 -translate-x-1/2" style={{ left: `${(i / hours.length) * 100}%` }}>{i === 0 ? '' : `${pad(h)}:00`}</span>)}</div>
+          <div className="min-w-[760px]">
+            {/* title, legend and how to book */}
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-tertiary-100 px-4 py-3">
+              <div>
+                <p className="text-sm font-semibold text-tertiary-900">{longDay(date)}</p>
+                <p className="text-[11px] text-tertiary-500">{activeRooms.length} room{activeRooms.length === 1 ? '' : 's'} · {(data.bookings || []).length} booking{(data.bookings || []).length === 1 ? '' : 's'} · click an empty slot to book it</p>
+              </div>
+              <ul className="flex flex-wrap items-center gap-3 text-[11px] text-tertiary-600" aria-label="Legend">
+                <li className="inline-flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-sm bg-primary-600" />Your booking</li>
+                <li className="inline-flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-sm bg-slate-500" />Booked</li>
+                <li className="inline-flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-sm bg-emerald-500" />In progress</li>
+                <li className="inline-flex items-center gap-1.5"><span className="h-3 w-0.5 rounded bg-danger-500" />Now</li>
+              </ul>
+            </div>
+            {/* hour scale */}
+            <div className="grid grid-cols-[14rem_1fr] border-b border-tertiary-100 bg-tertiary-50/40">
+              <div className="px-4 py-2 text-[11px] font-semibold uppercase tracking-wide text-tertiary-400">Rooms</div>
+              <div className="relative mr-4 h-8">
+                {hours.map((h, i) => (
+                  <span key={h} className="absolute bottom-1.5 pl-1.5 text-[11px] font-medium tabular-nums text-tertiary-400" style={{ left: `${(i / hours.length) * 100}%` }}>{pad(h)}:00</span>
+                ))}
+                {nowPct !== null && nowPct > 0 && nowPct < 100 && (
+                  <span className="absolute bottom-0 z-10 -translate-x-1/2 rounded-full bg-danger-500 px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-white shadow-sm" style={{ left: `${nowPct}%` }}>{hm24(now)}</span>
+                )}
+              </div>
             </div>
             {data.rooms.map((room) => {
               const list = byRoom.get(room.id) || [];
               return (
-                <div key={room.id} className={`grid grid-cols-[13rem_1fr] border-b border-tertiary-50 last:border-b-0 ${room.active ? '' : 'opacity-60'}`} data-testid="room-row">
-                  <div className="flex items-start justify-between gap-2 px-3 py-2.5">
-                    <div className="min-w-0">
-                      <p className="flex items-center gap-1.5 truncate text-sm font-semibold text-tertiary-900"><DoorOpen className="h-4 w-4 shrink-0 text-primary-600" aria-hidden="true" />{room.name}</p>
-                      <p className="mt-0.5 flex flex-wrap items-center gap-x-2 text-[11px] text-tertiary-500"><span className="inline-flex items-center gap-0.5"><Users className="h-3 w-3" aria-hidden="true" />{room.capacity}</span>{room.floor && <span>Floor {room.floor}</span>}{!room.active ? <span className="text-danger-600">Switched off</span> : room.busy_now ? <span className="text-amber-700">In use now</span> : <span className="text-success-700">Free now</span>}</p>
-                      {room.amenities?.length > 0 && <p className="mt-0.5 truncate text-[10px] text-tertiary-400" title={room.amenities.join(', ')}>{room.amenities.join(' · ')}</p>}
+                <div key={room.id} className={`grid grid-cols-[14rem_1fr] border-b border-tertiary-100 last:border-b-0 ${room.active ? '' : 'opacity-60'}`} data-testid="room-row">
+                  <div className="flex items-center justify-between gap-2 px-4 py-3">
+                    <div className="flex min-w-0 items-center gap-3">
+                      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-primary-50 text-primary-600 ring-1 ring-inset ring-primary-100"><DoorOpen className="h-4 w-4" aria-hidden="true" /></span>
+                      <div className="min-w-0">
+                        <p className="truncate text-sm font-semibold text-tertiary-900">{room.name}</p>
+                        <p className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-tertiary-500">
+                          <span className="inline-flex items-center gap-0.5" title={`Seats ${room.capacity}`}><Users className="h-3 w-3" aria-hidden="true" />{room.capacity}</span>
+                          {room.floor && <span>Floor {room.floor}</span>}
+                          {!room.active ? <span className="inline-flex items-center gap-1 text-danger-600"><span className="h-1.5 w-1.5 rounded-full bg-danger-500" />Switched off</span>
+                            : room.busy_now ? <span className="inline-flex items-center gap-1 font-medium text-amber-700"><span className="h-1.5 w-1.5 rounded-full bg-amber-500" />In use now</span>
+                              : <span className="inline-flex items-center gap-1 font-medium text-emerald-700"><span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />Free now</span>}
+                        </p>
+                        {room.amenities?.length > 0 && <p className="mt-0.5 truncate text-[10px] text-tertiary-400" title={room.amenities.join(', ')}>{room.amenities.join(' · ')}</p>}
+                      </div>
                     </div>
-                    {data.can_manage && <button type="button" className="shrink-0 rounded p-1 text-tertiary-400 hover:bg-tertiary-50 hover:text-primary-700" aria-label={`Edit ${room.name}`} onClick={() => setRoomForm({ id: room.id, name: room.name, capacity: room.capacity, floor: room.floor || '', amenities: (room.amenities || []).join(', '), active: room.active })}><Pencil className="h-3.5 w-3.5" /></button>}
+                    {data.can_manage && <button type="button" className="shrink-0 rounded-lg p-1.5 text-tertiary-400 hover:bg-tertiary-50 hover:text-primary-700" aria-label={`Edit ${room.name}`} onClick={() => setRoomForm({ id: room.id, name: room.name, capacity: room.capacity, floor: room.floor || '', amenities: (room.amenities || []).join(', '), active: room.active })}><Pencil className="h-3.5 w-3.5" /></button>}
                   </div>
                   <div
-                    className={`relative my-1.5 mr-3 min-h-[3.25rem] rounded-xl bg-tertiary-50/50 transition-colors ${room.active ? 'cursor-pointer hover:bg-primary-50/60' : ''}`}
+                    className={`relative my-2 mr-4 h-14 rounded-xl border border-tertiary-100 bg-white transition-colors ${room.active ? 'cursor-pointer hover:border-primary-200 hover:bg-primary-50/30' : 'bg-tertiary-50'}`}
                     role={room.active ? 'button' : undefined}
                     tabIndex={room.active ? 0 : undefined}
                     aria-label={room.active ? `Book ${room.name}` : undefined}
@@ -171,23 +241,43 @@ export default function MeetingRoomsPage() {
                     }}
                     onKeyDown={(e) => { if (room.active && e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); openBooking(room); } }}
                   >
-                    {hours.slice(1).map((h, i) => <span key={h} className="pointer-events-none absolute inset-y-0 w-px bg-tertiary-100" style={{ left: `${((i + 1) / hours.length) * 100}%` }} aria-hidden="true" />)}
-                    {nowPct !== null && nowPct > 0 && nowPct < 100 && <span className="pointer-events-none absolute inset-y-0 w-0.5 bg-danger-400" style={{ left: `${nowPct}%` }} aria-hidden="true" />}
+                    {/* time already gone today */}
+                    {nowPct !== null && nowPct > 0 && <span className="pointer-events-none absolute inset-y-0 left-0 rounded-l-xl bg-[repeating-linear-gradient(135deg,rgb(241_245_249)_0,rgb(241_245_249)_6px,transparent_6px,transparent_12px)]" style={{ width: `${Math.min(nowPct, 100)}%` }} aria-hidden="true" />}
+                    {hours.map((h, i) => (
+                      <span key={h}>
+                        {i > 0 && <span className="pointer-events-none absolute inset-y-0 w-px bg-tertiary-100" style={{ left: `${(i / hours.length) * 100}%` }} aria-hidden="true" />}
+                        <span className="pointer-events-none absolute inset-y-2 border-l border-dashed border-tertiary-100/80" style={{ left: `${((i + 0.5) / hours.length) * 100}%` }} aria-hidden="true" />
+                      </span>
+                    ))}
+                    {nowPct !== null && nowPct > 0 && nowPct < 100 && <span className="pointer-events-none absolute -inset-y-2 z-10 w-0.5 bg-danger-500" style={{ left: `${nowPct}%` }} aria-hidden="true" />}
                     {list.map((b) => {
                       const left = pos(b.start_at);
-                      const width = Math.max(pos(b.end_at) - left, 1.5);
+                      const width = Math.max(pos(b.end_at) - left, 0.6);
+                      const minutes = (new Date(b.end_at) - new Date(b.start_at)) / 60000;
+                      // no room for words on a short meeting: a slim time bar; then the title; then title and time. Details in the popover.
+                      const size = minutes <= 35 ? 'bar' : minutes < 75 ? 'title' : 'full';
+                      const live = new Date(b.start_at) <= now && now < new Date(b.end_at);
+                      const tone = live ? TONE.live : b.mine ? TONE.mine : TONE.other;
+                      const open = tip?.id === b.id;
                       return (
-                        <div
+                        <button
                           key={b.id}
-                          className={`group absolute inset-y-1 overflow-hidden rounded-lg border px-2 py-1 text-[11px] leading-tight shadow-sm transition-shadow hover:z-10 hover:shadow-md ${b.mine ? 'border-primary-300 bg-primary-100 text-primary-900' : 'border-tertiary-200 bg-tertiary-100 text-tertiary-800'}`}
-                          style={{ left: `${left}%`, width: `${width}%` }}
-                          title={`${b.title}\n${fmtTime(b.start_at)} - ${fmtTime(b.end_at)}${b.booked_by ? `\nBooked by ${b.booked_by}` : ''}${b.attendees ? `\n${b.attendees} people` : ''}${b.note ? `\n${b.note}` : ''}`}
+                          type="button"
+                          className={`absolute z-[5] overflow-hidden text-left transition duration-150 hover:z-20 hover:-translate-y-px hover:shadow-md focus:z-20 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-400 ${size === 'bar' ? `inset-y-1.5 min-w-[7px] rounded-md ${tone.bar}` : `inset-y-1.5 rounded-lg border-l-[3px] py-1 pl-2 pr-1.5 shadow-sm ${tone.card}`} ${open ? 'z-20 ring-2 ring-primary-400 ring-offset-1' : ''}`}
+                          style={{ left: `calc(${left}% + 1px)`, width: `calc(${width}% - 2px)` }}
+                          aria-label={`${b.title}, ${hm24(b.start_at)} to ${hm24(b.end_at)}${b.booked_by ? `, booked by ${b.booked_by}` : ''}`}
+                          aria-expanded={open}
+                          onMouseEnter={(e) => { const rect = e.currentTarget.getBoundingClientRect(); setTip((t) => (t?.pinned ? t : { id: b.id, b, rect, live, room: room.name, pinned: false })); }}
+                          onMouseLeave={() => setTip((t) => (t && !t.pinned && t.id === b.id ? null : t))}
+                          onFocus={(e) => { const rect = e.currentTarget.getBoundingClientRect(); setTip((t) => (t?.pinned ? t : { id: b.id, b, rect, live, room: room.name, pinned: false })); }}
+                          onClick={(e) => { e.stopPropagation(); const rect = e.currentTarget.getBoundingClientRect(); setTip((t) => (t?.id === b.id && t.pinned ? null : { id: b.id, b, rect, live, room: room.name, pinned: true })); }}
                           data-testid="room-booking"
+                          data-size={size}
                         >
-                          <p className="truncate font-semibold">{b.title}</p>
-                          <p className="truncate opacity-80">{fmtTime(b.start_at)}-{fmtTime(b.end_at)}{b.booked_by ? ` · ${b.booked_by}` : ''}</p>
-                          {b.can_cancel && <button type="button" className="absolute right-1 top-1 hidden rounded bg-white/80 p-0.5 text-danger-600 group-hover:block focus:block" aria-label={`Cancel ${b.title}`} onClick={() => cancelBooking(b)}><X className="h-3 w-3" /></button>}
-                        </div>
+                          {size !== 'bar' && <span className={`block truncate text-[11px] font-semibold leading-4 ${tone.title}`}>{live && <span className="mr-1 inline-block h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-500 align-middle" />}{b.title}</span>}
+                          {size === 'full' && <span className={`block truncate text-[10.5px] tabular-nums leading-4 ${tone.sub}`}>{hm24(b.start_at)} – {hm24(b.end_at)}{b.booked_by ? ` · ${b.booked_by}` : ''}</span>}
+                          {size === 'title' && <span className={`block truncate text-[10.5px] tabular-nums leading-4 ${tone.sub}`}>{hm24(b.start_at)}</span>}
+                        </button>
                       );
                     })}
                   </div>
@@ -198,18 +288,68 @@ export default function MeetingRoomsPage() {
         </section>
       )}
 
+      {tip && createPortal(
+        <div
+          className="fixed z-50 w-72 overflow-hidden rounded-2xl border border-tertiary-200 bg-white text-xs shadow-[0_18px_50px_-12px_rgba(15,23,42,0.35)]"
+          style={tipPosition(tip.rect)}
+          role="dialog"
+          aria-label={tip.b.title}
+          onClick={(e) => e.stopPropagation()}
+          onMouseEnter={() => setTip((t) => (t ? { ...t, pinned: true } : t))}
+          data-testid="room-booking-tip"
+        >
+          <div className={`h-1 ${tip.live ? 'bg-emerald-500' : tip.b.mine ? 'bg-primary-600' : 'bg-slate-500'}`} />
+          <div className="p-3.5">
+            <div className="flex items-start justify-between gap-2">
+              <div className="min-w-0">
+                <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide ${tip.live ? 'bg-emerald-50 text-emerald-700' : new Date(tip.b.end_at) < now ? 'bg-tertiary-100 text-tertiary-500' : 'bg-primary-50 text-primary-700'}`}>{tip.live ? 'In progress' : new Date(tip.b.end_at) < now ? 'Ended' : 'Upcoming'}</span>
+                <p className="mt-1.5 text-sm font-semibold leading-snug text-tertiary-900">{tip.b.title}</p>
+              </div>
+              <button type="button" className="rounded-lg p-1 text-tertiary-400 hover:bg-tertiary-50 hover:text-tertiary-700" aria-label="Close" onClick={() => setTip(null)}><X className="h-3.5 w-3.5" /></button>
+            </div>
+            <dl className="mt-3 space-y-2 text-tertiary-700">
+              <div className="flex items-center gap-2"><Clock className="h-3.5 w-3.5 shrink-0 text-tertiary-400" aria-hidden="true" /><dd><b className="font-semibold tabular-nums text-tertiary-900">{hm24(tip.b.start_at)} – {hm24(tip.b.end_at)}</b> <span className="text-tertiary-400">· {durationText((new Date(tip.b.end_at) - new Date(tip.b.start_at)) / 60000)} · {fmtDay(tip.b.start_at)}</span></dd></div>
+              <div className="flex items-center gap-2"><DoorOpen className="h-3.5 w-3.5 shrink-0 text-tertiary-400" aria-hidden="true" /><dd>{tip.room}{data.location?.name ? <span className="text-tertiary-400"> · {data.location.name}</span> : null}</dd></div>
+              {tip.b.booked_by && <div className="flex items-center gap-2"><UserRound className="h-3.5 w-3.5 shrink-0 text-tertiary-400" aria-hidden="true" /><dd>Booked by <b className="font-medium text-tertiary-900">{tip.b.booked_by}</b>{tip.b.mine ? <span className="text-tertiary-400"> (you)</span> : null}</dd></div>}
+              {tip.b.attendees ? <div className="flex items-center gap-2"><Users className="h-3.5 w-3.5 shrink-0 text-tertiary-400" aria-hidden="true" /><dd>{tip.b.attendees} {tip.b.attendees === 1 ? 'person' : 'people'}</dd></div> : null}
+            </dl>
+            {tip.b.note && <p className="mt-3 rounded-lg bg-tertiary-50 px-2.5 py-2 leading-relaxed text-tertiary-700">{tip.b.note}</p>}
+            {tip.b.can_cancel && new Date(tip.b.end_at) > now && (
+              <div className="mt-3 flex justify-end border-t border-tertiary-100 pt-3">
+                <button type="button" className="inline-flex items-center gap-1 rounded-lg border border-red-200 px-2.5 py-1 text-xs font-medium text-danger-600 hover:bg-danger-50" onClick={() => { setTip(null); cancelBooking(tip.b); }}><X className="h-3 w-3" />Cancel booking</button>
+              </div>
+            )}
+          </div>
+        </div>,
+        document.body,
+      )}
+
       {data.mine?.length > 0 && (
-        <section className="rounded-2xl border border-tertiary-100 bg-white p-4 shadow-card" data-testid="rooms-mine">
-          <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-tertiary-500">My upcoming bookings</h3>
+        <section className="overflow-hidden rounded-2xl border border-tertiary-100 bg-white shadow-card" data-testid="rooms-mine">
+          <div className="flex items-center justify-between border-b border-tertiary-100 px-4 py-3">
+            <h3 className="text-sm font-semibold text-tertiary-900">My upcoming bookings</h3>
+            <span className="rounded-full bg-primary-50 px-2 py-0.5 text-[11px] font-semibold text-primary-700">{data.mine.length}</span>
+          </div>
           <ul className="divide-y divide-tertiary-100">
-            {data.mine.map((b) => (
-              <li key={b.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 py-2 text-sm">
-                <span className="w-32 shrink-0 text-xs text-tertiary-500">{fmtDay(b.start_at)} · {fmtTime(b.start_at)}-{fmtTime(b.end_at)}</span>
-                <span className="min-w-0 flex-1 truncate font-medium text-tertiary-900">{b.title}</span>
-                <span className="text-xs text-tertiary-500">{b.room}{b.office ? `, ${b.office}` : ''}</span>
-                <button type="button" className="text-xs font-medium text-danger-600 hover:underline" onClick={() => cancelBooking(b)}>Cancel</button>
-              </li>
-            ))}
+            {data.mine.map((b) => {
+              const d = new Date(b.start_at);
+              return (
+                <li key={b.id} className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3 text-sm transition-colors hover:bg-tertiary-50/60">
+                  <span className="flex h-11 w-11 shrink-0 flex-col items-center justify-center rounded-xl bg-primary-50 text-primary-700 ring-1 ring-inset ring-primary-100">
+                    <span className="text-[10px] font-semibold uppercase leading-none">{d.toLocaleDateString([], { month: 'short' })}</span>
+                    <span className="text-base font-bold leading-tight">{d.getDate()}</span>
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate font-semibold text-tertiary-900">{b.title}</span>
+                    <span className="mt-0.5 flex flex-wrap items-center gap-x-3 text-xs text-tertiary-500">
+                      <span className="inline-flex items-center gap-1 tabular-nums"><Clock className="h-3 w-3" aria-hidden="true" />{d.toLocaleDateString([], { weekday: 'short' })} · {hm24(b.start_at)} – {hm24(b.end_at)}</span>
+                      <span className="inline-flex items-center gap-1"><DoorOpen className="h-3 w-3" aria-hidden="true" />{b.room}{b.office ? `, ${b.office}` : ''}</span>
+                    </span>
+                  </span>
+                  <button type="button" className="rounded-lg border border-tertiary-200 px-2.5 py-1 text-xs font-medium text-danger-600 hover:border-red-200 hover:bg-danger-50" onClick={() => cancelBooking(b)}>Cancel</button>
+                </li>
+              );
+            })}
           </ul>
         </section>
       )}

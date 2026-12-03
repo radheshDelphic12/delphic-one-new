@@ -52,6 +52,8 @@ function MasterEditor({ title, hint, rows, labelKey, onAdd, onUpdate, onDelete, 
 
 function General() {
   const { pushError, pushSuccess } = useAlerts();
+  // a company with no investments (Aurenza Advisory) has no investment settings
+  const holdsInvestments = axCan(useAcconcy().me, 'investments');
   const [s, setS] = useState(null);
   const [company, setCompany] = useState(null);
   const [reason, setReason] = useState('');
@@ -89,12 +91,12 @@ function General() {
           <Num label="Profit multiplier" value={s.profit_multiplier} onChange={set('profit_multiplier')} />
           <Num label="Asset multiplier" value={s.asset_multiplier} onChange={set('asset_multiplier')} />
         </div>
-        <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={Boolean(s.include_investments_in_assets)} onChange={(e) => set('include_investments_in_assets')(e.target.checked)} />Count current investment value as assets</label>
-        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+        {holdsInvestments && <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={Boolean(s.include_investments_in_assets)} onChange={(e) => set('include_investments_in_assets')(e.target.checked)} />Count current investment value as assets</label>}
+        <div className={`grid grid-cols-2 gap-2 ${holdsInvestments ? 'sm:grid-cols-4' : 'sm:grid-cols-3'}`}>
           <Text label="Lead prefix" value={s.lead_prefix} onChange={set('lead_prefix')} maxLength={12} />
           <Text label="Deal prefix" value={s.deal_prefix} onChange={set('deal_prefix')} maxLength={12} />
           <Text label="Task prefix" value={s.task_prefix} onChange={set('task_prefix')} maxLength={12} />
-          <Text label="Investment prefix" value={s.investment_prefix} onChange={set('investment_prefix')} maxLength={12} />
+          {holdsInvestments && <Text label="Investment prefix" value={s.investment_prefix} onChange={set('investment_prefix')} maxLength={12} />}
         </div>
         <Text label="Reason for the change (kept in the audit log)" value={reason} onChange={setReason} maxLength={500} />
         <div className="flex justify-end"><button type="submit" className="btn-primary">Save</button></div>

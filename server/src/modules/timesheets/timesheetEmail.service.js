@@ -1,4 +1,5 @@
 const fs = require('fs');
+const { signatureFor, applySignature } = require('../../lib/email/signature');
 const path = require('path');
 const prisma = require('../../config/db');
 const env = require('../../config/env');
@@ -91,11 +92,12 @@ async function preview(orgId, user, q) {
     subject: defaultSubject(base),
     message_default: composeText({ ...base, recipientName: '', message: '', sender: user, orgName }).split('\n')[2],
     body_text: composeText({ ...base, recipientName: contacts[0]?.name || '', message: '', sender: user, orgName }),
+    signature_default: await signatureFor(orgId, user, orgName),
     history: await history(orgId, q),
   };
 }
 
-async function send(orgId, user, q, { to, cc, subject, message }) {
+async function send(orgId, user, q, { to, cc, subject, message, signature }) {
   const got = await load(orgId, q);
   if (got.error) return got;
   const { account, built } = got;
@@ -127,7 +129,7 @@ async function send(orgId, user, q, { to, cc, subject, message }) {
     to: recipients,
     cc: ccPeople,
     subject: mailSubject,
-    text: composeText({ ...base, recipientName: greetingName(recipients), message, sender: user, orgName }),
+    text: applySignature(composeText({ ...base, recipientName: greetingName(recipients), message, sender: user, orgName }), signature),
     attachment: { path: file, name: built.fileName },
   });
   if (!row) { fs.promises.unlink(file).catch(() => {}); return { error: 'not_queued' }; }

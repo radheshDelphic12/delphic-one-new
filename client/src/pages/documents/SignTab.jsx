@@ -210,6 +210,15 @@ export default function SignTab() {
   async function attach(r) {
     try { await apiClient.post(`/document-centre/sign-requests/${r.id}/attach`); pushSuccess(`Attached to ${r.entity_name}`); load(); } catch (err) { pushError(apiErrorMessage(err, 'Could not attach it'), 'Not attached'); }
   }
+  // a letter from People > Letters: signed in its own signature block and emailed to the person, in one click
+  async function signAndSend(r) {
+    if (!await confirmAction(`Sign "${r.title}" with your saved signature and email it to ${r.send_to.join(', ')}?`)) return;
+    try {
+      const { data } = await apiClient.post(`/document-centre/sign-requests/${r.id}/sign-and-send`);
+      pushSuccess(data.data.sent_to?.length ? `Signed and emailed to ${data.data.sent_to.join(', ')}` : 'Signed');
+      load();
+    } catch (err) { pushError(apiErrorMessage(err, 'Could not sign it'), 'Not signed'); }
+  }
   async function cancel(r) {
     if (!await confirmAction(`Cancel the request "${r.title}"? ${r.signer?.name || 'The signer'} will no longer see it.`)) return;
     try { await apiClient.post(`/document-centre/sign-requests/${r.id}/cancel`); load(); } catch (err) { pushError(apiErrorMessage(err, 'Could not cancel'), 'Not cancelled'); }
@@ -235,10 +244,11 @@ export default function SignTab() {
           <ul className="mt-2 divide-y divide-amber-100">
             {toSign.map((r) => (
               <li key={r.id} className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm" data-testid="to-sign-row">
-                <span><span className="font-medium text-tertiary-900">{r.title}</span><span className="block text-xs text-tertiary-500">{[r.entity_name, r.doc_type, `from ${r.requested_by?.name || ''}`, when(r.created_at)].filter(Boolean).join(' · ')}{r.stale ? ' · waiting for a long time' : ''}</span></span>
+                <span><span className="font-medium text-tertiary-900">{r.title}</span><span className="block text-xs text-tertiary-500">{[r.entity_name, r.doc_type, `from ${r.requested_by?.name || ''}`, when(r.created_at)].filter(Boolean).join(' · ')}{r.stale ? ' · waiting for a long time' : ''}</span>{r.letter_id && <span className="mt-0.5 block text-xs font-medium text-primary-700">Letter: once you sign, it is emailed to {r.send_to.join(', ')}</span>}</span>
                 <span className="flex gap-2">
                   {r.original_available && <button type="button" className="btn-ghost text-xs" onClick={() => dl(`/sign-requests/${r.id}/original`, `${r.title}.pdf`)}>View original</button>}
-                  <button type="button" className="btn-primary inline-flex items-center gap-1.5 text-xs" data-testid="open-to-sign" disabled={mustAddSignature} title={mustAddSignature ? 'Add your signature first' : undefined} onClick={() => setStudio(r)}><FileSignature className="h-3.5 w-3.5" />Open to sign</button>
+                  {r.letter_id ? <button type="button" className="btn-primary inline-flex items-center gap-1.5 text-xs" data-testid="sign-and-send" disabled={mustAddSignature} title={mustAddSignature ? 'Add your signature first' : undefined} onClick={() => signAndSend(r)}><FileSignature className="h-3.5 w-3.5" />Sign &amp; send</button> : (
+                  <button type="button" className="btn-primary inline-flex items-center gap-1.5 text-xs" data-testid="open-to-sign" disabled={mustAddSignature} title={mustAddSignature ? 'Add your signature first' : undefined} onClick={() => setStudio(r)}><FileSignature className="h-3.5 w-3.5" />Open to sign</button>)}
                 </span>
               </li>
             ))}

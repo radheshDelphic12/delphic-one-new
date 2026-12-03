@@ -51,6 +51,7 @@ const RULES = [
   [/^\/teams(\/|$)/, mutating('hr_settings.update')],
   [/^\/policies(\/|$)/, { GET: 'basic.policies', '*': 'hr_settings.update' }],
   [/^\/internal-jobs(\/|$)/, 'basic.internal_jobs'],
+  [/^\/asset-tickets(\/|$)/, 'open'], // own tickets for everyone; working all tickets needs Assets > Edit (the service checks)
   [/^\/assets(\/|$)/, { GET: 'assets.view', POST: 'assets.create', DELETE: 'assets.delete', '*': 'assets.update' }],
   [/^\/allocations(\/|$)/, { GET: 'allocations.view', '*': 'allocations.manage' }],
 
@@ -140,7 +141,7 @@ const RULES = [
   // Document Centre: what is on file for clients, vendors and employees, signing, and storage. Signing is by the signer only (the service checks who).
   [/^\/document-centre\/stamp$/, { GET: ['documents.view', 'documents.sign'], '*': 'documents.manage' }],
   [/^\/document-centre\/signatures\/me(\/|$)/, 'documents.sign'],
-  [/^\/document-centre\/sign-requests\/[^/]+\/(sign|decline)$/, 'documents.sign'],
+  [/^\/document-centre\/sign-requests\/[^/]+\/(sign|sign-and-send|decline)$/, 'documents.sign'],
   [/^\/document-centre\/sign-requests(\/|$)/, { GET: ['documents.view', 'documents.sign'], '*': 'documents.upload' }],
   [/^\/document-centre\/signers$/, ['documents.view', 'documents.upload', 'documents.sign']],
   [/^\/document-centre\/(requirements|cleanup)(\/|$)/, { GET: 'documents.view', '*': 'documents.manage' }],

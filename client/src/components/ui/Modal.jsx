@@ -1,4 +1,5 @@
 import { useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
 
 /**
@@ -14,7 +15,8 @@ export default function Modal({ open, title, onClose, children, footer, wide = f
 
   if (!open) return null;
 
-  return (
+  // drawn on <body>: nothing on the page (an animation, transform, blur or spacing on a parent) can clip or move it
+  return createPortal(
     <div className={`fixed inset-0 ${layer} flex items-center justify-center p-4`} role="dialog" aria-modal="true" aria-label={typeof title === 'string' ? title : undefined}>
       <button type="button" className="absolute inset-0 bg-black/40" aria-label="Close dialog" onClick={onClose} />
       <div
@@ -34,6 +36,7 @@ export default function Modal({ open, title, onClose, children, footer, wide = f
         <div className="max-h-[min(70vh,calc(100dvh-11rem))] overflow-y-auto px-5 py-4 text-sm">{children}</div>
         {footer && <div className="flex flex-wrap justify-end gap-2 border-t px-5 py-3">{footer}</div>}
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }

@@ -1,7 +1,7 @@
 const { z } = require('zod');
 const prisma = require('../../config/db');
 const { writeAudit } = require('./audit');
-const { SERVICE_TYPES } = require('./serviceTypes');
+const { serviceTypesFor, isAurenza } = require('./serviceTypes');
 
 const KINDS = ['revenue', 'expense'];
 
@@ -56,9 +56,11 @@ async function ensureCategories(orgId) {
 }
 
 async function me(req) {
-  const org = await prisma.org.findUnique({ where: { id: req.user.org_id }, select: { id: true, name: true, slug: true } });
+  const org = await prisma.org.findUnique({ where: { id: req.user.org_id }, select: { id: true, name: true, slug: true, enabled_modules: true } });
   const s = await ensureSettings(req.user.org_id);
-  return { user: { id: req.user.id, name: req.user.name, email: req.user.email }, org, role: req.ax.role, caps: req.ax.caps, person_id: req.ax.person_id, currency: s.currency, service_types: SERVICE_TYPES };
+  return { user: { id: req.user.id, name: req.user.name, email: req.user.email }, org, role: req.ax.role, caps: req.ax.caps, person_id: req.ax.person_id, currency: s.currency, service_types: await serviceTypesFor(req.user.org_id),
+    // the company this workspace is for: Acconcy Finance (investments, funds) or Aurenza Advisory (consulting only)
+    brand: isAurenza(org?.enabled_modules) ? 'aurenza' : 'acconcy' };
 }
 
 const getSettings = async (orgId) => settingOut(await ensureSettings(orgId));

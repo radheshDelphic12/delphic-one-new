@@ -3,7 +3,7 @@ const { Prisma } = require('@prisma/client');
 const prisma = require('../../config/db');
 const { userNames } = require('../../lib/vertical');
 const { writeAudit } = require('./audit');
-const { SERVICE_KEYS, SERVICE_TYPES } = require('./serviceTypes');
+const { SERVICE_KEYS, labelOf, serviceTypesFor, serviceError } = require('./serviceTypes');
 const people = require('./people.service');
 const parties = require('./parties.service');
 
@@ -84,6 +84,7 @@ function dateProblem(start, end) {
 }
 
 async function checkRefs(orgId, input, before) {
+  if (input.service_type && input.service_type !== before?.service_type && (await serviceError(orgId, input.service_type))) return { error: 'invalid', message: 'This company does not offer that service' };
   if (input.party_id && input.party_id !== before?.party_id && !(await parties.partyOk(orgId, input.party_id, 'client'))) return { error: 'party_not_found' };
   if (input.owner_id && input.owner_id !== before?.owner_id && !(await people.ownerOk(orgId, input.owner_id))) return { error: 'owner_invalid' };
   if (input.assignee_id && input.assignee_id !== before?.assignee_id && !(await people.personOk(orgId, input.assignee_id, 'employee'))) return { error: 'invalid', message: 'The assigned employee must be an active employee on the roster' };
@@ -103,7 +104,7 @@ async function decorate(orgId, leads) {
     expected_amount: num(l.expected_amount),
     expected_revenue: num(l.expected_revenue),
     expected_profit: num(l.expected_profit),
-    service_label: SERVICE_TYPES.find((t) => t.key === l.service_type)?.label || l.service_type,
+    service_label: labelOf(l.service_type),
     owner: names.get(l.owner_id) || null,
     party: am.get(l.party_id) || null,
     assignee: pm.get(l.assignee_id) || null,
@@ -149,11 +150,12 @@ async function summary(orgId, query = {}, scope = {}) {
   const rows = await prisma.axLead.findMany({ where: whereOf(orgId, query, scope), select: { stage: true, service_type: true, expected_amount: true } });
   const emptyStages = () => Object.fromEntries(STAGES.map((s) => [s, 0]));
   const byStage = Object.fromEntries(STAGES.map((s) => [s, { count: 0, value: 0 }]));
-  const matrix = Object.fromEntries(SERVICE_TYPES.map((t) => [t.key, { label: t.label, total: 0, by_stage: emptyStages() }]));
+  const matrix = Object.fromEntries((await serviceTypesFor(orgId)).map((t) => [t.key, { label: t.label, total: 0, by_stage: emptyStages() }]));
   for (const r of rows) {
     const value = num(r.expected_amount) || 0;
     byStage[r.stage].count += 1;
     byStage[r.stage].value += value;
+    if (!matrix[r.service_type]) matrix[r.service_type] = { label: labelOf(r.service_type), total: 0, by_stage: emptyStages() };
     matrix[r.service_type].total += 1;
     matrix[r.service_type].by_stage[r.stage] += 1;
   }

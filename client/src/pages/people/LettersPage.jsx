@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Download, Pencil, Plus } from 'lucide-react';
+import { Clock, Download, MailCheck, Pencil, Plus, Send } from 'lucide-react';
 import apiClient from '../../lib/apiClient.js';
 import { downloadFile } from '../../lib/downloadFile.js';
 import { useAuth } from '../../lib/authContext.jsx';
@@ -13,6 +13,7 @@ import RichTextEditor from '../../components/ui/RichTextEditor.jsx';
 import RichTextView from '../../components/ui/RichTextView.jsx';
 import Skeleton from '../../components/ui/Skeleton.jsx';
 import { confirmAction } from '../../lib/confirmAction.js';
+import SendLetterDrawer from './SendLetterDrawer.jsx';
 
 // People > Letters: HR issues offer, appointment, appraisal, relieving ... letters to employees, past employees, candidates, vendors and anyone else.
 // Every letter has a unique serial number; the templates and the serial number format are edited here by whoever may manage them.
@@ -214,6 +215,7 @@ function IssuedLetters({ templates, canIssue }) {
   const [open, setOpen] = useState(false);
   const [cancelFor, setCancelFor] = useState(null);
   const [reason, setReason] = useState('');
+  const [sendFor, setSendFor] = useState(null); // "Sign & send"
   const set = (k) => (e) => setFilters((f) => ({ ...f, [k]: e.target.value }));
 
   async function cancel() {
@@ -246,8 +248,14 @@ function IssuedLetters({ templates, canIssue }) {
                   <td className={td}>{l.recipient_name}<span className="block text-[11px] text-tertiary-500">{l.recipient_type === 'employee' ? 'Employee' : l.recipient_type === 'vendor' ? 'Vendor' : l.recipient_type === 'candidate' ? 'Candidate' : 'Other'}</span></td>
                   <td className={td}>{l.issuing_office || <span className="text-tertiary-400">-</span>}</td>
                   <td className={`${td} whitespace-nowrap`}>{l.issued_on}</td>
-                  <td className={td}><Pill tone={l.status === 'issued' ? 'green' : 'gray'}>{l.status === 'issued' ? 'Issued' : 'Cancelled'}</Pill>{l.cancelled_reason && <span className="block text-[11px] text-tertiary-500">{l.cancelled_reason}</span>}</td>
+                  <td className={td}>
+                    <Pill tone={l.status === 'issued' ? 'green' : 'gray'}>{l.status === 'issued' ? 'Issued' : 'Cancelled'}</Pill>
+                    {l.cancelled_reason && <span className="block text-[11px] text-tertiary-500">{l.cancelled_reason}</span>}
+                    {l.status === 'issued' && l.waiting_signature && <span className="mt-1 flex items-center gap-1 text-[11px] font-medium text-amber-700" data-testid="letter-waiting"><Clock className="h-3 w-3" />Waiting for {l.waiting_signature.signer || 'signature'}</span>}
+                    {l.status === 'issued' && !l.waiting_signature && l.sent_at && <span className="mt-1 flex items-center gap-1 text-[11px] font-medium text-emerald-700" title={`Emailed to ${l.sent_to}`} data-testid="letter-sent"><MailCheck className="h-3 w-3" />Signed &amp; sent {new Date(l.sent_at).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}</span>}
+                  </td>
                   <td className={`${td} text-right`}>
+                    {canIssue && l.status === 'issued' && <button type="button" className="btn-primary mr-1 inline-flex items-center gap-1 px-2.5 py-1 text-xs" onClick={() => setSendFor(l)} data-testid="letter-sign-send"><Send className="h-3.5 w-3.5" />{l.sent_at ? 'Send again' : 'Sign & send'}</button>}
                     <button type="button" className="btn-ghost inline-flex items-center gap-1 text-xs" onClick={() => pdf(l)}><Download className="h-3.5 w-3.5" />PDF</button>
                     {canIssue && l.status === 'issued' && <button type="button" className="btn-ghost text-xs text-danger-600" onClick={() => { setCancelFor(l); setReason(''); }}>Cancel</button>}
                   </td>
@@ -258,6 +266,7 @@ function IssuedLetters({ templates, canIssue }) {
         </div>
       )}
       <GenerateDrawer open={open} templates={templates.filter((t) => t.active)} onClose={() => setOpen(false)} onIssued={reload} />
+      <SendLetterDrawer letter={sendFor} onClose={() => setSendFor(null)} onDone={reload} />
       <Drawer open={Boolean(cancelFor)} onClose={() => setCancelFor(null)} size="sm" tone="edit" title={cancelFor ? `Cancel ${cancelFor.serial_number}` : ''}>
         <div className="space-y-3 text-sm">
           <p className="text-xs text-tertiary-500">A letter is never edited. Cancel it, say why, and issue a new one; the cancelled number stays in the list.</p>

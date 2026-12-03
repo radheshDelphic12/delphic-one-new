@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
 import { fetchAuthenticatedBlob, downloadAuthenticatedFile } from '../lib/apiClient.js';
 import { useAlerts } from '../lib/alerts/alertContext.jsx';
@@ -100,7 +101,8 @@ export default function FileViewerModal({ open, onClose, doc }) {
     }
   }
 
-  return (
+  // drawn on <body>: nothing on the page (an animation, transform, blur or spacing on a parent) can clip or move it
+  return createPortal(
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
       <button type="button" className="absolute inset-0 bg-black/50" aria-label="Close viewer" onClick={onClose} />
       <div className="relative z-10 flex h-[85vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border bg-white shadow-drawer">
@@ -180,6 +182,7 @@ export default function FileViewerModal({ open, onClose, doc }) {
           )}
         </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }

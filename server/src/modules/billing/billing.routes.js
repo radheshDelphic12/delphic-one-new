@@ -766,6 +766,7 @@ const emailInvoiceSchema = z.object({
   next_followup_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
   subject: z.string().trim().max(200).optional(),
   message: z.string().trim().max(2000).optional(),
+  signature: z.string().max(800).optional(), // added under 'Regards,' only when the sender ticks 'Add my signature'
   cc_me: z.boolean().optional(),
   mark_sent: z.boolean().optional(),
 });

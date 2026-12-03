@@ -39,17 +39,20 @@ export default function EmailComposeModal({ open, onClose, title, previewUrl, se
   const [extra, setExtra] = useState(initialExtra || {});
   const [busy, setBusy] = useState(false);
   const [showText, setShowText] = useState(false);
+  const [useSignature, setUseSignature] = useState(false); // optional, off by default
+  const [signature, setSignature] = useState('');
 
   useEffect(() => {
     if (!open) return undefined;
     let live = true;
-    setData(null); setLoadError(''); setAdded([]); setDraft(''); setDraftAs('to'); setMessage(''); setShowText(false);
+    setData(null); setLoadError(''); setAdded([]); setDraft(''); setDraftAs('to'); setMessage(''); setShowText(false); setUseSignature(false); setSignature('');
     apiClient.get(previewUrl)
       .then(({ data: res }) => {
         if (!live) return;
         const d = res.data;
         setData(d);
         setSubject(d.subject || '');
+        setSignature(d.signature_default || '');
         setToPicked(d.contacts?.length ? [d.contacts[0].email] : []);
         setCcPicked([]);
         setCcInternal((d.cc_suggestions || []).map((p) => p.email));
@@ -66,8 +69,13 @@ export default function EmailComposeModal({ open, onClose, title, previewUrl, se
   // the text as it will read: the typed opening line replaces the default one
   const text = useMemo(() => {
     if (!data) return '';
-    return message.trim() && data.message_default ? data.body_text.replace(data.message_default, message.trim()) : data.body_text;
-  }, [data, message]);
+    const body = message.trim() && data.message_default ? data.body_text.replace(data.message_default, message.trim()) : data.body_text;
+    // the signature replaces the plain sign-off under "Regards," (as the server does)
+    if (!useSignature || !signature.trim()) return body;
+    const lines = body.split('\n');
+    const at = lines.lastIndexOf('Regards,');
+    return at === -1 ? `${body}\n\n${signature.trim()}` : [...lines.slice(0, at + 1), signature.trim()].join('\n');
+  }, [data, message, useSignature, signature]);
 
   const toggle = (setter) => (email) => setter((list) => (list.includes(email) ? list.filter((e) => e !== email) : [...list, email]));
   const toggleTo = toggle(setToPicked);
@@ -83,7 +91,7 @@ export default function EmailComposeModal({ open, onClose, title, previewUrl, se
   async function send() {
     setBusy(true);
     try {
-      const { data: res } = await apiClient.post(sendUrl, { to, cc, subject: subject.trim() || undefined, message: message.trim() || undefined, ...(extraPayload ? extraPayload(extra) : {}) });
+      const { data: res } = await apiClient.post(sendUrl, { to, cc, subject: subject.trim() || undefined, message: message.trim() || undefined, ...(useSignature && signature.trim() ? { signature: signature.trim() } : {}), ...(extraPayload ? extraPayload(extra) : {}) });
       pushInfo(`One email queued to ${res.data.to.join(', ')}${res.data.cc?.length ? ` (cc ${res.data.cc.join(', ')})` : ''}`);
       // an invoice mail that went out but could not mark the invoice sent: say so, so nobody sends it twice
       if (res.data.mark_error) pushError('The email was queued, but the invoice could not be marked as sent. Do not send it again: use Mark sent on the invoice.', 'Invoice not marked sent');
@@ -170,6 +178,17 @@ export default function EmailComposeModal({ open, onClose, title, previewUrl, se
             <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-tertiary-500">Opening line <span className="font-normal normal-case text-tertiary-400">(optional - leave empty to use the standard one)</span></span>
             <textarea className={input} rows={2} maxLength={2000} value={message} placeholder={data.message_default || ''} onChange={(e) => setMessage(e.target.value)} />
           </label>
+
+          <div className="rounded-lg border border-tertiary-100 px-3 py-2.5">
+            <label className="flex cursor-pointer items-center gap-2 text-sm font-medium text-tertiary-800">
+              <input type="checkbox" checked={useSignature} onChange={(e) => setUseSignature(e.target.checked)} data-testid="email-signature-toggle" />
+              Add my signature <span className="text-xs font-normal text-tertiary-400">(optional)</span>
+            </label>
+            {useSignature && (
+              <textarea className={`${input} mt-2 font-mono text-xs`} rows={Math.min(7, Math.max(3, signature.split('\n').length + 1))} maxLength={800} value={signature} onChange={(e) => setSignature(e.target.value)} placeholder="Your name, designation, company, phone" aria-label="Signature" data-testid="email-signature" />
+            )}
+            {useSignature && <p className="mt-1 text-[11px] text-tertiary-500">Goes under &quot;Regards,&quot; in place of your name and company. Edit it for this email if you like.</p>}
+          </div>
 
           <div>
             <button type="button" className="text-xs font-medium text-primary-700 hover:underline" onClick={() => setShowText((v) => !v)} aria-expanded={showText}>{showText ? 'Hide' : 'Show'} the full email</button>

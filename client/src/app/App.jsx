@@ -95,6 +95,7 @@ const AcconcyDealDetailPage = lazyPage(() => import('../pages/acconcy/AcconcyDea
 const AcconcyFinancePage = lazyPage(() => import('../pages/acconcy/AcconcyFinancePage.jsx'));
 const AcconcyFinancialsPage = lazyPage(() => import('../pages/acconcy/AcconcyFinancialsPage.jsx'));
 const AcconcyInvestmentsPage = lazyPage(() => import('../pages/acconcy/AcconcyInvestmentsPage.jsx'));
+const AcconcyAssetsPage = lazyPage(() => import('../pages/acconcy/AcconcyInvestmentsPage.jsx').then((m) => ({ default: m.AcconcyAssetsPage })));
 const AcconcySalariesPage = lazyPage(() => import('../pages/acconcy/AcconcySalariesPage.jsx'));
 const AcconcyReportsPage = lazyPage(() => import('../pages/acconcy/AcconcyReportsPage.jsx'));
 const AcconcyTasksPage = lazyPage(() => import('../pages/acconcy/AcconcyTasksPage.jsx'));
@@ -162,6 +163,7 @@ const DelphicOneTeamPage = lazyPage(() => import('../pages/delphicone/DelphicOne
 const PlatformPage = lazyPage(() => import('../pages/platform/PlatformPage.jsx'));
 import { isNovarexOrg } from '../lib/novarex/useNovarex.js';
 import { isAcconcyOrg } from '../lib/acconcy/useAcconcy.js';
+import { applyServiceSet } from '../lib/acconcy/meta.js';
 import { isFoundationOrg } from '../lib/foundation/useFoundation.js';
 import { canSeeMeetingsCalendar } from '../lib/departments.js';
 import { isProductWorkspace } from '../lib/productWorkspace.js';
@@ -322,6 +324,8 @@ function RequireAcconcy({ children }) {
   if (loading) return <LoadingScreen />;
   if (!user) return <Navigate to="/login" replace />;
   if (!isAcconcyOrg(user)) return <Navigate to="/" replace />;
+  // the open company's services (Acconcy Finance or Aurenza Advisory) for every picker and filter below
+  applyServiceSet(user.active_org.enabled_modules);
   return children;
 }
 
@@ -508,6 +512,7 @@ export default function App() {
         <Route path="acconcy/finance" element={<RequireAcconcy><AcconcyFinancePage /></RequireAcconcy>} />
         <Route path="acconcy/financials" element={<RequireAcconcy><AcconcyFinancialsPage /></RequireAcconcy>} />
         <Route path="acconcy/investments" element={<RequireAcconcy><AcconcyInvestmentsPage /></RequireAcconcy>} />
+        <Route path="acconcy/assets" element={<RequireAcconcy><AcconcyAssetsPage /></RequireAcconcy>} />
         <Route path="acconcy/salaries" element={<RequireAcconcy><AcconcySalariesPage /></RequireAcconcy>} />
         <Route path="acconcy/reports" element={<RequireAcconcy><AcconcyReportsPage /></RequireAcconcy>} />
         <Route path="acconcy/tasks" element={<RequireAcconcy><AcconcyTasksPage /></RequireAcconcy>} />

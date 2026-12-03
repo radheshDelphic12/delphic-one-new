@@ -1,4 +1,5 @@
 import { createContext, useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import { X } from 'lucide-react';
 
@@ -75,7 +76,8 @@ export default function Drawer({
   const headerClass = TONE_HEADER[tone] || TONE_HEADER.default;
   const accentClass = TONE_ACCENT[tone] || TONE_ACCENT.default;
 
-  return (
+  // drawn on <body>: nothing on the page (an animation, transform, blur or spacing on a parent) can clip or move it
+  return createPortal(
     <AnimatePresence>
       {open && (
         <div className="fixed inset-0 z-50 flex justify-end">
@@ -124,6 +126,7 @@ export default function Drawer({
           </motion.aside>
         </div>
       )}
-    </AnimatePresence>
+    </AnimatePresence>,
+    document.body,
   );
 }

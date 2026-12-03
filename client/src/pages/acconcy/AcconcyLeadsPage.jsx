@@ -56,7 +56,7 @@ function LeadForm({ initial, pickers, canOwner, onSubmit, onCancel, saving }) {
         <DateInput label="Expected start" value={v.expected_start} onChange={set('expected_start')} />
         <DateInput label="Expected end" value={v.expected_end} onChange={set('expected_end')} />
       </Section>
-      <Section title="Description / deal details" hint="Client requirement, investment opportunity, consulting requirement, transaction details, financial or valuation requirement, commercial terms, special conditions.">
+      <Section title="Description / deal details" hint={SERVICE_TYPES.some((t) => t.value === 'gold_silver') ? 'Client requirement, investment opportunity, consulting requirement, transaction details, financial or valuation requirement, commercial terms, special conditions.' : 'Client requirement, scope of the engagement, deliverables, timelines, commercial terms, special conditions.'}>
         <Area label="Description / deal details" className="sm:col-span-2" rows={10} value={v.description} onChange={set('description')} maxLength={20000} />
         <Area label="Notes" className="sm:col-span-2" rows={3} value={v.notes} onChange={set('notes')} maxLength={4000} />
       </Section>

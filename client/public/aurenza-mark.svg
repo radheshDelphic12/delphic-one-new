@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64" role="img" aria-label="Aurenza Advisory">
+  <g transform="translate(6 6)">
+    <path d="M26 2 L50 50 H39 L26 22 L13 50 H2 Z" fill="#1B2F5B"/>
+    <path d="M18 38 H34 L37 44 H15 Z" fill="#1F9E95"/>
+    <circle cx="26" cy="8" r="4" fill="#C9A24A"/>
+  </g>
+</svg>

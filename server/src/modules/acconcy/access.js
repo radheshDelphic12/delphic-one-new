@@ -1,4 +1,5 @@
 const prisma = require('../../config/db');
+const { hasInvestments } = require('./serviceTypes');
 const { fail } = require('../../utils/response');
 
 // Acconcy's own role model. Org-membership `admin` is a Acconcy admin; everyone else takes the
@@ -33,7 +34,9 @@ async function axAccess(req, res, next) {
   try {
     const { role, person_id } = await resolveAxRole(req.user);
     if (!role) return fail(res, 403, 'No Acconcy access for this account');
-    req.ax = { role, person_id, caps: capsFor(role) };
+    // a company with no investment service (Aurenza Advisory) has no Investments section at all
+    const caps = (await hasInvestments(req.user.org_id)) ? capsFor(role) : capsFor(role).filter((c) => c !== 'investments');
+    req.ax = { role, person_id, caps };
     return next();
   } catch (err) {
     return next(err);

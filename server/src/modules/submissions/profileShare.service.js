@@ -1,4 +1,5 @@
 const fs = require('fs');
+const { signatureFor, applySignature } = require('../../lib/email/signature');
 const path = require('path');
 const prisma = require('../../config/db');
 const env = require('../../config/env');
@@ -153,6 +154,7 @@ async function preview(orgId, user, submissionId) {
     subject: defaultSubject(sub),
     message_default: label(composeText({ sub, recipientName: '', message: '', sender: user, orgName }).split('\n')[2]),
     body_text: composeText({ sub, recipientName: contacts[0]?.name || '', message: '', sender: user, orgName }),
+    signature_default: await signatureFor(orgId, user, orgName),
     sender: { name: user.name || null, email: user.email || null },
     // client CVs already made for this submission (the dialog offers one as the attachment instead of the original resume)
     client_cvs: await clientCvs(sub.id),
@@ -194,7 +196,7 @@ async function attachmentFile(orgId, user, submissionId, { document_id } = {}) {
 }
 
 /** Validates the resume again, then queues ONE email to everyone with the resume attached (a copy: the outbox deletes its file once sent). */
-async function send(orgId, user, submissionId, { to, cc, subject, message, cc_me, attach_document_id }) {
+async function send(orgId, user, submissionId, { to, cc, subject, message, signature, cc_me, attach_document_id }) {
   const sub = await loadSubmission(orgId, submissionId);
   if (!sub) return { error: 'not_found' };
   if (!mayShare(user, sub)) return { error: 'not_yours' };
@@ -232,7 +234,7 @@ async function send(orgId, user, submissionId, { to, cc, subject, message, cc_me
     to: recipients,
     cc: ccPeople,
     subject: mailSubject,
-    text: composeText({ sub, recipientName: greetingName(recipients), message, sender: user, orgName }),
+    text: applySignature(composeText({ sub, recipientName: greetingName(recipients), message, sender: user, orgName }), signature),
     attachment: { path: copy, name: att.name },
   });
   if (!row) { fs.promises.unlink(copy).catch(() => {}); return { error: 'not_queued' }; }

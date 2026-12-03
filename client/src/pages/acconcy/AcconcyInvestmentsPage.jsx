@@ -405,6 +405,19 @@ function InvestmentsTab({ me }) {
   );
 }
 
+/** Assets on their own, for a company that holds no investments (Aurenza Advisory): their value counts in the valuation. */
+export function AcconcyAssetsPage() {
+  const { me, loading } = useAcconcy();
+  if (loading) return <div className="py-10 text-center text-sm text-tertiary-500">Loading...</div>;
+  if (axCan(me, 'investments')) return <Navigate to="/acconcy/investments" replace />;
+  if (!axCan(me, 'valuation')) return <Navigate to="/acconcy" replace />;
+  return (
+    <div className="mt-4 space-y-4">
+      <AssetsTab me={me} />
+    </div>
+  );
+}
+
 export default function AcconcyInvestmentsPage() {
   const { me, loading } = useAcconcy();
   const [tab, setTab] = useState('investments');

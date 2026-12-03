@@ -181,6 +181,7 @@ const shareSendSchema = z.object({
   cc: z.array(z.string().trim().max(200)).max(15).optional(),
   subject: z.string().trim().max(200).optional(),
   message: z.string().trim().max(2000).optional(),
+  signature: z.string().max(800).optional(), // added under 'Regards,' only when the sender ticks 'Add my signature'
   cc_me: z.boolean().optional(),
   attach_document_id: z.string().uuid().optional(),
 });

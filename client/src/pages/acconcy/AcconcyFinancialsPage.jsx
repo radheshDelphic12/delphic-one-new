@@ -20,6 +20,8 @@ function Th({ children, right }) {
 }
 
 function ServiceTab({ pickers, deals }) {
+  const { me } = useAcconcy();
+  const holdsInvestments = axCan(me, 'investments');
   const { pushError } = useAlerts();
   const [f, setF] = useState(BLANK_FILTERS);
   const [rows, setRows] = useState(null);
@@ -27,8 +29,8 @@ function ServiceTab({ pickers, deals }) {
   const set = (k, v) => setF((c) => ({ ...c, [k]: v }));
   useEffect(() => {
     const q = financeQuery(f);
-    Promise.all([acconcyApi.serviceReport(q), acconcyApi.investmentReport(q).catch(() => null)]).then(([r, i]) => { setRows(r); setInv(i); }, (e) => pushError(acconcyError(e, 'Could not load the report'), 'Load failed'));
-  }, [f, pushError]);
+    Promise.all([acconcyApi.serviceReport(q), holdsInvestments ? acconcyApi.investmentReport(q).catch(() => null) : null]).then(([r, i]) => { setRows(r); setInv(i); }, (e) => pushError(acconcyError(e, 'Could not load the report'), 'Load failed'));
+  }, [f, holdsInvestments, pushError]);
   const sum = (key) => (rows || []).reduce((a, r) => a + r[key], 0);
   return (
     <div className="space-y-4">
@@ -52,6 +54,8 @@ function ServiceTab({ pickers, deals }) {
               </tbody>
             </table>
           </section>
+          {/* a company with no investments (the report is refused, inv stays null) shows no investment table */}
+          {inv && (
           <section className={`${card} overflow-x-auto`}>
             <h3 className="mb-1 font-heading text-sm font-semibold text-tertiary-900">Investments by service</h3>
             <p className="mb-2 text-xs text-tertiary-500">Unrealised gain is shown here but never counted as revenue. Only realised gains reach the revenue above.</p>
@@ -65,6 +69,7 @@ function ServiceTab({ pickers, deals }) {
               </tbody>
             </table>
           </section>
+          )}
         </>
       )}
     </div>
@@ -72,6 +77,7 @@ function ServiceTab({ pickers, deals }) {
 }
 
 function FormulaSettings({ formula, onSaved }) {
+  const { me } = useAcconcy();
   const { pushError, pushSuccess } = useAlerts();
   const [v, setV] = useState({ profit: formula.profit, asset: formula.asset_value, investments: formula.include_investments, reason: '' });
   const [saving, setSaving] = useState(false);
@@ -94,7 +100,7 @@ function FormulaSettings({ formula, onSaved }) {
     <form onSubmit={save} className={`${card} grid gap-3 sm:grid-cols-2 lg:grid-cols-5 lg:items-end`}>
       <Num label="Profit multiplier" value={v.profit} onChange={(x) => setV((c) => ({ ...c, profit: x }))} required />
       <Num label="Asset multiplier" value={v.asset} onChange={(x) => setV((c) => ({ ...c, asset: x }))} required />
-      <label className="flex items-center gap-2 pb-2 text-sm"><input type="checkbox" checked={v.investments} onChange={(e) => setV((c) => ({ ...c, investments: e.target.checked }))} />Count investments as assets</label>
+      {axCan(me, 'investments') && <label className="flex items-center gap-2 pb-2 text-sm"><input type="checkbox" checked={v.investments} onChange={(e) => setV((c) => ({ ...c, investments: e.target.checked }))} />Count investments as assets</label>}
       <Text label="Reason (audited)" value={v.reason} onChange={(x) => setV((c) => ({ ...c, reason: x }))} maxLength={500} />
       <button type="submit" className="btn-primary inline-flex items-center justify-center gap-1.5" disabled={saving}><Save className="h-4 w-4" />Save formula</button>
     </form>
@@ -131,7 +137,7 @@ function ValuationTab({ me }) {
         <Kpi label="Change" value={data.change === null ? '-' : <Money v={data.change} signed />} />
         <Kpi label="Profit" value={<Money v={c.profit} signed />} hint="of the month" />
         <Kpi label="Profit component" value={<Money v={c.profit_component} signed />} hint={`x ${c.profit_multiplier}`} />
-        <Kpi label="Asset value" value={<Money v={c.asset_value} />} hint={`Assets ${Math.round(c.asset_breakdown.assets).toLocaleString('en-IN')} · investments ${Math.round(c.asset_breakdown.investments).toLocaleString('en-IN')}`} />
+        <Kpi label="Asset value" value={<Money v={c.asset_value} />} hint={axCan(me, 'investments') ? `Assets ${Math.round(c.asset_breakdown.assets).toLocaleString('en-IN')} · investments ${Math.round(c.asset_breakdown.investments).toLocaleString('en-IN')}` : 'assets the company owns'} />
         <Kpi label="Asset component" value={<Money v={c.asset_component} />} hint={`x ${c.asset_multiplier}`} />
         <Kpi label="Valuation date" value={dateLabel(new Date().toISOString())} hint="today" />
       </div>

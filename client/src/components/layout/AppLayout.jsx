@@ -27,7 +27,7 @@ import { zephyrNavFor } from '../../lib/zephyr/sections.js';
 import { gulatiNavFor } from '../../lib/gulati/sections.js';
 import { isGulatiOrg, useGulati, gxCan } from '../../lib/gulati/useGulati.js';
 import { acconcyNavFor } from '../../lib/acconcy/sections.js';
-import { isAcconcyOrg, useAcconcy, axCan } from '../../lib/acconcy/useAcconcy.js';
+import { isAcconcyOrg, isAurenzaOrg, useAcconcy, axCan } from '../../lib/acconcy/useAcconcy.js';
 import { foundationNavFor } from '../../lib/foundation/sections.js';
 import { isFoundationOrg, useFoundation, fxCan } from '../../lib/foundation/useFoundation.js';
 import { zklyreraNavFor } from '../../lib/zklyrera/sections.js';
@@ -139,6 +139,7 @@ export default function AppLayout() {
   const isGroupPath = isGroupSuperadmin && pathname.startsWith('/group-overview');
   const { me: gxMe } = useGulati();
   const isAcconcy = isAcconcyOrg(user);
+  const isAurenza = isAurenzaOrg(user);
   const { me: axMe } = useAcconcy();
   const isFoundation = isFoundationOrg(user);
   const { me: fxMe } = useFoundation();
@@ -172,7 +173,7 @@ export default function AppLayout() {
         return [...foundationNavFor(fxMe), ...setup, ...(isAdminUser(user) ? HIRING_NAV : []), ...ZEPHYR_EXTRA_NAV];
       }
       if (isAcconcy) {
-        const setup = axCan(axMe, 'settings') ? [{ to: '/acconcy/settings', label: 'Acconcy setup', icon: Settings }] : [];
+        const setup = axCan(axMe, 'settings') ? [{ to: '/acconcy/settings', label: 'Company setup', icon: Settings }] : [];
         return [...acconcyNavFor(axMe), ...setup, ...(isAdminUser(user) ? HIRING_NAV : []), ...ZEPHYR_EXTRA_NAV];
       }
       if (isGulati) {
@@ -260,12 +261,13 @@ export default function AppLayout() {
     return () => document.documentElement.classList.remove('theme-foundation');
   }, [isFoundation, isGroupPath]);
 
-  // Acconcy gets the plum palette of its logo.
+  // Acconcy gets the plum palette of its logo; Aurenza Advisory (same workspace) its navy and teal.
   useEffect(() => {
     if (!isAcconcy || isGroupPath) return undefined;
-    document.documentElement.classList.add('theme-acconcy');
-    return () => document.documentElement.classList.remove('theme-acconcy');
-  }, [isAcconcy, isGroupPath]);
+    const theme = isAurenza ? 'theme-aurenza' : 'theme-acconcy';
+    document.documentElement.classList.add(theme);
+    return () => document.documentElement.classList.remove(theme);
+  }, [isAcconcy, isAurenza, isGroupPath]);
 
   // Gulati gets its own calm green palette from the logo.
   useEffect(() => {
@@ -393,15 +395,15 @@ export default function AppLayout() {
         <Link
           to="/acconcy"
           onClick={() => setMobileOpen(false)}
-          aria-label="Acconcy Finance home"
+          aria-label={`${user?.active_org?.name || 'Acconcy Finance'} home`}
           className="group mx-3 mb-2 block overflow-hidden rounded-xl border border-primary-200 bg-gradient-to-b from-white to-primary-50 shadow-soft transition hover:shadow-card"
         >
           <div className="flex justify-center px-3 py-3">
-            <img src={user?.active_org?.logo_url || '/acconcy-logo.png'} alt={user?.active_org?.name || 'Acconcy Finance'} className="h-9 w-auto max-w-full object-contain transition group-hover:scale-105" />
+            <img src={user?.active_org?.logo_url || (isAurenza ? '/aurenza-logo.svg' : '/acconcy-logo.png')} alt={user?.active_org?.name || 'Acconcy Finance'} className="h-9 w-auto max-w-full object-contain transition group-hover:scale-105" />
           </div>
           <div className="flex items-center gap-2 px-4 pb-2">
             <span className="h-px flex-1 bg-primary-200" />
-            <span className="text-[9px] font-semibold uppercase tracking-[0.2em] text-primary-600">Finance</span>
+            <span className="text-[9px] font-semibold uppercase tracking-[0.2em] text-primary-600">{isAurenza ? 'Consulting' : 'Finance'}</span>
             <span className="h-px flex-1 bg-primary-200" />
           </div>
           <div className="h-0.5 bg-[rgb(var(--ax-gold))]" />

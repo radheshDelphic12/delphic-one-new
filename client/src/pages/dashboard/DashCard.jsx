@@ -21,9 +21,9 @@ export function DashCardHeader({ icon: Icon, title, hint, children }) {
 export const toneFor = () => 'bg-primary-50 text-primary-700 ring-1 ring-inset ring-primary-100';
 export const initialsOf = (name = '') => String(name).trim().split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0].toUpperCase()).join('') || '?';
 
-export default function DashCard({ id, className = '', testId, children }) {
+export default function DashCard({ id, className = '', testId, clip = true, children }) {
   return (
-    <section id={id} data-testid={testId} className={`flex scroll-mt-4 flex-col overflow-hidden rounded-2xl border border-tertiary-100 bg-white shadow-card ${className}`}>
+    <section id={id} data-testid={testId} className={`flex scroll-mt-4 flex-col ${clip ? 'overflow-hidden' : 'overflow-visible'} rounded-2xl border border-tertiary-100 bg-white shadow-card ${className}`}>
       {children}
     </section>
   );

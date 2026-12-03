@@ -79,6 +79,23 @@ describe('Email invoice to the customer', () => {
     expect((await get()).body.data.mark_sent_offered).toBe(false);
   });
 
+  test('the signature is optional: none unless sent, and when sent it replaces the plain sign-off under "Regards,"', async () => {
+    const pre = (await get()).body.data;
+    expect(pre.signature_default).toContain('Finance Admin');
+    expect(pre.signature_default).toContain('Delphic');
+    expect(pre.signature_default).toContain(`Email: ${ctx.adminUser.email}`);
+    // not ticked: the mail ends with the usual sign-off and no signature
+    await post({ to: ['meera@miicare.test'], mark_sent: false });
+    let row = await prisma.emailOutbox.findFirst({ where: { kind: 'invoice_email' }, orderBy: { created_at: 'desc' } });
+    expect(row.body_text.trim().endsWith('Regards,\nFinance Admin\nDelphic')).toBe(true);
+    expect(row.body_text).not.toContain('Email: ');
+    // ticked (and edited for this mail): the signature follows "Regards," once, nothing repeated
+    await post({ to: ['meera@miicare.test'], mark_sent: false, signature: 'Finance Admin\nAccounts Manager\nDelphic\nPhone: +91 90000 00000' });
+    row = await prisma.emailOutbox.findFirst({ where: { kind: 'invoice_email' }, orderBy: { created_at: 'desc' } });
+    expect(row.body_text.trim().endsWith('Regards,\nFinance Admin\nAccounts Manager\nDelphic\nPhone: +91 90000 00000')).toBe(true);
+    expect(row.body_text.match(/Finance Admin/g)).toHaveLength(1);
+  });
+
   test('a draft can be emailed without marking it sent; an invoice already sent can be emailed again (a resend)', async () => {
     const first = await post({ to: ['meera@miicare.test'], mark_sent: false });
     expect(first.body.data).toMatchObject({ queued: 1, marked_sent: false });

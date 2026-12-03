@@ -353,6 +353,7 @@ function viewRequest(r, names, { stale = false } = {}) {
     original_name: r.original_name, original_size: r.original_size, original_available: !r.original_deleted_at,
     status: r.status, signer: { id: r.signer_user_id, name: names.get(r.signer_user_id) || null }, requested_by: { id: r.requested_by, name: names.get(r.requested_by) || null },
     signed_at: r.signed_at, signed_size: r.signed_size, decline_reason: r.decline_reason, attached: Boolean(r.attached_document_id), created_at: r.created_at,
+    letter_id: r.letter_id || null, send_to: r.auto_send?.to || [], sent_at: r.sent_at || null,
     stale: r.status === 'pending' && stale,
   };
 }
@@ -459,6 +460,13 @@ async function sign(orgId, user, id, body) {
   if (r.signer_user_id !== user.id) return { error: 'not_the_signer' };
   if (r.status !== 'pending') return { error: 'not_pending' };
   if (r.original_deleted_at || !fs.existsSync(r.original_path)) return { error: 'file_removed' };
+  // a letter from People > Letters is signed in its own signature block and emailed (no placing needed)
+  if (r.letter_id) {
+    const done = await require('../letters/letterSend.service').signAndSend(orgId, user, id);
+    if (done.error) return done;
+    const row = await loadRequest(orgId, id);
+    return { request: viewRequest(row, await namesOf([row])) };
+  }
   const sig = await prisma.userSignature.findUnique({ where: { org_id_user_id: { org_id: orgId, user_id: user.id } } });
   if (!sig || !fs.existsSync(sig.image_path)) return { error: 'no_signature' };
   const disk = storage.diskReport();

@@ -46,6 +46,8 @@ const ROLE_EVENT_MATRIX = {
   pm_ticket_status_changed: { roles: TIMESHEET_ROLES, defaultInApp: true },
   pm_ticket_commented: { roles: TIMESHEET_ROLES, defaultInApp: true },
   pm_ticket_due_soon: { roles: TIMESHEET_ROLES, defaultInApp: true },
+  asset_ticket_raised: { roles: TIMESHEET_ROLES, defaultInApp: true },
+  asset_ticket_updated: { roles: TIMESHEET_ROLES, defaultInApp: true },
   timesheet_submitted: { roles: TIMESHEET_ROLES, defaultInApp: true },
   timesheet_entry_decided: { roles: TIMESHEET_ROLES, defaultInApp: true },
   timesheet_regularization_requested: { roles: TIMESHEET_ROLES, defaultInApp: true },
@@ -316,6 +318,18 @@ function renderNotification(type, ctx = {}) {
         `Regularisation ${ctx.status || 'reviewed'}`,
         `Your request for${ctx.dateLabel ? ` ${ctx.dateLabel}` : ' a locked day'} was ${ctx.status || 'reviewed'}${ctx.reason ? `: ${truncate(ctx.reason)}` : '.'}`,
         null, null, ctx
+      );
+    case 'asset_ticket_raised':
+      return envelope(
+        ctx.kind === 'problem' ? 'Asset problem reported' : 'New asset requested',
+        `${actorPrefix(ctx)}raised AT-${ctx.number} "${truncate(ctx.title)}"${ctx.forName ? ` for ${ctx.forName}` : ''}.`,
+        'asset_ticket', ctx.ticketId, ctx
+      );
+    case 'asset_ticket_updated':
+      return envelope(
+        `Asset ticket ${ctx.statusLabel || 'updated'}`,
+        `AT-${ctx.number} "${truncate(ctx.title)}" is ${ctx.statusLabel || 'updated'}${ctx.note ? `: ${truncate(ctx.note)}` : '.'}`,
+        'asset_ticket', ctx.ticketId, ctx
       );
     default:
       return envelope('Notification', 'You have a new notification.', null, null, ctx);

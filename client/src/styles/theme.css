@@ -299,6 +299,30 @@
   --ax-gold: 176 141 60;
 }
 
+/* Aurenza Advisory (consulting, on the Acconcy workspace): navy and teal from its logo. */
+.theme-aurenza {
+  --p-50: 240 245 251;
+  --p-100: 222 232 246;
+  --p-200: 190 208 235;
+  --p-300: 146 172 214;
+  --p-400: 96 128 186;
+  --p-500: 60 92 156;
+  --p-600: 39 66 124;
+  --p-700: 27 47 91;
+  --p-800: 22 38 74;
+  --p-900: 16 28 56;
+
+  --color-bg: 247 249 252;
+  --color-sidebar: 236 241 248;
+  --color-border: 215 224 237;
+  --color-border-subtle: 228 234 243;
+  --zx-surface: 252 253 254;
+  --color-primary: 27 47 91;
+  --color-primary-soft: 240 245 251;
+
+  --ax-gold: 31 158 149;
+}
+
 .theme-acconcy .dashboard-canvas-glow {
   background-image:
     radial-gradient(ellipse 70% 55% at 12% -5%, rgb(114 47 80 / 0.07), transparent 58%),
@@ -393,6 +417,30 @@
   --color-primary-soft: 251 243 247;
 
   --ax-gold: 176 141 60;
+}
+
+/* Aurenza Advisory (consulting, on the Acconcy workspace): navy and teal from its logo. */
+.theme-aurenza {
+  --p-50: 240 245 251;
+  --p-100: 222 232 246;
+  --p-200: 190 208 235;
+  --p-300: 146 172 214;
+  --p-400: 96 128 186;
+  --p-500: 60 92 156;
+  --p-600: 39 66 124;
+  --p-700: 27 47 91;
+  --p-800: 22 38 74;
+  --p-900: 16 28 56;
+
+  --color-bg: 247 249 252;
+  --color-sidebar: 236 241 248;
+  --color-border: 215 224 237;
+  --color-border-subtle: 228 234 243;
+  --zx-surface: 252 253 254;
+  --color-primary: 27 47 91;
+  --color-primary-soft: 240 245 251;
+
+  --ax-gold: 31 158 149;
 }
 
 .theme-acconcy .dashboard-canvas-glow {

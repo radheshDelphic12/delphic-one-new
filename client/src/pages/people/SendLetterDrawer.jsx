@@ -1,0 +1,132 @@
+import { useEffect, useState } from 'react';
+import { CheckCircle2, Clock, FileSignature, Mail, Send, Stamp } from 'lucide-react';
+import apiClient from '../../lib/apiClient.js';
+import { useAuth } from '../../lib/authContext.jsx';
+import { useAlerts } from '../../lib/alerts/alertContext.jsx';
+import { apiErrorMessage } from '../../lib/alerts/apiErrorMessage.js';
+import Drawer from '../../components/ui/Drawer.jsx';
+
+const input = 'mt-1 w-full rounded-xl border border-tertiary-200 px-3 py-2 text-sm focus:border-primary-500 focus:outline-none focus:ring-2 focus:ring-primary-100';
+const label = 'block text-xs font-medium text-tertiary-600';
+const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const list = (text) => String(text || '').split(/[,;\s]+/).map((s) => s.trim().toLowerCase()).filter(Boolean);
+const when = (v) => (v ? new Date(v).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '');
+
+/**
+ * People > Letters > "Sign & send": one step instead of download - sign - download - email. The letter goes to the signatory; when they
+ * press "Sign & send" (Documents > Sign documents) it is signed with their saved signature (and the company stamp) and emailed to the
+ * person's company email, and a signed copy is saved on their file. If you are the signatory, it is signed and sent straight away.
+ */
+export default function SendLetterDrawer({ letter, onClose, onDone }) {
+  const { user } = useAuth();
+  const { pushError, pushSuccess } = useAlerts();
+  const [data, setData] = useState(null);
+  const [v, setV] = useState(null);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (!letter) return undefined;
+    let live = true;
+    setData(null); setV(null);
+    apiClient.get(`/letters/${letter.id}/send`)
+      .then(({ data: res }) => {
+        if (!live) return;
+        const d = res.data;
+        setData(d);
+        setV({ signer: d.default_signer_id || '', to: d.to.join(', '), cc: d.cc.join(', '), subject: d.subject, message: d.message, stamp: d.has_stamp });
+      })
+      .catch((err) => { if (live) { pushError(apiErrorMessage(err, 'Could not open'), 'Something went wrong'); onClose(); } });
+    return () => { live = false; };
+  }, [letter]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const set = (k) => (e) => setV((c) => ({ ...c, [k]: e.target.type === 'checkbox' ? e.target.checked : e.target.value }));
+  const toList = v ? list(v.to) : [];
+  const ccList = v ? list(v.cc) : [];
+  const badEmail = [...toList, ...ccList].find((e) => !EMAIL.test(e));
+  const iSign = v && v.signer === user?.id;
+  const waiting = data?.request?.status === 'pending';
+  const signerName = data?.signers.find((s) => s.id === v?.signer)?.name || 'the signatory';
+  const canSend = Boolean(v) && !busy && !waiting && v.signer && toList.length > 0 && !badEmail && v.subject.trim();
+
+  async function send() {
+    setBusy(true);
+    try {
+      const { data: res } = await apiClient.post(`/letters/${letter.id}/send`, { signer_user_id: v.signer, to: toList, cc: ccList, subject: v.subject.trim(), message: v.message.trim() || undefined, stamp: Boolean(v.stamp) });
+      if (res.data.status === 'sent') pushSuccess(`Signed and emailed to ${res.data.sent_to.join(', ')}`);
+      else pushSuccess(`Sent to ${signerName} to sign. It is emailed to ${toList.join(', ')} as soon as it is signed.`);
+      onDone?.();
+      onClose();
+    } catch (err) {
+      pushError(apiErrorMessage(err, 'Could not send the letter'), 'Not sent');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Drawer
+      open={Boolean(letter)}
+      onClose={onClose}
+      size="md"
+      tone="create"
+      title={<span className="inline-flex items-center gap-2"><FileSignature className="h-4 w-4 text-primary-600" />Sign &amp; send</span>}
+      footer={<><button type="button" className="btn-secondary" onClick={onClose} disabled={busy}>Cancel</button><button type="button" className="btn-primary inline-flex items-center gap-2" disabled={!canSend} onClick={send} data-testid="letter-send">{busy ? 'Sending…' : iSign ? <><Send className="h-4 w-4" />Sign &amp; send now</> : <><Send className="h-4 w-4" />Send to {signerName} to sign</>}</button></>}
+    >
+      {!data || !v ? <p className="py-8 text-center text-sm text-tertiary-500">Loading…</p> : (
+        <div className="space-y-4 text-sm">
+          <div className="rounded-xl border border-tertiary-100 bg-tertiary-50/60 px-3 py-2.5">
+            <p className="font-semibold text-tertiary-900">{data.letter.template_name} · {data.letter.recipient_name}</p>
+            <p className="text-xs text-tertiary-500">Ref {data.letter.serial_number}</p>
+          </div>
+
+          {/* what happens, in three steps */}
+          <ol className="divide-y divide-tertiary-100 rounded-xl border border-tertiary-100 bg-white" aria-label="What happens">
+            {[
+              [FileSignature, iSign ? 'You sign it' : `${signerName} signs it`, iSign ? 'now, with your saved signature' : 'with one click, from Documents > Sign documents'],
+              [Stamp, 'Signature and stamp', 'are placed under "Yours sincerely"'],
+              [Mail, 'Emailed and saved', 'to the person, and a signed copy on their file'],
+            ].map(([Icon, t, s], i) => (
+              <li key={t} className="flex items-center gap-3 px-3 py-2">
+                <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-primary-50 text-[11px] font-bold text-primary-700 ring-1 ring-inset ring-primary-100">{i + 1}</span>
+                <Icon className="h-4 w-4 shrink-0 text-primary-600" />
+                <span className="min-w-0 text-xs"><b className="font-semibold text-tertiary-900">{t}</b> <span className="text-tertiary-500">{s}</span></span>
+              </li>
+            ))}
+          </ol>
+
+          {data.request && (
+            <div className={`flex items-start gap-2 rounded-xl px-3 py-2 text-xs ${waiting ? 'bg-amber-50 text-amber-800' : 'bg-emerald-50 text-emerald-800'}`}>
+              {waiting ? <Clock className="mt-0.5 h-4 w-4 shrink-0" /> : <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />}
+              <span>{waiting ? `Waiting for ${data.request.signer.name || 'the signatory'} to sign (sent ${when(data.request.requested_at)}). It goes to ${data.request.to.join(', ')} as soon as it is signed.` : data.request.sent_at ? `Signed by ${data.request.signer.name} and emailed to ${data.request.to.join(', ')} on ${when(data.request.sent_at)}. You can send it again.` : `Last request: ${data.request.status}.`}</span>
+            </div>
+          )}
+
+          {data.signers.length === 0 ? (
+            <p className="rounded-xl bg-amber-50 px-3 py-2 text-amber-800">Nobody has saved a signature yet. The signatory adds it once in Documents &gt; Sign documents &gt; My signature.</p>
+          ) : (
+            <label className={label}>Signed by
+              <select className={input} value={v.signer} onChange={set('signer')} data-testid="letter-send-signer">
+                {data.signers.map((s) => <option key={s.id} value={s.id}>{s.name}{s.id === user?.id ? ' (you)' : ''}</option>)}
+              </select>
+            </label>
+          )}
+          <label className={`flex items-center gap-2 text-sm ${data.has_stamp ? 'text-tertiary-800' : 'text-tertiary-400'}`}>
+            <input type="checkbox" checked={Boolean(v.stamp)} disabled={!data.has_stamp} onChange={set('stamp')} />
+            Put the company stamp beside the signature {!data.has_stamp && <span className="text-xs">(no stamp uploaded yet)</span>}
+          </label>
+
+          <label className={label}>Send to <span className="font-normal text-tertiary-400">(their company email; separate several with commas)</span>
+            <input className={input} value={v.to} onChange={set('to')} data-testid="letter-send-to" />
+          </label>
+          <label className={label}>CC <span className="font-normal text-tertiary-400">(optional)</span>
+            <input className={input} value={v.cc} onChange={set('cc')} />
+          </label>
+          {badEmail && <p className="text-xs text-red-600">&quot;{badEmail}&quot; is not a valid email address.</p>}
+          <label className={label}>Subject<input className={input} value={v.subject} maxLength={200} onChange={set('subject')} /></label>
+          <label className={label}>Message<textarea className={input} rows={3} maxLength={2000} value={v.message} onChange={set('message')} /></label>
+          <p className="text-[11px] text-tertiary-500">The signed PDF ({data.file_name}) is attached. Every send is recorded in the audit log.</p>
+        </div>
+      )}
+    </Drawer>
+  );
+}

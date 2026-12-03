@@ -1,4 +1,5 @@
 import { useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 
 const PANEL_WIDTH = 320;
 
@@ -50,7 +51,8 @@ export default function ProjectsHover({ projects, title, children, onOpen }) {
       aria-label={`${title}: ${projects.map((p) => p.name).join(', ')}`}
     >
       {children}
-      {pos && (
+      {/* on <body>, so neither the table's scroll box nor a parent transform can clip or move it */}
+      {pos && createPortal(
         <span
           role="tooltip"
           className="fixed z-50 block max-h-72 overflow-y-auto rounded-xl border border-tertiary-100 bg-white p-2 text-left shadow-soft"
@@ -73,7 +75,8 @@ export default function ProjectsHover({ projects, title, children, onOpen }) {
               )}
             </span>
           ))}
-        </span>
+        </span>,
+        document.body,
       )}
     </span>
   );

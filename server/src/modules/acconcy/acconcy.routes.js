@@ -23,7 +23,7 @@ const investments = require('./investments.service');
 const investees = require('./investees.service');
 const funds = require('./funds.service');
 const salaries = require('./salaries.service');
-const { SERVICE_TYPES } = require('./serviceTypes');
+const { serviceTypesFor } = require('./serviceTypes');
 
 const router = express.Router();
 router.use(authenticate, requireOrgMembership, requireModule('acconcy'), axAccess);
@@ -90,7 +90,7 @@ const A = asyncHandler;
 const can = axAuthorize;
 
 router.get('/me', A(async (req, res) => ok(res, await core.me(req))));
-router.get('/service-types', A(async (req, res) => ok(res, SERVICE_TYPES)));
+router.get('/service-types', A(async (req, res) => ok(res, await serviceTypesFor(req.user.org_id))));
 
 // --- settings, masters (admin edits; readers need the matching capability) ---
 router.get('/settings', can('settings'), A(async (req, res) => ok(res, await core.getSettings(orgId(req)))));

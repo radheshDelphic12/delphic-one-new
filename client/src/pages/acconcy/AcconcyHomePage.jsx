@@ -46,7 +46,8 @@ export default function AcconcyHomePage() {
   const p = d?.pipeline;
   const fin = d?.financial;
   const perf = d?.performance;
-  const inv = fin?.investments;
+  // a company with no investments (Aurenza Advisory) shows no investment block
+  const inv = axCan(me, 'investments') ? fin?.investments : null;
   const val = fin?.valuation;
 
   return (
@@ -54,7 +55,7 @@ export default function AcconcyHomePage() {
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h1 className="font-heading text-xl font-semibold text-tertiary-900">{greeting()}, {user?.name?.split(' ')[0] || 'there'}</h1>
-          <p className="text-sm text-tertiary-500">Acconcy Finance overview. Every number opens the records behind it.</p>
+          <p className="text-sm text-tertiary-500">{user?.active_org?.name || 'Acconcy Finance'} overview. Every number opens the records behind it.</p>
         </div>
         <div className="flex flex-wrap items-end gap-3">
           <Select label="Service" value={f.service_type} onChange={(v) => setF((c) => ({ ...c, service_type: v }))} options={SERVICE_TYPES.map((t) => ({ value: t.value, label: t.label }))} blank="All services" />

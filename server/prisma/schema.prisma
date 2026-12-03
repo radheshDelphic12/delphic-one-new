@@ -384,6 +384,8 @@ enum NotificationType {
   whistleblower_new
   whistleblower_update
   vendor_candidate_submitted
+  asset_ticket_raised
+  asset_ticket_updated
 }
 
 enum NotificationEntityType {
@@ -396,6 +398,7 @@ enum NotificationEntityType {
   resignation
   whistle_case
   vendor_submission
+  asset_ticket
 }
 
 enum HistoryEntityType {
@@ -3953,6 +3956,32 @@ model Asset {
   @@index([org_membership_id])
   @@index([location_id])
   @@map("assets")
+}
+
+// People > My assets: an employee asks for a new asset or reports a problem with one they hold; whoever manages assets works it.
+model AssetTicket {
+  id                String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  org_id            String    @db.Uuid
+  number            Int // per company, shown as AT-12
+  kind              String // new_asset | problem
+  asset_id          String?   @db.Uuid // the asset the problem is with
+  asset_type        String? // what is wanted (laptop, monitor, ...) or the type of the asset with the problem
+  title             String
+  description       String?
+  priority          String    @default("normal") // low | normal | high
+  status            String    @default("open") // open | in_progress | resolved | rejected | cancelled
+  org_membership_id String    @db.Uuid // who it is for
+  raised_by         String    @db.Uuid
+  handled_by        String?   @db.Uuid
+  resolution_note   String?
+  resolved_at       DateTime?
+  created_at        DateTime  @default(now())
+  updated_at        DateTime  @default(now()) @updatedAt
+
+  @@unique([org_id, number])
+  @@index([org_id, status])
+  @@index([org_membership_id])
+  @@map("asset_tickets")
 }
 
 // Finance → Project P&L: how many INR one unit of a foreign currency is worth,
@@ -9959,6 +9988,9 @@ model Letter {
   signatory_name    String?
   signatory_title   String?
   issued_on         DateTime  @db.Date
+  // "Sign & send": when the signed letter was emailed and to whom
+  sent_at           DateTime?
+  sent_to           String?
   status            String    @default("issued") // issued | cancelled
   cancelled_reason  String?
   cancelled_by      String?   @db.Uuid
@@ -10882,10 +10914,16 @@ model SignatureRequest {
   signed_at            DateTime?
   decline_reason       String?
   attached_document_id String?   @db.Uuid
+  // a letter sent for signature from People > Letters ("Sign & send"): once signed, the signed letter is emailed to auto_send.to
+  // ({ to, cc, subject, message, stamp }) and saved on the employee; sent_at = when that email was queued
+  letter_id            String?   @db.Uuid
+  auto_send            Json?
+  sent_at              DateTime?
   created_at           DateTime  @default(now())
 
   @@index([org_id, status])
   @@index([signer_user_id, status])
+  @@index([letter_id])
   @@map("signature_requests")
 }
 

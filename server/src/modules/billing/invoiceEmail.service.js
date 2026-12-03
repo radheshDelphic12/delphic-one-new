@@ -1,4 +1,5 @@
 const fs = require('fs');
+const { signatureFor, applySignature } = require('../../lib/email/signature');
 const path = require('path');
 const prisma = require('../../config/db');
 const env = require('../../config/env');
@@ -116,6 +117,7 @@ async function preview(orgId, user, invoiceId, mode = 'invoice') {
     subject: defaultSubject(mode, invoice, orgName),
     message_default: composeText({ mode, invoice, recipientName: '', message: '', sender: user, orgName }).split('\n')[2],
     body_text: composeText({ mode, invoice, recipientName: contacts[0]?.name || '', message: '', sender: user, orgName }),
+    signature_default: await signatureFor(orgId, user, orgName),
     pdf_name: `${fileSafe(invoice.invoice_number)}.pdf`,
     sender: { name: user.name || null, email: user.email || null },
     mark_sent_offered: mode === 'invoice' && invoice.status === 'draft',
@@ -124,7 +126,7 @@ async function preview(orgId, user, invoiceId, mode = 'invoice') {
 }
 
 /** Queues ONE email to every recipient (CC on it) with the invoice PDF attached; a draft is marked sent in the same step when asked to. */
-async function send(orgId, user, invoiceId, { mode = 'invoice', to, cc, subject, message, cc_me, mark_sent, next_followup_date }) {
+async function send(orgId, user, invoiceId, { mode = 'invoice', to, cc, subject, message, signature, cc_me, mark_sent, next_followup_date }) {
   const got = await load(orgId, invoiceId, mode);
   if (got.error) return got;
   const invoice = got.invoice;
@@ -166,7 +168,7 @@ async function send(orgId, user, invoiceId, { mode = 'invoice', to, cc, subject,
     to: recipients,
     cc: ccPeople,
     subject: mailSubject,
-    text: composeText({ mode, invoice, recipientName: greetingName(recipients), message, sender: user, orgName }),
+    text: applySignature(composeText({ mode, invoice, recipientName: greetingName(recipients), message, sender: user, orgName }), signature),
     attachment: { path: file, name: fileName },
   });
   if (!row) { fs.promises.unlink(file).catch(() => {}); return { error: 'not_queued' }; }

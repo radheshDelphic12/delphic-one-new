@@ -22,6 +22,9 @@ export function entityLink({ entity_type, entity_id, metadata } = {}) {
       return '/submissions';
     case 'whistle_case':
       return metadata?.audience === 'reporter' ? '/speak-up?tab=mine' : '/speak-up?tab=inbox';
+    // asset tickets: the employee who raised it lands on My assets, the people who manage assets on Asset requests
+    case 'asset_ticket':
+      return metadata?.audience === 'raiser' ? '/people?section=my-assets' : '/people?section=asset-requests';
     case 'pm_ticket':
       return metadata?.project_id && entity_id ? `/pm/projects/${metadata.project_id}?ticket=${entity_id}` : '/pm';
     case 'interview_round': {

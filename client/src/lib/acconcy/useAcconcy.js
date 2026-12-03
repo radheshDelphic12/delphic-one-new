@@ -11,6 +11,11 @@ export function isAcconcyOrg(user) {
   return Boolean(user?.active_org?.enabled_modules?.includes('acconcy'));
 }
 
+/** Aurenza Advisory: the consulting company on this workspace (its own services, no investments). */
+export function isAurenzaOrg(user) {
+  return Boolean(user?.active_org?.enabled_modules?.includes('aurenza'));
+}
+
 export function axCan(me, cap) {
   return Boolean(me?.caps?.includes(cap));
 }

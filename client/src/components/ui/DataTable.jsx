@@ -1,3 +1,4 @@
+import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import Skeleton from './Skeleton.jsx';
 
@@ -215,6 +216,8 @@ export default function DataTable({
         )}
       </div>
 
+      {/* the bulk-action bar sits on <body> so a parent animation, transform or blur cannot move it off the window bottom */}
+      {createPortal(
       <AnimatePresence>
         {selectable && selected.size > 0 && actions.length > 0 && (
           <motion.div
@@ -248,7 +251,9 @@ export default function DataTable({
             </button>
           </motion.div>
         )}
-      </AnimatePresence>
+      </AnimatePresence>,
+      document.body,
+      )}
     </>
   );
 }

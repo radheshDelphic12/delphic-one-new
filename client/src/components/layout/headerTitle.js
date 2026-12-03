@@ -39,19 +39,20 @@ const GULATI_TITLES = {
 const gulatiEntry = (pathname) => (/^\/gulati\/deals\/[^/]+/.test(pathname) ? ['Trading Deal', 'Purchases, sales, expenses and profit for one deal.'] : GULATI_TITLES[pathname] || GULATI_TITLES['/gulati']);
 
 const ACCONCY_TITLES = {
-  '/acconcy': ['Dashboard', 'Lead pipeline, deals, finance, investments and company valuation.'],
-  '/acconcy/leads': ['Leads', 'Business opportunities across the six services, from first contact to won.'],
+  '/acconcy': ['Dashboard', 'Lead pipeline, deals, finance and company valuation.'],
+  '/acconcy/leads': ['Leads', 'Business opportunities across the company services, from first contact to won.'],
   '/acconcy/parties': ['Client / Vendor', 'Clients and the vendors you work with.'],
   '/acconcy/deals': ['Deals', 'Engagements after a lead is won: revenue, expenses and profit.'],
   '/acconcy/finance': ['Revenue & Expenses', 'Profit and loss and every revenue and expense entry, with filters.'],
   '/acconcy/financials': ['Financials & Valuation', 'Service-wise reports, company valuation and month close.'],
   '/acconcy/investments': ['Investments', 'Gold, silver and venture holdings, assets and realised / unrealised gain.'],
+  '/acconcy/assets': ['Assets', 'Equipment and other assets the company owns; their value counts in the company valuation.'],
   '/acconcy/salaries': ['Salaries', 'Monthly salary sheet for employees and contractors.'],
-  '/acconcy/reports': ['Reports', 'Lead, deal and investment reports.'],
+  '/acconcy/reports': ['Reports', 'Lead, deal and service reports with filters.'],
   '/acconcy/tasks': ['Tasks', 'Meetings, analysis, due diligence and follow-ups.'],
   '/acconcy/people': ['Employee / Contractor', 'People roster, logins and access roles.'],
   '/acconcy/my-work': ['My work', 'Your assigned leads, deals and tasks.'],
-  '/acconcy/settings': ['Acconcy setup', 'Valuation formula, categories, numbering and audit log.'],
+  '/acconcy/settings': ['Company setup', 'Valuation formula, categories, numbering and audit log.'],
 };
 const FOUNDATION_TITLES = {
   '/foundation': ['Dashboard', 'Campaigns, budgets, spending and projections for the foundation.'],

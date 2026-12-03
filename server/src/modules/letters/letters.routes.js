@@ -6,6 +6,7 @@ const { ok, created, fail } = require('../../utils/response');
 const asyncHandler = require('../../utils/asyncHandler');
 const prisma = require('../../config/db');
 const service = require('./letters.service');
+const letterSend = require('./letterSend.service');
 const { letterPdf, logoFor } = require('./letters.pdf');
 
 // HR letters. Which permission each route needs is in lib/access/routeRules.js (letters.view / letters.create / letters.manage).
@@ -25,10 +26,16 @@ const ERRORS = {
   recipient_required: [422, 'Choose who the letter is for'],
   recipient_not_found: [404, 'That person or vendor is not part of this company'],
   already_cancelled: [409, 'This letter is already cancelled'],
+  letter_cancelled: [409, 'This letter is cancelled; issue a new one'],
+  already_waiting: [409, 'This letter is already waiting for a signature'],
+  signer_not_found: [404, 'That signatory is not part of this company'],
+  signer_has_no_signature: [422, 'The signatory has not saved a signature yet (Documents > Sign documents > My signature)'],
+  no_stamp: [422, 'No company stamp is uploaded yet (Documents > Sign documents)'],
 };
 const problem = (res, r) => {
   if (r.error === 'missing_fields') return fail(res, 422, `Fill these first: ${r.missing.join(', ')}`, { missing: r.missing });
   if (r.error === 'bad_serial_format') return fail(res, 422, r.message);
+  if (r.error === 'bad_email') return fail(res, 422, `"${r.email}" is not a valid email address`);
   const [status, message] = ERRORS[r.error] || [400, 'Bad request'];
   return fail(res, status, message);
 };
@@ -82,6 +89,15 @@ router.get('/:id/pdf', mayRead, asyncHandler(async (req, res) => {
   const pdf = await letterPdf(r.raw, { companyName: org?.name || '', logo: logoFor(org) });
   res.set({ 'Content-Type': 'application/pdf', 'Content-Disposition': `attachment; filename="${r.raw.serial_number.replace(/[^A-Za-z0-9._-]+/g, '-')}.pdf"`, 'Cache-Control': 'private, no-store' });
   return res.send(pdf);
+}));
+// "Sign & send": the signed letter is emailed to the person it is for (see letterSend.service.js)
+router.get('/:id/send', mayIssue, asyncHandler(async (req, res) => {
+  const r = await letterSend.preview(req.user.org_id, req.user, uuid.parse(req.params.id));
+  return r.error ? problem(res, r) : ok(res, r);
+}));
+router.post('/:id/send', mayIssue, asyncHandler(async (req, res) => {
+  const r = await letterSend.send(req.user.org_id, req.user, uuid.parse(req.params.id), letterSend.sendSchema.parse(req.body || {}));
+  return r.error ? problem(res, r) : ok(res, r);
 }));
 router.post('/:id/cancel', mayIssue, asyncHandler(async (req, res) => {
   const { reason } = z.object({ reason: z.string().trim().min(3, 'Write why it is cancelled').max(300) }).parse(req.body || {});

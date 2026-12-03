@@ -35,6 +35,8 @@ const ERRORS = {
   entity_not_found: [404, 'The client, vendor or employee you tagged was not found'],
   not_the_signer: [403, 'Only the person asked to sign can sign or decline this'],
   not_pending: [409, 'This request is already done'],
+  letter_cancelled: [409, 'This letter was cancelled, so it cannot be signed'],
+  signer_has_no_signature: [422, 'Save your signature first (My signature, above)'],
   file_removed: [410, 'The original file was cleaned up to save space'],
   no_signature: [409, 'Add your signature first (Documents > Sign > My signature)'],
   no_stamp: [409, 'The company stamp is not set up yet (Documents > Sign documents > Company stamp)'],
@@ -113,6 +115,11 @@ router.get('/sign-requests/:id/signed', mayView, asyncHandler(async (req, res) =
 router.post('/sign-requests/:id/sign', maySign, asyncHandler(async (req, res) => {
   const r = await service.sign(req.user.org_id, req.user, z.string().uuid().parse(req.params.id), service.signBody.parse(req.body || {}));
   return r.error ? problem(res, r) : ok(res, r.request);
+}));
+// a letter sent from People > Letters: signed in its signature block and emailed, in one click
+router.post('/sign-requests/:id/sign-and-send', maySign, asyncHandler(async (req, res) => {
+  const r = await require('../letters/letterSend.service').signAndSend(req.user.org_id, req.user, z.string().uuid().parse(req.params.id));
+  return r.error ? problem(res, r) : ok(res, r);
 }));
 router.post('/sign-requests/:id/decline', maySign, asyncHandler(async (req, res) => {
   const { reason } = z.object({ reason: z.string().trim().min(3, 'Say why').max(500) }).parse(req.body || {});

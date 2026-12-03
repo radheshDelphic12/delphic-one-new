@@ -61,6 +61,25 @@ function getPosition() {
   });
 }
 
+// A card anchored above the check-in buttons (right-aligned, with a small arrow pointing at them). It closes on Escape or a click
+// outside it, and never moves the page underneath.
+function CheckinPopover({ onClose, children }) {
+  const ref = useRef(null);
+  useEffect(() => {
+    const onKey = (e) => { if (e.key === 'Escape') onClose(); };
+    const onDown = (e) => { if (ref.current && !ref.current.contains(e.target)) onClose(); };
+    document.addEventListener('keydown', onKey);
+    const t = setTimeout(() => document.addEventListener('mousedown', onDown), 0);
+    return () => { clearTimeout(t); document.removeEventListener('keydown', onKey); document.removeEventListener('mousedown', onDown); };
+  }, [onClose]);
+  return (
+    <div ref={ref} role="dialog" aria-modal="false" className="absolute bottom-full right-0 z-40 mb-3 w-[min(22rem,calc(100vw-2rem))] rounded-2xl border border-tertiary-200 bg-white p-4 shadow-[0_18px_50px_-12px_rgba(15,23,42,0.35)]" data-testid="checkin-popover">
+      {children}
+      <span className="absolute -bottom-1.5 right-8 h-3 w-3 rotate-45 border-b border-r border-tertiary-200 bg-white" aria-hidden="true" />
+    </div>
+  );
+}
+
 // Live camera preview that returns one JPEG on "Capture".
 function SelfieCapture({ onCapture, onCancel }) {
   const videoRef = useRef(null);
@@ -96,12 +115,12 @@ function SelfieCapture({ onCapture, onCancel }) {
   }
 
   return (
-    <div className="space-y-3 rounded-2xl border border-tertiary-200 bg-white p-4">
-      <p className="text-sm font-medium text-tertiary-900">Take a selfie to check in</p>
-      {error ? <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p> : <video ref={videoRef} autoPlay playsInline muted className="w-full max-w-sm rounded-xl bg-black" />}
-      <div className="flex gap-2">
-        {!error && <button type="button" className="btn-primary inline-flex items-center gap-2" onClick={capture}><Camera className="h-4 w-4" /> Capture and check in</button>}
-        <button type="button" className="btn-secondary" onClick={onCancel}>Cancel</button>
+    <div className="space-y-3">
+      <p className="text-sm font-semibold text-tertiary-900">Take a selfie to check in</p>
+      {error ? <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p> : <video ref={videoRef} autoPlay playsInline muted className="aspect-[4/3] w-full rounded-xl bg-black object-cover" />}
+      <div className="flex justify-end gap-2">
+        <button type="button" className="btn-secondary px-3 py-1.5 text-xs" onClick={onCancel}>Cancel</button>
+        {!error && <button type="button" className="btn-primary inline-flex items-center gap-1.5 px-3 py-1.5 text-xs" onClick={capture}><Camera className="h-3.5 w-3.5" /> Capture and check in</button>}
       </div>
     </div>
   );
@@ -181,11 +200,45 @@ function MyCheckin({ showHistory = true, bare = false }) {
   const at = new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: false, timeZone: 'Asia/Kolkata' });
   const actions = (
     <>
-      {(!rec || !rec.currently_in) && !camera && <button type="button" disabled={busy} className="btn-primary inline-flex items-center gap-2" onClick={() => ask('in')}><LogIn className="h-4 w-4" /> {rec ? 'Check in again' : 'Check in'}</button>}
-      {(!rec || !rec.currently_in) && !camera && today.selfie_mode === 'optional' && <button type="button" disabled={busy} className="btn-secondary inline-flex items-center gap-2" onClick={() => ask('in', true)}><Camera className="h-4 w-4" /> {rec ? 'Check in again with a selfie' : 'Check in with a selfie'}</button>}
+      {(!rec || !rec.currently_in) && <button type="button" disabled={busy} className="btn-primary inline-flex items-center gap-2" onClick={() => ask('in')}><LogIn className="h-4 w-4" /> {rec ? 'Check in again' : 'Check in'}</button>}
+      {(!rec || !rec.currently_in) && today.selfie_mode === 'optional' && <button type="button" disabled={busy} className="btn-secondary inline-flex items-center gap-2" onClick={() => ask('in', true)}><Camera className="h-4 w-4" /> {rec ? 'Check in again with a selfie' : 'Check in with a selfie'}</button>}
       {rec?.currently_in && <button type="button" disabled={busy} className="btn-secondary inline-flex items-center gap-2" onClick={() => ask('out')}><LogOut className="h-4 w-4" /> Check out</button>}
       {busy && <span className="text-sm text-tertiary-500">Getting your location…</span>}
     </>
+  );
+  // The confirmation (and the selfie camera) open in a card anchored ABOVE the buttons, so the page around it does not move.
+  const popOpen = Boolean(confirm) || camera;
+  const closePop = () => { setConfirm(null); setCamera(false); };
+  const popover = popOpen && (
+    <CheckinPopover onClose={closePop}>
+      {camera ? (
+        <SelfieCapture onCancel={() => setCamera(false)} onCapture={(blob) => send('/location-checkin/check-in', blob)} />
+      ) : (
+        <div data-testid="checkin-confirm">
+          <div className="flex items-start gap-3">
+            <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${confirm.type === 'out' ? 'bg-amber-50 text-amber-700' : 'bg-primary-50 text-primary-700'}`}>{confirm.type === 'out' ? <LogOut className="h-4 w-4" /> : <LogIn className="h-4 w-4" />}</span>
+            <div className="min-w-0">
+              <p className="text-sm font-semibold text-tertiary-900">{confirm.type === 'out' ? 'Check out now?' : rec ? 'Check in again?' : 'Check in now?'}</p>
+              <p className="mt-0.5 text-xs leading-relaxed text-tertiary-600">
+                {confirm.type === 'out' ? <>You will be checked out at <b className="text-tertiary-900">{at}</b>. Time until you check in again counts as out of desk.</> : <>You will be checked in at <b className="text-tertiary-900">{at}</b>{today.selfie_mode === 'required' || confirm.selfie ? ', after a selfie' : ''}. Your location is recorded with it.</>}
+              </p>
+            </div>
+          </div>
+          {confirm.type === 'out' && (
+            <label className="mt-3 block text-xs font-medium text-tertiary-600">Why are you stepping away? <span className="font-normal text-tertiary-400">(optional)</span>
+              <select className="mt-1 block w-full rounded-lg border border-tertiary-200 px-2 py-1.5 text-sm text-tertiary-900" value={reason} onChange={(e) => setReason(e.target.value)}>
+                <option value="">Done for the day / not specified</option>
+                {Object.entries(REASON).map(([k, label]) => <option key={k} value={k}>{label}</option>)}
+              </select>
+            </label>
+          )}
+          <div className="mt-3 flex justify-end gap-2">
+            <button type="button" className="btn-secondary px-3 py-1.5 text-xs" onClick={() => setConfirm(null)}>Cancel</button>
+            <button type="button" className="btn-primary px-3 py-1.5 text-xs" onClick={confirmed} autoFocus>{confirm.type === 'out' ? 'Yes, check out' : 'Yes, check in'}</button>
+          </div>
+        </div>
+      )}
+    </CheckinPopover>
   );
   const awayFromBase = today.place && today.place.kind !== 'base';
   return (
@@ -211,7 +264,7 @@ function MyCheckin({ showHistory = true, bare = false }) {
               {rec && !rec.currently_in && <p className="mt-1 text-xs text-tertiary-500">You are checked out. Tap “Check in again” if that was a mistake or you are back.</p>}
               <SessionsLine rec={rec} />
             </div>
-            <div className="flex flex-wrap items-center gap-2">{actions}</div>
+            <div className="relative flex flex-wrap items-center gap-2">{actions}{popover}</div>
           </div>
         </div>
       ) : (
@@ -222,7 +275,7 @@ function MyCheckin({ showHistory = true, bare = false }) {
           <span>Late after: <b className="text-tertiary-900">{minutesToTime(today.late_after_minutes)}</b>{today.shift ? <span className="ml-1 text-xs">({today.shift.name})</span> : null}</span>
         </div>
         {today.planned_place === 'office' && !today.office_configured && <p className="mt-2 text-xs text-amber-700">Your office has no map point yet, so your location cannot be compared. Ask an admin to set it.</p>}
-        <div className="mt-4 flex flex-wrap items-center gap-3">{actions}</div>
+        <div className="relative mt-4 flex flex-wrap items-center gap-3">{actions}{popover}</div>
         {rec && (
           <div className="mt-4 flex flex-wrap items-center gap-3 text-sm">
             <span>First in <b>{clock(rec.check_in_at)}</b></span>
@@ -235,25 +288,6 @@ function MyCheckin({ showHistory = true, bare = false }) {
         <SessionsLine rec={rec} />
       </div>
       )}
-      {camera &&<SelfieCapture onCancel={() => setCamera(false)} onCapture={(blob) => send('/location-checkin/check-in', blob)} />}
-      <Modal
-        open={Boolean(confirm)}
-        title={confirm?.type === 'out' ? 'Check out now?' : rec ? 'Check in again?' : 'Check in now?'}
-        onClose={() => setConfirm(null)}
-        footer={<><button type="button" className="btn-secondary" onClick={() => setConfirm(null)}>Cancel</button><button type="button" className="btn-primary" onClick={confirmed}>{confirm?.type === 'out' ? 'Yes, check out' : 'Yes, check in'}</button></>}
-      >
-        <p className="text-tertiary-700">
-          {confirm?.type === 'out' ? <>You will be checked out at <b>{at}</b>. Time until you check in again counts as out of desk.</> : <>You will be checked in at <b>{at}</b>{today.selfie_mode === 'required' || confirm?.selfie ? ', after a selfie' : ''}. Your location is recorded with it.</>}
-        </p>
-        {confirm?.type === 'out' && (
-          <label className="mt-3 block text-xs text-tertiary-500">Why are you stepping away? (optional)
-            <select className="mt-1 block w-full rounded-lg border border-tertiary-200 px-2 py-1.5 text-sm text-tertiary-900" value={reason} onChange={(e) => setReason(e.target.value)}>
-              <option value="">Done for the day / not specified</option>
-              {Object.entries(REASON).map(([k, label]) => <option key={k} value={k}>{label}</option>)}
-            </select>
-          </label>
-        )}
-      </Modal>
       {showHistory && <div className="overflow-x-auto rounded-2xl border border-tertiary-100 bg-white shadow-card">
         <table className="min-w-full text-sm">
           <thead className="bg-tertiary-50 text-left text-xs uppercase text-tertiary-500">
@@ -292,7 +326,7 @@ export function DashboardCheckinCard({ className = '' }) {
   }, [eligible, hash]);
   if (!isMaster || !eligible) return null;
   return (
-    <DashCard id="workplace-checkin" className={className}>
+    <DashCard id="workplace-checkin" className={className} clip={false}>
       <DashCardHeader icon={MapPin} title="Workplace check-in" hint="Your location is recorded with each check-in and check-out" />
       <div className="flex-1 px-5 py-4"><MyCheckin showHistory={false} bare /></div>
     </DashCard>

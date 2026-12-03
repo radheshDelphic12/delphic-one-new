@@ -118,7 +118,28 @@ function decoratePages(doc, ctx) {
   }
 }
 
-function letterPdf(letter, { companyName = '', logo = null } = {}) {
+/**
+ * A signed letter: the signatory's saved signature under "Yours sincerely,", the company stamp beside it (when asked) and a small
+ * "Digitally signed by ... on ..." line. `signing` = { signature: Buffer, stamp: Buffer | null, signedBy, signedOn: Date }.
+ */
+function drawSignature(doc, signing) {
+  const top = doc.y + 6;
+  let height = 0;
+  try {
+    doc.image(signing.signature, MARGIN.left, top, { fit: [150, 48], align: 'left', valign: 'bottom' });
+    height = 48;
+  } catch { /* an unreadable signature image leaves the space blank */ }
+  if (signing.stamp) {
+    try { doc.image(signing.stamp, MARGIN.left + 225, top - 16, { fit: [78, 78] }); } catch { /* no stamp */ }
+  }
+  const lineY = top + Math.max(height, 40) + 3;
+  doc.fillColor(GREY).font('Helvetica').fontSize(7).text(`Digitally signed by ${signing.signedBy || 'the signatory'} on ${longDate(signing.signedOn || new Date())}`, MARGIN.left, lineY, { lineBreak: false });
+  doc.fontSize(10.5);
+  doc.x = MARGIN.left;
+  doc.y = lineY + 13;
+}
+
+function letterPdf(letter, { companyName = '', logo = null, signing = null } = {}) {
   return new Promise((resolve, reject) => {
     const head = letter.letterhead || null;
     const margins = { ...MARGIN, bottom: bottomMarginFor({ head, companyName }) };
@@ -168,12 +189,18 @@ function letterPdf(letter, { companyName = '', logo = null } = {}) {
       }
     }
 
-    if (letter.signatory_name || letter.signatory_title) {
+    if (letter.signatory_name || letter.signatory_title || signing) {
       doc.moveDown(1.5);
-      doc.font('Helvetica').fillColor(INK).text('Yours sincerely,').moveDown(2.2);
-      if (letter.signatory_name) doc.font('Helvetica-Bold').text(letter.signatory_name);
-      if (letter.signatory_title) doc.font('Helvetica').fillColor(GREY).text(letter.signatory_title);
-      doc.font('Helvetica').fillColor(GREY).text(head?.legal_name || companyName);
+      // the sign-off, the signature (and stamp) and the name stay together on one page
+      const blockHeight = signing ? 150 : 90;
+      if (doc.y + blockHeight > doc.page.height - doc.page.margins.bottom) doc.addPage();
+      doc.font('Helvetica').fillColor(INK).text('Yours sincerely,', MARGIN.left);
+      if (signing) drawSignature(doc, signing);
+      else doc.moveDown(2.2);
+      const name = letter.signatory_name || signing?.signedBy;
+      if (name) doc.font('Helvetica-Bold').fillColor(INK).text(name, MARGIN.left);
+      if (letter.signatory_title) doc.font('Helvetica').fillColor(GREY).text(letter.signatory_title, MARGIN.left);
+      doc.font('Helvetica').fillColor(GREY).text(head?.legal_name || companyName, MARGIN.left);
     }
 
     decoratePages(doc, { logo, companyName, head, cancelled: letter.status === 'cancelled' });

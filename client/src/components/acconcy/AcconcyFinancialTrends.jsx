@@ -5,6 +5,7 @@ import { Lock, LockOpen } from 'lucide-react';
 import useLiveData from '../../lib/useLiveData.js';
 import { useAlerts } from '../../lib/alerts/alertContext.jsx';
 import { acconcyApi, acconcyError } from '../../lib/acconcy/api.js';
+import { axCan, useAcconcy } from '../../lib/acconcy/useAcconcy.js';
 import { chartTooltipStyle } from '../../lib/chartTheme.js';
 import { compact, shortMonth } from '../../lib/format.js';
 import ChartCard from '../ui/ChartCard.jsx';
@@ -58,6 +59,8 @@ function TrendChart({ title, subtitle, data, dataKey, color, name, className = '
  * from GET /acconcy/finance/valuation - nothing is computed or hardcoded here.
  */
 export default function AcconcyFinancialTrends({ canClose }) {
+  const { me } = useAcconcy();
+  const holdsInvestments = axCan(me, 'investments');
   const { pushError, pushSuccess } = useAlerts();
   const now = new Date();
   const [from, setFrom] = useState(() => monthValue(new Date(now.getFullYear(), now.getMonth() - 11, 1)));
@@ -119,7 +122,7 @@ export default function AcconcyFinancialTrends({ canClose }) {
         <div aria-busy={loading} className={`grid gap-4 transition-opacity xl:grid-cols-2 ${loading && data ? 'opacity-50' : ''}`}>
           <TrendChart title="Revenue - month on month" subtitle={`${VIEW_NAME[state]} revenue per month`} data={rows} dataKey="revenue" name="Revenue" color={AX_CHART.revenue} />
           <TrendChart title="Profit - month on month" subtitle={`${VIEW_NAME[state]} net profit (deals, deal expenses and company expenses)`} data={rows} dataKey="profit" name="Profit" color={AX_CHART.profit} />
-          <TrendChart className="xl:col-span-2" title="Valuation - month on month" subtitle={`(Acconcy profit × ${f?.profit ?? ''}) + (Asset value × ${f?.asset_value ?? ''})`} data={rows} dataKey="total" name="Valuation" color={AX_CHART.valuation} />
+          <TrendChart className="xl:col-span-2" title="Valuation - month on month" subtitle={`(Company profit × ${f?.profit ?? ''}) + (Asset value × ${f?.asset_value ?? ''})`} data={rows} dataKey="total" name="Valuation" color={AX_CHART.valuation} />
         </div>
       )}
       {rows.length > 0 && (
@@ -128,7 +131,7 @@ export default function AcconcyFinancialTrends({ canClose }) {
           <table className="mt-2 w-full text-sm">
             <thead className="text-left text-xs text-tertiary-500"><tr>
               <th className="px-4 py-2 font-medium">Month</th>
-              <th className="px-3 py-2 text-right font-medium">Acconcy profit</th>
+              <th className="px-3 py-2 text-right font-medium">Company profit</th>
               <th className="px-3 py-2 text-right font-medium">× {f?.profit}</th>
               <th className="px-3 py-2 text-right font-medium">Asset value</th>
               <th className="px-3 py-2 text-right font-medium">× {f?.asset_value}</th>
@@ -158,7 +161,7 @@ export default function AcconcyFinancialTrends({ canClose }) {
             </tbody>
           </table>
           <p className="px-4 pb-3 pt-2 text-xs text-tertiary-500">
-            Acconcy profit is the same profit shown in the Profit chart. Asset value is the active assets{f?.include_investments ? ' plus the current value of investments' : ''} - add or change them in <Link to="/acconcy/investments" className="font-medium text-primary-700 hover:underline">Investments &amp; assets</Link>. Use Lock month to freeze a month&apos;s figures; Reopen undoes it with a reason.
+            Company profit is the same profit shown in the Profit chart. Asset value is the active assets{holdsInvestments && f?.include_investments ? ' plus the current value of investments' : ''} - add or change them in <Link to={holdsInvestments ? '/acconcy/investments' : '/acconcy/assets'} className="font-medium text-primary-700 hover:underline">{holdsInvestments ? 'Investments & assets' : 'Assets'}</Link>. Use Lock month to freeze a month&apos;s figures; Reopen undoes it with a reason.
           </p>
         </section>
       )}

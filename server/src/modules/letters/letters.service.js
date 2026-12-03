@@ -71,6 +71,7 @@ const viewLetter = (l, { withBody = false } = {}) => ({
   id: l.id, serial_number: l.serial_number, kind: l.kind, template_name: l.template_name, recipient_type: l.recipient_type, recipient_name: l.recipient_name, recipient_email: l.recipient_email,
   org_membership_id: l.org_membership_id, account_id: l.account_id, issued_on: ymd(l.issued_on), status: l.status, cancelled_reason: l.cancelled_reason, created_at: l.created_at,
   location_id: l.location_id || null, issuing_office: l.letterhead?.office?.name || null,
+  sent_at: l.sent_at || null, sent_to: l.sent_to || null,
   ...(withBody ? { letterhead: l.letterhead || null, subject: l.subject, body: l.body, fields: l.fields, recipient_address: l.recipient_address, signatory_name: l.signatory_name, signatory_title: l.signatory_title } : {}),
 });
 
@@ -289,7 +290,13 @@ async function list(orgId, q = {}) {
     },
     orderBy: [{ issued_on: 'desc' }, { created_at: 'desc' }], take: 500,
   });
-  return rows.map((l) => viewLetter(l));
+  // "Sign & send": letters still waiting for the signatory, and who that is
+  const ids = rows.map((l) => l.id);
+  const waiting = ids.length ? await prisma.signatureRequest.findMany({ where: { org_id: orgId, letter_id: { in: ids }, status: 'pending' }, select: { letter_id: true, signer_user_id: true, created_at: true } }) : [];
+  const signerIds = [...new Set(waiting.map((w) => w.signer_user_id))];
+  const names = signerIds.length ? new Map((await prisma.user.findMany({ where: { id: { in: signerIds } }, select: { id: true, name: true } })).map((u) => [u.id, u.name])) : new Map();
+  const byLetter = new Map(waiting.map((w) => [w.letter_id, { signer: names.get(w.signer_user_id) || null, since: w.created_at }]));
+  return rows.map((l) => ({ ...viewLetter(l), waiting_signature: byLetter.get(l.id) || null }));
 }
 
 async function get(orgId, id) {

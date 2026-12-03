@@ -166,7 +166,7 @@ function TileMap({ points: rawPoints, onPick, picked }) {
   return (
     <div
       ref={box}
-      className={`${full ? 'fixed inset-0 z-[70] rounded-none' : 'relative h-[480px] rounded-2xl'} cursor-grab touch-none overflow-hidden border border-tertiary-100 bg-tertiary-50 active:cursor-grabbing`}
+      className={`${full ? 'fixed inset-0 z-[70] !m-0 rounded-none' : 'relative h-[480px] rounded-2xl'} cursor-grab touch-none overflow-hidden border border-tertiary-100 bg-tertiary-50 active:cursor-grabbing`}
       data-testid="group-map"
       onPointerDown={(e) => { if (!view) return; drag.current = { x: e.clientX, y: e.clientY, cx: view.cx, cy: view.cy }; e.currentTarget.setPointerCapture?.(e.pointerId); }}
       onPointerMove={(e) => { const d = drag.current; if (d) setView((v) => (v ? { ...v, cx: d.cx - (e.clientX - d.x), cy: d.cy - (e.clientY - d.y) } : v)); }}

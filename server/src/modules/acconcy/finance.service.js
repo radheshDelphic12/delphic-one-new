@@ -8,7 +8,7 @@ const investments = require('./investments.service');
 const calc = require('./deal.calc');
 const invCalc = require('./investment.calc');
 const valuationCalc = require('./valuation.calc');
-const { SERVICE_KEYS, SERVICE_TYPES } = require('./serviceTypes');
+const { SERVICE_KEYS, labelOf, serviceTypesFor } = require('./serviceTypes');
 
 const { round2, num, dayOf, pct } = calc;
 const dateStr = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
@@ -149,7 +149,7 @@ async function pnl(orgId, f) {
     company_level_included: !data.scoped && !(f.service_type || f.party_id || f.vendor_id || f.deal_id),
     totals: finish(total),
     by_month: [...byMonth.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([month, b]) => ({ month, ...finish(b) })),
-    by_service: [...byService.entries()].map(([key, b]) => ({ key, label: SERVICE_TYPES.find((t) => t.key === key)?.label || key, ...finish(b) })),
+    by_service: [...byService.entries()].map(([key, b]) => ({ key, label: labelOf(key), ...finish(b) })),
     by_deal: [...byDealMap.entries()].map(([id, b]) => ({ id, ...(dm.get(id) || {}), ...finish(b) })).sort((a, b) => b.net_profit - a.net_profit),
   };
 }
@@ -179,7 +179,7 @@ async function serviceReport(orgId, f) {
   const inv = await investmentRows(orgId, f);
   const dealCounts = await prisma.axDeal.groupBy({ by: ['service_type'], where: { org_id: orgId, deleted_at: null, ...(f.service_type ? { service_type: f.service_type } : {}), ...(f.party_id ? { party_id: f.party_id } : {}) }, _count: { _all: true } });
   const dc = new Map(dealCounts.map((d) => [d.service_type, d._count._all]));
-  return SERVICE_TYPES.filter((t) => !f.service_type || t.key === f.service_type).map((t) => {
+  return (await serviceTypesFor(orgId)).filter((t) => !f.service_type || t.key === f.service_type).map((t) => {
     const fin = finish(byService.get(t.key) || blank());
     const mine = inv.filter((i) => (i.service_type || null) === t.key);
     return {
@@ -383,7 +383,7 @@ async function overview(orgId, f, caps = []) {
     completed_deals: done.length,
     total_deal_value: round2(calc.sum(decorated, (d) => d.deal_amount)),
     active_deal_value: round2(calc.sum(active, (d) => d.deal_amount)),
-    deals_by_service: SERVICE_TYPES.map((t) => ({ key: t.key, label: t.label, count: decorated.filter((d) => d.service_type === t.key).length, value: round2(calc.sum(decorated.filter((d) => d.service_type === t.key), (d) => d.deal_amount)) })),
+    deals_by_service: (await serviceTypesFor(orgId)).map((t) => ({ key: t.key, label: t.label, count: decorated.filter((d) => d.service_type === t.key).length, value: round2(calc.sum(decorated.filter((d) => d.service_type === t.key), (d) => d.deal_amount)) })),
     investments: inv.totals,
   };
   if (caps.includes('valuation')) out.valuation = await valuation(orgId);
@@ -408,7 +408,7 @@ async function dashboard(orgId, caps, f = {}) {
     completed: live.filter((d) => d.status === 'completed').length,
     delayed: live.filter((d) => d.summary.delayed).length,
     total_value: round2(calc.sum(live, (d) => d.deal_amount)),
-    by_service: SERVICE_TYPES.map((t) => ({ key: t.key, label: t.label, count: live.filter((d) => d.service_type === t.key).length, value: round2(calc.sum(live.filter((d) => d.service_type === t.key), (d) => d.deal_amount)) })),
+    by_service: (await serviceTypesFor(orgId)).map((t) => ({ key: t.key, label: t.label, count: live.filter((d) => d.service_type === t.key).length, value: round2(calc.sum(live.filter((d) => d.service_type === t.key), (d) => d.deal_amount)) })),
   };
   if (caps.includes('overview')) {
     out.financial = await overview(orgId, f, caps);

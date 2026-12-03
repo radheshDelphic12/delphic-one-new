@@ -6,6 +6,7 @@ const BRAND_LOGOS = {
   gulati: '/gulati-logo.svg',
   zephyr: '/zephyr-logo.png',
   acconcy: '/acconcy-logo.png',
+  aurenza: '/aurenza-mark.svg',
   foundation: '/foundation-mark.svg',
   zklyrera: '/zklyrera-mark.png',
   valterra: '/valterra-mark.png',

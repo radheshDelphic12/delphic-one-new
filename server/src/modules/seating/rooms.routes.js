@@ -23,6 +23,7 @@ const ERRORS = {
   bad_time: [422, 'The meeting must end after it starts'],
   too_long: [422, `A booking can be at most ${service.MAX_HOURS} hours`],
   in_the_past: [422, 'That time has already passed'],
+  daily_limit: [422, `You already have ${service.MAX_PER_ROOM_DAY} bookings of this room on that day (the most one person can hold). Book another room, or cancel one of yours`],
   not_your_booking: [403, 'Only the person who booked (or HR) can cancel this booking'],
   booking_over: [409, 'This meeting is already over'],
 };
