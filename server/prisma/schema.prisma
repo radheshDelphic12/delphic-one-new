@@ -10810,9 +10810,13 @@ model RoomBooking {
   booked_by    String     @db.Uuid
   cancelled_at DateTime?
   cancelled_by String?    @db.Uuid
+  // recurring bookings: every meeting of a series is its own row; series_id ties them, repeat_rule = daily | weekdays | weekly | fortnightly | monthly
+  series_id    String?    @db.Uuid
+  repeat_rule  String?
   created_at   DateTime   @default(now())
 
   @@index([room_id, start_at])
+  @@index([series_id])
   @@index([org_id, start_at])
   @@map("office_room_bookings")
 }

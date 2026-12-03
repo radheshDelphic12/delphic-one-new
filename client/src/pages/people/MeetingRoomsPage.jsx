@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { CalendarClock, ChevronLeft, ChevronRight, Clock, DoorOpen, Pencil, Plus, Trash2, UserRound, Users, X } from 'lucide-react';
+import { CalendarClock, ChevronLeft, ChevronRight, Clock, DoorOpen, Pencil, Plus, Repeat, Trash2, UserRound, Users, X } from 'lucide-react';
 import apiClient from '../../lib/apiClient.js';
 import { useAlerts } from '../../lib/alerts/alertContext.jsx';
 import { apiErrorMessage } from '../../lib/alerts/apiErrorMessage.js';
@@ -30,6 +30,17 @@ const TONE = {
   other: { bar: 'bg-slate-500 shadow-sm shadow-slate-500/30', card: 'border-slate-500 bg-slate-100 hover:bg-slate-200/70', title: 'text-slate-800', sub: 'text-slate-500' },
   live: { bar: 'bg-emerald-500 shadow-sm shadow-emerald-500/40', card: 'border-emerald-500 bg-emerald-50 hover:bg-emerald-100', title: 'text-emerald-900', sub: 'text-emerald-700/80' },
 };
+// how a booking can repeat (the server makes each meeting its own booking and checks every date)
+const REPEAT_OPTIONS = [
+  ['', 'Does not repeat'],
+  ['daily', 'Every day'],
+  ['weekdays', 'Every weekday (Mon - Fri)'],
+  ['weekly', 'Every week'],
+  ['fortnightly', 'Every 2 weeks'],
+  ['monthly', 'Every month (same date)'],
+];
+const REPEAT_WORD = { daily: 'Daily', weekdays: 'Weekdays', weekly: 'Weekly', fortnightly: 'Every 2 weeks', monthly: 'Monthly' };
+const shortDay = (iso) => new Date(iso).toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' });
 const shiftDay = (date, by) => { const d = new Date(`${date}T00:00`); d.setDate(d.getDate() + by); return ymd(d); };
 
 // where a booking's details popover goes: under the bar, or above it near the bottom of the window; kept inside the window sideways
@@ -57,6 +68,8 @@ export default function MeetingRoomsPage() {
   const [date, setDate] = useState(() => ymd(new Date()));
   const [data, setData] = useState(null);
   const [booking, setBooking] = useState(null); // the booking form: { room_id, date, start, end, title, attendees, note }
+  const [check, setCheck] = useState(null); // which dates of a repeating booking are free: { key, loading, total, free, dates, error }
+  const [cancelling, setCancelling] = useState(null); // a meeting of a series being cancelled: this one, or it and the later ones
   const [roomForm, setRoomForm] = useState(null); // add / edit a room
   const [saving, setSaving] = useState(false);
   // the booking whose details are shown: on hover (closes on leave) or pinned by a click / tap (closes on X, outside, Escape)
@@ -110,17 +123,42 @@ export default function MeetingRoomsPage() {
     const isToday = date === ymd(new Date());
     const start = startAt || (isToday ? nextSlot() : new Date(`${date}T10:00`));
     const end = new Date(start.getTime() + 60 * 60 * 1000);
-    setBooking({ room_id: room?.id || data.rooms.find((r) => r.active)?.id || '', date: ymd(start), start: hm(start), end: hm(end), title: '', attendees: '', note: '' });
+    const until = new Date(start); until.setDate(until.getDate() + 28);
+    setBooking({ room_id: room?.id || data.rooms.find((r) => r.active)?.id || '', date: ymd(start), start: hm(start), end: hm(end), title: '', attendees: '', note: '', repeat: '', until: ymd(until) });
   }
 
+  // the times as the server wants them, or null while the form is not complete
+  const bookingTimes = (b) => {
+    if (!b) return null;
+    const start = new Date(`${b.date}T${b.start}`);
+    const end = new Date(`${b.date}T${b.end}`);
+    if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime()) || !(end > start)) return null;
+    return { room_id: b.room_id, start_at: start.toISOString(), end_at: end.toISOString(), ...(b.repeat ? { repeat: { every: b.repeat, until: b.until } } : {}) };
+  };
+
+  // a repeating booking: check every date as the form changes, so the person sees which are free before booking
+  const checkKey = booking?.repeat ? JSON.stringify(bookingTimes(booking)) : '';
+  useEffect(() => {
+    if (!checkKey || checkKey === 'null' || !booking?.room_id) { setCheck(null); return undefined; }
+    let live = true;
+    setCheck((c) => ({ ...(c?.key === checkKey ? c : {}), key: checkKey, loading: true, error: '' }));
+    const t = setTimeout(() => {
+      apiClient.post('/meeting-rooms/bookings/check', { ...JSON.parse(checkKey), title: 'check' })
+        .then(({ data: res }) => { if (live) setCheck({ key: checkKey, loading: false, ...res.data }); })
+        .catch((err) => { if (live) setCheck({ key: checkKey, loading: false, error: apiErrorMessage(err, 'Could not check the dates') }); });
+    }, 350);
+    return () => { live = false; clearTimeout(t); };
+  }, [checkKey, booking?.room_id]);
+
   async function saveBooking() {
-    const start = new Date(`${booking.date}T${booking.start}`);
-    const end = new Date(`${booking.date}T${booking.end}`);
-    if (!(end > start)) { pushError('The meeting must end after it starts', 'Check the time'); return; }
+    const times = bookingTimes(booking);
+    if (!times) { pushError('The meeting must end after it starts', 'Check the time'); return; }
+    const someTaken = Boolean(booking.repeat && check?.total && check.free < check.total);
     setSaving(true);
     try {
-      await apiClient.post('/meeting-rooms/bookings', { room_id: booking.room_id, title: booking.title.trim(), note: booking.note.trim() || null, attendees: booking.attendees ? Number(booking.attendees) : null, start_at: start.toISOString(), end_at: end.toISOString() });
-      pushSuccess('Room booked');
+      const { data: res } = await apiClient.post('/meeting-rooms/bookings', { ...times, title: booking.title.trim(), note: booking.note.trim() || null, attendees: booking.attendees ? Number(booking.attendees) : null, ...(someTaken ? { skip_unavailable: true } : {}) });
+      const series = res.data.series;
+      pushSuccess(series ? `${series.booked} meetings booked (${REPEAT_WORD[series.every].toLowerCase()} until ${shortDay(`${series.until}T12:00`)})${series.skipped.length ? `; ${series.skipped.length} taken date${series.skipped.length === 1 ? '' : 's'} left out` : ''}` : 'Room booked');
       setBooking(null);
       if (booking.date !== date) setDate(booking.date); else load();
     } catch (err) {
@@ -131,8 +169,19 @@ export default function MeetingRoomsPage() {
   }
 
   async function cancelBooking(b) {
+    // a meeting of a repeating booking: ask whether only this one or it and every later one
+    if (b.series_id) { setCancelling(b); return; }
     if (!(await confirmAction(`Cancel "${b.title}" (${fmtTime(b.start_at)} - ${fmtTime(b.end_at)})?`))) return;
-    try { await apiClient.post(`/meeting-rooms/bookings/${b.id}/cancel`); pushSuccess('Booking cancelled'); load(); } catch (err) { pushError(apiErrorMessage(err, 'Could not cancel'), 'Not cancelled'); }
+    await doCancel(b, 'one');
+  }
+
+  async function doCancel(b, scope) {
+    try {
+      const { data: res } = await apiClient.post(`/meeting-rooms/bookings/${b.id}/cancel`, { scope });
+      pushSuccess(res.data.count > 1 ? `${res.data.count} meetings cancelled` : 'Booking cancelled');
+      setCancelling(null);
+      load();
+    } catch (err) { pushError(apiErrorMessage(err, 'Could not cancel'), 'Not cancelled'); }
   }
 
   async function saveRoom() {
@@ -324,6 +373,7 @@ export default function MeetingRoomsPage() {
               <div className="min-w-0">
                 <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide ${tip.live ? 'bg-emerald-50 text-emerald-700' : new Date(tip.b.end_at) < now ? 'bg-tertiary-100 text-tertiary-500' : 'bg-primary-50 text-primary-700'}`}>{tip.live ? 'In progress' : new Date(tip.b.end_at) < now ? 'Ended' : 'Upcoming'}</span>
                 <p className="mt-1.5 text-sm font-semibold leading-snug text-tertiary-900">{tip.b.title}</p>
+                {tip.b.repeat_rule && <p className="mt-0.5 inline-flex items-center gap-1 text-[11px] font-medium text-tertiary-500"><Repeat className="h-3 w-3" aria-hidden="true" />Repeats: {REPEAT_WORD[tip.b.repeat_rule] || tip.b.repeat_rule}</p>}
               </div>
               <button type="button" className="rounded-lg p-1 text-tertiary-400 hover:bg-tertiary-50 hover:text-tertiary-700" aria-label="Close" onClick={() => setTip(null)}><X className="h-3.5 w-3.5" /></button>
             </div>
@@ -365,6 +415,7 @@ export default function MeetingRoomsPage() {
                       <span className="inline-flex items-center gap-1"><DoorOpen className="h-3 w-3" aria-hidden="true" />{roomName}</span>
                       {b.booked_by && <span className="inline-flex items-center gap-1"><UserRound className="h-3 w-3" aria-hidden="true" />{b.booked_by}{b.mine ? ' (you)' : ''}</span>}
                       <span>{durationText((new Date(b.end_at) - new Date(b.start_at)) / 60000)}</span>
+                      {b.repeat_rule && <span className="inline-flex items-center gap-1"><Repeat className="h-3 w-3" aria-hidden="true" />{REPEAT_WORD[b.repeat_rule] || b.repeat_rule}</span>}
                     </span>
                   </span>
                   {live && <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-emerald-700">In progress</span>}
@@ -397,6 +448,7 @@ export default function MeetingRoomsPage() {
                     <span className="mt-0.5 flex flex-wrap items-center gap-x-3 text-xs text-tertiary-500">
                       <span className="inline-flex items-center gap-1 tabular-nums"><Clock className="h-3 w-3" aria-hidden="true" />{d.toLocaleDateString([], { weekday: 'short' })} · {hm24(b.start_at)} – {hm24(b.end_at)}</span>
                       <span className="inline-flex items-center gap-1"><DoorOpen className="h-3 w-3" aria-hidden="true" />{b.room}{b.office ? `, ${b.office}` : ''}</span>
+                      {b.repeat_rule && <span className="inline-flex items-center gap-1 rounded-full bg-primary-50 px-2 py-0.5 font-medium text-primary-700"><Repeat className="h-3 w-3" aria-hidden="true" />{REPEAT_WORD[b.repeat_rule] || b.repeat_rule}{b.series_left > 1 ? ` · ${b.series_left} to come` : ''}</span>}
                     </span>
                   </span>
                   <button type="button" className="rounded-lg border border-tertiary-200 px-2.5 py-1 text-xs font-medium text-danger-600 hover:border-red-200 hover:bg-danger-50" onClick={() => cancelBooking(b)}>Cancel</button>
@@ -411,7 +463,7 @@ export default function MeetingRoomsPage() {
         open={Boolean(booking)}
         title="Book a meeting room"
         onClose={() => setBooking(null)}
-        footer={<><button type="button" className="btn-secondary" onClick={() => setBooking(null)}>Cancel</button><button type="button" className="btn-primary" disabled={saving || !booking?.title.trim() || !booking?.room_id} onClick={saveBooking} data-testid="rooms-book-save">{saving ? 'Booking...' : 'Book'}</button></>}
+        footer={<><button type="button" className="btn-secondary" onClick={() => setBooking(null)}>Cancel</button><button type="button" className="btn-primary" disabled={saving || !booking?.title.trim() || !booking?.room_id || (booking?.repeat && (!check || check.loading || check.error || !check.free))} onClick={saveBooking} data-testid="rooms-book-save">{saving ? 'Booking...' : !booking?.repeat ? 'Book' : check?.free && check.free < check.total ? `Book the ${check.free} free dates` : check?.free ? `Book ${check.free} meetings` : 'Book'}</button></>}
       >
         {booking && (
           <div className="grid gap-3 sm:grid-cols-2">
@@ -423,8 +475,36 @@ export default function MeetingRoomsPage() {
             <label className="text-xs font-medium text-tertiary-600">People (optional)<input type="number" min="1" className={inputCls} value={booking.attendees} onChange={(e) => setBooking((b) => ({ ...b, attendees: e.target.value }))} /></label>
             <label className="text-xs font-medium text-tertiary-600">From<input type="time" step="900" className={inputCls} value={booking.start} onChange={(e) => setBooking((b) => ({ ...b, start: e.target.value }))} /></label>
             <label className="text-xs font-medium text-tertiary-600">To<input type="time" step="900" className={inputCls} value={booking.end} onChange={(e) => setBooking((b) => ({ ...b, end: e.target.value }))} /></label>
+            <label className="text-xs font-medium text-tertiary-600">Repeat
+              <select className={inputCls} value={booking.repeat} onChange={(e) => setBooking((b) => ({ ...b, repeat: e.target.value }))} data-testid="rooms-book-repeat">{REPEAT_OPTIONS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>
+            </label>
+            {booking.repeat ? (
+              <label className="text-xs font-medium text-tertiary-600">Until (last date)<input type="date" className={inputCls} value={booking.until} min={booking.date} onChange={(e) => setBooking((b) => ({ ...b, until: e.target.value }))} data-testid="rooms-book-until" /></label>
+            ) : <span className="hidden sm:block" />}
+            {booking.repeat && <RepeatCheck check={check} />}
             <label className="text-xs font-medium text-tertiary-600 sm:col-span-2">Note (optional)<textarea rows={2} className={inputCls} value={booking.note} maxLength={1000} onChange={(e) => setBooking((b) => ({ ...b, note: e.target.value }))} /></label>
-            <p className="text-[11px] text-tertiary-500 sm:col-span-2">If someone else has the room for part of this time, the booking is refused and says whose meeting it clashes with.</p>
+            <p className="text-[11px] text-tertiary-500 sm:col-span-2">{booking.repeat ? 'Each meeting is booked on its own. Dates someone else has (or where you already hold 3 bookings of this room) are left out, and you can cancel one meeting or the rest of the series later.' : 'If someone else has the room for part of this time, the booking is refused and says whose meeting it clashes with.'}</p>
+          </div>
+        )}
+      </Modal>
+
+      <Modal
+        open={Boolean(cancelling)}
+        title="Cancel a repeating booking"
+        onClose={() => setCancelling(null)}
+        footer={<button type="button" className="btn-secondary" onClick={() => setCancelling(null)}>Keep it</button>}
+      >
+        {cancelling && (
+          <div className="space-y-3 text-sm">
+            <p className="text-tertiary-700"><b className="font-semibold text-tertiary-900">{cancelling.title}</b> repeats ({(REPEAT_WORD[cancelling.repeat_rule] || '').toLowerCase()}). Which meetings do you want to cancel?</p>
+            <button type="button" className="flex w-full items-start gap-3 rounded-xl border border-tertiary-200 px-3 py-2.5 text-left hover:border-red-200 hover:bg-danger-50" onClick={() => doCancel(cancelling, 'one')} data-testid="rooms-cancel-one">
+              <X className="mt-0.5 h-4 w-4 shrink-0 text-danger-600" aria-hidden="true" />
+              <span><b className="block font-semibold text-tertiary-900">Only this meeting</b><span className="text-xs text-tertiary-500">{shortDay(cancelling.start_at)}, {hm24(cancelling.start_at)} – {hm24(cancelling.end_at)}. The others stay booked.</span></span>
+            </button>
+            <button type="button" className="flex w-full items-start gap-3 rounded-xl border border-tertiary-200 px-3 py-2.5 text-left hover:border-red-200 hover:bg-danger-50" onClick={() => doCancel(cancelling, 'series')} data-testid="rooms-cancel-series">
+              <Repeat className="mt-0.5 h-4 w-4 shrink-0 text-danger-600" aria-hidden="true" />
+              <span><b className="block font-semibold text-tertiary-900">This and all later meetings</b><span className="text-xs text-tertiary-500">From {shortDay(cancelling.start_at)} on. Meetings already held stay on record.</span></span>
+            </button>
           </div>
         )}
       </Modal>
@@ -449,6 +529,33 @@ export default function MeetingRoomsPage() {
           </div>
         )}
       </Modal>
+    </div>
+  );
+}
+
+/** Which dates of a repeating booking are free, shown in the booking form before booking. */
+function RepeatCheck({ check }) {
+  if (!check || (check.loading && !check.dates)) return <p className="rounded-xl bg-tertiary-50 px-3 py-2 text-xs text-tertiary-500 sm:col-span-2">Checking the dates…</p>;
+  if (check.error) return <p className="rounded-xl bg-red-50 px-3 py-2 text-xs text-red-700 sm:col-span-2" role="alert">{check.error}</p>;
+  const taken = check.total - check.free;
+  return (
+    <div className={`rounded-xl border px-3 py-2.5 sm:col-span-2 ${taken ? 'border-amber-200 bg-amber-50/60' : 'border-emerald-200 bg-emerald-50/60'}`} data-testid="rooms-repeat-check">
+      <p className={`text-xs font-semibold ${taken ? 'text-amber-900' : 'text-emerald-800'}`}>
+        {check.total} meeting{check.total === 1 ? '' : 's'} · {taken ? `${check.free} free, ${taken} not free (left out)` : 'all free'}
+        {check.loading && <span className="ml-2 font-normal text-tertiary-500">checking…</span>}
+      </p>
+      <ul className="mt-2 flex max-h-28 flex-wrap gap-1.5 overflow-y-auto">
+        {(check.dates || []).map((d) => (
+          <li
+            key={d.start_at}
+            title={d.free ? 'Free' : d.reason === 'slot_taken' ? `Booked: ${d.clash?.title || ''} (${hm24(d.clash?.start_at)} - ${hm24(d.clash?.end_at)})` : 'You already have 3 bookings of this room that day'}
+            className={`rounded-full px-2 py-0.5 text-[11px] font-medium tabular-nums ${d.free ? 'bg-white text-tertiary-700 ring-1 ring-inset ring-tertiary-200' : 'bg-red-100 text-red-700 line-through decoration-red-400'}`}
+          >
+            {shortDay(d.start_at)}
+          </li>
+        ))}
+      </ul>
+      {taken > 0 && <p className="mt-1.5 text-[11px] text-amber-900">Crossed-out dates are taken (point at one to see by whom). Book the free ones, or pick another time or room.</p>}
     </div>
   );
 }

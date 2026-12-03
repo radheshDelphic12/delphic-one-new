@@ -83,6 +83,72 @@ test('fair use: one person holds at most 3 bookings of one room on a day; anothe
   expect((await api(empToken, 'get', `?location_id=${office.id}`)).body.data.rules).toMatchObject({ max_per_room_day: 3 });
 });
 
+describe('repeating bookings', () => {
+  // 10:00 India time, two days from now, and the India date n days after it
+  const ist = new Date(Date.now() + 330 * 60000);
+  const day = Date.UTC(ist.getUTCFullYear(), ist.getUTCMonth(), ist.getUTCDate() + 2) - 330 * 60000;
+  const at10 = (n = 0) => new Date(day + (n * 24 + 10) * hour);
+  const dateOf = (n) => new Date(day + n * 24 * hour + 330 * 60000).toISOString().slice(0, 10);
+  const weekly = (room, extra = {}) => ({ room_id: room.id, title: 'Weekly sync', start_at: at10().toISOString(), end_at: new Date(at10().getTime() + hour).toISOString(), repeat: { every: 'weekly', until: dateOf(21) }, ...extra });
+
+  test('weekly until a date books every meeting of the series; the check shows the dates first and books nothing', async () => {
+    const room = (await api(adminToken, 'post', '/rooms').send({ location_id: office.id, name: 'Series room' })).body.data;
+    const check = await api(empToken, 'post', '/bookings/check').send(weekly(room));
+    expect(check.status).toBe(200);
+    expect(check.body.data).toMatchObject({ total: 4, free: 4 });
+    expect(await prisma.roomBooking.count({ where: { room_id: room.id } })).toBe(0);
+
+    const res = await api(empToken, 'post', '/bookings').send(weekly(room));
+    expect(res.status).toBe(201);
+    expect(res.body.data.series).toMatchObject({ every: 'weekly', booked: 4, skipped: [] });
+    const rows = await prisma.roomBooking.findMany({ where: { room_id: room.id }, orderBy: { start_at: 'asc' } });
+    expect(rows.map((r) => r.start_at.getTime() - rows[0].start_at.getTime())).toEqual([0, 7, 14, 21].map((d) => d * 24 * hour));
+    expect(new Set(rows.map((r) => r.series_id)).size).toBe(1);
+    // "My upcoming bookings" lists the series once, with how many meetings are left
+    const mine = (await api(empToken, 'get', `?location_id=${office.id}`)).body.data.mine;
+    expect(mine).toEqual([expect.objectContaining({ title: 'Weekly sync', repeat_rule: 'weekly', series_left: 4 })]);
+  });
+
+  test('a taken date stops the series (nothing booked) unless only the free dates are asked for', async () => {
+    const room = (await api(adminToken, 'post', '/rooms').send({ location_id: office.id, name: 'Busy room' })).body.data;
+    await api(otherToken, 'post', '/bookings').send({ room_id: room.id, title: 'Board review', start_at: at10(14).toISOString(), end_at: new Date(at10(14).getTime() + hour).toISOString() });
+    const check = (await api(empToken, 'post', '/bookings/check').send(weekly(room))).body.data;
+    expect(check).toMatchObject({ total: 4, free: 3 });
+    expect(check.dates[2]).toMatchObject({ free: false, reason: 'slot_taken', clash: expect.objectContaining({ title: 'Board review' }) });
+
+    const refused = await api(empToken, 'post', '/bookings').send(weekly(room));
+    expect(refused.status).toBe(409);
+    expect(refused.body.message).toMatch(/1 of the 4 dates are not free.*Board review/);
+    expect(await prisma.roomBooking.count({ where: { room_id: room.id, booked_by: emp.id } })).toBe(0);
+
+    const ok = await api(empToken, 'post', '/bookings').send(weekly(room, { skip_unavailable: true }));
+    expect(ok.status).toBe(201);
+    expect(ok.body.data.series.booked).toBe(3);
+    expect(ok.body.data.series.skipped).toHaveLength(1);
+  });
+
+  test('weekdays skip the weekend; too many meetings, an end before the start or too far ahead are refused', async () => {
+    const room = (await api(adminToken, 'post', '/rooms').send({ location_id: office.id, name: 'Daily room' })).body.data;
+    const check = (await api(empToken, 'post', '/bookings/check').send(weekly(room, { repeat: { every: 'weekdays', until: dateOf(13) } }))).body.data;
+    expect(check.total).toBe(10); // two full weeks, Monday to Friday
+    expect(check.dates.every((d) => ![0, 6].includes(new Date(new Date(d.start_at).getTime() + 330 * 60000).getUTCDay()))).toBe(true);
+    expect((await api(empToken, 'post', '/bookings').send(weekly(room, { repeat: { every: 'daily', until: dateOf(80) } }))).status).toBe(422);
+    expect((await api(empToken, 'post', '/bookings').send(weekly(room, { repeat: { every: 'weekly', until: dateOf(-1) } }))).status).toBe(422);
+    expect((await api(empToken, 'post', '/bookings').send(weekly(room, { repeat: { every: 'monthly', until: dateOf(250) } }))).status).toBe(422);
+  });
+
+  test('cancel one meeting of a series, or it and every later one', async () => {
+    const room = (await api(adminToken, 'post', '/rooms').send({ location_id: office.id, name: 'Cancel room' })).body.data;
+    await api(empToken, 'post', '/bookings').send(weekly(room));
+    const rows = await prisma.roomBooking.findMany({ where: { room_id: room.id }, orderBy: { start_at: 'asc' } });
+    expect((await api(empToken, 'post', `/bookings/${rows[0].id}/cancel`).send({ scope: 'one' })).body.data.count).toBe(1);
+    expect((await api(otherToken, 'post', `/bookings/${rows[1].id}/cancel`).send({ scope: 'series' })).status).toBe(403);
+    expect((await api(empToken, 'post', `/bookings/${rows[2].id}/cancel`).send({ scope: 'series' })).body.data.count).toBe(2);
+    const live = await prisma.roomBooking.findMany({ where: { room_id: room.id, cancelled_at: null } });
+    expect(live.map((r) => r.id)).toEqual([rows[1].id]);
+  });
+});
+
 test('two people booking the same slot at the same moment: exactly one gets it', async () => {
   const room = (await api(adminToken, 'post', '/rooms').send({ location_id: office.id, name: 'Focus' })).body.data;
   const body = { room_id: room.id, title: 'Race', start_at: at(5), end_at: at(6) };

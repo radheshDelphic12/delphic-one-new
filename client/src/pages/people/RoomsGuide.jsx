@@ -23,6 +23,7 @@ export default function RoomsGuide({ open, onToggle, rules, canManage }) {
   const maxHours = rules?.max_hours ?? 12;
   const grace = rules?.grace_minutes ?? 15;
   const perRoom = rules?.max_per_room_day ?? 3;
+  const maxRepeat = rules?.max_repeat_count ?? 52;
   return (
     <section className="overflow-hidden rounded-2xl border border-tertiary-100 bg-white shadow-card" data-testid="rooms-guide">
       <button type="button" onClick={onToggle} aria-expanded={open} className="flex w-full items-center gap-3 px-4 py-3 text-left transition-colors hover:bg-tertiary-50/60">
@@ -34,6 +35,7 @@ export default function RoomsGuide({ open, onToggle, rules, canManage }) {
         <span className="hidden flex-wrap gap-1.5 md:flex" aria-hidden="true">
           <span className="rounded-full bg-tertiary-100 px-2 py-0.5 text-[11px] font-medium text-tertiary-600">Up to {maxHours} h per booking</span>
           <span className="rounded-full bg-tertiary-100 px-2 py-0.5 text-[11px] font-medium text-tertiary-600">{perRoom} bookings per room a day</span>
+          <span className="rounded-full bg-tertiary-100 px-2 py-0.5 text-[11px] font-medium text-tertiary-600">Repeating bookings</span>
           <span className="rounded-full bg-tertiary-100 px-2 py-0.5 text-[11px] font-medium text-tertiary-600">Cancel your own anytime</span>
         </span>
         <ChevronDown className={`h-4 w-4 shrink-0 text-tertiary-400 transition-transform ${open ? 'rotate-180' : ''}`} aria-hidden="true" />
@@ -48,6 +50,7 @@ export default function RoomsGuide({ open, onToggle, rules, canManage }) {
                 'Click an empty part of a room\'s row (it starts at that half hour), or press "Book a room".',
                 'Give the meeting a name; set the time in 15-minute steps; add how many people and a note if useful.',
                 'Press Book. It shows on the timeline and under "My upcoming bookings" straight away.',
+                'A meeting that repeats (daily, weekdays, weekly, every 2 weeks or monthly)? Choose Repeat and the last date; the form shows which dates are free before you book.',
               ].map((t, i) => <li key={t} className="flex gap-2"><span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-primary-600 text-[10px] font-bold text-white">{i + 1}</span><span>{t}</span></li>)}
             </ol>
           </Section>
@@ -72,6 +75,7 @@ export default function RoomsGuide({ open, onToggle, rules, canManage }) {
               <Li><span>Need more meetings that day? <b className="text-tertiary-800">Book another room</b>; the limit is counted for each room on its own.</span></Li>
               <Li><span>A booking you cancel no longer counts, so you can book a new slot in its place.</span></Li>
               <Li><span>The day is the calendar day in India time; each booking can be up to {maxHours} hours.</span></Li>
+              <Li><span><b className="text-tertiary-800">Repeating bookings:</b> each meeting is booked and checked on its own, up to {maxRepeat} meetings and about six months ahead. Dates someone else has are left out.</span></Li>
               <Li><span>Rooms are shared: book only what you will use, and cancel as soon as plans change.</span></Li>
             </ul>
           </Section>
@@ -79,6 +83,7 @@ export default function RoomsGuide({ open, onToggle, rules, canManage }) {
           <Section icon={XCircle} title="Cancelling and changing" tone="slate">
             <ul className="space-y-1.5">
               <Li><span>You can cancel <b className="text-tertiary-800">your own</b> booking any time before it ends: from &quot;My upcoming bookings&quot;, or open the booking on the timeline.</span></Li>
+              <Li><span>A repeating booking: cancel <b className="text-tertiary-800">only one meeting</b>, or <b className="text-tertiary-800">it and all later ones</b>.</span></Li>
               <Li><span>To change the time or room, cancel and book again.</span></Li>
               <Li><span>HR (and admins) can cancel any booking, for example when a room is needed for something urgent.</span></Li>
               <Li><span>A meeting that has already ended stays on the timeline as a record.</span></Li>
