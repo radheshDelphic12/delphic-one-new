@@ -104,5 +104,10 @@ router.post('/:id/cancel', mayIssue, asyncHandler(async (req, res) => {
   const r = await service.cancel(req.user.org_id, req.user, uuid.parse(req.params.id), reason);
   return r.error ? problem(res, r) : ok(res, r.letter);
 }));
+router.delete('/:id', mayIssue, asyncHandler(async (req, res) => {
+  const { reason } = z.object({ reason: z.string().trim().min(3, 'Write why it is deleted').max(300) }).parse(req.body || {});
+  const r = await service.remove(req.user.org_id, req.user, uuid.parse(req.params.id), reason);
+  return r.error ? problem(res, r) : ok(res, r);
+}));
 
 module.exports = router;
