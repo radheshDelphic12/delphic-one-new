@@ -19,6 +19,8 @@ import ZklyreraGroupSection from './ZklyreraGroupSection.jsx';
 import ValterraGroupSection from './ValterraGroupSection.jsx';
 import NovarexGroupSection from './NovarexGroupSection.jsx';
 import CompanyInsightSection from './CompanyInsightSection.jsx';
+import GroupTotalCharts from './GroupTotalCharts.jsx';
+import useSavedState from '../../lib/useSavedState.js';
 import { GROUPINGS, GroupFilterBar, FigureSwitch, periodBinding, usePeriod } from './groupFilters.jsx';
 import { COMPANY_COLORS, CompanyCard, ContributionLines, Disclosure, RankCard, SectionHeading, StatTile, TrendLines } from './groupUi.jsx';
 
@@ -359,6 +361,8 @@ export default function GroupFinanceTab() {
   );
   const [exportKey, setExportKey] = useState('comparison');
   const [trendMetric, setTrendMetric] = useState('revenue');
+  // Trends: company by company (one line each), or the group as one business (its totals in several charts); remembered per person
+  const [trendView, setTrendView] = useSavedState('group.finance.trendView', 'companies');
   const exportSets = useMemo(() => {
     if (!data) return {};
     const trendSet = (metric) => ({ headers: ['Period', ...companies.map((c) => c.org.name), 'Group total'], rows: data.trends[metric].map((r) => [r.label, ...companies.map((c) => r[c.org.id] ?? ''), r.total]) });
@@ -499,13 +503,24 @@ export default function GroupFinanceTab() {
             <p className="mt-2 text-[11px] text-tertiary-500">Click a company for the valuation breakdown, history and monthly asset values. Projects, leads, receivables and payables are company-specific and are shown inside each company.</p>
           </div>
 
-          <SectionTitle title="3. Trends" hint="Every company has its own line and legend" />
-          <div className="flex flex-wrap gap-1.5" role="tablist" aria-label="Trend metric">
-            {TREND_METRICS.map(([k, label]) => (
-              <button key={k} type="button" role="tab" aria-selected={trendMetric === k} onClick={() => setTrendMetric(k)} className={`rounded-full border px-3.5 py-1 text-sm ${trendMetric === k ? 'group-tab-active border-primary-700 bg-primary-700 text-white' : 'border-tertiary-200 bg-white text-tertiary-600 transition-colors hover:bg-tertiary-50 hover:text-tertiary-900'}`}>{label}</button>
-            ))}
+          <SectionTitle title="3. Trends" hint={trendView === 'group' ? 'The group as one business: totals of the selected companies' : 'Every company has its own line and legend'} />
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="inline-flex rounded-xl border border-tertiary-200 bg-white p-0.5" role="tablist" aria-label="Trend view">
+              {[['companies', 'By company'], ['group', 'Whole group']].map(([k, label]) => (
+                <button key={k} type="button" role="tab" aria-selected={trendView === k} onClick={() => setTrendView(k)} data-testid={`trend-view-${k}`} className={`rounded-lg px-3.5 py-1.5 text-sm font-medium transition-colors ${trendView === k ? 'bg-primary-700 text-white shadow-sm' : 'text-tertiary-600 hover:bg-tertiary-50 hover:text-tertiary-900'}`}>{label}</button>
+              ))}
+            </div>
+            {trendView === 'companies' && (
+              <div className="flex flex-wrap gap-1.5" role="tablist" aria-label="Trend metric">
+                {TREND_METRICS.map(([k, label]) => (
+                  <button key={k} type="button" role="tab" aria-selected={trendMetric === k} onClick={() => setTrendMetric(k)} className={`rounded-full border px-3.5 py-1 text-sm ${trendMetric === k ? 'group-tab-active border-primary-700 bg-primary-700 text-white' : 'border-tertiary-200 bg-white text-tertiary-600 transition-colors hover:bg-tertiary-50 hover:text-tertiary-900'}`}>{label}</button>
+                ))}
+              </div>
+            )}
           </div>
-          <TrendChart title={`${TREND_METRICS.find(([k]) => k === trendMetric)[1]} comparison`} subtitle={[TREND_METRICS.find(([k]) => k === trendMetric)[2], trend.note].filter(Boolean).join(' - ')} rows={(trend.trends || data.trends)[trendMetric]} companies={companies} metric={trendMetric} colorOfOrg={colorOfOrg} />
+          {trendView === 'group'
+            ? <GroupTotalCharts trends={trend.trends || data.trends} note={trend.note} />
+            : <TrendChart title={`${TREND_METRICS.find(([k]) => k === trendMetric)[1]} comparison`} subtitle={[TREND_METRICS.find(([k]) => k === trendMetric)[2], trend.note].filter(Boolean).join(' - ')} rows={(trend.trends || data.trends)[trendMetric]} companies={companies} metric={trendMetric} colorOfOrg={colorOfOrg} />}
 
           <SectionTitle title="4. Who contributes and who leads" />
           <div className="grid gap-4 lg:grid-cols-2">
