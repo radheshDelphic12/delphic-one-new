@@ -208,6 +208,8 @@ const MEMBERSHIP_DETAIL_SELECT = {
   org_id: true,
   employee_code: true,
   joined_at: true,
+  appointment_date: true,
+  probation_end_date: true,
   left_at: true,
   notice_start_date: true,
   notice_end_date: true,
@@ -384,6 +386,13 @@ async function updateMembership(orgId, membershipId, patch, actorUserId = null) 
   // Joining date: can't come after the person's last working day / exit date.
   const lastDay = lwd || membership.left_at;
   if (data.joined_at && lastDay && data.joined_at > lastDay) return { error: 'joined_after_exit' };
+  if (data.appointment_date && lastDay && data.appointment_date > lastDay) return { error: 'appointed_after_exit' };
+  // The appointment date follows the joining date while the two are the same (or no appointment date was set) and none was given.
+  if (data.joined_at && data.appointment_date === undefined) {
+    const same = !membership.appointment_date || String(membership.appointment_date.toISOString()).slice(0, 10) === String(membership.joined_at.toISOString()).slice(0, 10);
+    if (same) data.appointment_date = data.joined_at;
+  }
+  if (data.appointment_date === null) data.appointment_date = data.joined_at || membership.joined_at;
   if (data.employment_status === 'terminated' && membership.employment_status !== 'terminated' && !membership.left_at) {
     data.left_at = lwd || new Date(new Date().toISOString().slice(0, 10));
   }

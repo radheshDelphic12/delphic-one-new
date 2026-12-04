@@ -106,6 +106,7 @@ async function payslipPdf(payslip, orgName) {
     }
     row(doc, 'Gross salary', money(t.gross), { bold: true });
     row(doc, 'Less: loss of pay', `- ${money(t.loss_of_pay)}`, { color: '#dc2626' });
+    if (d.pf) row(doc, `Less: provident fund (employee ${Math.round(d.pf.rate * 100)}% of ${money(d.pf.wage)})`, `- ${money(d.pf.employee)}`, { color: '#dc2626' });
     if ((d.additions || []).length) {
       doc.moveDown(0.2).font('Helvetica-Bold').fontSize(9).fillColor(BLUE).text('ADD-ONS (ADDED TO THE PAY)', 40);
       doc.moveDown(0.2);
@@ -120,6 +121,7 @@ async function payslipPdf(payslip, orgName) {
     doc.moveTo(40, doc.y).lineTo(555, doc.y).strokeColor(BLUE).lineWidth(1.5).stroke().lineWidth(1);
     doc.moveDown(0.3);
     row(doc, 'Final net paid amount', money(t.net_paid), { bold: true, color: BLUE });
+    if (d.pf) doc.moveDown(0.3).font('Helvetica').fontSize(8.5).fillColor('#64748b').text(`Employer PF contribution (not deducted from your pay): ${money(d.pf.employer)}`, 40);
     if (d.needs_refresh) doc.moveDown(0.5).font('Helvetica').fontSize(8.5).fillColor('#b45309').text(`Note: an add-on or deduction was changed after this salary was processed (it comes to ${money(t.expected_net)}); the payroll run has to be updated.`, 40);
     doc.moveDown(1.5).font('Helvetica').fontSize(8).fillColor('#94a3b8').text(`Generated ${new Date(payslip.generated_at || Date.now()).toLocaleDateString('en-IN')} - This is a computer-generated salary slip.`, 40, undefined, { align: 'center', width: 515 });
   });

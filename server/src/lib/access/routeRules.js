@@ -107,6 +107,8 @@ const RULES = [
   [/^\/employee-feedback(\/|$)/, 'basic.employee_feedback'],
 
   [/^\/leave\/(types|day-status|balances\/me|requests\/me)$/, { GET: 'open', '*': 'leave.update' }],
+  // the employee's own leave history and weekend-holiday comp offs
+  [/^\/leave\/(balances\/history\/me|comp-off\/weekend-holidays\/me)$/, { GET: 'open', '*': 'leave.update' }],
   [/^\/leave\/requests$/, { GET: ['leave.view', 'leave.approve'], '*': 'open' }],
   [/^\/leave\/requests\/[^/]+\/cancel$/, 'open'],
   [/^\/leave\/requests(\/|$)/, 'leave.approve'],

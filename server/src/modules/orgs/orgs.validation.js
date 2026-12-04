@@ -69,7 +69,7 @@ const createOrgSchema = z.object({
 
 // Admin or HR corrects an employee's date of joining — the only field the
 // HR-department route may change.
-const joiningDateSchema = z.object({ joined_at: requiredDate });
+const joiningDateSchema = z.object({ joined_at: requiredDate, appointment_date: optionalDate.nullable() });
 
 // Admin sets an employee's directory/reporting fields — all optional, patch
 // semantics. `null` clears a field (e.g. removing a manager).
@@ -97,6 +97,10 @@ const updateMembershipSchema = z.object({
   team_effective_date: optionalDate,
   // Date of joining — also editable by HR (see joiningDateSchema).
   joined_at: optionalDate,
+  // Appointment date: salary is calculated from it (blank = the joining date). Probation end: paid leave types closed to
+  // probation cannot be applied for up to that day.
+  appointment_date: optionalDate.nullable(),
+  probation_end_date: optionalDate.nullable(),
   // Lifecycle: notice period (resignation date → last working day) and exit.
   employment_status: z.enum(['active', 'on_leave', 'pending_onboarding', 'notice_period', 'terminated']).optional(),
   notice_start_date: optionalDate.nullable(),

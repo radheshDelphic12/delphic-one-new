@@ -17,7 +17,7 @@
 
 const prisma = require('../../../config/db');
 const salaryAdjustments = require('../../payroll/salaryAdjustments.service');
-const { computeBreakdown, payBasisOf } = require('../../payroll/payroll.service');
+const { computeBreakdown, payBasisOf, pfContribution } = require('../../payroll/payroll.service');
 const { pickCalendarId } = require('../../calendars/calendars.service');
 const { round2, ymd, monthBounds } = require('../period');
 const { shiftHours } = require('../../timesheets/workHours.service');
@@ -66,6 +66,7 @@ const MEMBER_SELECT = {
   team_id: true,
   shift: { select: { start_minutes: true, end_minutes: true } },
   joined_at: true,
+  appointment_date: true,
   left_at: true,
   department: { select: { id: true, name: true } },
   team: { select: { id: true, name: true } },
@@ -93,7 +94,7 @@ async function loadContext(orgId, { period_month, period_year }, filters = {}) {
     prisma.salaryStructure.findMany({
       where: { org_id: orgId, org_membership_id: { in: ids }, effective_from: { lte: end } },
       orderBy: [{ effective_from: 'desc' }, { created_at: 'desc' }],
-      select: { id: true, org_membership_id: true, ctc: true, effective_from: true },
+      select: { id: true, org_membership_id: true, ctc: true, effective_from: true, components: true, pf_enrolled: true },
     }),
     prisma.attendanceRecord.findMany({
       where: { org_id: orgId, org_membership_id: { in: ids }, date: { gte: start, lte: end } },
@@ -169,11 +170,14 @@ async function loadContext(orgId, { period_month, period_year }, filters = {}) {
   }
   const latestStructure = new Map();
   for (const s of structures) if (!latestStructure.has(s.org_membership_id)) latestStructure.set(s.org_membership_id, s);
+  // Every structure of the person up to the month's end, newest first (a change in the month splits the month's pay).
+  const structuresByMember = group(structures, 'org_membership_id');
 
   return {
     period: { period_month, period_year, start, end },
     memberships,
     latestStructure,
+    structuresByMember,
     attendanceByMember: group(attendance, 'org_membership_id'),
     leavesByMember: group(leaves, 'org_membership_id'),
     calendarsById: new Map(calendars.map((c) => [c.id, c])),
@@ -195,6 +199,90 @@ function teamDuring(membership, date) {
   const teamId = teamOn(membership.team_periods, date);
   const period = membership.team_periods.find((p) => p.team_id === teamId);
   return { team_id: teamId, team: period?.team?.name || null };
+}
+
+// The salary structures that apply in the month, each with the days it covers: the one in force on the 1st, then every
+// structure that takes effect later in the month (from its effective date). `list` is newest first, as loaded.
+function structureSegments(list, start, end) {
+  const first = ymd(start);
+  const last = ymd(end);
+  const byDate = new Map();
+  for (const s of list) {
+    const day = ymd(s.effective_from);
+    if (day > last) continue;
+    const key = day < first ? first : day;
+    if (!byDate.has(key)) byDate.set(key, s); // newest first: the first seen for a date wins
+  }
+  const dates = [...byDate.keys()].sort();
+  // Only from the structure in force on the 1st onwards (older ones were replaced before the month began).
+  const fromIdx = dates.lastIndexOf(dates.filter((d) => d <= first).pop() || dates[0]);
+  const used = dates.slice(Math.max(fromIdx, 0));
+  return used.map((day, i) => {
+    const next = used[i + 1];
+    const to = next ? ymd(new Date(new Date(`${next}T00:00:00Z`).getTime() - 86400000)) : last;
+    return { from: day, to, structure: byDate.get(day) };
+  });
+}
+
+// Working hours of the month outside [from, to]: `all` of them, and `past` = those not after `asOf` (live mode).
+function outsideHours({ start, end, from, to, holidaySet, workingSet, shift, asOf }) {
+  let all = 0;
+  let past = 0;
+  let futureDays = 0;
+  for (let d = 1; d <= end.getUTCDate(); d += 1) {
+    const day = new Date(Date.UTC(start.getUTCFullYear(), start.getUTCMonth(), d));
+    const key = ymd(day);
+    if (key >= from && key <= to) continue;
+    const dow = day.getUTCDay();
+    const isWorking = workingSet.has(key) || (dow !== 0 && dow !== 6 && !holidaySet.has(key));
+    if (!isWorking) continue;
+    all += shift;
+    if (asOf && day > asOf) futureDays += 1;
+    else past += shift;
+  }
+  return { all, past, futureDays };
+}
+
+const SUM_FIELDS = ['half_days', 'absent_days', 'unmarked_days', 'present_days', 'approved_hours', 'pending_hours', 'paid_hours', 'paid_leave_days', 'unpaid_leave_days', 'paid_leave_hours', 'unpaid_leave_hours', 'ot_approved_hours', 'ot_pending_hours', 'ot_rejected_hours', 'ot_amount', 'comp_off_days', 'earned_to_date'];
+
+// One month's pay from the parts of a mid-month salary change. Each part was computed as if the person were employed only
+// for its days, so the other days came off as loss of pay: that share is taken out again here, leaving each part's pay for
+// its own days and only the real loss of pay.
+function combineSegments(parts) {
+  const last = parts[parts.length - 1].part.breakdown;
+  const breakdown = { ...last };
+  let base = 0;
+  let lop = 0;
+  let ot = 0;
+  let deficit = 0;
+  let projected = 0;
+  let upcoming = 0;
+  for (const { part, outside } of parts) {
+    const rate = Number(part.breakdown.hourly_rate) || 0;
+    const exactRate = part.breakdown.expected_hours > 0 ? (part.gross - part.breakdown.ot_amount) / part.breakdown.expected_hours : rate;
+    base += (part.gross - part.breakdown.ot_amount) - exactRate * outside.all;
+    lop += part.deductions - exactRate * outside.past;
+    ot += part.breakdown.ot_amount;
+    deficit += part.breakdown.deficit_hours - outside.past;
+    projected += part.breakdown.projected_net - exactRate * (outside.all - outside.past);
+    upcoming += part.breakdown.upcoming_days - outside.futureDays;
+  }
+  for (const key of SUM_FIELDS) breakdown[key] = round2(parts.reduce((sum, p) => sum + Number(p.part.breakdown[key] || 0), 0));
+  const gross = round2(base + ot);
+  const deductions = round2(Math.max(lop, 0));
+  const net = round2(gross - deductions);
+  breakdown.deficit_hours = round2(deficit);
+  breakdown.upcoming_days = upcoming;
+  breakdown.lop_days = breakdown.shift_hours > 0 ? round2(deficit / breakdown.shift_hours) : 0;
+  breakdown.paid_days = round2(breakdown.working_days - upcoming - breakdown.lop_days);
+  breakdown.projected_net = round2(projected);
+  breakdown.pending_amount = round2(projected - net);
+  // Which salary paid which days, for the payslip and the salary screens.
+  breakdown.structure_segments = parts.map(({ seg, part, outside }) => {
+    const exactRate = part.breakdown.expected_hours > 0 ? (part.gross - part.breakdown.ot_amount) / part.breakdown.expected_hours : 0;
+    return { salary_structure_id: seg.structure.id, from: seg.from, to: seg.to, monthly_ctc: Number(seg.structure.ctc), pay_for_days: round2((part.gross - part.breakdown.ot_amount) - exactRate * outside.all) };
+  });
+  return { breakdown, gross, deductions, net };
 }
 
 // One employee's line. `asOf` = live mode (see computeBreakdown).
@@ -231,27 +319,72 @@ function salaryLine(ctx, membership, asOf = null, { payBasis = payBasisOf(member
   const attendanceByDate = new Map((ctx.attendanceByMember.get(membership.id) || []).map((a) => [ymd(a.date), a]));
   const leaveRanges = (ctx.leavesByMember.get(membership.id) || []).map((l) => ({ from_date: l.from_date, to_date: l.to_date, is_half_day: l.is_half_day, paid: l.leave_type.paid }));
   const { start, end } = ctx.period;
-  const { breakdown, gross, deductions, net } = computeBreakdown({
+  const holidaySet = ctx.holidaysByCalendar.get(calendarId) || new Set();
+  const workingSet = ctx.workingByCalendar.get(calendarId) || new Set();
+  const shift = shiftHours(membership.shift);
+  const common = {
     period_start: start,
     period_end: end,
     days_in_month: end.getUTCDate(),
-    ctc: structure.ctc,
-    attendanceByDate,
-    hoursByDate: ctx.hoursByMember.get(membership.id) || new Map(),
-    overtimeByDate: ctx.overtimeByMember.get(membership.id) || new Map(),
     leaveRanges,
-    holidaySet: ctx.holidaysByCalendar.get(calendarId) || new Set(),
-    workingSet: ctx.workingByCalendar.get(calendarId) || new Set(),
-    shiftHours: shiftHours(membership.shift),
+    holidaySet,
+    workingSet,
+    shiftHours: shift,
     asOf,
     payBasis,
-    joinedAt: membership.joined_at,
-    leftAt: membership.left_at,
-    ticketsByDate: ctx.ticketsByMember.get(membership.id) || new Map(),
-  });
+  };
+  const empFrom = membership.appointment_date || membership.joined_at;
+  const hoursByDate = ctx.hoursByMember.get(membership.id) || new Map();
+  const overtimeByDate = ctx.overtimeByMember.get(membership.id) || new Map();
+  const ticketsByDate = ctx.ticketsByMember.get(membership.id) || new Map();
+  const segments = structureSegments(ctx.structuresByMember.get(membership.id) || [structure], start, end);
+  let breakdown;
+  let gross;
+  let deductions;
+  let net;
+  if (segments.length === 1) {
+    ({ breakdown, gross, deductions, net } = computeBreakdown({
+      ...common,
+      ctc: structure.ctc,
+      attendanceByDate,
+      hoursByDate,
+      overtimeByDate,
+      // Pay starts on the appointment date (the joining date when none is set).
+      joinedAt: empFrom,
+      leftAt: membership.left_at,
+      ticketsByDate,
+    }));
+  } else {
+    // The salary changed during the month: each structure pays its own part of the month, from its effective date
+    // (never the whole month at the new figure). Each part is the month's pay worked out at that structure's CTC for the
+    // days it covers, with the attendance, leave and overtime of those days only.
+    ({ breakdown, gross, deductions, net } = combineSegments(segments.map((seg) => {
+      const inWindow = (map) => new Map([...map].filter(([day]) => day >= seg.from && day <= seg.to));
+      const from = !empFrom || ymd(empFrom) < seg.from ? new Date(`${seg.from}T00:00:00Z`) : empFrom;
+      const to = membership.left_at && ymd(membership.left_at) < seg.to ? membership.left_at : new Date(`${seg.to}T00:00:00Z`);
+      const part = computeBreakdown({
+        ...common,
+        ctc: seg.structure.ctc,
+        attendanceByDate: inWindow(attendanceByDate),
+        hoursByDate: inWindow(hoursByDate),
+        overtimeByDate: inWindow(overtimeByDate),
+        ticketsByDate: inWindow(ticketsByDate),
+        joinedAt: from,
+        leftAt: to,
+      });
+      return { seg, part, outside: outsideHours({ start, end, from: seg.from, to: seg.to, holidaySet, workingSet, shift, asOf }) };
+    })));
+  }
   // Month-level adjustments (TDS, OT adjustment, variable pay, reimbursements, other additions / deductions)
   // change what is payable; the structure's own figures stay as they were.
   const adjustments = salaryAdjustments.summarize(ctx.adjustmentsByMember.get(membership.id) || []);
+  // Provident Fund (only for an employee who enrolled): the employee's share comes off the net pay.
+  const pf = pfContribution({ enrolled: structure.pf_enrolled, components: structure.components, ctc: structure.ctc, lossOfPay: deductions });
+  const pfEmployee = pf ? pf.employee : 0;
+  if (pf) {
+    breakdown.pf = pf;
+    breakdown.projected_net = round2(breakdown.projected_net - pfEmployee);
+  }
   return {
     ...base,
     pay_basis: payBasis,
@@ -260,9 +393,11 @@ function salaryLine(ctx, membership, asOf = null, { payBasis = payBasisOf(member
     ctc: Number(structure.ctc),
     gross,
     deductions,
-    base_net: net,
+    pf_employee: pfEmployee,
+    pf_employer: pf ? pf.employer : 0,
+    base_net: round2(net - pfEmployee),
     adjustments,
-    net: round2(net + adjustments.net_effect),
+    net: round2(net - pfEmployee + adjustments.net_effect),
     earned_to_date: breakdown.earned_to_date,
     per_day: breakdown.per_day_pay,
     // Actual (approved) vs projected (approved + pending) — never mixed.
@@ -298,6 +433,8 @@ async function computeSalary(orgId, { period_month, period_year, asOf = null, fi
       employees: lines.length,
       ctc: sum(lines, 'ctc'),
       deductions: sum(lines, 'deductions'),
+      pf_employee: sum(lines, 'pf_employee'),
+      pf_employer: sum(lines, 'pf_employer'),
       net: sum(lines, 'net'),
       earned_to_date: sum(lines, 'earned_to_date'),
       projected_net: sum(lines, 'projected_net'),

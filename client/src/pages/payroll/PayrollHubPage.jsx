@@ -146,9 +146,11 @@ function payslipHtml(payslip, orgName) {
       ${d.earnings ? earningLines(d).map(([label, amount]) => line(label, amount)).join('') : ''}
       <tr class="total"><td>Gross salary</td><td class="r">${escapeHtml(money(t.gross))}</td></tr>
       ${line('Less: loss of pay', t.loss_of_pay, '-')}
+      ${d.pf ? line(`Less: provident fund (employee ${Math.round(d.pf.rate * 100)}% of ${money(d.pf.wage)})`, d.pf.employee, '-') : ''}
       ${(d.additions || []).length ? `<tr><th colspan="2">Add-ons (added to the pay)</th></tr>${d.additions.map((a) => line(`${a.label}${a.note ? ` (${a.note})` : ''}`, a.amount, '+')).join('')}` : ''}
       ${(d.other_deductions || []).length ? `<tr><th colspan="2">Other deductions</th></tr>${d.other_deductions.map((a) => line(`${a.label}${a.note ? ` (${a.note})` : ''}`, a.amount, '-')).join('')}` : ''}
       <tr class="net"><td>Final net paid amount</td><td class="r">${escapeHtml(money(t.net_paid))}</td></tr>
+      ${d.pf ? `<tr><td class="k">Employer PF contribution (not deducted from the pay)</td><td class="r">${escapeHtml(money(d.pf.employer))}</td></tr>` : ''}
     </tbody></table>
     ${d.needs_refresh ? `<p class="foot" style="color:#b45309">Note: an add-on or deduction was changed after this salary was processed (it comes to ${escapeHtml(money(t.expected_net))}); the payroll run has to be updated.</p>` : ''}
     ${(() => { const rows = payslipFacts(payslip.breakdown || {}, money).filter(([, v]) => v !== undefined && v !== null && v !== ''); return rows.length ? `<h2>${payslip.breakdown?.source === 'approved_timesheets' ? 'Timesheet' : 'Attendance'} breakdown</h2><div class="grid"><table>${rows.slice(0, Math.ceil(rows.length / 2)).map(([k, v]) => pair(k, v)).join('')}</table><table>${rows.slice(Math.ceil(rows.length / 2)).map(([k, v]) => pair(k, v)).join('')}</table></div>` : ''; })()}
@@ -248,12 +250,14 @@ function PayslipDrawer({ open, payslip, onClose }) {
               {d.earnings && earningLines(d).map(([label, amount]) => <div key={label} className="flex justify-between border-b border-tertiary-50 pb-1" data-testid="slip-earning"><dt className="text-tertiary-500">{label}</dt><dd className="font-medium">{money(amount)}</dd></div>)}
               <div className="flex justify-between border-b border-tertiary-100 pb-1 font-semibold"><dt>Gross salary</dt><dd>{money(t.gross)}</dd></div>
               <div className="flex justify-between border-b border-tertiary-50 pb-1"><dt className="text-tertiary-500">Less: loss of pay</dt><dd className="font-medium text-danger-600">-{money(t.loss_of_pay)}</dd></div>
+              {d.pf && <div className="flex justify-between border-b border-tertiary-50 pb-1" data-testid="slip-pf"><dt className="text-tertiary-500">Less: provident fund (employee {Math.round(d.pf.rate * 100)}% of {money(d.pf.wage)})</dt><dd className="font-medium text-danger-600">-{money(d.pf.employee)}</dd></div>}
               {(d.additions || []).length > 0 && <p className="pt-1 text-xs font-semibold uppercase tracking-wide text-tertiary-500">Add-ons (added to the pay)</p>}
               {(d.additions || []).map((a) => <div key={a.id} className="flex justify-between border-b border-tertiary-50 pb-1" data-testid="slip-addon"><dt className="text-tertiary-500">{a.label}{a.note ? ` (${a.note})` : ''}</dt><dd className="font-medium text-success-700">+{money(a.amount)}</dd></div>)}
               {(d.other_deductions || []).length > 0 && <p className="pt-1 text-xs font-semibold uppercase tracking-wide text-tertiary-500">Other deductions</p>}
               {(d.other_deductions || []).map((a) => <div key={a.id} className="flex justify-between border-b border-tertiary-50 pb-1"><dt className="text-tertiary-500">{a.label}{a.note ? ` (${a.note})` : ''}</dt><dd className="font-medium text-danger-600">-{money(a.amount)}</dd></div>)}
               <div className="flex justify-between rounded-xl bg-primary-50 px-3 py-2 text-base font-bold text-primary-800"><dt>Final net paid amount</dt><dd>{money(t.net_paid)}</dd></div>
             </dl>
+            {d.pf && <p className="mt-2 text-xs text-tertiary-500">Employer PF contribution (not deducted from the pay): {money(d.pf.employer)}</p>}
             {d.needs_refresh && <p className="mt-2 rounded-xl bg-warning-50 px-3 py-2 text-xs text-warning-800" data-testid="slip-needs-refresh">An add-on or deduction was changed after this salary was processed: the lines above come to {money(t.expected_net)}, but the net paid is {money(t.net_paid)}. Use &quot;Update payroll&quot; on the run to bring the payslip in line.</p>}
           </SlipSection>
           {facts.length > 0 && (
@@ -312,6 +316,13 @@ function MyPayslipsTab() {
 function emptyComponent(label = '', percent = '') { return { label, amount: '', unit: percent === '' ? 'amount' : 'percent', percent: String(percent) }; }
 const round2 = (n) => Math.round((Number(n) + Number.EPSILON) * 100) / 100;
 const componentAmount = (c, ctc) => (c.unit === 'percent' ? round2((Number(ctc) || 0) * (Number(c.percent) || 0) / 100) : Number(c.amount) || 0);
+// The employee's PF in a full month (no loss of pay): 12% of Basic (the CTC when there is no Basic line), PF wage capped at 15,000.
+function pfPreview(components, ctc) {
+  if (!(ctc > 0)) return null;
+  const basicLine = components.find((c) => /^basic(\s*(pay|salary))?$/i.test(c.label.trim()));
+  const basic = basicLine ? Math.max(componentAmount(basicLine, ctc), 0) : ctc;
+  return Math.round(Math.min(basic, 15000) * 0.12);
+}
 const pctOf = (amount, ctc) => (Number(ctc) > 0 ? round2((Number(amount) / Number(ctc)) * 100) : 0);
 
 // Create (no `structure`) and edit (`structure` set) share one form: an edit keeps the
@@ -324,10 +335,12 @@ function StructureDrawer({ open, structure, presetMemberId = '', onClose, onSubm
   const [effectiveFrom, setEffectiveFrom] = useState(new Date().toISOString().slice(0, 10));
   const [ctc, setCtc] = useState('');
   const [components, setComponents] = useState([emptyComponent('Basic'), emptyComponent('HRA'), emptyComponent('Allowances')]);
+  const [pfEnrolled, setPfEnrolled] = useState(false);
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
     if (!open) return;
+    setPfEnrolled(Boolean(structure?.pf_enrolled));
     if (structure) {
       setOrgMembershipId(structure.org_membership_id);
       setEffectiveFrom(String(structure.effective_from).slice(0, 10));
@@ -372,8 +385,8 @@ function StructureDrawer({ open, structure, presetMemberId = '', onClose, onSubm
       const componentMap = {};
       for (const c of components) componentMap[c.label.trim()] = componentAmount(c, ctcNumber);
       await onSubmit(isEditing
-        ? { effective_from: effectiveFrom, ctc: ctcNumber, components: componentMap }
-        : { org_membership_id: orgMembershipId, effective_from: effectiveFrom, ctc: ctcNumber, components: componentMap });
+        ? { effective_from: effectiveFrom, ctc: ctcNumber, components: componentMap, pf_enrolled: pfEnrolled }
+        : { org_membership_id: orgMembershipId, effective_from: effectiveFrom, ctc: ctcNumber, components: componentMap, pf_enrolled: pfEnrolled });
       onClose();
     } finally {
       setSaving(false);
@@ -434,6 +447,17 @@ function StructureDrawer({ open, structure, presetMemberId = '', onClose, onSubm
         <p className={`text-xs font-medium ${balanced ? 'text-success-700' : 'text-danger-600'}`}>
           Components total {money(total)} · CTC {money(ctcNumber)} {balanced ? '· Balanced' : '· Components must sum exactly to CTC'}
         </p>
+        <label className="flex items-start gap-3 rounded-xl border border-tertiary-200 px-3 py-2.5" data-testid="salary-pf-enrolled">
+          <input type="checkbox" checked={pfEnrolled} onChange={(e) => setPfEnrolled(e.target.checked)} className="mt-0.5 h-4 w-4 rounded border-tertiary-300 text-primary-600" />
+          <span className="text-sm">
+            <span className="font-medium text-tertiary-800">Enrolled in Provident Fund (PF)</span>
+            <span className="mt-0.5 block text-xs text-tertiary-500">
+              {pfEnrolled
+                ? `12% of the earned Basic (PF wage up to ₹15,000) is deducted from net pay each month${pfPreview(components, ctcNumber) !== null ? ` - about ${money(pfPreview(components, ctcNumber))} in a full month` : ''}. The employer adds the same amount.`
+                : 'Not enrolled: no PF is deducted. Tick this if the employee has chosen to join PF.'}
+            </span>
+          </span>
+        </label>
         {isEditing && (
           <p className="rounded-xl bg-amber-50 px-3 py-2 text-xs text-amber-800">
             This changes the structure itself. A payroll run that is still a draft will use the new figures when it is processed; payslips already processed keep the amounts they were generated with.
@@ -536,6 +560,7 @@ function SalaryStructuresTab({ filters }) {
     },
     { key: 'ctc', header: 'Monthly CTC', render: (row) => <span>{money(row.ctc)}{row.updated_at && <span className="ml-1.5 text-[11px] text-tertiary-400" title={`Edited ${new Date(row.updated_at).toLocaleString()}`}>edited</span>}</span> },
     { key: 'components', header: 'Components', render: (row) => Object.keys(row.components || {}).join(', ') || '—' },
+    { key: 'pf', header: 'PF', render: (row) => (row.pf_enrolled ? <span className="rounded-full bg-primary-50 px-2 py-0.5 text-xs font-medium text-primary-700">Enrolled</span> : <span className="text-xs text-tertiary-400">Not enrolled</span>) },
     {
       key: 'actions',
       header: 'Actions',

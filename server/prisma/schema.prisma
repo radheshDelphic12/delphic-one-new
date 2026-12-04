@@ -973,6 +973,8 @@ model LeaveType {
   is_applicable      Boolean  @default(true)
   counts_in_balance  Boolean  @default(true)
   overflow_to_unpaid Boolean  @default(false)
+  // false = cannot be applied for while the employee is on probation (Leave > Leave types).
+  allowed_in_probation Boolean @default(true)
   created_at         DateTime @default(now())
   updated_at         DateTime @default(now()) @updatedAt
 
@@ -1004,6 +1006,42 @@ model LeaveBalance {
   @@unique([org_membership_id, leave_type_id, year])
   @@index([org_membership_id])
   @@map("leave_balances")
+}
+
+// History of a leave balance: every time admin / HR sets (or clears) an employee's allotment for a type and year.
+model LeaveBalanceChange {
+  id                String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  org_id            String   @db.Uuid
+  org_membership_id String   @db.Uuid
+  leave_type_id     String   @db.Uuid
+  year              Int
+  previous          Decimal? @db.Decimal(5, 1)
+  allocated         Decimal? @db.Decimal(5, 1)
+  note              String?
+  changed_by        String?  @db.Uuid
+  created_at        DateTime @default(now())
+
+  @@index([org_id, year])
+  @@index([org_membership_id, year])
+  @@map("leave_balance_changes")
+}
+
+// A public holiday that falls on a weekend gives a comp off - only once admin / HR approves it for the employee (never automatically).
+// One row per employee and holiday date once decided; until then the holiday shows as waiting for approval.
+model CompOffGrant {
+  id                String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  org_id            String   @db.Uuid
+  org_membership_id String   @db.Uuid
+  date              DateTime @db.Date
+  holiday_name      String
+  status            String // approved | rejected
+  note              String?
+  decided_by        String?  @db.Uuid
+  decided_at        DateTime @default(now())
+
+  @@unique([org_membership_id, date])
+  @@index([org_id, date])
+  @@map("comp_off_grants")
 }
 
 model LeaveRequest {
@@ -1323,6 +1361,8 @@ model SalaryStructure {
   effective_from    DateTime      @db.Date
   ctc               Decimal       @db.Decimal(12, 2)
   components        Json
+  // Provident Fund: the employee chose to enrol. Payroll then takes 12% of the earned Basic (PF wage capped at 15,000) from net pay.
+  pf_enrolled       Boolean       @default(false)
   created_by        String        @db.Uuid
   creator           User          @relation("SalaryStructureCreatedBy", fields: [created_by], references: [id])
   created_at        DateTime      @default(now())
@@ -2536,6 +2576,10 @@ model OrgMembership {
   emergency_contact_email     String?
   personal_details_updated_at DateTime?
   joined_at                   DateTime         @default(now()) @db.Date
+  // Appointment date: the day pay starts (salary is calculated from it). Set to the joining date when not given.
+  appointment_date            DateTime?        @db.Date
+  // Probation: the last day of probation. Leave types marked "not during probation" cannot be applied for until after it.
+  probation_end_date          DateTime?        @db.Date
   left_at                     DateTime?        @db.Date
   // Notice period: the day notice was given (resignation) and the last
   // working day (LWD, notice_end_date). Set from the employee profile with

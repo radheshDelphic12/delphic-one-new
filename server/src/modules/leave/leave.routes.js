@@ -3,6 +3,7 @@ const { authenticate, authorize, requireOrgMembership } = require('../../middlew
 const { ok, created, fail } = require('../../utils/response');
 const asyncHandler = require('../../utils/asyncHandler');
 const service = require('./leave.service');
+const history = require('./leaveHistory.service');
 const {
   createLeaveTypeSchema,
   updateLeaveTypeSchema,
@@ -16,6 +17,7 @@ const {
   setEntitlementSchema,
   revokeSchema,
   mailingListSchema,
+  compOffDecisionSchema,
 } = require('./leave.validation');
 
 // Admin or a Leave Manager (a member the admin has made responsible for processing leave requests).
@@ -75,13 +77,63 @@ router.get(
   })
 );
 
+// Leave balance history: what was allotted and when, comp off credits, and every leave taken, with the running balance.
+router.get(
+  '/balances/history/me',
+  asyncHandler(async (req, res) => {
+    const { year } = balanceQuerySchema.parse(req.query);
+    return ok(res, await history.balanceHistory(req.user.org_id, req.user.org_membership_id, year));
+  })
+);
+
+router.get(
+  '/balances/:membershipId/history',
+  authorize('admin'),
+  asyncHandler(async (req, res) => {
+    const { year } = balanceQuerySchema.parse(req.query);
+    const result = await history.balanceHistory(req.user.org_id, req.params.membershipId, year);
+    if (result.error === 'membership_not_found') return fail(res, 404, 'Employee not found in this organization');
+    return ok(res, result);
+  })
+);
+
+// Holidays on a weekend: comp off per employee, credited only once admin / HR approves it.
+router.get(
+  '/comp-off/weekend-holidays',
+  authorize('admin'),
+  asyncHandler(async (req, res) => {
+    const { year } = balanceQuerySchema.parse(req.query);
+    return ok(res, await history.weekendHolidays(req.user.org_id, { year }));
+  })
+);
+
+router.get(
+  '/comp-off/weekend-holidays/me',
+  asyncHandler(async (req, res) => {
+    const { year } = balanceQuerySchema.parse(req.query);
+    return ok(res, await history.weekendHolidays(req.user.org_id, { year, org_membership_id: req.user.org_membership_id }));
+  })
+);
+
+router.post(
+  '/comp-off/weekend-holidays/decide',
+  authorize('admin'),
+  asyncHandler(async (req, res) => {
+    const body = compOffDecisionSchema.parse(req.body);
+    const result = await history.decideCompOff(req.user.org_id, req.user.id, body);
+    if (result.error === 'not_weekend_holiday') return fail(res, 422, 'That date is not a holiday on a weekend');
+    if (result.error === 'not_covered') return fail(res, 422, 'Some of those employees are not on a calendar with that holiday');
+    return ok(res, result);
+  })
+);
+
 // Admin: set (or clear, with null) one employee's entitlement for a leave type/year.
 router.put(
   '/balances/:membershipId',
   authorize('admin'),
   asyncHandler(async (req, res) => {
     const body = setEntitlementSchema.parse(req.body);
-    const result = await service.setEntitlement(req.user.org_id, { ...body, org_membership_id: req.params.membershipId });
+    const result = await service.setEntitlement(req.user.org_id, { ...body, org_membership_id: req.params.membershipId }, undefined, req.user.id);
     if (result.error === 'membership_not_found') return fail(res, 404, 'Employee not found in this organization');
     if (result.error === 'leave_type_not_found') return fail(res, 404, 'Leave type not found');
     return ok(res, result.balance);
@@ -147,6 +199,7 @@ function failRequest(res, result, who = 'You') {
   if (result.error === 'present_on_date') return fail(res, 409, self ? `You were marked present on ${result.date} — leave can't be applied for a day you attended` : `The employee was marked present on ${result.date} — leave can't be applied for a day attended`);
   if (result.error === 'no_working_days') return fail(res, 422, self ? 'Those dates are all weekends or holidays on your calendar — there are no working days to take leave for' : 'Those dates are all weekends or holidays on the employee calendar — there are no working days to take leave for');
   if (result.error === 'type_not_applicable') return fail(res, 422, 'That leave type is not applicable - pick another type');
+  if (result.error === 'on_probation') return fail(res, 422, `${result.leave_type} cannot be taken during probation (probation ends on ${result.probation_end_date}) - apply for Unpaid Leave instead`);
   if (result.error === 'insufficient_balance') return fail(res, 422, `Not enough leave balance — ${result.needed} day(s) requested, ${Math.max(result.remaining, 0)} remaining`);
   return null;
 }

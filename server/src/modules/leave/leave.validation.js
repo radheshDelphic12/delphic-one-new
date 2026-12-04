@@ -12,6 +12,8 @@ const createLeaveTypeSchema = z.object({
   is_applicable: z.boolean().optional(),
   counts_in_balance: z.boolean().optional(),
   overflow_to_unpaid: z.boolean().optional(),
+  // false = closed to employees on probation (until their probation end date)
+  allowed_in_probation: z.boolean().optional(),
 });
 
 // Admin / HR: reconfigure a leave type (all optional, at least one).
@@ -23,6 +25,7 @@ const updateLeaveTypeSchema = z
     is_applicable: z.boolean().optional(),
     counts_in_balance: z.boolean().optional(),
     overflow_to_unpaid: z.boolean().optional(),
+    allowed_in_probation: z.boolean().optional(),
     reason: z.string().trim().max(500).optional(),
   })
   .refine((v) => Object.keys(v).filter((k) => k !== 'reason').length > 0, { message: 'Nothing to change' });
@@ -104,11 +107,21 @@ const setEntitlementSchema = z.object({
   leave_type_id: z.string().uuid(),
   year: z.coerce.number().int().min(2000).max(2100).default(new Date().getFullYear()),
   allocated: z.coerce.number().min(0).max(999).nullable(),
+  note: z.string().trim().max(300).nullable().optional(),
+});
+
+// Comp off for a holiday on a weekend: approve or reject it for everyone it covers, or for the employees picked.
+const compOffDecisionSchema = z.object({
+  date: requiredDate,
+  status: z.enum(['approved', 'rejected']),
+  org_membership_ids: z.array(z.string().uuid()).max(1000).optional(),
+  note: z.string().trim().max(300).nullable().optional(),
 });
 
 const revokeSchema = z.object({ reason: z.string().max(500).optional() });
 
 module.exports = {
+  compOffDecisionSchema,
   mailingListSchema,
   createLeaveTypeSchema,
   updateLeaveTypeSchema,

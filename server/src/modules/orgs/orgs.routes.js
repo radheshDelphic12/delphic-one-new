@@ -302,6 +302,7 @@ router.patch(
     if (result.error === 'lwd_before_notice') return fail(res, 422, 'The last working day cannot be before the notice date');
     if (result.error === 'employee_code_taken') return fail(res, 409, 'Another employee in this company already has that employee code');
     if (result.error === 'joined_after_exit') return fail(res, 422, JOINED_AFTER_EXIT);
+    if (result.error === 'appointed_after_exit') return fail(res, 422, 'The appointment date cannot be after the last working day');
     if (result.error === 'bench_end_before_start') return fail(res, 422, 'The bench end date cannot be before the start date');
     if (result.error === 'bench_end_without_start') return fail(res, 422, 'Set the bench start date first');
     return ok(res, { ...result.membership, can_edit_joining_date: true });
@@ -316,9 +317,10 @@ router.patch(
   asyncHandler(async (req, res) => {
     if (!(await canEditJoiningDate(req.user))) return fail(res, 403, 'Only admins and HR can change the joining date');
     const body = joiningDateSchema.parse(req.body);
-    const result = await service.updateMembership(req.user.org_id, req.params.id, { joined_at: body.joined_at }, req.user.id);
+    const result = await service.updateMembership(req.user.org_id, req.params.id, { joined_at: body.joined_at, ...(body.appointment_date !== undefined ? { appointment_date: body.appointment_date } : {}) }, req.user.id);
     if (result.error === 'not_found') return fail(res, 404, 'Org membership not found');
     if (result.error === 'joined_after_exit') return fail(res, 422, JOINED_AFTER_EXIT);
+    if (result.error === 'appointed_after_exit') return fail(res, 422, 'The appointment date cannot be after the last working day');
     return ok(res, { ...result.membership, can_edit_joining_date: true });
   })
 );

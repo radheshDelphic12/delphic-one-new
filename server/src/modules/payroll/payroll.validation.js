@@ -12,6 +12,8 @@ const createSalaryStructureSchema = z
     effective_from: requiredDate,
     ctc: z.coerce.number().positive(),
     components: componentsSchema,
+    // Provident Fund: the employee chose to enrol (12% of the earned Basic is taken from net pay).
+    pf_enrolled: z.boolean().optional().default(false),
   })
   .refine(
     (v) => Math.abs(Object.values(v.components).reduce((sum, n) => sum + n, 0) - v.ctc) < 0.01,
@@ -25,6 +27,7 @@ const updateSalaryStructureSchema = z
     effective_from: requiredDate.optional(),
     ctc: z.coerce.number().positive().optional(),
     components: componentsSchema.optional(),
+    pf_enrolled: z.boolean().optional(),
   })
   .refine((v) => Object.values(v).some((x) => x !== undefined), { message: 'Provide at least one field to update' });
 

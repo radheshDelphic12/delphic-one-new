@@ -12,12 +12,12 @@ function periodBounds(period_month, period_year) {
   return { period_start, period_end, days_in_month: period_end.getUTCDate() };
 }
 
-async function createSalaryStructure(orgId, createdByUserId, { org_membership_id, effective_from, ctc, components }) {
+async function createSalaryStructure(orgId, createdByUserId, { org_membership_id, effective_from, ctc, components, pf_enrolled = false }) {
   const membership = await prisma.orgMembership.findFirst({ where: { id: org_membership_id, org_id: orgId } });
   if (!membership) return { error: 'membership_not_found' };
 
   const structure = await prisma.salaryStructure.create({
-    data: { org_id: orgId, org_membership_id, effective_from, ctc, components, created_by: createdByUserId },
+    data: { org_id: orgId, org_membership_id, effective_from, ctc, components, pf_enrolled: Boolean(pf_enrolled), created_by: createdByUserId },
   });
   // A new structure never rewrites a finalized month — it flags any locked
   // month from its effective date on for review.
@@ -54,6 +54,7 @@ async function updateSalaryStructure(orgId, actorUserId, structureId, patch) {
       ctc,
       components,
       ...(patch.effective_from !== undefined ? { effective_from: patch.effective_from } : {}),
+      ...(patch.pf_enrolled !== undefined ? { pf_enrolled: patch.pf_enrolled } : {}),
       updated_at: new Date(),
       updated_by: actorUserId,
     },
@@ -67,8 +68,8 @@ async function updateSalaryStructure(orgId, actorUserId, structureId, patch) {
     org_membership_id: existing.org_membership_id,
     changed_by: actorUserId,
     description: `Salary structure edited (CTC ${Number(existing.ctc)} → ${Number(structure.ctc)})`,
-    old_value: { ctc: Number(existing.ctc), effective_from: existing.effective_from },
-    new_value: { ctc: Number(structure.ctc), effective_from: structure.effective_from },
+    old_value: { ctc: Number(existing.ctc), effective_from: existing.effective_from, pf_enrolled: existing.pf_enrolled },
+    new_value: { ctc: Number(structure.ctc), effective_from: structure.effective_from, pf_enrolled: structure.pf_enrolled },
   });
   return { structure };
 }
@@ -219,6 +220,24 @@ function isEmployedOn(day, joinedAt, leftAt) {
 
 // 'attendance' only when an admin chose it; everyone else keeps the timesheet basis.
 // Salary is paid from attendance for everyone (timesheets no longer feed pay).
+// Provident Fund (EPF), for an employee who chose to enrol: 12% of the PF wage from the employee (taken from net pay) and 12% from
+// the employer (shown, not taken from the employee). PF wage = the Basic of the salary structure (the whole CTC when it has no
+// Basic line), reduced in the same proportion as the month's loss of pay, capped at the statutory 15,000 a month.
+const PF_RATE = 0.12;
+const PF_WAGE_CEILING = 15000;
+function pfContribution({ enrolled, components, ctc, lossOfPay = 0 }) {
+  if (!enrolled) return null;
+  const r2 = (n) => Math.round(n * 100) / 100;
+  const monthly = Number(ctc) || 0;
+  const basicKey = Object.keys(components || {}).find((k) => /^basic(\s*(pay|salary))?$/i.test(String(k).trim()));
+  const basic = basicKey ? Math.max(Number(components[basicKey]) || 0, 0) : monthly;
+  const earnedShare = monthly > 0 ? Math.min(Math.max((monthly - Number(lossOfPay || 0)) / monthly, 0), 1) : 0;
+  const earnedBasic = r2(basic * earnedShare);
+  const wage = r2(Math.min(earnedBasic, PF_WAGE_CEILING));
+  const employee = Math.round(wage * PF_RATE);
+  return { enrolled: true, basis: basicKey ? 'basic' : 'ctc', basic, earned_basic: earnedBasic, wage, ceiling: PF_WAGE_CEILING, rate: PF_RATE, employee, employer: employee };
+}
+
 function payBasisOf() {
   return 'attendance';
 }
@@ -655,7 +674,9 @@ async function payslipDetail(orgId, payslip) {
   const additionsTotal = round(items.filter((i) => i.sign > 0).reduce((s, i) => s + i.amount, 0));
   const deductionsTotal = round(items.filter((i) => i.sign < 0).reduce((s, i) => s + i.amount, 0));
   // The net was frozen when the run was processed. When adjustments changed afterwards the slip no longer adds up: say so.
-  const expectedNet = round(Number(payslip.gross) - Number(payslip.deductions) + additionsTotal - deductionsTotal);
+  // Provident Fund of the month (frozen in the payslip when the employee is enrolled): the employee's share is taken from net pay.
+  const pf = b.pf && b.pf.enrolled ? { wage: Number(b.pf.wage || 0), rate: Number(b.pf.rate || 0), employee: round(Number(b.pf.employee || 0)), employer: round(Number(b.pf.employer || 0)), ceiling: Number(b.pf.ceiling || 0), basis: b.pf.basis || 'basic' } : null;
+  const expectedNet = round(Number(payslip.gross) - Number(payslip.deductions) - (pf ? pf.employee : 0) + additionsTotal - deductionsTotal);
   return {
     employee: member && {
       employee_code: member.employee_code || null,
@@ -669,13 +690,15 @@ async function payslipDetail(orgId, payslip) {
       bank_ifsc: member.bank_ifsc || null,
     },
     leaves,
-    salary: structure && { monthly_ctc: Number(structure.ctc), components: Object.entries(structure.components || {}).map(([name, amount]) => ({ name, amount: Number(amount) })).sort((x, y) => componentRank(x.name) - componentRank(y.name)) },
+    pf,
+    salary: structure && { pf_enrolled: Boolean(structure.pf_enrolled), monthly_ctc: Number(structure.ctc), components: Object.entries(structure.components || {}).map(([name, amount]) => ({ name, amount: Number(amount) })).sort((x, y) => componentRank(x.name) - componentRank(y.name)) },
     earnings,
     additions: items.filter((i) => i.sign > 0),
     other_deductions: items.filter((i) => i.sign < 0),
     totals: {
       gross: Number(payslip.gross),
       loss_of_pay: Number(payslip.deductions),
+      pf_employee: pf ? pf.employee : 0,
       additions: additionsTotal,
       adjustment_deductions: deductionsTotal,
       net_paid: Number(payslip.net),
@@ -698,6 +721,7 @@ async function getPayslip(orgId, payslipId, { orgMembershipId, isAdmin }) {
 }
 
 module.exports = {
+  pfContribution,
   runLines,
   deleteSalaryStructure,
   createSalaryStructure,

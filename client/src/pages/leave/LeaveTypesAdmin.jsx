@@ -73,7 +73,7 @@ export default function LeaveTypesAdmin() {
           <table className="min-w-full text-sm">
             <thead>
               <tr className="text-left text-xs text-tertiary-500">
-                <th className="py-1 pr-4">Leave type</th><th className="px-3">Applicable</th><th className="px-3">Counts in balance</th><th className="px-3">Paid</th><th className="px-3">Excess becomes unpaid</th><th className="px-3 text-right">Yearly quota</th>
+                <th className="py-1 pr-4">Leave type</th><th className="px-3">Applicable</th><th className="px-3">Counts in balance</th><th className="px-3">Paid</th><th className="px-3">Excess becomes unpaid</th><th className="px-3" title="Can employees still on probation (until their probation end date on the profile) apply for it?">Allowed in probation</th><th className="px-3 text-right">Yearly quota</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-tertiary-100">
@@ -84,6 +84,7 @@ export default function LeaveTypesAdmin() {
                   <td className="px-3"><input type="checkbox" checked={t.counts_in_balance !== false} onChange={() => patch(t, { counts_in_balance: t.counts_in_balance === false })} aria-label={`${t.name} counts in balance`} /></td>
                   <td className="px-3"><input type="checkbox" checked={Boolean(t.paid)} onChange={() => patch(t, { paid: !t.paid })} aria-label={`${t.name} paid`} /></td>
                   <td className="px-3"><input type="checkbox" checked={Boolean(t.overflow_to_unpaid)} disabled={!t.paid} onChange={() => patch(t, { overflow_to_unpaid: !t.overflow_to_unpaid })} aria-label={`${t.name} overflow to unpaid`} /></td>
+                  <td className="px-3"><input type="checkbox" checked={t.allowed_in_probation !== false} disabled={!t.paid} title={t.paid ? undefined : 'Unpaid leave is always allowed'} onChange={() => patch(t, { allowed_in_probation: t.allowed_in_probation === false })} aria-label={`${t.name} allowed in probation`} data-testid="leave-type-probation" /></td>
                   <td className="px-3 text-right tabular-nums">{t.annual_quota ?? '—'}</td>
                 </tr>
               ))}

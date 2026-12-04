@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { CalendarCheck, Pencil, Search } from 'lucide-react';
+import { CalendarCheck, History, Pencil, Search } from 'lucide-react';
 import apiClient from '../../lib/apiClient.js';
 import { useAlerts } from '../../lib/alerts/alertContext.jsx';
 import { apiErrorMessage } from '../../lib/alerts/apiErrorMessage.js';
 import Drawer from '../../components/ui/Drawer.jsx';
 import EmptyState from '../../components/ui/EmptyState.jsx';
+import LeaveHistoryDrawer from './LeaveHistoryDrawer.jsx';
 
 const num = (n) => (Number.isInteger(n) ? String(n) : n.toFixed(1));
 
@@ -37,10 +38,12 @@ function Counter({ balance }) {
 function EntitlementDrawer({ employee, year, types, onClose, onSaved }) {
   const { pushError, pushInfo } = useAlerts();
   const [values, setValues] = useState({});
+  const [note, setNote] = useState('');
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
     if (!employee) return;
+    setNote('');
     setValues(Object.fromEntries(employee.balances.map((b) => [b.leave_type_id, b.unlimited ? '' : String(b.allocated)])));
   }, [employee]);
 
@@ -52,7 +55,7 @@ function EntitlementDrawer({ employee, year, types, onClose, onSaved }) {
         if (balance.unlimited) continue;
         const next = values[balance.leave_type_id];
         if (next === '' || Number(next) === balance.allocated) continue;
-        await apiClient.put(`/leave/balances/${employee.org_membership_id}`, { leave_type_id: balance.leave_type_id, year, allocated: Number(next) });
+        await apiClient.put(`/leave/balances/${employee.org_membership_id}`, { leave_type_id: balance.leave_type_id, year, allocated: Number(next), note: note.trim() || null });
       }
       pushInfo('Leave balances updated');
       onSaved();
@@ -122,6 +125,11 @@ function EntitlementDrawer({ employee, year, types, onClose, onSaved }) {
               )}
             </div>
           ))}
+          <label className="block text-xs font-medium text-tertiary-600">
+            Reason for the change (optional)
+            <input value={note} onChange={(e) => setNote(e.target.value)} maxLength={300} placeholder="e.g. Policy for interns, carried forward from last year" className="mt-1 w-full rounded-xl border px-3 py-2 text-sm" />
+            <span className="mt-1 block font-normal text-tertiary-400">Kept in the employee&apos;s leave history with your name and the date.</span>
+          </label>
         </form>
       )}
     </Drawer>
@@ -135,7 +143,9 @@ function EntitlementDrawer({ employee, year, types, onClose, onSaved }) {
  */
 export default function LeaveBalancesPanel({ compact = false }) {
   const { pushError } = useAlerts();
-  const year = new Date().getFullYear();
+  const thisYear = new Date().getFullYear();
+  const [year, setYear] = useState(thisYear);
+  const [history, setHistory] = useState(null);
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
@@ -179,13 +189,18 @@ export default function LeaveBalancesPanel({ compact = false }) {
           <h2 className="flex items-center gap-2 font-heading text-sm font-semibold text-tertiary-900">
             <CalendarCheck className="h-4 w-4 text-primary-600" /> Leave balances
           </h2>
-          <p className="text-xs text-tertiary-500">Live, {asOfLabel(data)}. Taken / entitlement, with what is left.</p>
+          <p className="text-xs text-tertiary-500">Live, {asOfLabel(data)}. Taken / allotted, with what is left.{!compact && ' Click an employee for the full history: what was allotted and when, and every leave taken.'}</p>
         </div>
         <div className="flex items-center gap-2">
           <label className="relative">
             <Search className="pointer-events-none absolute left-2.5 top-2.5 h-3.5 w-3.5 text-tertiary-400" />
             <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search employee" aria-label="Search employee" className="w-44 rounded-xl border py-2 pl-8 pr-3 text-xs" />
           </label>
+          {!compact && (
+            <select value={year} onChange={(e) => setYear(Number(e.target.value))} aria-label="Year" className="rounded-xl border px-2 py-2 text-xs">
+              {[thisYear + 1, thisYear, thisYear - 1, thisYear - 2].map((y) => <option key={y} value={y}>{y}</option>)}
+            </select>
+          )}
           {compact && <Link to="/attendance?section=leave" className="text-xs font-medium text-primary-700 hover:underline">Manage</Link>}
         </div>
       </div>
@@ -219,12 +234,15 @@ export default function LeaveBalancesPanel({ compact = false }) {
                 {data.employees.map((e) => (
                   <tr key={e.org_membership_id}>
                     <td className="px-3 py-2">
-                      <p className="font-medium text-tertiary-900">{e.name}</p>
+                      {compact ? <p className="font-medium text-tertiary-900">{e.name}</p> : <button type="button" className="text-left font-medium text-tertiary-900 hover:text-primary-700 hover:underline" onClick={() => setHistory(e)} data-testid="leave-balance-employee">{e.name}</button>}
                       {e.department && <p className="text-[11px] text-tertiary-400">{e.department}</p>}
                     </td>
                     {e.balances.map((b) => <td key={b.leave_type_id} className="px-3 py-2"><Counter balance={b} /></td>)}
                     {!compact && (
-                      <td className="px-3 py-2 text-right">
+                      <td className="whitespace-nowrap px-3 py-2 text-right">
+                        <button type="button" className="btn-ghost inline-flex items-center gap-1 text-xs" onClick={() => setHistory(e)}>
+                          <History className="h-3.5 w-3.5" /> History
+                        </button>
                         <button type="button" className="btn-ghost inline-flex items-center gap-1 text-xs" onClick={() => setEditing(e)}>
                           <Pencil className="h-3.5 w-3.5" /> Edit
                         </button>
@@ -239,6 +257,7 @@ export default function LeaveBalancesPanel({ compact = false }) {
       </div>
 
       {!compact && <EntitlementDrawer employee={editing} year={year} types={data?.types || []} onClose={() => setEditing(null)} onSaved={load} />}
+      {!compact && <LeaveHistoryDrawer open={Boolean(history)} membershipId={history?.org_membership_id} name={history?.name} onClose={() => setHistory(null)} />}
     </section>
   );
 }

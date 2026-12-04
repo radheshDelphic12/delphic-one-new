@@ -74,6 +74,8 @@ function EditMembershipDrawer({ open, row, options, onClose, onSaved }) {
         employee_code: row.employee_code || '',
         employment_status: row.employment_status || 'active',
         joined_at: row.joined_at ? String(row.joined_at).slice(0, 10) : '',
+        appointment_date: row.appointment_date ? String(row.appointment_date).slice(0, 10) : '',
+        probation_end_date: row.probation_end_date ? String(row.probation_end_date).slice(0, 10) : '',
         notice_start_date: row.notice_start_date ? String(row.notice_start_date).slice(0, 10) : '',
         notice_end_date: row.notice_end_date ? String(row.notice_end_date).slice(0, 10) : '',
         bench_start_date: row.bench_start_date ? String(row.bench_start_date).slice(0, 10) : '',
@@ -191,6 +193,16 @@ function EditMembershipDrawer({ open, row, options, onClose, onSaved }) {
           <label className="text-xs font-medium text-tertiary-600">
             Joining date
             <input type="date" required value={fields.joined_at} max={fields.notice_end_date || undefined} onChange={(event) => setField('joined_at', event.target.value)} className="mt-1 w-full rounded-xl border px-3 py-2 text-sm" />
+          </label>
+          <label className="text-xs font-medium text-tertiary-600">
+            Appointment date
+            <input type="date" value={fields.appointment_date} max={fields.notice_end_date || undefined} onChange={(event) => setField('appointment_date', event.target.value)} className="mt-1 w-full rounded-xl border px-3 py-2 text-sm" data-testid="appointment-date" />
+            <span className="mt-1 block font-normal text-tertiary-400">Salary is calculated from this date. Blank = the joining date.</span>
+          </label>
+          <label className="text-xs font-medium text-tertiary-600">
+            Probation ends on
+            <input type="date" value={fields.probation_end_date} min={fields.joined_at || undefined} onChange={(event) => setField('probation_end_date', event.target.value)} className="mt-1 w-full rounded-xl border px-3 py-2 text-sm" data-testid="probation-end-date" />
+            <span className="mt-1 block font-normal text-tertiary-400">Leave types closed to probation can be applied for from the next day.</span>
           </label>
           <div className="hidden sm:block" />
           {(fields.employment_status === 'notice_period' || fields.employment_status === 'terminated' || fields.notice_end_date) && (
@@ -445,6 +457,8 @@ export default function EmployeeProfilePage() {
               </button>
             )}
           </PeekField>
+          <PeekField label="Appointment date (salary from)">{formatDate(row.appointment_date || row.joined_at)}</PeekField>
+          <PeekField label="Probation ends">{row.probation_end_date ? formatDate(row.probation_end_date) : 'Not on probation'}</PeekField>
           {(row.employment_status === 'notice_period' || row.notice_end_date) && (
             <>
               <PeekField label="Notice given on">{formatDate(row.notice_start_date)}</PeekField>

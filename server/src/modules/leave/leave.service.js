@@ -20,12 +20,22 @@ const isCompOff = (leaveType) => String(leaveType.name).trim().toLowerCase() ===
 async function compOffCredits(orgId, membershipIds, year) {
   if (!membershipIds.length) return new Map();
   const range = yearRange(year);
-  const rows = await prisma.timesheetDayOvertime.groupBy({
-    by: ['org_membership_id'],
-    where: { org_id: orgId, org_membership_id: { in: membershipIds }, status: 'comp_off', date: { gte: range.gte, lte: range.lte } },
-    _count: { _all: true },
-  });
-  return new Map(rows.map((r) => [r.org_membership_id, r._count._all]));
+  const [rows, grants] = await Promise.all([
+    prisma.timesheetDayOvertime.groupBy({
+      by: ['org_membership_id'],
+      where: { org_id: orgId, org_membership_id: { in: membershipIds }, status: 'comp_off', date: { gte: range.gte, lte: range.lte } },
+      _count: { _all: true },
+    }),
+    // A holiday on a weekend: one comp off day, only once admin / HR approved it (Leave > Comp off).
+    prisma.compOffGrant.groupBy({
+      by: ['org_membership_id'],
+      where: { org_id: orgId, org_membership_id: { in: membershipIds }, status: 'approved', date: { gte: range.gte, lte: range.lte } },
+      _count: { _all: true },
+    }),
+  ]);
+  const out = new Map(rows.map((r) => [r.org_membership_id, r._count._all]));
+  for (const g of grants) out.set(g.org_membership_id, (out.get(g.org_membership_id) || 0) + g._count._all);
+  return out;
 }
 
 async function ensureDefaultTypes(orgId) {
@@ -324,7 +334,7 @@ async function balancesOverview(orgId, { year, department_id, search }, today = 
 }
 
 // Admin sets (or clears, with null) one employee's entitlement for a type/year.
-async function setEntitlement(orgId, { org_membership_id, leave_type_id, year, allocated }, today = todayIst()) {
+async function setEntitlement(orgId, { org_membership_id, leave_type_id, year, allocated, note = null }, today = todayIst(), actorUserId = null) {
   const [membership, leaveType] = await Promise.all([
     prisma.orgMembership.findFirst({ where: { id: org_membership_id, org_id: orgId }, select: { id: true } }),
     prisma.leaveType.findFirst({ where: { id: leave_type_id, org_id: orgId } }),
@@ -332,16 +342,21 @@ async function setEntitlement(orgId, { org_membership_id, leave_type_id, year, a
   if (!membership) return { error: 'membership_not_found' };
   if (!leaveType) return { error: 'leave_type_not_found' };
 
+  const before = await prisma.leaveBalance.findUnique({ where: { org_membership_id_leave_type_id_year: { org_membership_id, leave_type_id, year } }, select: { allocated: true } });
+  const previous = before && before.allocated !== null ? Number(before.allocated) : null;
+  const next = allocated === null || allocated === undefined ? null : Number(allocated);
   await prisma.leaveBalance.upsert({
     where: { org_membership_id_leave_type_id_year: { org_membership_id, leave_type_id, year } },
     create: { org_membership_id, leave_type_id, year, allocated },
     update: { allocated },
   });
+  // History of the balance (Leave > Balances > an employee): who changed the allotment, when, from what to what.
+  if (previous !== next) await prisma.leaveBalanceChange.create({ data: { org_id: orgId, org_membership_id, leave_type_id, year, previous, allocated: next, note, changed_by: actorUserId } });
   const rows = await listMyBalances(orgId, org_membership_id, year, today);
   return { balance: rows.find((r) => r.leave_type_id === leave_type_id) };
 }
 
-async function createType(orgId, { name, paid, annual_quota, is_applicable, counts_in_balance, overflow_to_unpaid }) {
+async function createType(orgId, { name, paid, annual_quota, is_applicable, counts_in_balance, overflow_to_unpaid, allowed_in_probation }) {
   const existing = await prisma.leaveType.findUnique({ where: { org_id_name: { org_id: orgId, name } } });
   if (existing) return { error: 'name_taken' };
   const leaveType = await prisma.leaveType.create({
@@ -350,6 +365,7 @@ async function createType(orgId, { name, paid, annual_quota, is_applicable, coun
       ...(is_applicable === undefined ? {} : { is_applicable }),
       ...(counts_in_balance === undefined ? {} : { counts_in_balance }),
       ...(overflow_to_unpaid === undefined ? {} : { overflow_to_unpaid }),
+      ...(allowed_in_probation === undefined ? {} : { allowed_in_probation }),
     },
   });
   return { leaveType };
@@ -506,6 +522,11 @@ async function createRequest(
   const leaveType = await prisma.leaveType.findFirst({ where: { id: leave_type_id, org_id: orgId } });
   if (!leaveType) return { error: 'leave_type_not_found' };
   if (leaveType.is_applicable === false) return { error: 'type_not_applicable' };
+  // A paid type closed to probation: not before the day after the employee's probation ends.
+  if (leaveType.paid && leaveType.allowed_in_probation === false) {
+    const member = await prisma.orgMembership.findFirst({ where: { id: orgMembershipId, org_id: orgId }, select: { probation_end_date: true } });
+    if (member?.probation_end_date && from_date <= member.probation_end_date) return { error: 'on_probation', probation_end_date: ymd(member.probation_end_date), leave_type: leaveType.name };
+  }
 
   const overlap = await findOverlap(orgId, orgMembershipId, { from_date, to_date, is_half_day, half_day_session });
   if (overlap) return { error: 'overlaps_existing' };
@@ -1007,6 +1028,11 @@ module.exports = {
   cancel,
   leaveDayFor,
   LEAVE_DAY_MESSAGE,
+  // used by leaveHistory.service
+  entitlementFor,
+  newJoinerShareCount,
+  isCompOff,
+  leaveDayCounter,
   // exported for tests only
   summariseUsage,
   countWorkingDays,

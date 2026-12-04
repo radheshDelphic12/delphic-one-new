@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { CalendarDays, Check, CircleHelp, FilePlus2, Undo2, X } from 'lucide-react';
+import { CalendarDays, Check, FilePlus2, Search, Undo2, X } from 'lucide-react';
 import apiClient from '../../lib/apiClient.js';
 import { useAuth } from '../../lib/authContext.jsx';
 import { adminFor } from '../../lib/access.js';
@@ -14,6 +14,8 @@ import SearchableSelect from '../../components/ui/SearchableSelect.jsx';
 import { useOrgMembershipOptions } from '../../lib/lookups.js';
 import LeaveBalancesPanel from './LeaveBalancesPanel.jsx';
 import LeaveTypesAdmin from './LeaveTypesAdmin.jsx';
+import LeaveHistoryDrawer from './LeaveHistoryDrawer.jsx';
+import WeekendCompOffPanel from './WeekendCompOffPanel.jsx';
 import { confirmAction } from '../../lib/confirmAction.js';
 
 const STANDARD_LEAVE_TYPES = [
@@ -36,6 +38,16 @@ function parseDateValue(value) {
 function formatDate(value) {
   const parsed = parseDateValue(value);
   return parsed && !Number.isNaN(parsed.getTime()) ? parsed.toLocaleDateString() : 'Not set';
+}
+
+const num = (n) => { const v = Number(n) || 0; return Number.isInteger(v) ? String(v) : v.toFixed(1); };
+
+// "Wed, 16 Oct" or "Mon, 21 Dec – Thu, 24 Dec" for the request list.
+function shortRange(row) {
+  const f = (v) => { const d = parseDateValue(v); return d && !Number.isNaN(d.getTime()) ? d.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' }) : 'Not set'; };
+  const from = row?.start_date || row?.from_date;
+  const to = row?.end_date || row?.to_date;
+  return !to || String(to).slice(0, 10) === String(from).slice(0, 10) ? f(from) : `${f(from)} – ${f(to)}`;
 }
 
 function formatRequestDate(row, side) {
@@ -259,6 +271,8 @@ export default function LeavePage() {
   const [markingUnpaid, setMarkingUnpaid] = useState(null);
   const [status, setStatus] = useState('');
   const [nameFilter, setNameFilter] = useState('');
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [weekendHolidays, setWeekendHolidays] = useState([]);
 
   async function load() {
     setLoading(true);
@@ -281,6 +295,12 @@ export default function LeavePage() {
   }
 
   useEffect(() => { load(); }, [tab, status]);
+  // Holidays on a weekend this year and where the employee's comp off for each stands (it is credited only after HR approves it).
+  useEffect(() => {
+    apiClient.get('/leave/comp-off/weekend-holidays/me', { params: { year: new Date().getFullYear() } })
+      .then(({ data }) => setWeekendHolidays((data.data?.holidays || []).map((h) => ({ date: h.date, name: h.holiday_name, weekday: h.weekday, status: h.employees[0]?.status || 'pending' }))))
+      .catch(() => setWeekendHolidays([]));
+  }, []);
 
   async function cancelRequest(row) {
     try {
@@ -318,22 +338,109 @@ export default function LeavePage() {
 
   const columns = [
     ...(tab === 'team' ? [{ key: 'employee', header: 'Employee', render: (row) => row.org_membership?.person?.name || 'Unknown' }] : []),
-    { key: 'type', header: 'Leave type', render: (row) => <span>{row.leave_type?.name || 'Unknown'} <span className="text-xs text-tertiary-500">({row.leave_type?.paid === false ? 'Unpaid' : 'Paid'})</span></span> },
-    { key: 'dates', header: 'Dates', render: (row) => `${formatRequestDate(row, 'start')} to ${formatRequestDate(row, 'end')}` },
-    { key: 'days', header: 'Days', render: (row) => (row.is_half_day ? 'Half day (0.5)' : row.days ?? '—') },
+    { key: 'type', header: 'Leave type', render: (row) => <span><span className="font-medium text-tertiary-900">{row.leave_type?.name || 'Unknown'}</span>{row.leave_type?.paid === false && <span className="ml-1.5 text-xs text-tertiary-500">(Unpaid)</span>}</span> },
+    { key: 'dates', header: 'Dates', render: (row) => <span className="whitespace-nowrap text-tertiary-800">{shortRange(row)}</span> },
+    { key: 'days', header: 'Days', render: (row) => (row.is_half_day ? <span className="text-tertiary-800">0.5 <span className="text-xs text-tertiary-500">({row.half_day_session === 'SECOND_HALF' ? 'second half' : 'first half'})</span></span> : <span className="tabular-nums text-tertiary-800">{row.days ?? '—'}</span>) },
     { key: 'status', header: 'Status', render: (row) => <Badge value={row.status} /> },
-    { key: 'reason', header: 'Reason', render: (row) => row.reason || 'Not provided' },
+    { key: 'reason', header: 'Reason', render: (row) => <div className="max-w-xs"><p className={row.reason ? 'text-tertiary-700' : 'text-tertiary-400'}>{row.reason || 'Not provided'}</p>{row.status === 'rejected' && row.decision_reason && <p className="mt-0.5 text-xs text-danger-600">Manager: {row.decision_reason}</p>}</div> },
     { key: 'actions', header: 'Actions', render: (row) => tab === 'team' && (row.status === 'pending' || row.status === 'approved') ? <div className="flex gap-1">{row.status === 'pending' && <button type="button" className="btn-ghost inline-flex items-center gap-1" onClick={() => setDecision(row)}><Check className="h-3.5 w-3.5" /> Review</button>}{row.status === 'approved' && row.leave_type?.paid !== false && <button type="button" className="btn-ghost inline-flex items-center gap-1" onClick={() => setMarkingUnpaid(row)}>Mark unpaid</button>}<button type="button" className="btn-ghost inline-flex items-center gap-1" onClick={() => setWithdrawing(row)}><Undo2 className="h-3.5 w-3.5" /> Withdraw</button></div> : tab === 'mine' && row.status === 'pending' ? <button type="button" className="btn-ghost inline-flex items-center gap-1" onClick={() => cancelRequest(row)}><X className="h-3.5 w-3.5" /> Cancel</button> : null },
   ];
 
+  const today = new Date().toISOString().slice(0, 10);
+  const capped = balances.filter((b) => !b.unlimited);
+  const daysTaken = balances.reduce((sum, b) => sum + (Number(b.used) || 0), 0);
+  const daysLeft = capped.reduce((sum, b) => sum + (Number(b.remaining) || 0), 0);
+  const daysPending = balances.reduce((sum, b) => sum + (Number(b.pending) || 0), 0);
+  const nextLeave = tab === 'mine' ? [...rows].filter((r) => r.status === 'approved' && String(r.from_date || r.start_date || '').slice(0, 10) >= today).sort((a, b) => String(a.from_date).localeCompare(String(b.from_date)))[0] : null;
+  const pendingMine = tab === 'mine' ? rows.filter((r) => r.status === 'pending').length : 0;
+  const tabs = [['mine', 'My requests'], ...(isAdmin ? [['team', 'Approval queue'], ['balances', 'Balances'], ['comp-off', 'Comp off']] : [])];
+  const weekendWaiting = weekendHolidays.filter((h) => h.status === 'pending');
+  const weekendApproved = weekendHolidays.filter((h) => h.status === 'approved');
+
   return <div className="space-y-4">
-    <div className="ta-head flex flex-col gap-4 rounded-2xl border border-tertiary-100 bg-white p-4 shadow-card sm:flex-row sm:items-end sm:justify-between"><div><p className="text-xs font-semibold uppercase tracking-wide text-primary-700">People</p><h2 className="mt-1 font-heading text-xl font-semibold text-tertiary-900">Leave management</h2><p className="mt-1 text-sm text-tertiary-500">Request time away and review approval status.</p></div><div className="flex gap-2"><select value={status} onChange={(event) => setStatus(event.target.value)} className="rounded-xl border px-3 py-2 text-sm"><option value="">All statuses</option><option value="pending">Pending</option><option value="approved">Approved</option><option value="rejected">Rejected</option><option value="cancelled">Cancelled</option></select>{isAdmin && <button type="button" className="btn-secondary inline-flex items-center gap-2" onClick={() => setAdminApplyOpen(true)}><FilePlus2 className="h-4 w-4" /> Apply for employee</button>}{tab === 'mine' && <button type="button" className="btn-primary inline-flex items-center gap-2" onClick={() => setRequestOpen(true)}><FilePlus2 className="h-4 w-4" /> Request leave</button>}</div></div>
-    <div className="grid gap-4 md:grid-cols-3"><div className="rounded-2xl border border-tertiary-100 bg-white p-4 shadow-card md:col-span-2"><div className="flex items-center justify-between gap-2"><div className="flex items-center gap-2 text-sm font-semibold text-tertiary-800"><CircleHelp className="h-4 w-4 text-tertiary-400" /> Leave balances</div><span className="text-xs text-tertiary-400">{balances[0]?.as_of ? `1 Jan – ${new Date(`${balances[0].as_of}T00:00:00`).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}` : 'Current year'}</span></div>{balancesLoading ? <p className="mt-3 text-sm text-tertiary-500">Loading balances...</p> : balances.length === 0 ? <p className="mt-3 text-sm text-tertiary-500">No leave balance records are available.</p> : <div className="mt-3 grid gap-2 sm:grid-cols-2">{balances.map((balance) => <div key={balance.leave_type_id} className="rounded-xl border border-tertiary-100 bg-tertiary-50/50 p-3"><div className="flex items-center justify-between gap-2"><span className="text-sm font-medium text-tertiary-800">{balance.leave_type_name} <span className="text-xs text-tertiary-400">({balance.code})</span></span><span className="text-sm font-semibold text-primary-700">{balance.unlimited ? 'Uncapped' : `${balance.remaining} remaining`}</span></div><p className="mt-1 text-xs text-tertiary-500">{balance.used} taken{balance.unlimited ? '' : ` of ${balance.allocated}`}{balance.upcoming > 0 ? ` · ${balance.upcoming} approved ahead` : ''}{balance.pending > 0 ? ` · ${balance.pending} pending` : ''}</p></div>)}</div>}</div><div className="rounded-2xl border border-tertiary-100 bg-white p-4"><p className="text-xs uppercase tracking-wide text-tertiary-500">Visible requests</p><p className="mt-2 text-2xl font-semibold text-tertiary-900">{loading ? '...' : rows.length}</p><p className="mt-4 text-xs uppercase tracking-wide text-tertiary-500">Leave types</p><p className="mt-2 text-2xl font-semibold text-tertiary-900">{loading ? '...' : types.length}</p></div></div>
-    <div className="flex gap-1 border-b border-tertiary-200"><button type="button" className={`border-b-2 px-4 py-2 text-sm font-medium ${tab === 'mine' ? 'border-primary-600 text-primary-700' : 'border-transparent text-tertiary-500'}`} onClick={() => setTab('mine')}>My requests</button>{isAdmin && <button type="button" className={`border-b-2 px-4 py-2 text-sm font-medium ${tab === 'team' ? 'border-primary-600 text-primary-700' : 'border-transparent text-tertiary-500'}`} onClick={() => setTab('team')}>Approval queue</button>}{isAdmin && <button type="button" className={`border-b-2 px-4 py-2 text-sm font-medium ${tab === 'balances' ? 'border-primary-600 text-primary-700' : 'border-transparent text-tertiary-500'}`} onClick={() => setTab('balances')}>Balances</button>}</div>
-    {tab === 'team' && <div className="flex flex-wrap items-end gap-3"><label className="text-xs font-medium text-tertiary-600">Employee<input value={nameFilter} onChange={(event) => setNameFilter(event.target.value)} placeholder="Search by name" aria-label="Filter the approval queue by employee name" className="mt-1 block w-64 rounded-xl border px-3 py-2 text-sm" /></label>{nameFilter.trim() && <span className="pb-2 text-xs text-tertiary-500">{shownRows.length} of {rows.length} requests shown</span>}</div>}
+    <div className="ta-head overflow-hidden rounded-2xl border border-tertiary-100 bg-white shadow-card">
+      <div className="flex flex-col gap-4 bg-gradient-to-r from-primary-50/70 via-white to-white px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex items-center gap-3">
+          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-primary-600 text-white shadow-sm"><CalendarDays className="h-5 w-5" /></span>
+          <div><h2 className="font-heading text-base font-semibold text-tertiary-900">Leave management</h2><p className="text-xs text-tertiary-500">Request time away, see what you have left and follow each approval.</p></div>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          {isAdmin && <button type="button" className="btn-secondary inline-flex h-10 items-center gap-2" onClick={() => setAdminApplyOpen(true)}><FilePlus2 className="h-4 w-4" /> Apply for employee</button>}
+          {tab === 'mine' && <button type="button" className="btn-primary inline-flex h-10 items-center gap-2 px-4 shadow-sm" onClick={() => setRequestOpen(true)}><FilePlus2 className="h-4 w-4" /> Request leave</button>}
+        </div>
+      </div>
+    </div>
+    <div className="grid items-start gap-4 lg:grid-cols-3">
+      <section className="overflow-hidden rounded-xl border border-tertiary-100 bg-white shadow-card lg:col-span-2" aria-label="Your leave balances">
+        <div className="flex items-center justify-between gap-2 border-b border-tertiary-100 px-5 py-3">
+          <h3 className="font-heading text-sm font-semibold text-tertiary-900">Your leave balances</h3>
+          <span className="text-xs text-tertiary-500">{balances[0]?.as_of ? `1 Jan – ${new Date(`${balances[0].as_of}T00:00:00`).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}` : 'Current year'}</span>
+        </div>
+        {balancesLoading ? <p className="px-5 py-4 text-sm text-tertiary-500">Loading balances...</p> : balances.length === 0 ? <p className="px-5 py-4 text-sm text-tertiary-500">No leave balance records are available.</p> : (
+          <div className="grid gap-3 p-4 sm:grid-cols-2 xl:grid-cols-3">
+            {balances.map((balance) => {
+              const allocated = Number(balance.allocated) || 0;
+              const usedPct = balance.unlimited || !allocated ? 0 : Math.min(100, Math.round((Number(balance.used) / allocated) * 100));
+              const out = !balance.unlimited && allocated > 0 && Number(balance.remaining) <= 0;
+              const notes = [`${num(balance.used)} taken`, balance.pending > 0 ? `${num(balance.pending)} pending` : null, balance.upcoming > 0 ? `${num(balance.upcoming)} approved ahead` : null].filter(Boolean).join(' · ');
+              return (
+                <div key={balance.leave_type_id} className="rounded-lg border border-tertiary-200 bg-white p-4">
+                  <div className="flex items-baseline justify-between gap-2">
+                    <p className="truncate text-sm font-medium text-tertiary-800">{balance.leave_type_name}</p>
+                    <span className="shrink-0 text-xs text-tertiary-400">{balance.code}</span>
+                  </div>
+                  {balance.unlimited ? (
+                    <p className="mt-2 text-sm text-tertiary-500"><span className="font-heading text-2xl font-semibold tabular-nums text-tertiary-900">{num(balance.used)}</span> {Number(balance.used) === 1 ? 'day' : 'days'} taken</p>
+                  ) : !allocated ? (
+                    <p className="mt-2"><span className="font-heading text-2xl font-semibold text-tertiary-400">Not allotted</span></p>
+                  ) : (
+                    <p className="mt-2 text-sm text-tertiary-500"><span className={`font-heading text-2xl font-semibold tabular-nums ${out ? 'text-danger-600' : 'text-tertiary-900'}`}>{num(balance.remaining)}</span> of {num(allocated)} days left</p>
+                  )}
+                  <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-tertiary-100" role="img" aria-label={balance.unlimited ? `${num(balance.used)} days taken` : `${usedPct}% used`}>
+                    {!balance.unlimited && <div className="h-full rounded-full bg-primary-500" style={{ width: `${usedPct}%` }} />}
+                  </div>
+                  <p className="mt-2 text-xs text-tertiary-500">{!balance.unlimited && !allocated ? 'Ask HR if you expect a balance here' : balance.unlimited ? ([balance.pending > 0 ? `${num(balance.pending)} pending` : null, balance.upcoming > 0 ? `${num(balance.upcoming)} approved ahead` : null].filter(Boolean).join(' · ') || 'Not deducted from a balance') : notes}</p>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </section>
+      <section className="rounded-xl border border-tertiary-100 bg-white shadow-card" aria-label="This year">
+        <h3 className="border-b border-tertiary-100 px-5 py-3 font-heading text-sm font-semibold text-tertiary-900">This year</h3>
+        <dl className="divide-y divide-tertiary-100 text-sm">
+          <div className="flex items-center justify-between px-5 py-2.5"><dt className="text-tertiary-600">Days left (paid types)</dt><dd className="font-semibold tabular-nums text-tertiary-900">{balancesLoading ? '…' : num(daysLeft)}</dd></div>
+          <div className="flex items-center justify-between px-5 py-2.5"><dt className="text-tertiary-600">Days taken</dt><dd className="font-semibold tabular-nums text-tertiary-900">{balancesLoading ? '…' : num(daysTaken)}</dd></div>
+          <div className="flex items-center justify-between px-5 py-2.5"><dt className="text-tertiary-600">Waiting for approval</dt><dd className="font-semibold tabular-nums text-tertiary-900">{loading ? '…' : tab === 'mine' ? `${pendingMine} request${pendingMine === 1 ? '' : 's'}` : `${num(daysPending)} days`}</dd></div>
+          <div className="flex items-start justify-between gap-3 px-5 py-2.5"><dt className="text-tertiary-600">Next leave</dt><dd className="text-right font-medium text-tertiary-900">{nextLeave ? <>{nextLeave.leave_type?.name || 'Leave'}<span className="block text-xs font-normal text-tertiary-500">{shortRange(nextLeave)}</span></> : <span className="font-normal text-tertiary-500">None approved</span>}</dd></div>
+        </dl>
+        {weekendHolidays.length > 0 && (
+          <div className="border-t border-tertiary-100 px-5 py-2.5 text-sm" data-testid="my-weekend-holidays">
+            <p className="text-tertiary-600">Holidays on a weekend</p>
+            <ul className="mt-1 space-y-0.5 text-xs">
+              {weekendHolidays.map((h) => <li key={h.date} className="flex justify-between gap-2"><span className="text-tertiary-700">{h.name} <span className="text-tertiary-400">({h.weekday})</span></span><span className={h.status === 'approved' ? 'text-green-700' : h.status === 'rejected' ? 'text-tertiary-400' : 'text-amber-700'}>{h.status === 'approved' ? 'Comp off added' : h.status === 'rejected' ? 'No comp off' : 'Comp off waiting for HR'}</span></li>)}
+            </ul>
+            {(weekendWaiting.length > 0 || weekendApproved.length > 0) && <p className="mt-1 text-[11px] text-tertiary-400">A comp off is added to your balance only once HR approves it.</p>}
+          </div>
+        )}
+        <div className="flex items-center justify-between gap-3 border-t border-tertiary-100 px-5 py-3">
+          <p className="text-xs text-tertiary-500">Leave goes to your reporting manager for approval. Weekends and holidays inside the dates are not counted.</p>
+          <button type="button" className="shrink-0 text-xs font-medium text-primary-700 hover:underline" onClick={() => setHistoryOpen(true)} data-testid="my-leave-history">Balance history</button>
+        </div>
+      </section>
+    </div>
+    <div className="flex flex-wrap items-center justify-between gap-3">
+      {tabs.length === 1 ? <h3 className="font-heading text-sm font-semibold text-tertiary-900">My requests <span className="ml-1 text-xs font-normal text-tertiary-500">({loading ? '…' : rows.length})</span></h3> : <div className="inline-flex rounded-xl border border-tertiary-200 bg-white p-1 shadow-sm" role="tablist" aria-label="Leave views">{tabs.map(([key, label]) => <button key={key} type="button" role="tab" aria-selected={tab === key} className={`rounded-lg px-4 py-1.5 text-sm font-medium transition ${tab === key ? 'bg-primary-600 text-white shadow-sm' : 'text-tertiary-600 hover:bg-tertiary-50'}`} onClick={() => setTab(key)}>{label}</button>)}</div>}
+      {tab !== 'balances' && tab !== 'comp-off' && <div className="flex flex-wrap items-center gap-2">
+        {tab === 'team' && <label className="relative"><Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-tertiary-400" /><input value={nameFilter} onChange={(event) => setNameFilter(event.target.value)} placeholder="Search by employee" aria-label="Filter the approval queue by employee name" className="h-9 w-56 rounded-lg border border-tertiary-200 bg-white pl-9 pr-3 text-sm focus:border-primary-500 focus:outline-none focus:ring-2 focus:ring-primary-100" /></label>}
+        {tab === 'team' && nameFilter.trim() && <span className="text-xs text-tertiary-500">{shownRows.length} of {rows.length} shown</span>}
+        <div className="inline-flex flex-wrap rounded-lg border border-tertiary-200 bg-white p-0.5 text-xs" role="group" aria-label="Status">{[['', 'All'], ['pending', 'Pending'], ['approved', 'Approved'], ['rejected', 'Rejected'], ['cancelled', 'Cancelled']].map(([key, label]) => <button key={key || 'all'} type="button" aria-pressed={status === key} onClick={() => setStatus(key)} className={`rounded-md px-2.5 py-1.5 font-medium ${status === key ? 'bg-primary-50 text-primary-700' : 'text-tertiary-600 hover:bg-tertiary-50'}`}>{label}</button>)}</div>
+      </div>}
+    </div>
     {pendingRows.length > 1 && <div className="flex justify-end"><button type="button" className="btn-primary inline-flex items-center gap-1.5 text-sm" disabled={bulkBusy} onClick={approveAllPending}><Check className="h-4 w-4" /> {bulkBusy ? 'Approving…' : `Approve all pending (${pendingRows.length})`}</button></div>}
-    {tab === 'balances' ? <LeaveBalancesPanel /> : !loading && shownRows.length === 0 ? <EmptyState icon={CalendarDays} title="No leave requests" description={nameFilter.trim() ? 'No request matches that employee name.' : 'There are no leave requests for the selected status.'} /> : <DataTable columns={columns} rows={shownRows} loading={loading} maxHeight="calc(100dvh - 25rem)" emptyLabel="No leave requests" />}
+    {tab === 'balances' ? <LeaveBalancesPanel /> : tab === 'comp-off' ? <WeekendCompOffPanel /> : !loading && shownRows.length === 0 ? <div className="rounded-2xl border border-tertiary-100 bg-white shadow-card"><EmptyState icon={CalendarDays} title="No leave requests" description={nameFilter.trim() ? 'No request matches that employee name.' : status ? 'There are no leave requests with this status.' : 'Your leave requests show up here once you apply.'} /></div> : <DataTable columns={columns} rows={shownRows} loading={loading} maxHeight="calc(100dvh - 25rem)" emptyLabel="No leave requests" />}
     {isAdmin && <LeaveTypesAdmin />}
+    <LeaveHistoryDrawer open={historyOpen} onClose={() => setHistoryOpen(false)} />
     <LeaveRequestDrawer types={types} open={requestOpen} onClose={() => setRequestOpen(false)} onSaved={(created) => { setRows((current) => [created, ...current]); setRequestOpen(false); pushInfo('Leave request submitted'); }} />
     {isAdmin && <LeaveRequestDrawer admin types={types} open={adminApplyOpen} onClose={() => setAdminApplyOpen(false)} onSaved={() => { setAdminApplyOpen(false); pushInfo('Leave applied'); load(); }} />}
     <MarkUnpaidModal row={markingUnpaid} onClose={() => setMarkingUnpaid(null)} onDone={() => { setMarkingUnpaid(null); pushInfo('Leave marked unpaid'); load(); }} />
