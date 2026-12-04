@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { CalendarRange, ChevronLeft, ChevronRight, Pencil, Plus, Trash2 } from 'lucide-react';
+import { CalendarDays, CalendarRange, ChevronLeft, ChevronRight, Pencil, Plus, Trash2 } from 'lucide-react';
 import apiClient from '../../lib/apiClient.js';
 import { useAuth } from '../../lib/authContext.jsx';
 import { adminFor } from '../../lib/access.js';
@@ -14,53 +14,100 @@ const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const hoursLabel = (n) => `${Number(n || 0)}h`;
 
-function DayCell({ day, selected, onSelect }) {
+const ENTRY_STATUS = {
+  approved: { label: 'Approved', cls: 'text-green-700' },
+  submitted: { label: 'Pending approval', cls: 'text-amber-700' },
+  rejected: { label: 'Rejected', cls: 'text-red-600' },
+};
+const initials = (name) => String(name || '?').trim().split(/\s+/).slice(0, 2).map((w) => w[0]).join('').toUpperCase() || '?';
+const dayTypeLabel = (day) => (day.day_type === 'holiday' ? `Holiday${day.day_label ? ` - ${day.day_label}` : ''}` : day.day_type === 'weekend' ? 'Weekend' : 'Working day');
+
+function DayCell({ day, selected, isToday, onSelect }) {
   const off = day.day_type !== 'working';
+  const people = new Set(day.entries.map((e) => e.person)).size;
   return (
-    <button type="button" onClick={() => onSelect(day)} className={`flex min-h-[96px] flex-col gap-1 rounded-xl border p-2 text-left text-xs transition ${selected ? 'border-primary-500 ring-1 ring-primary-300' : 'border-tertiary-100 hover:border-primary-300'} ${off ? 'bg-tertiary-50/60' : 'bg-white'}`}>
-      <span className="font-semibold text-tertiary-800">{Number(day.date.slice(8))}</span>
-      {day.hours > 0 && <span className="rounded-md bg-green-50 px-1.5 py-0.5 font-medium text-green-700">{hoursLabel(day.hours)} · {day.entries.length} log{day.entries.length === 1 ? '' : 's'}</span>}
-      {day.day_type === 'holiday' && <span className="text-tertiary-500">{day.day_label || 'Holiday'}</span>}
-      {day.on_leave.length > 0 && <span className="rounded-md bg-blue-50 px-1.5 py-0.5 text-blue-700">{day.on_leave.length} on leave</span>}
+    <button
+      type="button"
+      onClick={() => onSelect(day)}
+      aria-pressed={selected}
+      aria-label={`${day.date}: ${hoursLabel(day.hours)} logged${day.on_leave.length ? `, ${day.on_leave.length} on leave` : ''}${day.day_type === 'holiday' ? `, ${day.day_label || 'holiday'}` : ''}`}
+      className={`flex min-h-[88px] flex-col rounded-lg border p-2 text-left text-xs transition-colors ${selected ? 'border-primary-500 bg-primary-50/50' : 'border-tertiary-100 hover:border-tertiary-300'} ${!selected && off ? 'bg-tertiary-50/70' : !selected ? 'bg-white' : ''}`}
+    >
+      <span className={`text-xs ${isToday ? 'font-bold text-primary-700' : off ? 'text-tertiary-400' : 'font-medium text-tertiary-700'}`}>
+        {Number(day.date.slice(8))}{isToday && <span className="ml-1 font-medium">Today</span>}
+      </span>
+      {day.day_type === 'holiday' && <span className="mt-0.5 truncate text-[11px] text-amber-700">{day.day_label || 'Holiday'}</span>}
+      <span className="mt-auto space-y-0.5">
+        {day.hours > 0 && <span className="block text-sm font-semibold tabular-nums text-tertiary-900">{hoursLabel(day.hours)}</span>}
+        {day.hours > 0 && <span className="block truncate text-[11px] text-tertiary-500">{people} {people === 1 ? 'person' : 'people'}</span>}
+        {day.on_leave.length > 0 && <span className="block truncate text-[11px] text-blue-700">{day.on_leave.length} on leave</span>}
+      </span>
     </button>
   );
 }
 
 function DayPanel({ day, canEdit, today, onAdd, onEdit, onDelete }) {
-  if (!day) return <p className="text-sm text-tertiary-500">Select a day to see the tasks, hours and leave.</p>;
+  if (!day) {
+    return (
+      <div className="px-2 py-10 text-center">
+        <CalendarDays className="mx-auto h-8 w-8 text-tertiary-300" />
+        <p className="mt-3 text-sm font-medium text-tertiary-800">No day selected</p>
+        <p className="mt-1 text-xs text-tertiary-500">Select a date in the calendar to see the hours, the tasks behind them and who was on leave.</p>
+      </div>
+    );
+  }
+  const people = new Set(day.entries.map((e) => e.person)).size;
   return (
-    <div className="space-y-3 text-sm">
-      <h3 className="font-heading font-semibold text-tertiary-900">{new Date(`${day.date}T00:00:00Z`).toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC' })}</h3>
-      <p className="text-xs text-tertiary-500">{day.day_type === 'holiday' ? `Holiday${day.day_label ? ` · ${day.day_label}` : ''}` : day.day_type === 'weekend' ? 'Weekend' : 'Working day'} · {hoursLabel(day.hours)} logged</p>
-      <div>
+    <div className="text-sm">
+      <div className="border-b border-tertiary-100 pb-3">
+        <p className="text-[11px] font-semibold uppercase tracking-wide text-tertiary-500">{dayTypeLabel(day)}</p>
+        <h3 className="mt-0.5 font-heading text-base font-semibold text-tertiary-900">{new Date(`${day.date}T00:00:00Z`).toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC' })}</h3>
+        <dl className="mt-3 grid grid-cols-3 divide-x divide-tertiary-100 rounded-lg border border-tertiary-100 text-center">
+          <div className="px-2 py-2"><dt className="text-[11px] text-tertiary-500">Hours</dt><dd className="font-semibold tabular-nums text-tertiary-900">{hoursLabel(day.hours)}</dd></div>
+          <div className="px-2 py-2"><dt className="text-[11px] text-tertiary-500">People</dt><dd className="font-semibold tabular-nums text-tertiary-900">{people}</dd></div>
+          <div className="px-2 py-2"><dt className="text-[11px] text-tertiary-500">On leave</dt><dd className="font-semibold tabular-nums text-tertiary-900">{day.on_leave.length}</dd></div>
+        </dl>
+      </div>
+      <div className="pt-3">
         <div className="flex items-center justify-between gap-2">
-          <h4 className="text-xs font-semibold uppercase tracking-wide text-tertiary-500">Tasks and hours</h4>
+          <h4 className="text-[11px] font-semibold uppercase tracking-wide text-tertiary-500">Entries ({day.entries.length})</h4>
           {canEdit && day.date <= today && (
-            <button type="button" data-testid="project-day-add" className="inline-flex items-center gap-1 rounded-lg border border-primary-200 px-2 py-1 text-xs font-medium text-primary-700 hover:bg-primary-50" onClick={() => onAdd(day)}><Plus className="h-3.5 w-3.5" /> Add hours</button>
+            <button type="button" data-testid="project-day-add" className="inline-flex items-center gap-1 rounded-md border border-tertiary-200 px-2 py-1 text-xs font-medium text-tertiary-700 hover:bg-tertiary-50" onClick={() => onAdd(day)}><Plus className="h-3.5 w-3.5" /> Add hours</button>
           )}
         </div>
-        {day.entries.length === 0 ? <p className="text-xs text-tertiary-400">Nothing logged.</p> : (
-          <ul className="mt-1 space-y-1 text-xs">
-            {day.entries.map((e) => (
-              <li key={e.id} className="rounded-lg bg-tertiary-50 px-2 py-1">
-                <span className="font-medium">{e.person}</span> · {hoursLabel(e.hours)}{e.overtime_hours ? ` +${e.overtime_hours}h OT` : ''} · {e.status}
-                {e.task && <span className="text-tertiary-600"> · {e.task}</span>}
-                {e.notes && <p className="text-tertiary-500">{e.notes}</p>}
-                {canEdit && (
-                  <span className="mt-1 flex gap-2">
-                    <button type="button" data-testid="project-entry-edit" className="inline-flex items-center gap-1 text-primary-700 hover:underline" onClick={() => onEdit(day, e)}><Pencil className="h-3 w-3" /> Edit</button>
-                    <button type="button" data-testid="project-entry-delete" className="inline-flex items-center gap-1 text-danger-600 hover:underline" onClick={() => onDelete(day, e)}><Trash2 className="h-3 w-3" /> Delete</button>
-                  </span>
-                )}
-              </li>
-            ))}
+        {day.entries.length === 0 ? <p className="mt-2 text-xs text-tertiary-400">Nothing logged on this day.</p> : (
+          <ul className="mt-1 divide-y divide-tertiary-100">
+            {day.entries.map((e) => {
+              const st = ENTRY_STATUS[e.status] || { label: e.status, cls: 'text-tertiary-600' };
+              return (
+                <li key={e.id} className="py-2.5">
+                  <div className="flex items-start gap-2.5">
+                    <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-tertiary-100 text-[10px] font-semibold text-tertiary-600">{initials(e.person)}</span>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-baseline justify-between gap-2">
+                        <span className="truncate font-medium text-tertiary-900">{e.person}</span>
+                        <span className="shrink-0 font-semibold tabular-nums text-tertiary-900">{hoursLabel(e.hours)}{e.overtime_hours ? <span className="ml-1 text-xs font-normal text-warning-700">+{e.overtime_hours}h OT</span> : null}</span>
+                      </div>
+                      <p className="text-xs"><span className={st.cls}>{st.label}</span>{e.task && <span className="text-tertiary-500"> · {e.task}</span>}</p>
+                      {e.notes && <p className="mt-1 text-xs leading-relaxed text-tertiary-600">{e.notes}</p>}
+                      {canEdit && (
+                        <span className="mt-1.5 flex gap-3 text-xs">
+                          <button type="button" data-testid="project-entry-edit" className="inline-flex items-center gap-1 text-primary-700 hover:underline" onClick={() => onEdit(day, e)}><Pencil className="h-3 w-3" /> Edit</button>
+                          <button type="button" data-testid="project-entry-delete" className="inline-flex items-center gap-1 text-danger-600 hover:underline" onClick={() => onDelete(day, e)}><Trash2 className="h-3 w-3" /> Delete</button>
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                </li>
+              );
+            })}
           </ul>
         )}
       </div>
-      <div>
-        <h4 className="text-xs font-semibold uppercase tracking-wide text-tertiary-500">On leave</h4>
-        {day.on_leave.length === 0 ? <p className="text-xs text-tertiary-400">Nobody.</p> : (
-          <ul className="mt-1 space-y-0.5 text-xs">{day.on_leave.map((l, i) => <li key={`${l.person}-${i}`}>{l.person} · {l.leave}{l.is_half_day ? ' (half)' : ''}</li>)}</ul>
+      <div className="mt-2 border-t border-tertiary-100 pt-3">
+        <h4 className="text-[11px] font-semibold uppercase tracking-wide text-tertiary-500">On leave</h4>
+        {day.on_leave.length === 0 ? <p className="mt-1 text-xs text-tertiary-400">Nobody on this project.</p> : (
+          <ul className="mt-1 space-y-1 text-xs text-tertiary-700">{day.on_leave.map((l, i) => <li key={`${l.person}-${i}`}><span className="font-medium text-tertiary-900">{l.person}</span> · {l.leave}{l.is_half_day ? ' (half day)' : ''}</li>)}</ul>
         )}
       </div>
     </div>
@@ -125,24 +172,40 @@ export default function ProjectCalendarDashboard() {
     setMonth(d.getMonth() + 1);
   };
   const cells = useMemo(() => (data ? [...Array(data.days[0]?.weekday || 0).fill(null), ...data.days] : []), [data]);
+  const stats = useMemo(() => {
+    if (!data) return null;
+    const people = new Set();
+    let logs = 0;
+    let leaveDays = 0;
+    for (const d of data.days) {
+      for (const e of d.entries) people.add(e.person);
+      logs += d.entries.length;
+      leaveDays += d.on_leave.length;
+    }
+    return { people: people.size, logs, leaveDays };
+  }, [data]);
+  const isCurrentMonth = year === now.getFullYear() && month === now.getMonth() + 1;
 
   return (
     <div className="space-y-4">
-      <div className="ta-head flex flex-wrap items-end justify-between gap-3 rounded-2xl border border-tertiary-100 bg-white p-4 shadow-card">
-        <div>
-          <p className="text-xs font-semibold uppercase tracking-wide text-primary-700">Projects</p>
-          <h2 className="mt-1 flex items-center gap-2 font-heading text-xl font-semibold text-tertiary-900"><CalendarRange className="h-5 w-5" /> Project Calendar</h2>
-          <p className="mt-1 text-sm text-tertiary-500">Every project as a calendar: hours logged, the tasks behind them, leave and holidays.</p>
-        </div>
-        <div className="flex flex-wrap items-end gap-2">
-          <button type="button" className="btn-ghost" aria-label="Previous month" onClick={() => step(-1)}><ChevronLeft className="h-4 w-4" /></button>
-          <label className="text-xs font-medium text-tertiary-600">Month
-            <select value={month} onChange={(e) => setMonth(Number(e.target.value))} className="mt-1 block rounded-xl border px-3 py-2 text-sm">{MONTHS.map((m, i) => <option key={m} value={i + 1}>{m}</option>)}</select>
-          </label>
-          <label className="text-xs font-medium text-tertiary-600">Year
-            <select value={year} onChange={(e) => setYear(Number(e.target.value))} className="mt-1 block rounded-xl border px-3 py-2 text-sm">{[now.getFullYear() - 2, now.getFullYear() - 1, now.getFullYear(), now.getFullYear() + 1].map((y) => <option key={y} value={y}>{y}</option>)}</select>
-          </label>
-          <button type="button" className="btn-ghost" aria-label="Next month" onClick={() => step(1)}><ChevronRight className="h-4 w-4" /></button>
+      <div className="ta-head overflow-hidden rounded-2xl border border-tertiary-100 bg-white shadow-card">
+        <div className="flex flex-wrap items-center justify-between gap-3 bg-gradient-to-r from-primary-50/70 via-white to-white px-5 py-4">
+          <div className="flex items-center gap-3">
+            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-primary-600 text-white shadow-sm"><CalendarRange className="h-5 w-5" /></span>
+            <div>
+              <h2 className="font-heading text-base font-semibold text-tertiary-900">Project Calendar</h2>
+              <p className="text-xs text-tertiary-500">Every project as a calendar: hours logged, the tasks behind them, leave and holidays.</p>
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="inline-flex items-center gap-1 rounded-lg border border-tertiary-200 bg-white p-0.5">
+              <button type="button" className="rounded-md p-1.5 text-tertiary-600 hover:bg-tertiary-50" aria-label="Previous month" onClick={() => step(-1)}><ChevronLeft className="h-4 w-4" /></button>
+              <select aria-label="Month" value={month} onChange={(e) => setMonth(Number(e.target.value))} className="h-8 rounded-md border-0 bg-transparent px-2 text-sm font-medium text-tertiary-800 focus:outline-none focus:ring-2 focus:ring-primary-100">{MONTHS.map((m, i) => <option key={m} value={i + 1}>{m}</option>)}</select>
+              <select aria-label="Year" value={year} onChange={(e) => setYear(Number(e.target.value))} className="h-8 rounded-md border-0 bg-transparent px-2 text-sm font-medium text-tertiary-800 focus:outline-none focus:ring-2 focus:ring-primary-100">{[now.getFullYear() - 2, now.getFullYear() - 1, now.getFullYear(), now.getFullYear() + 1].map((y) => <option key={y} value={y}>{y}</option>)}</select>
+              <button type="button" className="rounded-md p-1.5 text-tertiary-600 hover:bg-tertiary-50" aria-label="Next month" onClick={() => step(1)}><ChevronRight className="h-4 w-4" /></button>
+            </div>
+            <button type="button" className="btn-secondary h-9 text-sm" disabled={isCurrentMonth} onClick={() => { setYear(now.getFullYear()); setMonth(now.getMonth() + 1); }}>This month</button>
+          </div>
         </div>
       </div>
 
@@ -152,23 +215,27 @@ export default function ProjectCalendarDashboard() {
 
       {canEdit && <p className="rounded-xl bg-primary-50 px-3 py-2 text-xs text-primary-800" data-testid="project-calendar-edit-hint">Admin: pick a day, then add hours, edit or delete an entry of this project. A reason is asked and saved with every change, locked days included.</p>}
       {projects && !projects.length ? <p className="rounded-2xl border border-dashed border-tertiary-200 p-4 text-sm text-tertiary-500">No projects to show.</p> : (
-        <div className="grid gap-4 lg:grid-cols-[14rem_1fr_21rem]">
-          <nav className="max-h-[70vh] space-y-1 overflow-y-auto rounded-2xl border border-tertiary-100 bg-white p-2 shadow-card" aria-label="Projects">
+        <div className="grid items-start gap-4 lg:grid-cols-[13rem_minmax(0,1fr)_20rem] xl:grid-cols-[14rem_minmax(0,1fr)_22rem]">
+          <nav className="max-h-[70vh] overflow-y-auto rounded-xl border border-tertiary-100 bg-white py-2 shadow-card" aria-label="Projects">
+            <p className="px-4 pb-2 pt-1 text-[11px] font-semibold uppercase tracking-wide text-tertiary-500">Projects ({visible.length})</p>
             {visible.map((p) => (
-              <button key={p.id} type="button" onClick={() => setProjectId(p.id)} className={`block w-full truncate rounded-xl px-3 py-2 text-left text-sm ${p.id === projectId ? 'bg-primary-50 font-medium text-primary-700 ring-1 ring-primary-100' : 'text-tertiary-600 hover:bg-tertiary-50'}`}>{p.name}</button>
+              <button key={p.id} type="button" onClick={() => setProjectId(p.id)} aria-current={p.id === projectId ? 'true' : undefined} className={`block w-full truncate border-l-2 px-4 py-2 text-left text-sm transition-colors ${p.id === projectId ? 'border-primary-600 bg-primary-50/60 font-medium text-primary-700' : 'border-transparent text-tertiary-700 hover:bg-tertiary-50'}`}>{p.name}</button>
             ))}
-            {projects && !visible.length && <p className="px-3 py-2 text-xs text-tertiary-500">No projects with this status.</p>}
+            {projects && !visible.length && <p className="px-4 py-2 text-xs text-tertiary-500">No projects with this status.</p>}
           </nav>
-          {!data || !visible.length ? <p className="text-sm text-tertiary-500">{visible.length || !projects ? 'Loading...' : ''}</p> : (
-            <div>
-              <h3 className="mb-2 font-heading text-base font-semibold text-tertiary-900">{data.project.name} · {MONTHS[month - 1]} {year} <span className="ml-2 text-xs font-normal text-tertiary-500">{hoursLabel(data.total_hours)} logged{data.project.calendar ? ` · ${data.project.calendar}` : ''}</span></h3>
-              <div className="mb-1 grid grid-cols-7 gap-1 text-center text-xs font-medium text-tertiary-500">{WEEKDAYS.map((w) => <span key={w}>{w}</span>)}</div>
-              <div className="grid grid-cols-7 gap-1">
-                {cells.map((day, i) => (day ? <DayCell key={day.date} day={day} selected={selected?.date === day.date} onSelect={(d) => setSelectedDate(d.date)} /> : <span key={`pad-${i}`} />))}
+          {!data || !visible.length ? <div className="rounded-xl border border-tertiary-100 bg-white p-6 text-sm text-tertiary-500 shadow-card">{visible.length || !projects ? 'Loading...' : ''}</div> : (
+            <div className="rounded-xl border border-tertiary-100 bg-white p-4 shadow-card">
+              <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+                <h3 className="font-heading text-base font-semibold text-tertiary-900">{data.project.name} <span className="font-normal text-tertiary-500">· {MONTHS[month - 1]} {year}</span></h3>
+                <p className="text-xs text-tertiary-500"><span className="font-semibold text-tertiary-900">{hoursLabel(data.total_hours)}</span> logged · {stats.people} {stats.people === 1 ? 'person' : 'people'} · {stats.logs} entries{stats.leaveDays ? ` · ${stats.leaveDays} leave days` : ''}{data.project.calendar ? ` · ${data.project.calendar}` : ''}</p>
+              </div>
+              <div className="mb-1.5 mt-4 grid grid-cols-7 gap-1.5 text-center text-[11px] font-semibold uppercase tracking-wide text-tertiary-500">{WEEKDAYS.map((w) => <span key={w}>{w}</span>)}</div>
+              <div className="grid grid-cols-7 gap-1.5">
+                {cells.map((day, i) => (day ? <DayCell key={day.date} day={day} isToday={day.date === today} selected={selected?.date === day.date} onSelect={(d) => setSelectedDate(d.date)} /> : <span key={`pad-${i}`} />))}
               </div>
             </div>
           )}
-          <aside className="rounded-2xl border border-tertiary-100 bg-white p-4 shadow-card">
+          <aside className="rounded-xl border border-tertiary-100 bg-white p-4 shadow-card lg:sticky lg:top-4 lg:max-h-[calc(100vh-2rem)] lg:overflow-y-auto" aria-label="Day details">
             <DayPanel
               day={selected}
               canEdit={canEdit}

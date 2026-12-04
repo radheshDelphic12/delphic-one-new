@@ -1,7 +1,7 @@
 import FilterPill from '../../components/ui/FilterPill.jsx';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { X } from 'lucide-react';
+import { ChevronDown, Search, SlidersHorizontal, X } from 'lucide-react';
 import apiClient from '../../lib/apiClient.js';
 import { fetchAllPages } from '../../lib/fetchAllPages.js';
 import MultiSelectDropdown from '../../components/ui/MultiSelectDropdown.jsx';
@@ -12,6 +12,12 @@ import {
   filtersFromSearchParams,
   filtersToApiParams,
 } from './usePipelineFilters.js';
+
+const SELECT_CLASS = 'h-9 w-full rounded-lg border border-tertiary-200 bg-white px-3 text-sm text-tertiary-700 focus:border-primary-400 focus:outline-none focus:ring-2 focus:ring-primary-100';
+
+// The filters kept in the bar when a board has many (the first three this board has, in this order).
+const PRIMARY_ORDER = ['account_id', 'account_ids', 'status', 'submission_stage', 'stuck', 'recruiter_id', 'premium'];
+const PRIMARY_WIDTH = { stuck: 'w-36', premium: 'w-40', past_sla_only: '' };
 
 const STATUS_OPTIONS = [
   { id: 'open', label: 'Open' },
@@ -171,290 +177,134 @@ export default function PipelineFilters({
 
   const hasActiveFilters = Object.keys(apiParams).length > 0 || Boolean(draftSearch.trim());
 
-  return (
-    <div data-filter-root className="flex flex-wrap items-center gap-2">
-      <FilterPill />
-
-      {fieldSet.has('search') && (
-        <form data-filter-keep
-          onSubmit={(event) => {
-            event.preventDefault();
-            patchFilters({ search: draftSearch.trim() });
-          }}
-          className="flex"
-        >
-          <input
-            value={draftSearch}
-            onChange={(event) => setDraftSearch(event.target.value)}
-            placeholder="Search…"
-            className="w-56 rounded-l-lg border border-tertiary-100 bg-canvas-muted px-3 py-1.5 text-sm text-tertiary-800 placeholder:text-tertiary-400 focus:border-primary-200 focus:bg-white focus:outline-none focus:ring-2 focus:ring-primary-100"
-          />
-          <button
-            type="submit"
-            className="rounded-r-lg border border-l-0 border-tertiary-100 bg-[#EEF5FC] px-3 py-1.5 text-xs font-semibold text-[#105AA9] transition-colors hover:bg-[#D8E8F6]"
-          >
-            Search
-          </button>
-        </form>
-      )}
-
-      {fieldSet.has('account_id') && (
-        <SearchableSelect
-          className="w-48"
-          allowClear
-          ariaLabel="Client"
-          value={filters.account_id}
-          onChange={(account_id) => patchFilters({ account_id })}
-          placeholder="All clients"
-          searchPlaceholder="Search clients…"
-          options={accounts.map((account) => ({ value: account.id, label: account.label }))}
-        />
-      )}
-
-      {fieldSet.has('account_ids') && (
-        <div className="min-w-[200px]">
-          <MultiSelectDropdown
-            value={filters.account_ids}
-            onChange={(account_ids) => patchFilters({ account_ids })}
-            options={accounts}
-            placeholder="Clients…"
-            searchPlaceholder="Search clients…"
-          />
-        </div>
-      )}
-
-      {fieldSet.has('profile_source') && (
-        <div className="min-w-[180px]">
-          <MultiSelectDropdown
-            value={filters.profile_source}
-            onChange={(profile_source) => patchFilters({ profile_source })}
-            options={PROFILE_SOURCE_OPTIONS}
-            placeholder="Candidate source…"
-            searchPlaceholder="Search source…"
-          />
-        </div>
-      )}
-
-      {fieldSet.has('vendor_ids') && (
-        <div className="min-w-[180px]">
-          <MultiSelectDropdown
-            value={filters.vendor_ids}
-            onChange={(vendor_ids) => patchFilters({ vendor_ids })}
-            options={vendors}
-            placeholder="Vendors…"
-            searchPlaceholder="Search vendors…"
-          />
-        </div>
-      )}
-
-      {fieldSet.has('req_type') && (
-        <div className="min-w-[180px]">
-          <MultiSelectDropdown
-            value={filters.req_type}
-            onChange={(req_type) => patchFilters({ req_type })}
-            options={REQ_TYPE_OPTIONS}
-            placeholder="Type…"
-            searchPlaceholder="Search type…"
-          />
-        </div>
-      )}
-
-      {fieldSet.has('bda_id') && (
-        <SearchableSelect
-          className="w-44"
-          allowClear
-          ariaLabel="BDA"
-          value={filters.bda_id}
-          onChange={(bda_id) => patchFilters({ bda_id })}
-          placeholder="All BDAs"
-          searchPlaceholder="Search BDAs…"
-          options={bdas.map((user) => ({ value: user.id, label: user.label }))}
-        />
-      )}
-
-      {fieldSet.has('sales_id') && (
-        <SearchableSelect
-          className="w-44"
-          allowClear
-          ariaLabel="Sales"
-          value={filters.sales_id}
-          onChange={(sales_id) => patchFilters({ sales_id })}
-          placeholder="All sales"
-          searchPlaceholder="Search sales…"
-          options={salesUsers.map((user) => ({ value: user.id, label: user.label }))}
-        />
-      )}
-
-      {fieldSet.has('admin_id') && (
-        <SearchableSelect
-          className="w-44"
-          allowClear
-          ariaLabel="Admin"
-          value={filters.admin_id}
-          onChange={(admin_id) => patchFilters({ admin_id })}
-          placeholder="All admins"
-          searchPlaceholder="Search admins…"
-          options={admins.map((user) => ({ value: user.id, label: user.label }))}
-        />
-      )}
-
-      {fieldSet.has('recruiter_id') && (
-        <SearchableSelect
-          className="w-44"
-          allowClear
-          ariaLabel="Recruiter"
-          value={filters.recruiter_id}
-          onChange={(recruiter_id) => patchFilters({ recruiter_id })}
-          placeholder="All recruiters"
-          searchPlaceholder="Search recruiters…"
-          options={recruiters.map((user) => ({ value: user.id, label: user.label }))}
-        />
-      )}
-
-      {fieldSet.has('recruiter_ids') && (
-        <div className="min-w-[200px]">
-          <MultiSelectDropdown
-            value={filters.recruiter_ids}
-            onChange={(recruiter_ids) => patchFilters({ recruiter_ids })}
-            options={recruiters.map((user) => ({ id: user.id, label: user.label }))}
-            placeholder="Assigned recruiters…"
-            searchPlaceholder="Search recruiters…"
-          />
-        </div>
-      )}
-
-      {fieldSet.has('submitted_by_ids') && (
-        <div className="min-w-[200px]">
-          <MultiSelectDropdown
-            value={filters.submitted_by_ids}
-            onChange={(submitted_by_ids) => patchFilters({ submitted_by_ids })}
-            options={recruiters.map((user) => ({ id: user.id, label: user.label }))}
-            placeholder="Submitted by…"
-            searchPlaceholder="Search recruiters…"
-          />
-        </div>
-      )}
-
-      {fieldSet.has('premium') && (
-        <SearchableSelect
-          className="w-40"
-          allowClear
-          ariaLabel="Premium customer"
-          value={filters.premium}
-          onChange={(premium) => patchFilters({ premium: premium || '' })}
-          placeholder="Premium: All"
-          searchPlaceholder="Search…"
-          options={[
-            { value: 'yes', label: 'Premium: Yes' },
-            { value: 'no', label: 'Premium: No' },
-          ]}
-        />
-      )}
-
-      {fieldSet.has('joining') && (
-        <SearchableSelect
-          className="w-48"
-          allowClear
-          ariaLabel="Joining date"
-          value={filters.joining}
-          onChange={(joining) => patchFilters({ joining: joining || '' })}
-          placeholder="Joining: All"
-          searchPlaceholder="Search…"
-          options={[
-            { value: 'pending', label: 'Joining date pending' },
-            { value: 'set', label: 'Joining date set' },
-          ]}
-        />
-      )}
-
-      {fieldSet.has('status') && (
-        <div className="min-w-[180px]">
-          <MultiSelectDropdown
-            value={filters.status}
-            onChange={(status) => patchFilters({ status })}
-            options={STATUS_OPTIONS}
-            placeholder="Statuses…"
-            searchPlaceholder="Search status…"
-          />
-        </div>
-      )}
-
-      {fieldSet.has('priority') && (
-        <div className="min-w-[160px]">
-          <MultiSelectDropdown
-            value={filters.priority}
-            onChange={(priority) => patchFilters({ priority })}
-            options={PRIORITY_OPTIONS}
-            placeholder="Priority…"
-            searchPlaceholder="Search priority…"
-          />
-        </div>
-      )}
-
-      {fieldSet.has('submission_stage') && (
-        <div className="min-w-[200px]">
-          <MultiSelectDropdown
-            value={filters.submission_stage}
-            onChange={(submission_stage) => patchFilters({ submission_stage })}
-            options={STAGE_OPTIONS}
-            placeholder="Candidate stages…"
-            searchPlaceholder="Search stage…"
-          />
-        </div>
-      )}
-
-      {fieldSet.has('date_range') && (
-        <label className="flex shrink-0 items-center gap-1.5 rounded-lg border border-tertiary-100 bg-white px-2.5 py-1 text-xs text-tertiary-600 shadow-soft">
-          Created
-          <input
-            type="date"
-            value={filters.date_from}
-            max={filters.date_to || undefined}
-            onChange={(event) => patchFilters({ date_from: event.target.value })}
-            className="rounded border border-tertiary-100 px-1.5 py-0.5 text-xs text-tertiary-800"
-            aria-label="Created from"
-          />
-          <span>–</span>
-          <input
-            type="date"
-            value={filters.date_to}
-            min={filters.date_from || undefined}
-            onChange={(event) => patchFilters({ date_to: event.target.value })}
-            className="rounded border border-tertiary-100 px-1.5 py-0.5 text-xs text-tertiary-800"
-            aria-label="Created to"
-          />
-        </label>
-      )}
-
-      {fieldSet.has('stuck') && (
-        <select
-          value={filters.stuck}
-          onChange={(event) => patchFilters({ stuck: event.target.value })}
-          className="rounded-lg border border-tertiary-100 bg-white px-3 py-1.5 text-sm text-tertiary-700 shadow-soft"
-          aria-label="Stuck"
-        >
+  // Every filter control of this board, keyed by field; `label` titles it in the "More filters" panel.
+  const multi = (key, options, placeholder, searchPlaceholder) => (
+    <MultiSelectDropdown size="toolbar" value={filters[key]} onChange={(value) => patchFilters({ [key]: value })} options={options} placeholder={placeholder} searchPlaceholder={searchPlaceholder} />
+  );
+  const single = (key, options, placeholder, searchPlaceholder, ariaLabel) => (
+    <SearchableSelect size="toolbar" allowClear ariaLabel={ariaLabel} value={filters[key]} onChange={(value) => patchFilters({ [key]: value || '' })} placeholder={placeholder} searchPlaceholder={searchPlaceholder} options={options} />
+  );
+  const people = (list) => list.map((user) => ({ value: user.id, label: user.label }));
+  const CONTROLS = {
+    account_id: { label: 'Client', active: Boolean(filters.account_id), node: single('account_id', accounts.map((a) => ({ value: a.id, label: a.label })), 'All clients', 'Search clients…', 'Client') },
+    account_ids: { label: 'Clients', active: filters.account_ids?.length > 0, node: multi('account_ids', accounts, 'All clients', 'Search clients…') },
+    profile_source: { label: 'Candidate source', active: filters.profile_source?.length > 0, node: multi('profile_source', PROFILE_SOURCE_OPTIONS, 'Any source', 'Search source…') },
+    vendor_ids: { label: 'Vendors', active: filters.vendor_ids?.length > 0, node: multi('vendor_ids', vendors, 'Any vendor', 'Search vendors…') },
+    req_type: { label: 'Requirement type', active: filters.req_type?.length > 0, node: multi('req_type', REQ_TYPE_OPTIONS, 'Any type', 'Search type…') },
+    bda_id: { label: 'BDA', active: Boolean(filters.bda_id), node: single('bda_id', people(bdas), 'All BDAs', 'Search BDAs…', 'BDA') },
+    sales_id: { label: 'Sales', active: Boolean(filters.sales_id), node: single('sales_id', people(salesUsers), 'All sales', 'Search sales…', 'Sales') },
+    admin_id: { label: 'Admin', active: Boolean(filters.admin_id), node: single('admin_id', people(admins), 'All admins', 'Search admins…', 'Admin') },
+    recruiter_id: { label: 'Recruiter', active: Boolean(filters.recruiter_id), node: single('recruiter_id', people(recruiters), 'All recruiters', 'Search recruiters…', 'Recruiter') },
+    recruiter_ids: { label: 'Assigned recruiters', active: filters.recruiter_ids?.length > 0, node: multi('recruiter_ids', recruiters.map((u) => ({ id: u.id, label: u.label })), 'Anyone', 'Search recruiters…') },
+    submitted_by_ids: { label: 'Submitted by', active: filters.submitted_by_ids?.length > 0, node: multi('submitted_by_ids', recruiters.map((u) => ({ id: u.id, label: u.label })), 'Anyone', 'Search recruiters…') },
+    premium: { label: 'Premium customer', active: Boolean(filters.premium), node: single('premium', [{ value: 'yes', label: 'Premium only' }, { value: 'no', label: 'Not premium' }], 'Premium: All', 'Search…', 'Premium customer') },
+    joining: { label: 'Joining date', active: Boolean(filters.joining), node: single('joining', [{ value: 'pending', label: 'Joining date pending' }, { value: 'set', label: 'Joining date set' }], 'Joining: All', 'Search…', 'Joining date') },
+    status: { label: 'Status', active: filters.status?.length > 0, node: multi('status', STATUS_OPTIONS, 'All statuses', 'Search status…') },
+    priority: { label: 'Priority', active: filters.priority?.length > 0, node: multi('priority', PRIORITY_OPTIONS, 'Any priority', 'Search priority…') },
+    submission_stage: { label: 'Candidate stage', active: filters.submission_stage?.length > 0, node: multi('submission_stage', STAGE_OPTIONS, 'All stages', 'Search stage…') },
+    stuck: {
+      label: 'Stuck',
+      active: Boolean(filters.stuck && filters.stuck !== 'all'),
+      node: (
+        <select value={filters.stuck} onChange={(event) => patchFilters({ stuck: event.target.value })} className={SELECT_CLASS} aria-label="Stuck">
           <option value="all">Stuck: All</option>
           <option value="stuck">Stuck only</option>
           <option value="not_stuck">Not stuck</option>
         </select>
-      )}
-
-      {fieldSet.has('past_sla_only') && (
-        <label className="flex shrink-0 items-center gap-1.5 rounded-lg border border-tertiary-100 bg-white px-3 py-1.5 text-sm text-tertiary-700 shadow-soft">
-          <input
-            type="checkbox"
-            checked={filters.past_sla_only}
-            onChange={(event) => patchFilters({ past_sla_only: event.target.checked })}
-          />
-          Past SLA
+      ),
+    },
+    past_sla_only: {
+      label: 'SLA',
+      active: Boolean(filters.past_sla_only),
+      node: (
+        <label className="flex h-9 shrink-0 items-center gap-2 rounded-lg border border-tertiary-200 bg-white px-3 text-sm text-tertiary-700">
+          <input type="checkbox" checked={filters.past_sla_only} onChange={(event) => patchFilters({ past_sla_only: event.target.checked })} />
+          Past SLA only
         </label>
-      )}
+      ),
+    },
+    date_range: {
+      label: 'Created between',
+      active: Boolean(filters.date_from || filters.date_to),
+      node: (
+        <div className="flex items-center gap-1.5">
+          <input type="date" value={filters.date_from} max={filters.date_to || undefined} onChange={(event) => patchFilters({ date_from: event.target.value })} className={`${SELECT_CLASS} min-w-0 flex-1`} aria-label="Created from" />
+          <span className="text-xs text-tertiary-400">to</span>
+          <input type="date" value={filters.date_to} min={filters.date_from || undefined} onChange={(event) => patchFilters({ date_to: event.target.value })} className={`${SELECT_CLASS} min-w-0 flex-1`} aria-label="Created to" />
+        </div>
+      ),
+    },
+  };
 
-      {hasActiveFilters && (
-        <button type="button" className="btn-secondary px-2.5 py-1.5 text-xs" onClick={clearFilters}>
-          <X className="mr-1 inline h-3.5 w-3.5" aria-hidden="true" />
-          Clear all filters
-        </button>
+  const controlKeys = fieldList.filter((key) => CONTROLS[key]);
+  // A board with a few filters shows them all in the bar; a bigger one keeps the most used in the bar and the rest under "More filters".
+  const primaryKeys = controlKeys.length <= 4 ? controlKeys : PRIMARY_ORDER.filter((key) => fieldSet.has(key)).slice(0, 3);
+  const moreKeys = controlKeys.filter((key) => !primaryKeys.includes(key));
+  const moreActive = moreKeys.filter((key) => CONTROLS[key].active).length;
+  // Opens on its own when one of the hidden filters is already in use (e.g. from a shared link).
+  const [showMore, setMoreOpen] = useState(moreActive > 0);
+
+  return (
+    <div data-filter-root className="w-full space-y-2.5">
+      <div className="flex flex-wrap items-center gap-2">
+        <FilterPill />
+
+        {fieldSet.has('search') && (
+          <form data-filter-keep
+            onSubmit={(event) => {
+              event.preventDefault();
+              patchFilters({ search: draftSearch.trim() });
+            }}
+            className="relative"
+          >
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-tertiary-400" aria-hidden="true" />
+            <input
+              type="search"
+              value={draftSearch}
+              onChange={(event) => {
+                setDraftSearch(event.target.value);
+                if (!event.target.value && filters.search) patchFilters({ search: '' });
+              }}
+              placeholder="Search, press Enter"
+              aria-label="Search"
+              className="h-9 w-64 rounded-lg border border-tertiary-200 bg-white pl-9 pr-3 text-sm text-tertiary-800 placeholder:text-tertiary-400 focus:border-primary-400 focus:outline-none focus:ring-2 focus:ring-primary-100"
+            />
+          </form>
+        )}
+
+        {primaryKeys.map((key) => (
+          <div key={key} className={PRIMARY_WIDTH[key] || 'min-w-[11rem]'}>{CONTROLS[key].node}</div>
+        ))}
+
+        {moreKeys.length > 0 && (
+          <button
+            type="button"
+            aria-expanded={showMore}
+            onClick={() => setMoreOpen((v) => !v)}
+            className={`inline-flex h-9 items-center gap-1.5 rounded-lg border px-3 text-sm font-medium transition-colors ${showMore || moreActive ? 'border-primary-200 bg-primary-50 text-primary-700' : 'border-tertiary-200 bg-white text-tertiary-700 hover:bg-tertiary-50'}`}
+            data-testid="pipeline-more-filters"
+          >
+            <SlidersHorizontal className="h-4 w-4" aria-hidden="true" /> More filters{moreActive ? ` (${moreActive})` : ''}
+            <ChevronDown className={`h-3.5 w-3.5 transition-transform ${showMore ? 'rotate-180' : ''}`} aria-hidden="true" />
+          </button>
+        )}
+
+        {hasActiveFilters && (
+          <button type="button" className="inline-flex h-9 items-center gap-1 rounded-lg px-2 text-sm font-medium text-tertiary-500 hover:bg-tertiary-50 hover:text-tertiary-800" onClick={clearFilters}>
+            <X className="h-3.5 w-3.5" aria-hidden="true" /> Clear all
+          </button>
+        )}
+      </div>
+
+      {showMore && moreKeys.length > 0 && (
+        <div className="grid gap-x-3 gap-y-2.5 rounded-lg border border-tertiary-100 bg-tertiary-50/60 p-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4" data-testid="pipeline-more-panel">
+          {moreKeys.map((key) => (
+            <div key={key} className={key === 'date_range' ? 'sm:col-span-2 lg:col-span-1' : ''}>
+              <p className={`mb-1 text-xs font-medium ${CONTROLS[key].active ? 'text-primary-700' : 'text-tertiary-500'}`}>{CONTROLS[key].label}</p>
+              {CONTROLS[key].node}
+            </div>
+          ))}
+        </div>
       )}
     </div>
   );

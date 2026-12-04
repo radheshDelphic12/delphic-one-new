@@ -180,7 +180,7 @@ export function headerSubtitleForPath(pathname, user) {
   if (pathname.startsWith('/profiles')) return 'Profiles with skills, CTC, and resume attachments.';
   if (pathname.startsWith('/submissions')) return 'Candidates put forward for jobs, by pipeline stage.';
   if (pathname.startsWith('/rejected-candidates')) return 'Candidates who were rejected, with the reason. Reactivate one to put it back in the pipeline.';
-  if (pathname.startsWith('/calendar')) return 'Your scheduled and upcoming interviews - month grid or agenda.';
+  if (pathname.startsWith('/calendar')) return 'Your interviews and client meetings by day, week, month or agenda.';
   if (pathname.startsWith('/notifications')) return 'Assignments, interviews, and stage changes across your work.';
   if (pathname.startsWith('/settings')) return 'Your profile, password, notifications, and account history.';
   if (pathname.startsWith('/reports')) return 'Pick filters and export Excel or PDF.';

@@ -22,6 +22,8 @@ export default function MultiSelectDropdown({
   searchPlaceholder = 'Search…',
   emptyMessage = 'No options found.',
   noResultsMessage = 'No matches found.',
+  // size="toolbar": one-line trigger the height of the list toolbars (h-9); picks beyond the first show as "+N".
+  size = 'default',
 }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
@@ -76,10 +78,16 @@ export default function MultiSelectDropdown({
         aria-expanded={open}
         aria-haspopup="listbox"
         onClick={() => setOpen((current) => !current)}
-        className="flex w-full min-h-[42px] items-start justify-between gap-2 rounded-xl border border-tertiary-200 bg-white px-3 py-2 text-left text-sm"
+        className={size === 'toolbar'
+          ? `flex h-9 w-full items-center justify-between gap-2 rounded-lg border bg-white px-3 text-left text-sm ${selectedOptions.length ? 'border-primary-300' : 'border-tertiary-200'}`
+          : 'flex w-full min-h-[42px] items-start justify-between gap-2 rounded-xl border border-tertiary-200 bg-white px-3 py-2 text-left text-sm'}
       >
-        <div className="flex min-w-0 flex-1 flex-wrap gap-1.5">
-          {selectedOptions.length === 0 ? (
+        <div className={size === 'toolbar' ? 'min-w-0 flex-1 truncate' : 'flex min-w-0 flex-1 flex-wrap gap-1.5'}>
+          {size === 'toolbar' ? (
+            selectedOptions.length === 0
+              ? <span className="text-tertiary-400">{placeholder}</span>
+              : <span className="text-tertiary-900" title={selectedOptions.map((o) => o.label).join(', ')}>{selectedOptions[0].label}{selectedOptions.length > 1 && <span className="ml-1 text-xs font-medium text-primary-700">+{selectedOptions.length - 1}</span>}</span>
+          ) : selectedOptions.length === 0 ? (
             <span className="text-tertiary-400">{placeholder}</span>
           ) : (
             selectedOptions.map((option) => (
@@ -100,7 +108,7 @@ export default function MultiSelectDropdown({
             ))
           )}
         </div>
-        <ChevronDown className={`mt-0.5 h-4 w-4 shrink-0 text-tertiary-400 transition-transform ${open ? 'rotate-180' : ''}`} />
+        <ChevronDown className={`${size === 'toolbar' ? '' : 'mt-0.5 '}h-4 w-4 shrink-0 text-tertiary-400 transition-transform ${open ? 'rotate-180' : ''}`} />
       </button>
 
       {open && (

@@ -29,7 +29,13 @@ import FeedbackDrawer from './FeedbackDrawer.jsx';
 import SendInviteDrawer from './SendInviteDrawer.jsx';
 
 const VIEW_KEY = 'delphic_calendar_view';
-const STATUSES = ['all', 'scheduled', 'completed', 'cancelled'];
+const STATUSES = [
+  { id: 'all', label: 'Any status' },
+  { id: 'scheduled', label: 'Scheduled' },
+  { id: 'completed', label: 'Completed' },
+  { id: 'cancelled', label: 'Cancelled' },
+];
+const FILTER_CLASS = 'h-9 rounded-lg border border-tertiary-200 bg-white px-2.5 text-sm text-tertiary-700 hover:border-tertiary-300 focus:border-primary-400 focus:outline-none focus:ring-2 focus:ring-primary-100';
 const AUDIENCES = [
   { id: 'all', label: 'All types' },
   { id: 'internal', label: 'Internal' },
@@ -75,6 +81,7 @@ export default function CalendarPage() {
   const [statusFilter, setStatusFilter] = useState('all');
   const [audience, setAudience] = useState('all');
   const [sortBy, setSortBy] = useState('time');
+  const [keyOpen, setKeyOpen] = useState(false);
 
   const [allEvents, setEvents] = useState([]);
   // Meeting type / organiser / attendee: narrow what is already loaded, so they react instantly.
@@ -160,6 +167,16 @@ export default function CalendarPage() {
     setFeedbackEvent(ev);
   }
 
+  const filtersActive = statusFilter !== 'all' || audience !== 'all' || sortBy !== 'time' || meetingType !== 'all' || organiser !== 'all' || attendee !== 'all';
+  function clearFilters() {
+    setStatusFilter('all');
+    setAudience('all');
+    setSortBy('time');
+    setMeetingType('all');
+    setOrganiser('all');
+    setAttendee('all');
+  }
+
   function goToday() {
     setAnchor(startOfDay(new Date()));
   }
@@ -206,140 +223,135 @@ export default function CalendarPage() {
 
   return (
     <div className="space-y-4 py-2">
-      <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-tertiary-100 bg-white px-3 py-2 shadow-card">
-        <div className="flex items-center gap-1">
-          <button
-            type="button"
-            className="rounded-lg p-1.5 text-tertiary-500 hover:bg-tertiary-50"
-            aria-label="Previous"
-            onClick={goPrev}
-          >
-            <ChevronLeft className="h-4 w-4" />
-          </button>
-          <button type="button" className="btn-ghost px-2 py-1 text-xs" onClick={goToday}>
-            Today
-          </button>
-          <button
-            type="button"
-            className="rounded-lg p-1.5 text-tertiary-500 hover:bg-tertiary-50"
-            aria-label="Next"
-            onClick={goNext}
-          >
-            <ChevronRight className="h-4 w-4" />
-          </button>
-          <h2 className="ml-1 font-heading text-sm font-semibold text-tertiary-900">{heading}</h2>
+      <div className="rounded-2xl border border-tertiary-100 bg-white shadow-card">
+        <div className="flex flex-wrap items-center gap-3 px-4 py-3">
+          <div className="flex items-center gap-1">
+            <button type="button" className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-tertiary-200 text-tertiary-600 hover:bg-tertiary-50" aria-label="Previous" onClick={goPrev}>
+              <ChevronLeft className="h-4 w-4" />
+            </button>
+            <button type="button" className="h-9 rounded-lg border border-tertiary-200 px-3 text-sm font-medium text-tertiary-700 hover:bg-tertiary-50" onClick={goToday}>
+              Today
+            </button>
+            <button type="button" className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-tertiary-200 text-tertiary-600 hover:bg-tertiary-50" aria-label="Next" onClick={goNext}>
+              <ChevronRight className="h-4 w-4" />
+            </button>
+            <h2 className="ml-2 font-heading text-base font-semibold text-tertiary-900">{heading}</h2>
+          </div>
+
+          <div className="ml-auto flex flex-wrap items-center gap-2">
+            <div className="inline-flex h-9 items-center rounded-lg border border-tertiary-200 bg-tertiary-50 p-0.5" role="group" aria-label="Calendar view">
+              {VIEWS.map((v) => (
+                <button
+                  key={v.id}
+                  type="button"
+                  onClick={() => setView(v.id)}
+                  aria-pressed={view === v.id}
+                  className={`h-full rounded-md px-3 text-sm ${view === v.id ? 'bg-white font-medium text-tertiary-900 shadow-sm' : 'text-tertiary-600 hover:text-tertiary-900'}`}
+                >
+                  {v.label}
+                </button>
+              ))}
+            </div>
+            <button type="button" className="btn-secondary inline-flex h-9 items-center gap-1.5 px-3 text-sm" onClick={() => setInviteOpen(true)}>
+              <MailPlus className="h-4 w-4" />
+              Send invite
+            </button>
+            {scheduleCta && (
+              <Link to={scheduleCta.to} className="btn-primary inline-flex h-9 items-center gap-1.5 px-3 text-sm" title={scheduleCta.label}>
+                <Plus className="h-4 w-4" />
+                {scheduleCta.label}
+              </Link>
+            )}
+          </div>
         </div>
 
-        <div className="ml-auto flex flex-wrap items-center gap-2">
-          <select
-            value={view}
-            onChange={(e) => setView(e.target.value)}
-            className="rounded-lg border border-tertiary-200 px-2 py-1 text-xs"
-            aria-label="Calendar view"
-          >
-            {VIEWS.map((v) => (
-              <option key={v.id} value={v.id}>
-                {v.label}
-              </option>
-            ))}
-          </select>
-
-          <div className="inline-flex rounded-lg border border-tertiary-200 p-0.5">
+        <div className="flex flex-wrap items-center gap-2 border-t border-tertiary-100 px-4 py-2.5">
+          <div className="inline-flex h-9 items-center rounded-lg border border-tertiary-200 bg-tertiary-50 p-0.5" role="group" aria-label="Whose calendar">
             <button
               type="button"
               onClick={() => setScope('mine')}
-              className={`rounded px-2 py-1 text-xs ${scope === 'mine' ? 'bg-primary-600 text-white' : 'text-tertiary-600'}`}
+              aria-pressed={scope === 'mine'}
+              className={`h-full rounded-md px-3 text-sm ${scope === 'mine' ? 'bg-white font-medium text-tertiary-900 shadow-sm' : 'text-tertiary-600 hover:text-tertiary-900'}`}
               title="Interviews you scheduled, are tagged on, or submitted the candidate for"
             >
-              My interviews
+              Mine
             </button>
-            {seesEveryone && <button
-              type="button"
-              onClick={() => setScope('all')}
-              className={`rounded px-2 py-1 text-xs ${scope === 'all' ? 'bg-primary-600 text-white' : 'text-tertiary-600'}`}
-              title="Every interview and meeting, across all users"
-            >
-              All
-            </button>}
+            {seesEveryone && (
+              <button
+                type="button"
+                onClick={() => setScope('all')}
+                aria-pressed={scope === 'all'}
+                className={`h-full rounded-md px-3 text-sm ${scope === 'all' ? 'bg-white font-medium text-tertiary-900 shadow-sm' : 'text-tertiary-600 hover:text-tertiary-900'}`}
+                title="Every interview and meeting, across all users"
+              >
+                Everyone
+              </button>
+            )}
           </div>
 
-          <select
-            value={audience}
-            onChange={(e) => setAudience(e.target.value)}
-            className="rounded-lg border border-tertiary-200 px-2 py-1 text-xs"
-            title="Internal vs external interviews"
-          >
-            {AUDIENCES.map((a) => (
-              <option key={a.id} value={a.id}>
-                {a.label}
-              </option>
-            ))}
+          <select value={meetingType} onChange={(e) => setMeetingType(e.target.value)} className={FILTER_CLASS} aria-label="Meeting type">
+            <option value="all">Interviews &amp; meetings</option>
+            <option value="interview">Interviews only</option>
+            <option value="sales">Client meetings only</option>
           </select>
 
-          <select value={meetingType} onChange={(e) => setMeetingType(e.target.value)} className="rounded-lg border border-tertiary-200 px-2 py-1 text-xs" aria-label="Meeting type">
-            <option value="all">All meeting types</option>
-            <option value="sales">Sales meetings</option>
-            <option value="interview">Interviews</option>
+          <select value={audience} onChange={(e) => setAudience(e.target.value)} className={FILTER_CLASS} aria-label="Interview type" title="Internal vs external interviews">
+            {AUDIENCES.map((a) => <option key={a.id} value={a.id}>{a.label}</option>)}
           </select>
 
-          <select value={organiser} onChange={(e) => setOrganiser(e.target.value)} className="rounded-lg border border-tertiary-200 px-2 py-1 text-xs" aria-label="Organiser">
+          <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className={FILTER_CLASS} aria-label="Status">
+            {STATUSES.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
+          </select>
+
+          <select value={organiser} onChange={(e) => setOrganiser(e.target.value)} className={FILTER_CLASS} aria-label="Organiser">
             <option value="all">Any organiser</option>
             {organiserOptions.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
           </select>
 
-          <select value={attendee} onChange={(e) => setAttendee(e.target.value)} className="rounded-lg border border-tertiary-200 px-2 py-1 text-xs" aria-label="Attendee">
+          <select value={attendee} onChange={(e) => setAttendee(e.target.value)} className={FILTER_CLASS} aria-label="Attendee">
             <option value="all">Any attendee</option>
             {attendeeOptions.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
           </select>
 
-          <select
-            value={sortBy}
-            onChange={(e) => setSortBy(e.target.value)}
-            className="rounded-lg border border-tertiary-200 px-2 py-1 text-xs"
-          >
-            {SORTS.map((s) => (
-              <option key={s.id} value={s.id}>
-                {s.label}
-              </option>
-            ))}
+          <select value={sortBy} onChange={(e) => setSortBy(e.target.value)} className={FILTER_CLASS} aria-label="Sort">
+            {SORTS.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
           </select>
 
-          <select
-            value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value)}
-            className="rounded-lg border border-tertiary-200 px-2 py-1 text-xs capitalize"
-          >
-            {STATUSES.map((s) => (
-              <option key={s} value={s}>
-                {s}
-              </option>
-            ))}
-          </select>
-
-          <button type="button" className="btn-secondary inline-flex items-center gap-1 px-2.5 py-1 text-xs" onClick={() => setInviteOpen(true)}>
-            <MailPlus className="h-3.5 w-3.5" />
-            Send invite
-          </button>
-
-          {scheduleCta && (
-            <Link
-              to={scheduleCta.to}
-              className="btn-primary inline-flex items-center gap-1 px-2.5 py-1 text-xs"
-              title={scheduleCta.label}
-            >
-              <Plus className="h-3.5 w-3.5" />
-              {scheduleCta.label}
-            </Link>
+          {filtersActive && (
+            <button type="button" className="h-9 px-2 text-sm font-medium text-primary-700 hover:underline" onClick={clearFilters}>
+              Clear filters
+            </button>
           )}
-        </div>
 
-        <div className="flex w-full flex-wrap items-center gap-x-3 gap-y-1 border-t border-tertiary-100 pt-2 text-[11px] text-tertiary-500">
-          {STATUS_LEGEND.map((l) => (
-            <span key={l.key} className="flex items-center gap-1">
-              <span className={`h-2 w-2 rounded-full ${l.dot}`} /> {l.label}
-            </span>
-          ))}
-          <span className="text-tertiary-400">Scheduled slots show the interview category; an outcome recolours the slot.</span>
+          <div className="relative ml-auto">
+            <button
+              type="button"
+              className="inline-flex h-9 items-center gap-1.5 rounded-lg px-2 text-sm text-tertiary-600 hover:bg-tertiary-50 hover:text-tertiary-900"
+              onClick={() => setKeyOpen((o) => !o)}
+              aria-expanded={keyOpen}
+              data-testid="calendar-colour-key"
+            >
+              <span className="flex -space-x-0.5" aria-hidden="true">
+                {STATUS_LEGEND.slice(0, 4).map((l) => <span key={l.key} className={`h-2.5 w-2.5 rounded-full ring-2 ring-white ${l.dot}`} />)}
+              </span>
+              Colour key
+            </button>
+            {keyOpen && (
+              <>
+                <div className="fixed inset-0 z-30" aria-hidden="true" onClick={() => setKeyOpen(false)} />
+                <div className="absolute right-0 z-40 mt-1 w-72 rounded-xl border border-tertiary-200 bg-white p-3 shadow-lg" role="dialog" aria-label="Colour key">
+                  <ul className="space-y-1.5 text-sm text-tertiary-700">
+                    {STATUS_LEGEND.map((l) => (
+                      <li key={l.key} className="flex items-center gap-2">
+                        <span className={`h-2.5 w-2.5 shrink-0 rounded-full ${l.dot}`} /> {l.label}
+                      </li>
+                    ))}
+                  </ul>
+                  <p className="mt-2 border-t border-tertiary-100 pt-2 text-xs text-tertiary-500">A scheduled slot shows the interview category; once there is an outcome, the slot takes the outcome colour.</p>
+                </div>
+              </>
+            )}
+          </div>
         </div>
       </div>
 

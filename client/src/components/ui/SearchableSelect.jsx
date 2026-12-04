@@ -18,6 +18,9 @@ import { ChevronDown, Search, X } from 'lucide-react';
  */
 const TRIGGER_CLASS =
   'flex w-full items-center justify-between gap-2 rounded border border-tertiary-200 bg-white px-2 py-1.5 text-left text-sm text-tertiary-900 disabled:cursor-not-allowed disabled:bg-tertiary-50';
+// size="toolbar": the height and corners of the list toolbars (search box, segmented buttons), so a filter row lines up.
+const TOOLBAR_TRIGGER_CLASS =
+  'flex h-9 w-full items-center justify-between gap-2 rounded-lg border border-tertiary-200 bg-white px-3 text-left text-sm text-tertiary-900 focus:border-primary-400 focus:outline-none focus:ring-2 focus:ring-primary-100 disabled:cursor-not-allowed disabled:bg-tertiary-50';
 
 export default function SearchableSelect({
   value = '',
@@ -33,6 +36,7 @@ export default function SearchableSelect({
   id,
   className = '',
   ariaLabel,
+  size = 'default',
 }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
@@ -119,7 +123,7 @@ export default function SearchableSelect({
         aria-label={ariaLabel}
         onClick={() => !disabled && setOpen((v) => !v)}
         onKeyDown={onKeyDown}
-        className={TRIGGER_CLASS}
+        className={size === 'toolbar' ? TOOLBAR_TRIGGER_CLASS : TRIGGER_CLASS}
       >
         <span className={`min-w-0 flex-1 truncate ${selected ? '' : 'text-tertiary-400'}`}>
           {selected ? selected.label : placeholder}

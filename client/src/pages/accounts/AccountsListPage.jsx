@@ -1,7 +1,7 @@
 import FilterPill from '../../components/ui/FilterPill.jsx';
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { MoreVertical, Plus, Sparkles, X } from 'lucide-react';
+import { ChevronDown, MoreVertical, Plus, Search, SlidersHorizontal, Sparkles, X } from 'lucide-react';
 import apiClient from '../../lib/apiClient.js';
 import { useAuth } from '../../lib/authContext.jsx';
 import { useAlerts } from '../../lib/alerts/alertContext.jsx';
@@ -26,6 +26,8 @@ import {
   vendorTypeLabel,
 } from './accountUtils.js';
 import EmailLink from '../../components/ui/EmailLink.jsx';
+
+const initialsOf = (name) => String(name || '?').trim().split(/\s+/).slice(0, 2).map((w) => w[0]).join('').toUpperCase();
 
 function AccountPeek({ row, onClose, onChanged, onRequestStageMove, onRequestStageOverride }) {
   const { user } = useAuth();
@@ -146,6 +148,8 @@ export default function AccountsListPage() {
   const [stageTarget, setStageTarget] = useState(null);
   const [overrideTarget, setOverrideTarget] = useState(null);
   const [movingStage, setMovingStage] = useState(false);
+  // "More filters" opens on its own when one of those filters is already in use (e.g. from a shared link).
+  const [moreOpen, setMoreOpen] = useState(() => ['location', 'vendor_type', 'specialization', 'owner_id', 'origin_owner_id', 'premium'].some((k) => searchParams.get(k)));
 
   function reload() {
     setLoading(true);
@@ -235,7 +239,7 @@ export default function AccountsListPage() {
   }, [type, stage, stuck, ownerId, broughtById, premium, vendorType, specialization]);
 
   const hasActiveFilters = Boolean(
-    type || stage || stuck || ownerId || broughtById || premium || vendorType || specialization || appliedSearch
+    type || stage || stuck || ownerId || broughtById || premium || vendorType || specialization || appliedSearch || appliedLocation
   );
 
   function clearAllFilters() {
@@ -250,6 +254,8 @@ export default function AccountsListPage() {
     setVendorType('');
     setSearch('');
     setAppliedSearch('');
+    setLocation('');
+    setAppliedLocation('');
     const kept = new URLSearchParams();
     if (searchParams.get('create')) kept.set('create', searchParams.get('create'));
     setSearchParams(kept, { replace: true });
@@ -299,58 +305,79 @@ export default function AccountsListPage() {
         key: 'account',
         header: 'Account',
         render: (row) => (
-          <div className="flex items-start gap-2.5">
-            <span
-              className={`mt-1 h-2.5 w-2.5 shrink-0 rounded-full ${accountAccent(row.id).dot}`}
-              aria-hidden="true"
-              title="Account color"
-            />
+          <div className="flex items-start gap-3">
+            <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-tertiary-100 text-xs font-semibold text-tertiary-600" aria-hidden="true">
+              {initialsOf(row.name)}
+            </span>
             <div className="min-w-0 leading-snug">
-              <div className="text-sm font-medium text-primary-600">{accountKey(row.id)}</div>
-              <div className="font-semibold text-tertiary-900">{row.name}</div>
-              {row.poc_name && <div className="text-xs text-tertiary-500">{row.poc_name}</div>}
+              <div className="flex items-center gap-1.5">
+                <span className="font-semibold text-tertiary-900">{row.name}</span>
+                {row.is_premium && <span className="rounded bg-amber-50 px-1.5 py-px text-[10px] font-semibold uppercase tracking-wide text-amber-700">Premium</span>}
+              </div>
+              <div className="flex items-center gap-1.5 text-xs text-tertiary-500">
+                <span className={`h-2 w-2 shrink-0 rounded-full ${accountAccent(row.id).dot}`} title="Account color" aria-hidden="true" />
+                <span className="font-medium text-primary-700">{accountKey(row.id)}</span>
+                {row.poc_name && <span className="truncate">· {row.poc_name}</span>}
+              </div>
             </div>
           </div>
         ),
       },
-      { key: 'type', header: 'Type', render: (row) => <span className="capitalize text-tertiary-700">{row.type || 'Unclassified'}</span> },
-      { key: 'industry', header: 'Industry', render: (row) => row.industry || '—' },
-      { key: 'location', header: 'Location', render: (row) => [row.location, row.location_city, row.location_country].filter(Boolean).filter((v, i, a) => a.indexOf(v) === i).join(', ') || '—' },
+      {
+        key: 'type',
+        header: 'Type',
+        render: (row) => (
+          <div className="leading-snug">
+            <span className="capitalize text-tertiary-800">{row.type || 'Unclassified'}</span>
+            {row.type === 'vendor' && vendorTypeLabel(row.vendor_type) && <div className="text-xs text-tertiary-500">{vendorTypeLabel(row.vendor_type)}</div>}
+          </div>
+        ),
+      },
+      {
+        key: 'industry',
+        header: 'Industry & location',
+        render: (row) => {
+          const place = [row.location, row.location_city, row.location_country].filter(Boolean).filter((v, i, a) => a.indexOf(v) === i).join(', ');
+          if (!row.industry && !place) return <span className="text-tertiary-400">—</span>;
+          return (
+            <div className="max-w-[14rem] leading-snug">
+              <div className="text-tertiary-800">{row.industry || <span className="text-tertiary-400">No industry</span>}</div>
+              {place && <div className="truncate text-xs text-tertiary-500" title={place}>{place}</div>}
+            </div>
+          );
+        },
+      },
       {
         key: 'specialization',
         header: 'Specialization',
         render: (row) => {
-          if (row.type !== 'vendor') return '—';
-          const tags = row.vendor_specializations || [];
-          if (tags.length === 0) return '—';
+          const tags = row.type === 'vendor' ? row.vendor_specializations || [] : [];
+          if (tags.length === 0) return <span className="text-tertiary-400">—</span>;
           return (
-            <div className="flex flex-wrap gap-1">
-              {tags.map((tag) => (
-                <span key={tag} className="rounded-full bg-primary-50 px-2 py-0.5 text-xs text-primary-700">
-                  {tag}
-                </span>
+            <div className="flex max-w-[15rem] flex-wrap gap-1" title={tags.join(', ')}>
+              {tags.slice(0, 3).map((tag) => (
+                <span key={tag} className="rounded border border-tertiary-200 bg-white px-1.5 py-0.5 text-xs text-tertiary-700">{tag}</span>
               ))}
+              {tags.length > 3 && <span className="px-1 py-0.5 text-xs text-tertiary-500">+{tags.length - 3}</span>}
             </div>
           );
         },
       },
       { key: 'stage', header: 'Stage', render: (row) => <Badge value={row.stage} /> },
-      { key: 'vendor_type', header: 'Vendor type', render: (row) => (row.type === 'vendor' ? vendorTypeLabel(row.vendor_type) || '—' : '—') },
-      { key: 'premium', header: 'Premium', render: (row) => (row.is_premium ? <span className="rounded-full bg-amber-50 px-2 py-0.5 text-xs font-medium text-amber-700">Yes</span> : <span className="text-tertiary-400">No</span>) },
       {
         key: 'owner',
         header: 'Owner',
-        render: (row) => row.owner?.name || '—',
-      },
-      {
-        key: 'origin_owner',
-        header: 'Brought by',
-        render: (row) => row.origin_owner?.name || '—',
+        render: (row) => (
+          <div className="leading-snug">
+            <div className="text-tertiary-800">{row.owner?.name || <span className="text-tertiary-400">—</span>}</div>
+            {row.origin_owner?.name && row.origin_owner.name !== row.owner?.name && <div className="text-xs text-tertiary-500">Brought by {row.origin_owner.name}</div>}
+          </div>
+        ),
       },
       {
         key: 'created',
         header: 'Created',
-        render: (row) => new Date(row.created_at).toLocaleDateString(),
+        render: (row) => <span className="whitespace-nowrap text-tertiary-600">{new Date(row.created_at).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}</span>,
       },
       {
         key: 'actions',
@@ -373,169 +400,160 @@ export default function AccountsListPage() {
     []
   );
 
+  const nameOf = (id) => people.find((p) => p.value === id)?.label || 'Selected';
+  const STAGE_LABEL = { lead: 'Lead', meeting_scheduled: 'Meeting scheduled', active: 'Active', rescheduled: 'Rescheduled', dropped: 'Dropped' };
+  // The filters in use, as removable chips under the toolbar.
+  const chips = [
+    stage && { key: 'stage', label: `Stage: ${STAGE_LABEL[stage] || stage}`, clear: () => setStage('') },
+    stuck && { key: 'stuck', label: 'Stuck leads', clear: () => setStuck('') },
+    appliedLocation && { key: 'location', label: `Location: ${appliedLocation}`, clear: () => { setLocation(''); setAppliedLocation(''); } },
+    vendorType && { key: 'vendor_type', label: `Vendor type: ${vendorTypeLabel(vendorType) || vendorType}`, clear: () => setVendorType('') },
+    specialization && { key: 'specialization', label: `Specialization: ${specialization}`, clear: () => setSpecialization('') },
+    ownerId && { key: 'owner', label: `Owner: ${nameOf(ownerId)}`, clear: () => setOwnerId('') },
+    broughtById && { key: 'brought', label: `Brought by: ${nameOf(broughtById)}`, clear: () => setBroughtById('') },
+    premium && { key: 'premium', label: premium === 'yes' ? 'Premium only' : 'Not premium', clear: () => setPremium('') },
+    appliedSearch && { key: 'search', label: `Search: "${appliedSearch}"`, clear: () => { setSearch(''); setAppliedSearch(''); } },
+  ].filter(Boolean);
+  const moreActive = [appliedLocation, vendorType, specialization, ownerId, broughtById, premium].filter(Boolean).length;
+
   return (
-    <div className="space-y-2">
-      <div className="flex flex-wrap justify-end gap-2">
-        <button type="button" className="btn-secondary inline-flex shrink-0 items-center gap-1.5" data-testid="ai-suggestions-link" onClick={() => navigate('/accounts/suggestions')}>
-          <Sparkles className="h-4 w-4" /> AI suggestions
-        </button>
-        {canCreateAccount(user) && (
-          <button type="button" className="btn-primary shrink-0" onClick={() => setCreateOpen(true)}>
-            <Plus className="h-4 w-4" /> Create client / vendor account
+    <div className="space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="text-sm text-tertiary-500">
+          <span className="font-semibold text-tertiary-900">{loading && !rows.length ? '…' : pagination.total}</span> {pagination.total === 1 ? 'account' : 'accounts'}{hasActiveFilters ? ' match the filters' : ''}
+        </p>
+        <div className="flex flex-wrap gap-2">
+          <button type="button" className="btn-secondary inline-flex shrink-0 items-center gap-1.5" data-testid="ai-suggestions-link" onClick={() => navigate('/accounts/suggestions')}>
+            <Sparkles className="h-4 w-4" /> AI suggestions
           </button>
-        )}
+          {canCreateAccount(user) && (
+            <button type="button" className="btn-primary shrink-0" onClick={() => setCreateOpen(true)}>
+              <Plus className="h-4 w-4" /> Create client / vendor account
+            </button>
+          )}
+        </div>
       </div>
 
-      <section className="overflow-hidden rounded-2xl border border-tertiary-100 bg-white shadow-card">
-        <div data-filter-root className="border-b border-tertiary-100 px-4 py-2.5">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex min-w-0 flex-wrap items-center gap-2">
-              <FilterPill />
-              <form data-filter-keep
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  setPage(1);
-                  setAppliedSearch(search.trim());
-                }}
-                className="flex"
-              >
-                <input
-                  value={search}
-                  onChange={(event) => setSearch(event.target.value)}
-                  placeholder="Search name or contact"
-                  className="w-56 rounded-l-lg border border-tertiary-100 bg-canvas-muted px-3 py-1.5 text-sm text-tertiary-800 placeholder:text-tertiary-400 focus:border-primary-200 focus:bg-white focus:outline-none focus:ring-2 focus:ring-primary-100"
-                />
-                <button
-                  type="submit"
-                  className="rounded-r-lg border border-l-0 border-tertiary-100 bg-[#EEF5FC] px-3 py-1.5 text-xs font-semibold text-[#105AA9] transition-colors hover:bg-[#D8E8F6]"
-                >
-                  Search
-                </button>
-              </form>
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <select
-                value={type}
-                onChange={(event) => {
-                  setPage(1);
-                  setType(event.target.value);
-                }}
-                className="rounded-lg border border-tertiary-100 bg-white px-3 py-1.5 text-sm text-tertiary-700 shadow-soft"
-              >
-                <option value="">Type: All</option>
-                <option value="client">Client</option>
-                <option value="vendor">Vendor</option>
-                <option value="unclassified">Unclassified</option>
-              </select>
+      <section className="overflow-hidden rounded-xl border border-tertiary-200 bg-white shadow-card">
+        <div data-filter-root className="space-y-3 border-b border-tertiary-100 px-4 py-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <FilterPill />
+            <form data-filter-keep
+              onSubmit={(event) => {
+                event.preventDefault();
+                setPage(1);
+                setAppliedSearch(search.trim());
+              }}
+              className="relative"
+            >
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-tertiary-400" aria-hidden="true" />
               <input
                 type="search"
-                value={location}
+                value={search}
                 onChange={(event) => {
-                  setLocation(event.target.value);
-                  if (!event.target.value) { setPage(1); setAppliedLocation(''); }
+                  setSearch(event.target.value);
+                  if (!event.target.value && appliedSearch) { setPage(1); setAppliedSearch(''); }
                 }}
-                onKeyDown={(event) => {
-                  if (event.key === 'Enter') { setPage(1); setAppliedLocation(location.trim()); }
-                }}
-                onBlur={() => { if (location.trim() !== appliedLocation) { setPage(1); setAppliedLocation(location.trim()); } }}
-                placeholder="Location: any"
-                aria-label="Filter by location"
-                className="w-40 rounded-lg border border-tertiary-100 bg-white px-3 py-1.5 text-sm text-tertiary-700 shadow-soft"
+                placeholder="Search name or contact"
+                aria-label="Search accounts"
+                className="h-9 w-72 rounded-lg border border-tertiary-200 bg-white pl-9 pr-3 text-sm text-tertiary-800 placeholder:text-tertiary-400 focus:border-primary-400 focus:outline-none focus:ring-2 focus:ring-primary-100"
               />
-              <SearchableSelect
-                className="w-44"
-                allowClear
-                value={stage}
-                onChange={(next) => {
-                  setPage(1);
-                  setStage(next);
-                }}
-                placeholder="Stage: All"
-                searchPlaceholder="Search stage…"
-                options={[
-                  { value: 'lead', label: 'Lead' },
-                  { value: 'meeting_scheduled', label: 'Meeting scheduled' },
-                  { value: 'active', label: 'Active' },
-                  { value: 'rescheduled', label: 'Rescheduled' },
-                  { value: 'dropped', label: 'Dropped' },
-                ]}
-              />
-              <SearchableSelect
-                className="w-40"
-                allowClear
-                ariaLabel="Filter by vendor type"
-                value={vendorType}
-                onChange={(next) => {
-                  setPage(1);
-                  setVendorType(next);
-                }}
-                placeholder="Vendor type: All"
-                searchPlaceholder="Search…"
-                options={VENDOR_TYPES}
-              />
-              <SearchableSelect
-                className="w-48"
-                allowClear
-                ariaLabel="Filter by vendor specialization"
-                value={specialization}
-                onChange={(next) => {
-                  setPage(1);
-                  setSpecialization(next);
-                }}
-                placeholder="Specialization: All"
-                searchPlaceholder="Search specialization…"
-                options={specializationOptions}
-              />
-              <SearchableSelect
-                className="w-44"
-                allowClear
-                ariaLabel="Filter by owner"
-                value={ownerId}
-                onChange={(next) => {
-                  setPage(1);
-                  setOwnerId(next);
-                }}
-                placeholder="Owner: All"
-                searchPlaceholder="Search people…"
-                options={people}
-              />
-              <SearchableSelect
-                className="w-44"
-                allowClear
-                ariaLabel="Filter by brought by"
-                value={broughtById}
-                onChange={(next) => {
-                  setPage(1);
-                  setBroughtById(next);
-                }}
-                placeholder="Brought by: All"
-                searchPlaceholder="Search people…"
-                options={people}
-              />
-              <SearchableSelect
-                className="w-40"
-                allowClear
-                ariaLabel="Filter by premium"
-                value={premium}
-                onChange={(next) => {
-                  setPage(1);
-                  setPremium(next);
-                }}
-                placeholder="Premium: All"
-                searchPlaceholder="Search…"
-                options={[
-                  { value: 'yes', label: 'Premium: Yes' },
-                  { value: 'no', label: 'Premium: No' },
-                ]}
-              />
-              {hasActiveFilters && (
-                <button type="button" className="btn-secondary px-2.5 py-1.5 text-xs" onClick={clearAllFilters}>
-                  <X className="mr-1 inline h-3.5 w-3.5" aria-hidden="true" />
-                  Clear all filters
+            </form>
+            <div className="inline-flex rounded-lg border border-tertiary-200 bg-white p-0.5 text-sm" role="group" aria-label="Type">
+              {[['', 'All'], ['client', 'Clients'], ['vendor', 'Vendors'], ['unclassified', 'Unclassified']].map(([value, label]) => (
+                <button
+                  key={value || 'all'}
+                  type="button"
+                  aria-pressed={type === value}
+                  onClick={() => { setPage(1); setType(value); }}
+                  className={`rounded-md px-3 py-1.5 font-medium transition-colors ${type === value ? 'bg-primary-50 text-primary-700' : 'text-tertiary-600 hover:bg-tertiary-50'}`}
+                >
+                  {label}
                 </button>
-              )}
+              ))}
             </div>
+            <SearchableSelect
+              size="toolbar"
+              className="w-48"
+              allowClear
+              ariaLabel="Filter by stage"
+              value={stage}
+              onChange={(next) => {
+                setPage(1);
+                setStage(next);
+              }}
+              placeholder="Stage: All"
+              searchPlaceholder="Search stage…"
+              options={Object.entries(STAGE_LABEL).map(([value, label]) => ({ value, label }))}
+            />
+            <button
+              type="button"
+              aria-expanded={moreOpen}
+              onClick={() => setMoreOpen((v) => !v)}
+              className={`inline-flex h-9 items-center gap-1.5 rounded-lg border px-3 text-sm font-medium transition-colors ${moreOpen || moreActive ? 'border-primary-200 bg-primary-50 text-primary-700' : 'border-tertiary-200 bg-white text-tertiary-700 hover:bg-tertiary-50'}`}
+              data-testid="accounts-more-filters"
+            >
+              <SlidersHorizontal className="h-4 w-4" /> More filters{moreActive ? ` (${moreActive})` : ''}
+              <ChevronDown className={`h-3.5 w-3.5 transition-transform ${moreOpen ? 'rotate-180' : ''}`} aria-hidden="true" />
+            </button>
           </div>
+
+          {moreOpen && (
+            <div className="grid gap-2 rounded-lg bg-tertiary-50/60 p-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
+              <label className="text-xs font-medium text-tertiary-500">
+                Location
+                <input
+                  type="search"
+                  value={location}
+                  onChange={(event) => {
+                    setLocation(event.target.value);
+                    if (!event.target.value) { setPage(1); setAppliedLocation(''); }
+                  }}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter') { setPage(1); setAppliedLocation(location.trim()); }
+                  }}
+                  onBlur={() => { if (location.trim() !== appliedLocation) { setPage(1); setAppliedLocation(location.trim()); } }}
+                  placeholder="Any city or country"
+                  aria-label="Filter by location"
+                  className="mt-1 h-9 w-full rounded-lg border border-tertiary-200 bg-white px-3 text-sm font-normal text-tertiary-800"
+                />
+              </label>
+              <label className="text-xs font-medium text-tertiary-500">
+                Vendor type
+                <SearchableSelect size="toolbar" className="mt-1" allowClear ariaLabel="Filter by vendor type" value={vendorType} onChange={(next) => { setPage(1); setVendorType(next); }} placeholder="All" searchPlaceholder="Search…" options={VENDOR_TYPES} />
+              </label>
+              <label className="text-xs font-medium text-tertiary-500">
+                Specialization
+                <SearchableSelect size="toolbar" className="mt-1" allowClear ariaLabel="Filter by vendor specialization" value={specialization} onChange={(next) => { setPage(1); setSpecialization(next); }} placeholder="All" searchPlaceholder="Search specialization…" options={specializationOptions} />
+              </label>
+              <label className="text-xs font-medium text-tertiary-500">
+                Owner
+                <SearchableSelect size="toolbar" className="mt-1" allowClear ariaLabel="Filter by owner" value={ownerId} onChange={(next) => { setPage(1); setOwnerId(next); }} placeholder="Anyone" searchPlaceholder="Search people…" options={people} />
+              </label>
+              <label className="text-xs font-medium text-tertiary-500">
+                Brought by
+                <SearchableSelect size="toolbar" className="mt-1" allowClear ariaLabel="Filter by brought by" value={broughtById} onChange={(next) => { setPage(1); setBroughtById(next); }} placeholder="Anyone" searchPlaceholder="Search people…" options={people} />
+              </label>
+              <label className="text-xs font-medium text-tertiary-500">
+                Premium
+                <SearchableSelect size="toolbar" className="mt-1" allowClear ariaLabel="Filter by premium" value={premium} onChange={(next) => { setPage(1); setPremium(next); }} placeholder="All" searchPlaceholder="Search…" options={[{ value: 'yes', label: 'Premium only' }, { value: 'no', label: 'Not premium' }]} />
+              </label>
+            </div>
+          )}
+
+          {chips.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5" data-testid="accounts-active-filters">
+              {chips.map((chip) => (
+                <span key={chip.key} className="inline-flex items-center gap-1 rounded-md border border-tertiary-200 bg-white py-0.5 pl-2 pr-1 text-xs text-tertiary-700">
+                  {chip.label}
+                  <button type="button" className="rounded p-0.5 text-tertiary-400 hover:bg-tertiary-100 hover:text-tertiary-700" aria-label={`Remove ${chip.label}`} onClick={() => { setPage(1); chip.clear(); }}>
+                    <X className="h-3 w-3" />
+                  </button>
+                </span>
+              ))}
+              <button type="button" className="ml-1 text-xs font-medium text-primary-700 hover:underline" onClick={clearAllFilters}>Clear all</button>
+            </div>
+          )}
         </div>
 
         <DataTable
@@ -545,9 +563,8 @@ export default function AccountsListPage() {
           emptyLabel="No accounts match these filters."
           onRowClick={setPeek}
           headerClassName="bg-[#F9FAFB]"
-          striped
           embedded
-          maxHeight="calc(100dvh - 18rem)"
+          maxHeight="calc(100dvh - 19rem)"
         />
       </section>
 

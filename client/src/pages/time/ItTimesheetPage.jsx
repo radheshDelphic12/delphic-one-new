@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { CheckCircle2, ClipboardList, Download, Info, Plus, Timer, Trash2 } from 'lucide-react';
+import { CalendarDays, Check, CheckCircle2, ClipboardList, Clock, Download, Filter, ListChecks, Plus, Ticket, Timer, Trash2 } from 'lucide-react';
 import apiClient from '../../lib/apiClient.js';
 import { useAlerts } from '../../lib/alerts/alertContext.jsx';
 import { apiErrorMessage } from '../../lib/alerts/apiErrorMessage.js';
@@ -17,6 +17,9 @@ import { monthWeeks } from '../../lib/timesheetWeeks.js';
 
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 const STATUS_LABEL = { submitted: 'Pending', approved: 'Approved', rejected: 'Rejected' };
+const FIELD_LABEL = 'text-[11px] font-semibold uppercase tracking-wide text-tertiary-500';
+const FIELD = 'h-10 w-full rounded-lg border border-tertiary-200 bg-white px-3 text-sm text-tertiary-900 placeholder:text-tertiary-400 focus:border-primary-500 focus:outline-none focus:ring-2 focus:ring-primary-100';
+const FILTER_SELECT = 'h-9 rounded-lg border border-tertiary-200 bg-white px-3 text-sm text-tertiary-800 hover:border-tertiary-300 focus:border-primary-500 focus:outline-none focus:ring-2 focus:ring-primary-100';
 
 function todayIso() {
   return new Date().toISOString().slice(0, 10);
@@ -153,6 +156,7 @@ export default function ItTimesheetPage() {
   // Overtime is per day (beyond the shift), so it follows the week filter, not a project.
   const monthOt = useMemo(() => (projectFilter ? 0 : shownDays.reduce((sum, d) => sum + (d.ot_hours || 0), 0)), [shownDays, projectFilter]);
   const draftTotal = useMemo(() => rows.reduce((sum, r) => sum + (Number(r.hours) || 0) + (Number(r.overtime_hours) || 0), 0), [rows]);
+  const readyCount = rows.filter((r) => r.account_id && r.hours).length;
   const openTasks = tasks.filter((t) => t.status !== 'completed');
 
   function setRow(key, field, value) {
@@ -286,22 +290,31 @@ export default function ItTimesheetPage() {
         </section>
       )}
 
-      <section className="rounded-2xl border border-tertiary-100 bg-white p-4 shadow-card">
-        <div className="flex flex-wrap items-end justify-between gap-3">
-          <h2 className="font-heading text-sm font-semibold text-tertiary-900">Log a day</h2>
-          <span className="inline-flex items-center gap-2 rounded-full bg-primary-50 px-3 py-1 text-xs font-medium text-primary-700">
-            Total: {draftTotal.toFixed(1)} hrs
-          </span>
-        </div>
-        <form onSubmit={saveDay} className="mt-3 space-y-3">
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-xl border border-tertiary-100 bg-tertiary-50/40 px-3 py-2.5">
-            <div className="flex flex-col gap-1">
-              <label htmlFor="log-date" className="text-[11px] font-semibold uppercase tracking-wide text-tertiary-500">Date</label>
-              <input id="log-date" required type="date" min={earliestLogIso()} max={todayIso()} value={date} onChange={(e) => setDate(e.target.value)} className="h-10 w-48 rounded-lg border border-tertiary-200 bg-white px-3 text-sm font-medium text-tertiary-900 shadow-sm focus:border-primary-500 focus:outline-none focus:ring-2 focus:ring-primary-100" />
+      <section className="overflow-hidden rounded-2xl border border-tertiary-100 bg-white shadow-card">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-tertiary-100 bg-gradient-to-r from-primary-50/70 via-white to-white px-5 py-4">
+          <div className="flex items-center gap-3">
+            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-primary-600 text-white shadow-sm">
+              <Clock className="h-5 w-5" />
+            </span>
+            <div>
+              <h2 className="font-heading text-base font-semibold text-tertiary-900">Log a day</h2>
+              <p className="text-xs text-tertiary-500">Add one row for each project you worked on. Saved hours go to your reporting manager for approval.</p>
             </div>
-            <div className="flex min-w-0 flex-1 items-start gap-2 self-end pb-2 text-xs leading-snug text-tertiary-500">
-              <Info className="mt-px h-3.5 w-3.5 shrink-0 text-primary-500" />
-              <span>{dateLabel(date)} selected. Last month can be filled until the 5th of this month.</span>
+          </div>
+          <div className="rounded-xl border border-primary-100 bg-white px-4 py-1.5 text-right shadow-sm">
+            <p className="text-[10px] font-semibold uppercase tracking-wider text-tertiary-500">Day total</p>
+            <p className="font-heading text-lg font-semibold leading-tight tabular-nums text-primary-700">{draftTotal.toFixed(1)}<span className="ml-1 text-xs font-medium text-tertiary-500">hrs</span></p>
+          </div>
+        </div>
+        <form onSubmit={saveDay} className="space-y-4 p-5">
+          <div className="flex flex-wrap items-end gap-x-5 gap-y-2">
+            <div className="flex flex-col gap-1.5">
+              <label htmlFor="log-date" className={FIELD_LABEL}>Date</label>
+              <input id="log-date" required type="date" min={earliestLogIso()} max={todayIso()} value={date} onChange={(e) => setDate(e.target.value)} className={`${FIELD} w-48 font-medium`} />
+            </div>
+            <div className="flex min-w-0 flex-1 items-center gap-2 pb-2.5 text-xs leading-snug text-tertiary-500">
+              <CalendarDays className="h-3.5 w-3.5 shrink-0 text-primary-500" />
+              <span><span className="font-semibold text-tertiary-800">{dateLabel(date)}</span> selected · last month can be filled until the 5th of this month.</span>
             </div>
           </div>
           <LeaveDayNotice leave={leave} />
@@ -310,46 +323,75 @@ export default function ItTimesheetPage() {
               No projects are assigned to you yet. Ask your admin to assign you to a project before logging hours.
             </p>
           )}
-          <div className="space-y-2">
-            {rows.map((row) => (
-              <div key={row.key} className="grid grid-cols-1 items-start gap-3 rounded-xl border border-tertiary-100 bg-tertiary-50/40 p-3 sm:grid-cols-[1.5fr_0.6fr_0.6fr_2.2fr_auto]">
-                <SearchableSelect value={row.account_id} onChange={(v) => setRow(row.key, 'account_id', v)} options={projectOptions} placeholder="Project" searchPlaceholder="Search your projects…" />
-                <input required type="number" min="0.25" max="24" step="0.25" placeholder="Hrs" aria-label="Hours worked" value={row.hours} onChange={(e) => setRow(row.key, 'hours', e.target.value)} className="rounded-xl border px-3 py-2 text-sm" />
-                {usesTickets ? (
-                  <span className="text-xs leading-9 text-tertiary-500" title="Overtime is raised as a ticket and approved by your manager">OT: use OT Tickets</span>
-                ) : (
-                  <input type="number" min="0" max="24" step="0.25" placeholder="OT hrs" aria-label="Overtime hours" title="Overtime beyond your regular hours — billed only on projects that pay overtime" value={row.overtime_hours} onChange={(e) => setRow(row.key, 'overtime_hours', e.target.value)} className="rounded-xl border px-3 py-2 text-sm" />
-                )}
-                <div>
-                  <div className="mb-1.5 flex gap-1.5">
-                    {MARKUP_TOOLS.map((tool) => (
-                      <button key={tool.label} type="button" title={tool.title} aria-label={tool.title} onMouseDown={(e) => e.preventDefault()} onClick={() => applyMarkup(row.key, tool)} className={`min-w-[1.75rem] rounded-md border border-tertiary-200 bg-white px-2 py-0.5 text-xs text-tertiary-700 transition-colors hover:border-primary-300 hover:bg-primary-50 hover:text-primary-700 ${tool.className || ''}`}>
-                        {tool.label}
-                      </button>
-                    ))}
+          <div className="space-y-3">
+            {rows.map((row, index) => (
+              <div key={row.key} className="rounded-xl border border-tertiary-200/80 bg-tertiary-50/40 transition-colors focus-within:border-primary-200 focus-within:bg-white focus-within:shadow-sm">
+                <div className="flex items-center justify-between px-4 pt-3">
+                  <span className="inline-flex items-center gap-2 text-xs font-semibold text-tertiary-700">
+                    <span className="flex h-5 min-w-[1.25rem] items-center justify-center rounded-md bg-primary-100 px-1 text-[11px] font-bold text-primary-700">{index + 1}</span>
+                    Task
+                  </span>
+                  <button type="button" aria-label="Remove row" title={rows.length > 1 ? 'Remove this task' : 'At least one task is needed'} disabled={rows.length === 1} className="rounded-lg p-1.5 text-tertiary-400 transition-colors hover:bg-red-50 hover:text-red-600 disabled:pointer-events-none disabled:opacity-40" onClick={() => removeRow(row.key)}>
+                    <Trash2 className="h-4 w-4" />
+                  </button>
+                </div>
+                <div className="grid grid-cols-1 gap-4 p-4 pt-2 sm:grid-cols-[minmax(0,1.6fr)_minmax(0,0.55fr)_minmax(0,0.75fr)]">
+                  <div className="flex flex-col gap-1.5">
+                    <span className={FIELD_LABEL}>Project</span>
+                    <SearchableSelect value={row.account_id} onChange={(v) => setRow(row.key, 'account_id', v)} options={projectOptions} placeholder="Select a project" ariaLabel="Project" searchPlaceholder="Search your projects…" className="[&>button]:h-10 [&>button]:rounded-lg [&>button]:px-3" />
                   </div>
-                  <textarea id={`desc-${row.key}`} placeholder="Description (supports **bold**, *italic*, - bullets, links)" rows={2} maxLength={5000} value={row.notes} onChange={(e) => setRow(row.key, 'notes', e.target.value)} onKeyDown={(e) => descriptionKeyDown(e, row.key)} className="min-h-[2.5rem] w-full resize-y rounded-xl border px-3 py-2 text-sm" />
-                  {/(\*|`|\[.+\]\(|https?:\/\/|^\s*-\s)/m.test(row.notes) && (
-                    <div className="mt-1.5 rounded-lg border border-dashed border-primary-200 bg-white px-3 py-2 text-sm text-tertiary-700">
-                      <span className="mb-1 block text-[10px] font-semibold uppercase tracking-wide text-primary-600">Preview</span>
-                      <MarkupPreview text={row.notes} />
+                  <div className="flex flex-col gap-1.5">
+                    <label htmlFor={`hrs-${row.key}`} className={FIELD_LABEL}>Hours</label>
+                    <input id={`hrs-${row.key}`} required type="number" min="0.25" max="24" step="0.25" placeholder="0.0" aria-label="Hours worked" value={row.hours} onChange={(e) => setRow(row.key, 'hours', e.target.value)} className={`${FIELD} tabular-nums`} />
+                  </div>
+                  <div className="flex flex-col gap-1.5">
+                    <span className={FIELD_LABEL}>Overtime</span>
+                    {usesTickets ? (
+                      <span className="flex h-10 items-center gap-1.5 rounded-lg border border-dashed border-tertiary-200 bg-white/60 px-3 text-xs text-tertiary-500" title="Overtime is raised as a ticket and approved by your manager">
+                        <Ticket className="h-3.5 w-3.5 shrink-0 text-tertiary-400" /> Raise in OT Tickets
+                      </span>
+                    ) : (
+                      <input type="number" min="0" max="24" step="0.25" placeholder="0.0" aria-label="Overtime hours" title="Overtime beyond your regular hours — billed only on projects that pay overtime" value={row.overtime_hours} onChange={(e) => setRow(row.key, 'overtime_hours', e.target.value)} className={`${FIELD} tabular-nums`} />
+                    )}
+                  </div>
+                  <div className="flex flex-col gap-1.5 sm:col-span-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <label htmlFor={`desc-${row.key}`} className={FIELD_LABEL}>Description</label>
+                      <div className="flex gap-1 rounded-lg border border-tertiary-200 bg-white p-0.5">
+                        {MARKUP_TOOLS.map((tool) => (
+                          <button key={tool.label} type="button" title={tool.title} aria-label={tool.title} onMouseDown={(e) => e.preventDefault()} onClick={() => applyMarkup(row.key, tool)} className={`min-w-[1.75rem] rounded-md px-2 py-0.5 text-xs text-tertiary-600 transition-colors hover:bg-primary-50 hover:text-primary-700 ${tool.className || ''}`}>
+                            {tool.label}
+                          </button>
+                        ))}
+                      </div>
                     </div>
+                    <textarea id={`desc-${row.key}`} placeholder="What did you work on? Supports **bold**, *italic*, - bullets and links." rows={2} maxLength={5000} value={row.notes} onChange={(e) => setRow(row.key, 'notes', e.target.value)} onKeyDown={(e) => descriptionKeyDown(e, row.key)} className="min-h-[4rem] w-full resize-y rounded-lg border border-tertiary-200 bg-white px-3 py-2 text-sm text-tertiary-900 placeholder:text-tertiary-400 focus:border-primary-500 focus:outline-none focus:ring-2 focus:ring-primary-100" />
+                    {/(\*|`|\[.+\]\(|https?:\/\/|^\s*-\s)/m.test(row.notes) && (
+                      <div className="rounded-lg border border-dashed border-primary-200 bg-white px-3 py-2 text-sm text-tertiary-700">
+                        <span className="mb-1 block text-[10px] font-semibold uppercase tracking-wide text-primary-600">Preview</span>
+                        <MarkupPreview text={row.notes} />
+                      </div>
+                    )}
+                  </div>
+                  {row.account_id && (
+                    <div className="sm:col-span-3"><ProjectDayHint accountId={row.account_id} date={date} reloadKey={weekKey} /></div>
                   )}
                 </div>
-                <button type="button" aria-label="Remove row" className="justify-self-end rounded-lg p-2 text-tertiary-400 hover:bg-red-50 hover:text-red-600 sm:mt-6 sm:justify-self-center" onClick={() => removeRow(row.key)}>
-                  <Trash2 className="h-4 w-4" />
-                </button>
-                {row.account_id && (
-                  <div className="sm:col-span-5"><ProjectDayHint accountId={row.account_id} date={date} reloadKey={weekKey} /></div>
-                )}
               </div>
             ))}
           </div>
-          <div className="flex items-center justify-between">
-            <button type="button" className="btn-secondary inline-flex items-center gap-1.5" onClick={addRow}>
-              <Plus className="h-4 w-4" /> Add task
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-tertiary-100 pt-4">
+            <button type="button" className="btn-secondary inline-flex items-center gap-1.5 border-dashed hover:border-primary-300 hover:text-primary-700" onClick={addRow}>
+              <Plus className="h-4 w-4" /> Add another task
             </button>
-            <button type="submit" className="btn-primary" disabled={saving || noProjects}>{saving ? 'Saving…' : 'Save day'}</button>
+            <div className="flex items-center gap-3">
+              <span className="hidden text-xs text-tertiary-500 sm:inline">
+                {readyCount} task{readyCount === 1 ? '' : 's'} ready · <span className="font-semibold tabular-nums text-tertiary-800">{draftTotal.toFixed(1)} hrs</span>
+              </span>
+              <button type="submit" className="btn-primary inline-flex items-center gap-1.5 px-5 shadow-sm" disabled={saving || noProjects}>
+                <Check className="h-4 w-4" /> {saving ? 'Saving…' : 'Save day'}
+              </button>
+            </div>
           </div>
         </form>
       </section>
@@ -357,28 +399,46 @@ export default function ItTimesheetPage() {
       <ProjectTimesheetDownload month={period.month} year={period.year} />
 
       <section className="space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-          <div className="flex flex-wrap gap-2">
-            <select value={period.month} onChange={(e) => setPeriod((p) => ({ ...p, month: Number(e.target.value) }))} className="rounded-xl border px-3 py-1.5 text-sm">
+        <div className="rounded-2xl border border-tertiary-100 bg-white p-4 shadow-card">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5">
+              <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary-50 text-primary-600">
+                <ListChecks className="h-4 w-4" />
+              </span>
+              <div>
+                <h2 className="font-heading text-sm font-semibold text-tertiary-900">My logged hours</h2>
+                <p className="text-xs text-tertiary-500">{MONTHS[period.month - 1]} {period.year}{filtered ? ' · filtered' : ''}</p>
+              </div>
+            </div>
+            <div className="flex items-center gap-3">
+              <div className="rounded-xl bg-tertiary-50 px-3 py-1.5 text-right ring-1 ring-tertiary-100">
+                <p className="text-[10px] font-semibold uppercase tracking-wider text-tertiary-500">{filtered ? 'Filtered total' : 'Month total'}</p>
+                <p className="text-sm font-semibold tabular-nums text-tertiary-900">{monthTotal.toFixed(1)} hrs{!OT_HIDDEN && monthOt > 0 ? ` · ${monthOt.toFixed(1)}h OT` : ''}</p>
+              </div>
+              <button type="button" className="btn-secondary inline-flex items-center gap-1.5" onClick={exportExcel}>
+                <Download className="h-4 w-4" /> Export to Excel
+              </button>
+            </div>
+          </div>
+          <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-tertiary-100 pt-3">
+            <Filter className="h-3.5 w-3.5 text-tertiary-400" aria-hidden="true" />
+            <select value={period.month} onChange={(e) => setPeriod((p) => ({ ...p, month: Number(e.target.value) }))} aria-label="Month" className={FILTER_SELECT}>
               {MONTHS.map((m, i) => <option key={m} value={i + 1}>{m}</option>)}
             </select>
-            <select value={period.year} onChange={(e) => setPeriod((p) => ({ ...p, year: Number(e.target.value) }))} className="rounded-xl border px-3 py-1.5 text-sm">
+            <select value={period.year} onChange={(e) => setPeriod((p) => ({ ...p, year: Number(e.target.value) }))} aria-label="Year" className={FILTER_SELECT}>
               {[now.getFullYear() - 1, now.getFullYear(), now.getFullYear() + 1].map((y) => <option key={y} value={y}>{y}</option>)}
             </select>
-            <select value={weekFilter} onChange={(e) => setWeekFilter(e.target.value)} aria-label="Week" className="rounded-xl border px-3 py-1.5 text-sm">
+            <select value={weekFilter} onChange={(e) => setWeekFilter(e.target.value)} aria-label="Week" className={FILTER_SELECT}>
               <option value="">Whole month</option>
               {weeks.map((w) => <option key={w.key} value={w.key}>Week {w.label}</option>)}
             </select>
-            <select value={projectFilter} onChange={(e) => setProjectFilter(e.target.value)} aria-label="Project" className="max-w-[14rem] rounded-xl border px-3 py-1.5 text-sm">
+            <select value={projectFilter} onChange={(e) => setProjectFilter(e.target.value)} aria-label="Project" className={`${FILTER_SELECT} max-w-[14rem]`}>
               <option value="">All projects</option>
               {logProjects.map((p) => <option key={p.value} value={p.value}>{p.label}</option>)}
             </select>
-          </div>
-          <div className="flex items-center gap-3">
-            <span className="text-sm font-medium text-tertiary-700">{filtered ? 'Filtered total' : 'Month total'}: {monthTotal.toFixed(1)} hrs{!OT_HIDDEN && monthOt > 0 ? ` · ${monthOt.toFixed(1)}h OT` : ''}</span>
-            <button type="button" className="btn-secondary inline-flex items-center gap-1.5" onClick={exportExcel}>
-              <Download className="h-4 w-4" /> Export to Excel
-            </button>
+            {filtered && (
+              <button type="button" className="btn-ghost px-2 py-1 text-xs" onClick={() => { setWeekFilter(''); setProjectFilter(''); }}>Clear filters</button>
+            )}
           </div>
         </div>
 

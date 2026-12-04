@@ -9,17 +9,18 @@ import { shortKey } from './pipelineBoardUtils.js';
 import PipelineFilters from './PipelineFilters.jsx';
 import { PremiumBadge } from '../../components/ui/PremiumBadge.jsx';
 
-const STAGE_HEADER_COLORS = {
-  sourced: 'bg-slate-100 text-slate-700',
-  internal_screening: 'bg-indigo-50 text-indigo-700',
-  submitted_to_client: 'bg-blue-50 text-blue-700',
-  interview_scheduled: 'bg-violet-50 text-violet-700',
-  interview_result: 'bg-fuchsia-50 text-fuchsia-700',
-  offer_sent: 'bg-purple-50 text-purple-700',
-  bgv: 'bg-cyan-50 text-cyan-700',
-  closed: 'bg-green-50 text-green-700',
-  backout: 'bg-orange-50 text-orange-700',
-  rejected: 'bg-red-50 text-red-700',
+// Each stage keeps its colour as a thin line on top of its column header (the header itself stays neutral).
+const STAGE_ACCENT = {
+  sourced: 'border-t-slate-400',
+  internal_screening: 'border-t-indigo-400',
+  submitted_to_client: 'border-t-blue-500',
+  interview_scheduled: 'border-t-violet-500',
+  interview_result: 'border-t-fuchsia-500',
+  offer_sent: 'border-t-purple-500',
+  bgv: 'border-t-cyan-500',
+  closed: 'border-t-green-500',
+  backout: 'border-t-orange-400',
+  rejected: 'border-t-red-400',
 };
 
 const MATRIX_FIELDS = [
@@ -45,7 +46,7 @@ function CandidateCard({ submission }) {
   return (
     <Link
       to={`/submissions/${submission.id}`}
-      className="block w-full rounded-md border border-tertiary-200 bg-white p-2 text-left shadow-sm transition-colors hover:border-primary-300 hover:bg-primary-50/40"
+      className="block w-full rounded-lg border border-tertiary-200 bg-white p-2.5 text-left shadow-sm transition hover:border-primary-300 hover:shadow"
     >
       <div className="flex items-start justify-between gap-1.5">
         <p className="min-w-0 flex-1 truncate text-sm font-medium text-primary-700">{submission.profile?.name || 'Candidate'}</p>
@@ -108,12 +109,14 @@ export default function RequirementMatrixBoard() {
 
   return (
     <div className="space-y-3">
-      <div className="relative z-40 flex flex-wrap items-center justify-between gap-2">
+      <div className="relative z-40 rounded-xl border border-tertiary-200 bg-white px-4 py-3 shadow-card">
         <PipelineFilters fields={MATRIX_FIELDS} onChange={handleFiltersChange} />
-        <p className="text-xs text-tertiary-500">
-          {requirements.length} requirement(s) · {submissions.length} candidate(s)
-        </p>
       </div>
+      <p className="px-1 text-sm text-tertiary-500">
+        <span className="font-semibold text-tertiary-900">{loading ? '…' : requirements.length}</span> {requirements.length === 1 ? 'requirement' : 'requirements'}
+        <span className="mx-2 text-tertiary-300">·</span>
+        <span className="font-semibold text-tertiary-900">{loading ? '…' : submissions.length}</span> {submissions.length === 1 ? 'candidate' : 'candidates'}
+      </p>
 
       {error && <div className="rounded-md bg-red-50 px-3 py-2 text-sm text-red-700">{error}</div>}
 
@@ -124,24 +127,24 @@ export default function RequirementMatrixBoard() {
           No requirements match these filters.
         </div>
       ) : (
-        <div className="overflow-auto rounded-xl border border-tertiary-200 bg-tertiary-50/40">
+        <div className="max-h-[calc(100dvh-16rem)] overflow-auto rounded-xl border border-tertiary-200 bg-white shadow-card">
           <div
             className="inline-grid min-w-full"
             style={{
               gridTemplateColumns: `minmax(220px, 260px) repeat(${BOARD_COLUMNS.length}, minmax(180px, 1fr))`,
             }}
           >
-            <div className="sticky left-0 top-0 z-30 border-b border-r border-tertiary-200 bg-white px-3 py-2 text-xs font-semibold text-tertiary-600">
+            <div className="sticky left-0 top-0 z-30 border-b border-r border-t-2 border-tertiary-200 border-t-transparent bg-tertiary-50 px-3 py-2.5 text-xs font-semibold uppercase tracking-wide text-tertiary-500">
               Requirement
             </div>
             {BOARD_COLUMNS.map((stage) => (
               <div
                 key={stage}
-                className={`sticky top-0 z-20 border-b border-r border-tertiary-200 px-3 py-2 ${STAGE_HEADER_COLORS[stage] || 'bg-tertiary-50'}`}
+                className={`sticky top-0 z-20 border-b border-r border-t-2 border-tertiary-200 bg-tertiary-50 px-3 py-2.5 ${STAGE_ACCENT[stage] || 'border-t-tertiary-300'}`}
               >
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-semibold capitalize">{stage.replace(/_/g, ' ')}</span>
-                  <span className="rounded-full bg-white/80 px-2 py-0.5 text-[10px] text-tertiary-600">
+                  <span className="text-xs font-semibold text-tertiary-700 first-letter:uppercase">{stage.replace(/_/g, ' ')}</span>
+                  <span className={`min-w-[1.5rem] rounded-full px-1.5 py-0.5 text-center text-[11px] font-semibold tabular-nums ${columnStats[stage] ? 'bg-white text-tertiary-800 ring-1 ring-tertiary-200' : 'text-tertiary-400'}`}>
                     {columnStats[stage] || 0}
                   </span>
                 </div>
@@ -153,15 +156,18 @@ export default function RequirementMatrixBoard() {
               return (
                 <div key={req.id} className="contents">
                   <div
-                    className={`sticky left-0 z-10 border-b border-r border-l-4 border-tertiary-200 bg-white p-3 ${
+                    className={`sticky left-0 z-10 border-b border-r border-l-[3px] border-tertiary-200 bg-white p-3 ${
                       req.is_stuck ? 'border-l-danger-400' : 'border-l-transparent'
                     }`}
                   >
-                    <Link to={`/requirements/${req.id}`} className="text-sm font-semibold text-primary-700 hover:underline">
+                    <Link to={`/requirements/${req.id}`} className="text-sm font-semibold leading-snug text-tertiary-900 hover:text-primary-700 hover:underline">
                       {req.title}
                     </Link>
-                    <p className="mt-0.5 text-[11px] text-tertiary-500">{shortKey('REQ', req.id)}</p>
-                    <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                    <p className="mt-0.5 truncate text-[11px] text-tertiary-500">
+                      <span className="font-medium text-primary-700">{shortKey('REQ', req.id)}</span>
+                      {req.account?.name && <span> · {req.account.name}</span>}
+                    </p>
+                    <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
                       <Badge value={req.status || 'open'} />
                       {req.is_stuck && (
                         <span className="rounded-full bg-danger-50 px-2 py-0.5 text-[10px] font-medium text-danger-700">
@@ -174,29 +180,23 @@ export default function RequirementMatrixBoard() {
                         </span>
                       )}
                     </div>
-                    <p className="mt-1.5 truncate text-[11px] text-tertiary-500">{req.account?.name || '—'}</p>
-                    {req.account?.is_premium && <div className="mt-0.5"><PremiumBadge /></div>}
-                    <p className="truncate text-[11px] text-tertiary-500">
-                      BDA: {req.account?.owner?.name || '—'}
-                    </p>
-                    <p className="truncate text-[11px] text-tertiary-500">
-                      Sales: {req.sales_owner?.name || '—'}
-                    </p>
-                    <p className="truncate text-[11px] text-tertiary-500">
-                      Recruiters: {(req.recruiters || []).map((person) => person.name).join(', ') || '—'}
-                    </p>
-                    <Link to={`/requirements/${req.id}/board`} className="mt-1.5 inline-block text-[11px] text-primary-600 hover:underline">
-                      Job board
+                    {req.account?.is_premium && <div className="mt-1"><PremiumBadge /></div>}
+                    <dl className="mt-2 space-y-0.5 text-[11px]">
+                      <div className="flex gap-1.5"><dt className="w-16 shrink-0 text-tertiary-400">BDA</dt><dd className="truncate text-tertiary-700">{req.account?.owner?.name || '—'}</dd></div>
+                      <div className="flex gap-1.5"><dt className="w-16 shrink-0 text-tertiary-400">Sales</dt><dd className="truncate text-tertiary-700">{req.sales_owner?.name || '—'}</dd></div>
+                      <div className="flex gap-1.5"><dt className="w-16 shrink-0 text-tertiary-400">Recruiters</dt><dd className="truncate text-tertiary-700" title={(req.recruiters || []).map((person) => person.name).join(', ')}>{(req.recruiters || []).map((person) => person.name).join(', ') || '—'}</dd></div>
+                    </dl>
+                    <Link to={`/requirements/${req.id}/board`} className="mt-2 inline-block text-[11px] font-medium text-primary-700 hover:underline">
+                      Open job board →
                     </Link>
                   </div>
                   {BOARD_COLUMNS.map((stage) => {
                     const cards = row.cells[stage] || [];
                     return (
-                      <div key={`${req.id}::${stage}`} className="min-h-[88px] space-y-2 border-b border-r border-tertiary-100 bg-white p-2">
+                      <div key={`${req.id}::${stage}`} className={`min-h-[88px] space-y-2 border-b border-r border-tertiary-100 p-2 ${cards.length ? 'bg-tertiary-50/50' : 'bg-white'}`}>
                         {cards.map((sub) => (
                           <CandidateCard key={sub.id} submission={sub} />
                         ))}
-                        {cards.length === 0 && <p className="px-1 py-3 text-center text-[11px] text-tertiary-300">—</p>}
                       </div>
                     );
                   })}

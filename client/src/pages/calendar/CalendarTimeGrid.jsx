@@ -67,9 +67,9 @@ function TimeBlock({ event, col, colCount, onSelect, onFeedback }) {
         onFocus={openSoon}
         onBlur={closeNow}
         title={`${timeLabel} · ${nameLabel} · ${typeLabel}`}
-        className={`absolute z-10 overflow-hidden rounded-md px-1.5 text-left shadow-soft transition hover:brightness-95 ${
-          isCompact ? 'py-0' : 'py-0.5'
-        } ${look.block}`}
+        className={`absolute z-10 overflow-hidden rounded-md border border-tertiary-200/80 border-l-[3px] bg-white px-2 text-left text-tertiary-900 shadow-sm transition hover:shadow-md ${
+          isCompact ? 'py-0' : 'py-1'
+        } ${look.accent} ${look.isMuted || look.isStruck ? 'opacity-70' : ''}`}
         style={{
           top,
           height,
@@ -77,7 +77,8 @@ function TimeBlock({ event, col, colCount, onSelect, onFeedback }) {
           width: `calc(${widthPct}% - ${BLOCK_GAP_X * 2}px)`,
         }}
       >
-        <div className={`flex min-h-0 gap-1 ${isCompact ? 'h-full items-center' : 'items-start'}`}>
+        <span aria-hidden="true" className={`pointer-events-none absolute inset-0 ${look.card}`} />
+        <div className={`relative flex min-h-0 gap-1 ${isCompact ? 'h-full items-center' : 'items-start'}`}>
           {look.key === 'cancelled' && <CalendarX className="h-3 w-3 shrink-0" />}
           {look.key === 'rescheduled' && <RefreshCw className="h-3 w-3 shrink-0" />}
           {isCompact ? (
@@ -89,7 +90,7 @@ function TimeBlock({ event, col, colCount, onSelect, onFeedback }) {
               <p className={`truncate text-[11px] font-semibold leading-[1.2] ${look.isStruck ? 'line-through' : ''}`}>
                 {nameLabel}
               </p>
-              <p className={`truncate text-[10px] leading-[1.2] opacity-90 ${look.isStruck ? 'line-through' : ''}`}>
+              <p className={`truncate text-[10px] leading-[1.2] text-tertiary-600 ${look.isStruck ? 'line-through' : ''}`}>
                 {timeLabel} · {typeLabel}
               </p>
             </div>
