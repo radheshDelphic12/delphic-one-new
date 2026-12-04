@@ -75,10 +75,10 @@ export default function EmailComposeModal({ open, onClose, title, previewUrl, se
     if (!data) return '';
     const opened = message.trim() && data.message_default ? data.body_text.replace(data.message_default, message.trim()) : data.body_text;
     const body = withSalutation(opened, greeting);
-    // the signature replaces the plain sign-off under "Regards," (as the server does)
-    if (!useSignature || !signature.trim()) return body;
+    // the signature replaces the plain sign-off under "Regards,"; without one the mail ends at "Regards," (as the server does)
     const lines = body.split('\n');
     const at = lines.lastIndexOf('Regards,');
+    if (!useSignature || !signature.trim()) return at === -1 ? body : lines.slice(0, at + 1).join('\n');
     return at === -1 ? `${body}\n\n${signature.trim()}` : [...lines.slice(0, at + 1), signature.trim()].join('\n');
   }, [data, message, greeting, useSignature, signature]);
 

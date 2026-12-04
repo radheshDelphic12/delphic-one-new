@@ -84,10 +84,11 @@ describe('Email invoice to the customer', () => {
     expect(pre.signature_default).toContain('Finance Admin');
     expect(pre.signature_default).toContain('Delphic');
     expect(pre.signature_default).toContain(`Email: ${ctx.adminUser.email}`);
-    // not ticked: the mail ends with the usual sign-off and no signature
+    // not ticked: the mail ends at "Regards," - no name, company or other signature lines
     await post({ to: ['meera@miicare.test'], mark_sent: false });
     let row = await prisma.emailOutbox.findFirst({ where: { kind: 'invoice_email' }, orderBy: { created_at: 'desc' } });
-    expect(row.body_text.trim().endsWith('Regards,\nFinance Admin\nDelphic')).toBe(true);
+    expect(row.body_text.trim().endsWith('Regards,')).toBe(true);
+    expect(row.body_text).not.toContain('Finance Admin');
     expect(row.body_text).not.toContain('Email: ');
     // ticked (and edited for this mail): the signature follows "Regards," once, nothing repeated
     await post({ to: ['meera@miicare.test'], mark_sent: false, signature: 'Finance Admin\nAccounts Manager\nDelphic\nPhone: +91 90000 00000' });

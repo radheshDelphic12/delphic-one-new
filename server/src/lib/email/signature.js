@@ -23,13 +23,14 @@ async function signatureFor(orgId, user, orgName) {
 
 /**
  * The mail text with the signature: it replaces the plain sign-off under "Regards," (name and company) so nothing is repeated;
- * a text with no "Regards," line gets the signature at the end. No signature = the text as it was.
+ * a text with no "Regards," line gets the signature at the end. No signature ("Add my signature" left unticked) = the mail ends
+ * at "Regards,": the sender's name and company are not added under it either.
  */
 function applySignature(text, signature) {
   const sig = String(signature || '').replace(/\r/g, '').trim().slice(0, MAX_SIGNATURE);
-  if (!sig) return text;
   const lines = String(text).split('\n');
   const at = lines.lastIndexOf('Regards,');
+  if (!sig) return at === -1 ? text : lines.slice(0, at + 1).join('\n');
   if (at === -1) return `${String(text).replace(/\s+$/, '')}\n\n${sig}`;
   return [...lines.slice(0, at + 1), sig].join('\n');
 }
