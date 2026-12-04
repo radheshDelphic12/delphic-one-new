@@ -74,6 +74,7 @@ export default function MeetingRoomsPage() {
   const [saving, setSaving] = useState(false);
   // the booking whose details are shown: on hover (closes on leave) or pinned by a click / tap (closes on X, outside, Escape)
   const [tip, setTip] = useState(null);
+  const [dayWho, setDayWho] = useSavedState('rooms.dayList.who', 'all'); // All bookings list: everyone's or only mine
   const [guideOpen, setGuideOpen] = useSavedState('rooms.guide.open', false); // "Rules & help", remembered per person
   useEffect(() => {
     if (!tip?.pinned) return undefined;
@@ -396,12 +397,38 @@ export default function MeetingRoomsPage() {
 
       {(data.bookings || []).length > 0 && (
         <section className="overflow-hidden rounded-2xl border border-tertiary-100 bg-white shadow-card" data-testid="rooms-day-list">
-          <div className="flex items-center justify-between border-b border-tertiary-100 px-4 py-3">
-            <h3 className="text-sm font-semibold text-tertiary-900">All bookings · {longDay(date)}</h3>
-            <span className="rounded-full bg-tertiary-100 px-2 py-0.5 text-[11px] font-semibold text-tertiary-600">{data.bookings.length}</span>
-          </div>
+          {(() => {
+            const mineToday = data.bookings.filter((b) => b.mine).sort((a, b) => new Date(a.start_at) - new Date(b.start_at));
+            const minutes = mineToday.reduce((sum, b) => sum + (new Date(b.end_at) - new Date(b.start_at)) / 60000, 0);
+            const next = mineToday.find((b) => new Date(b.end_at) > now);
+            const onlyMine = dayWho === 'mine';
+            const pill = (key, label, count) => (
+              <button key={key} type="button" onClick={() => setDayWho(key)} aria-pressed={dayWho === key} data-testid={`rooms-day-${key}`}
+                className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-medium transition-colors ${dayWho === key ? 'bg-white text-tertiary-900 shadow-sm' : 'text-tertiary-600 hover:text-tertiary-900'}`}>
+                {label}<span className={`rounded-full px-1.5 text-[10px] font-semibold ${dayWho === key ? (key === 'mine' ? 'bg-primary-50 text-primary-700' : 'bg-tertiary-100 text-tertiary-600') : 'bg-tertiary-200/60 text-tertiary-500'}`}>{count}</span>
+              </button>
+            );
+            return (
+              <>
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-tertiary-100 px-4 py-3">
+                  <h3 className="text-sm font-semibold text-tertiary-900">{onlyMine ? 'My bookings' : 'All bookings'} · {longDay(date)}</h3>
+                  <div className="inline-flex rounded-xl bg-tertiary-100 p-0.5" role="group" aria-label="Whose bookings">
+                    {pill('all', 'All', data.bookings.length)}
+                    {pill('mine', 'Mine', mineToday.length)}
+                  </div>
+                </div>
+                {onlyMine && (
+                  <p className="border-b border-tertiary-100 bg-primary-50/40 px-4 py-2 text-xs text-tertiary-600" data-testid="rooms-mine-summary">
+                    {mineToday.length === 0
+                      ? 'You have no booking in this office on this day.'
+                      : <>You have <span className="font-semibold text-tertiary-900">{mineToday.length} booking{mineToday.length === 1 ? '' : 's'}</span> ({durationText(minutes)} in all){next ? <> · {new Date(next.start_at) <= now ? 'now' : 'next'}: <span className="font-medium text-tertiary-900">{hm24(next.start_at)} {next.title}</span></> : ' · all done for the day'}</>}
+                  </p>
+                )}
+              </>
+            );
+          })()}
           <ul className="divide-y divide-tertiary-100">
-            {[...data.bookings].sort((a, b) => new Date(a.start_at) - new Date(b.start_at)).map((b) => {
+            {[...data.bookings].filter((b) => dayWho !== 'mine' || b.mine).sort((a, b) => new Date(a.start_at) - new Date(b.start_at)).map((b) => {
               const live = new Date(b.start_at) <= now && now < new Date(b.end_at);
               const ended = new Date(b.end_at) <= now;
               const roomName = data.rooms.find((r) => r.id === b.room_id)?.name || b.room || '';
