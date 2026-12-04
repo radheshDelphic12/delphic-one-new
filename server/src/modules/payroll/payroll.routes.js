@@ -10,6 +10,11 @@ const fnfService = require('./fnf.service');
 const fnfStatement = require('./fnfStatement.service');
 const incrementService = require('./incrementReminders.service');
 const previousDues = require('./previousDues.service');
+const pfRegister = require('./pfRegister.service');
+const fs = require('fs');
+const multer = require('multer');
+const path = require('path');
+const env = require('../../config/env');
 const { z } = require('zod');
 const {
   createSalaryStructureSchema,
@@ -357,6 +362,72 @@ router.post('/runs/:id/previous-dues/add', canMethod('financials', 'admin'), asy
   if (result.error === 'not_due') return fail(res, 409, 'That amount is no longer due (it was added already or the figures changed)');
   if (result.error) return failFor(res, result.error, result);
   return ok(res, result.due, { needs_refresh: result.needs_refresh });
+}));
+
+// --- PF: contributions per employee per month and the challans that deposited them (pfRegister.service.js) ---
+const pfMonth = z.string().regex(/^\d{4}-\d{2}$/, 'Use YYYY-MM');
+const pfSummaryQuery = z.object({ from: pfMonth.optional(), to: pfMonth.optional() });
+const pfMonthQuery = z.object({ org_membership_id: z.string().uuid().optional(), department_id: z.string().uuid().optional(), team_id: z.string().uuid().optional() });
+const pfOptional = (schema) => z.preprocess((v) => (v === '' || v === null ? undefined : v), schema.optional());
+// The challan comes as a form (with the challan file): `parties` is a JSON list of { id, amount? } (employees).
+const pfParties = z.preprocess((v) => {
+  if (v === undefined || v === '') return undefined;
+  if (typeof v !== 'string') return v;
+  try { return JSON.parse(v); } catch { return 'invalid'; }
+}, z.array(z.object({ id: z.string().uuid(), amount: z.coerce.number().positive().max(1e12).optional() })).max(2000).optional());
+const pfChallanFields = z.object({
+  challan_number: pfOptional(z.string().trim().max(60)),
+  bank: pfOptional(z.string().trim().max(80)),
+  period_month: z.coerce.number().int().min(1).max(12),
+  period_year: z.coerce.number().int().min(2000).max(2100),
+  amount: z.coerce.number().positive().max(1e12),
+  paid_on: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use YYYY-MM-DD').refine((d) => d <= new Date(Date.now() + 19800000).toISOString().slice(0, 10), 'The payment date cannot be in the future'),
+  note: pfOptional(z.string().trim().max(500)),
+  parties: pfParties,
+});
+const pfChallanPatch = pfChallanFields.partial().refine((v) => Object.values(v).some((x) => x !== undefined), { message: 'Change at least one field' });
+const PF_EXT = ['.pdf', '.png', '.jpg', '.jpeg', '.webp'];
+const pfUpload = multer({
+  storage: multer.diskStorage({
+    destination: (req, file, cb) => cb(null, env.uploadDir),
+    filename: (req, file, cb) => cb(null, `pf-challan-${Date.now()}-${Math.round(Math.random() * 1e9)}${path.extname(file.originalname).toLowerCase()}`),
+  }),
+  limits: { fileSize: env.maxUploadMb * 1024 * 1024, files: 1 },
+  fileFilter: (req, file, cb) => (PF_EXT.includes(path.extname(file.originalname).toLowerCase()) ? cb(null, true) : cb(new Error('Unsupported file type'))),
+}).single('file');
+const pfTakeFile = (req, res, next) => pfUpload(req, res, (err) => (err ? fail(res, 422, err.code === 'LIMIT_FILE_SIZE' ? 'That file is too large' : 'Upload the challan as a PDF or an image (PDF, PNG, JPG, WEBP)') : next()));
+const pfProblem = (res, result) => {
+  if (result.error === 'party_not_found') return fail(res, 422, 'One of the chosen employees is not part of this company');
+  return failFor(res, result.error);
+};
+
+router.get('/pf', canMethod('financials', 'admin'), asyncHandler(async (req, res) => {
+  const result = await pfRegister.summary(req.user.org_id, pfSummaryQuery.parse(req.query));
+  return result.error ? pfProblem(res, result) : ok(res, result);
+}));
+router.get('/pf/months/:month', canMethod('financials', 'admin'), asyncHandler(async (req, res) => {
+  const key = pfMonth.parse(req.params.month);
+  return ok(res, await pfRegister.month(req.user.org_id, Number(key.slice(0, 4)), Number(key.slice(5)), pfMonthQuery.parse(req.query)));
+}));
+router.post('/pf/challans', canMethod('financials', 'admin'), pfTakeFile, asyncHandler(async (req, res) => {
+  const result = await pfRegister.createChallan(req.user.org_id, req.user, pfChallanFields.parse(req.body), req.file);
+  return result.error ? pfProblem(res, result) : created(res, result.challan);
+}));
+router.patch('/pf/challans/:id', canMethod('financials', 'admin'), pfTakeFile, asyncHandler(async (req, res) => {
+  const result = await pfRegister.updateChallan(req.user.org_id, req.user, z.string().uuid().parse(req.params.id), pfChallanPatch.parse(req.body), req.file);
+  return result.error ? pfProblem(res, result) : ok(res, result.challan);
+}));
+router.delete('/pf/challans/:id', canMethod('financials', 'admin'), asyncHandler(async (req, res) => {
+  const { reason } = z.object({ reason: z.string().trim().max(300).optional() }).parse(req.body || {});
+  const result = await pfRegister.removeChallan(req.user.org_id, req.user, z.string().uuid().parse(req.params.id), reason);
+  return result.error ? pfProblem(res, result) : ok(res, result);
+}));
+router.get('/pf/challans/:id/file', canMethod('financials', 'admin'), asyncHandler(async (req, res) => {
+  const file = await pfRegister.challanFile(req.user.org_id, z.string().uuid().parse(req.params.id));
+  if (!file || !fs.existsSync(file.path)) return fail(res, 404, 'No challan file was uploaded for this entry');
+  res.set('Cache-Control', 'private, no-store');
+  res.set('X-Content-Type-Options', 'nosniff');
+  return res.download(file.path, file.name);
 }));
 
 module.exports = router;

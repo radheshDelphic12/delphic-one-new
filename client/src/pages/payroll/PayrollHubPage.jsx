@@ -2,10 +2,11 @@ import HubTabs from '../../components/layout/HubTabs.jsx';
 import HubHeading from '../../components/layout/HubHeading.jsx';
 import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { Banknote, CalendarCheck, CalendarClock, DoorOpen, FileText, Pencil, Play, Plus, Printer, SlidersHorizontal, Trash2, Wallet } from 'lucide-react';
+import { Banknote, CalendarCheck, Landmark, CalendarClock, DoorOpen, FileText, Pencil, Play, Plus, Printer, SlidersHorizontal, Trash2, Wallet } from 'lucide-react';
 import AttendanceSalaryTab, { EMPTY_PEOPLE_FILTERS, PeopleFilters, cleanParams } from '../analytics/AttendanceSalaryTab.jsx';
 import SalaryAdjustmentsTab from './SalaryAdjustmentsTab.jsx';
 import SalaryPaymentsTab from './SalaryPaymentsTab.jsx';
+import PfTab from './PfTab.jsx';
 import RefreshRunModal from './RefreshRunModal.jsx';
 import { FnfTab, IncrementRemindersTab, PreviousDuesModal } from './PeopleExitTabs.jsx';
 import apiClient from '../../lib/apiClient.js';
@@ -807,6 +808,8 @@ const ADMIN_TABS = [
   // TDS, OT adjustment, variable pay, reimbursements and the final payable salary.
   { key: 'adjustments', label: 'Adjustments', icon: SlidersHorizontal },
   { key: 'runs', label: 'Payroll Runs', icon: Play },
+  // Provident Fund per employee per month and whether it was deposited (challans).
+  { key: 'pf', label: 'PF', icon: Landmark },
   // Full and final settlement of everyone who has left.
   { key: 'fnf', label: 'FnF', icon: DoorOpen },
 ];
@@ -817,6 +820,7 @@ const TAB_HELP = {
   'attendance-salary': 'Salary worked out from attendance for the month.',
   'salary-structures': 'Monthly CTC and salary components for each employee.',
   runs: 'Process payroll for a month and generate payslips.',
+  pf: 'Provident Fund for every employee by month, and whether it was deposited, with the challans.',
   fnf: 'Full and final settlement for employees who are leaving.',
   increments: 'Employees whose salary increment is due.',
 };
@@ -862,6 +866,7 @@ export default function PayrollHubPage() {
       {section === 'salary-structures' && isAdmin && <SalaryStructuresTab filters={people} />}
       {section === 'adjustments' && isAdmin && <SalaryAdjustmentsTab />}
       {section === 'runs' && isAdmin && <PayrollRunsTab filters={people} />}
+      {section === 'pf' && isAdmin && <PfTab filters={people} />}
       {section === 'fnf' && isAdmin && <FnfTab />}
       {section === 'increments' && isAdmin && <IncrementRemindersTab />}
     </div>
