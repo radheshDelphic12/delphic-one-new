@@ -168,7 +168,7 @@ export default function GroupTasksTab() {
   const [month, setMonth] = useState(monthOf(todayLocal()));
   const [view, setView] = useState('list');
   const [company, setCompany] = useState('');
-  const [status, setStatus] = useState('all');
+  const [status, setStatus] = useState('open'); // open tasks first; All / Done are a click away
   const [drawer, setDrawer] = useState(null); // { task } | { plan: true }
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
