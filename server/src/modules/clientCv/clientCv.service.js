@@ -149,6 +149,11 @@ async function context(orgId, user, submissionId) {
   return { settings, sub, requirement, check, resumeText: read.text, source: `${read.text}\n${profileSkillText(sub.profile)}`, orgName: (await prisma.org.findUnique({ where: { id: orgId }, select: { name: true } }))?.name || '' };
 }
 
+// The whole CV comes back as one JSON reply. 4000 was too small: a resume with about 14 roles (or long bullets) was cut off
+// mid-JSON, the retry was cut off the same way, and the recruiter saw "AI service is not available". 12000 fits a long senior
+// resume (about 75 s), so even with the one retry it stays inside nginx's 300 s.
+const CV_MAX_TOKENS = 12000;
+
 /** Asks the AI for the CV and the job's requirements, then works out the numbers on what came back. */
 async function generate(orgId, user, submissionId, { target_percent }) {
   const ctx = await context(orgId, user, submissionId);
@@ -156,7 +161,7 @@ async function generate(orgId, user, submissionId, { target_percent }) {
   const target = target_percent || ctx.settings.default_target_percent;
   let reply;
   try {
-    reply = await askJson({ system: SYSTEM, user: userPrompt({ sub: ctx.sub, requirement: ctx.requirement, resumeText: ctx.resumeText, target }), maxTokens: 4000, timeoutMs: 120000 });
+    reply = await askJson({ system: SYSTEM, user: userPrompt({ sub: ctx.sub, requirement: ctx.requirement, resumeText: ctx.resumeText, target }), maxTokens: CV_MAX_TOKENS, timeoutMs: 120000 });
   } catch (err) {
     if (err instanceof AiUnavailableError) { logger.error('client_cv_ai_failed', { err: err.message }); return { error: 'ai_unavailable' }; }
     throw err;
