@@ -98,6 +98,16 @@ describe('GST & TDS tracking', () => {
     expect((await get('/invoices', { ...RANGE, currency: 'USD' })).body.data.rows).toHaveLength(1);
   });
 
+  test('an issued credit note against a client invoice lowers what is still to collect; a cancelled one does not', async () => {
+    const { c } = await seedInvoices();
+    const note = (number, amount, status) => prisma.creditNote.create({ data: { org_id: alpha.id, number, party_type: 'client', account_id: client.id, invoice_kind: 'client_invoice', invoice_id: c.id, issue_date: new Date('2026-10-20'), amount, reason: 'Short billing', status, created_by: superUser.id } });
+    await note('CN/1', 8000, 'issued');
+    await note('CN/2', 50000, 'cancelled');
+    const rows = (await get('/invoices', RANGE)).body.data.rows;
+    expect(rows.find((r) => r.number === 'INV-C')).toMatchObject({ total: 108000, paid: 0, credited: 8000, pending: 100000 });
+    expect(rows.find((r) => r.number === 'INV-A')).toMatchObject({ credited: 0, pending: 0 });
+  });
+
   test('a combined invoice adds up the GST / TDS of its contracts; the adjustment is taken off the base first and GST / TDS follow; the billing period is returned beside the date', async () => {
     const item = (name, gross, adj, gst, tds) => {
       const sub = gross + adj;

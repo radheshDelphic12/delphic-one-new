@@ -134,6 +134,11 @@ async function loadInvoices(groupIds, { orgId, from, to, currency, allTimeUntilE
     : [];
   const paidBy = new Map();
   for (const p of payments) paidBy.set(p.reference_id, round2((paidBy.get(p.reference_id) || 0) + num(p.amount)));
+  // Issued credit notes written against an invoice reduce what the client still owes on it.
+  const credits = clientRows.length
+    ? await prisma.creditNote.groupBy({ by: ['invoice_id'], where: { invoice_kind: 'client_invoice', status: 'issued', invoice_id: { in: clientRows.map((r) => r.id) } }, _sum: { amount: true } })
+    : [];
+  const creditedBy = new Map(credits.map((c) => [c.invoice_id, round2(num(c._sum.amount))]));
 
   const rows = clientRows.map((r) => {
     const items = r.line_items && !Array.isArray(r.line_items) ? r.line_items : {};
@@ -172,8 +177,9 @@ async function loadInvoices(groupIds, { orgId, from, to, currency, allTimeUntilE
       other: split.other,
       total: round2(total),
       paid,
-      // an invoice marked paid is closed (older ones were settled on the amount before GST / TDS)
-      pending: r.status === 'paid' ? 0 : round2(Math.max(total - paid, 0)),
+      credited: creditedBy.get(r.id) || 0,
+      // an invoice marked paid is closed (older ones were settled on the amount before GST / TDS); credit notes reduce the balance
+      pending: r.status === 'paid' ? 0 : round2(Math.max(total - paid - (creditedBy.get(r.id) || 0), 0)),
       tax_mode: taxMode(split.gst, split.tds),
       lines: split.lines,
     };
