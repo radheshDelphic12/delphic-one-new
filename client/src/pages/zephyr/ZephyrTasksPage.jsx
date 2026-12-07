@@ -13,6 +13,7 @@ import Pill from '../../components/ui/Pill.jsx';
 import StatCard from '../../components/ui/StatCard.jsx';
 import { Detail, Section, dayOf, inputCls, labelCls, toBody, today, useDebounced } from '../../components/zephyr/formKit.jsx';
 import { confirmAction, promptAction } from '../../lib/confirmAction.js';
+import DateShortcuts from '../../components/ui/DateShortcuts.jsx';
 
 const VIEWS = [
   { key: 'open', label: 'Open' },
@@ -34,7 +35,7 @@ function TaskForm({ initial, people, properties, projects, dues, saving, onSubmi
         <label className={`${labelCls} sm:col-span-2`}>What needs doing<input className={inputCls} value={v.title} onChange={set('title')} required maxLength={200} autoFocus placeholder="Collect October rent from Shop 4" /></label>
         <label className={labelCls}>Task type<select className={inputCls} value={v.task_type} onChange={set('task_type')}>{TASK_TYPES.map((t) => <option key={t.value} value={t.value}>{t.label}</option>)}</select></label>
         <label className={labelCls}>Assigned to<select className={inputCls} value={v.person_id} onChange={set('person_id')}><option value="">Unassigned</option>{people.map((p) => <option key={p.id} value={p.id}>{p.name} ({p.kind})</option>)}</select></label>
-        <label className={labelCls}>Due date<input type="date" className={inputCls} value={v.due_date} onChange={set('due_date')} /></label>
+        <label className={labelCls}>Due date<input type="date" className={inputCls} value={v.due_date} onChange={set('due_date')} /><DateShortcuts value={v.due_date} onPick={(d) => set('due_date')({ target: { value: d } })} /></label>
         <label className={labelCls}>Priority<select className={inputCls} value={v.priority} onChange={set('priority')}><option value="low">Low</option><option value="normal">Normal</option><option value="high">High</option></select></label>
         <label className={labelCls}>Property (optional)<select className={inputCls} value={v.property_id} onChange={set('property_id')}><option value="">None</option>{properties.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
         <label className={labelCls}>Project (optional)<select className={inputCls} value={v.project_id} onChange={set('project_id')}><option value="">None</option>{projects.map((p) => <option key={p.id} value={p.id}>{p.code} {p.name}</option>)}</select></label>

@@ -13,6 +13,7 @@ import SearchableSelect from '../../components/ui/SearchableSelect.jsx';
 import RejectReasonModal from './RejectReasonModal.jsx';
 import NoteText from '../../components/NoteText.jsx';
 import { confirmAction } from '../../lib/confirmAction.js';
+import DateShortcuts from '../../components/ui/DateShortcuts.jsx';
 
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 const TASK_STATUSES = ['pending', 'in_progress', 'completed'];
@@ -91,7 +92,7 @@ function AssignTaskDrawer({ open, onClose, onCreated }) {
         </label>
         <label className="block text-xs font-medium text-tertiary-600">
           Due date <span className="font-normal text-tertiary-400">(optional)</span>
-          <input type="date" value={fields.due_date} onChange={(e) => set('due_date', e.target.value)} className="mt-1 w-full rounded-xl border px-3 py-2 text-sm" />
+          <input type="date" value={fields.due_date} onChange={(e) => set('due_date', e.target.value)} className="mt-1 w-full rounded-xl border px-3 py-2 text-sm" /><DateShortcuts value={fields.due_date} onPick={(d) => set('due_date', d)} />
         </label>
       </form>
     </Drawer>

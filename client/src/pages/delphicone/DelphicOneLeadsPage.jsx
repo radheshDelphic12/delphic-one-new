@@ -8,6 +8,7 @@ import Pill from '../../components/ui/Pill.jsx';
 import Skeleton from '../../components/ui/Skeleton.jsx';
 import { inputCls, labelCls, th, thr, td, tdr, rupees, useLoad, useSave } from './ui.jsx';
 import LeadFormCard from './LeadFormCard.jsx';
+import DateShortcuts from '../../components/ui/DateShortcuts.jsx';
 
 const STAGE = { new: ['gray', 'New'], contacted: ['blue', 'Contacted'], demo: ['purple', 'Demo'], trial: ['amber', 'Trial'], won: ['green', 'Won'], lost: ['red', 'Lost'] };
 const SOURCES = { website: 'Website', referral: 'Referral', outbound: 'Outbound', event: 'Event', partner: 'Partner', other: 'Other' };
@@ -43,7 +44,7 @@ function LeadDrawer({ lead, onClose, onSaved }) {
         <label className={labelCls}>Where from<select className={inputCls} value={v.source} onChange={set('source')}>{Object.entries(SOURCES).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></label>
         <label className={labelCls}>Expected per 30 days (₹)<input type="number" min="0" className={inputCls} value={v.expected_value} onChange={set('expected_value')} /></label>
         <label className={labelCls}>Users expected<input type="number" min="0" className={inputCls} value={v.users_expected} onChange={set('users_expected')} /></label>
-        <label className={labelCls}>Follow up on<input type="date" className={inputCls} value={v.next_followup_date} onChange={set('next_followup_date')} /></label>
+        <label className={labelCls}>Follow up on<input type="date" className={inputCls} value={v.next_followup_date} onChange={set('next_followup_date')} /><DateShortcuts value={v.next_followup_date} onPick={(d) => set('next_followup_date')({ target: { value: d } })} /></label>
         <label className={`${labelCls} sm:col-span-2`}>Notes<textarea rows={3} className={inputCls} value={v.notes} onChange={set('notes')} /></label>
       </form>
     </Drawer>
@@ -76,7 +77,7 @@ function NotesDrawer({ lead, canEdit, onClose, onChanged }) {
               <label className={labelCls}>What happened<textarea required rows={3} aria-label="Lead note" className={inputCls} value={form.note} onChange={(e) => setForm((f) => ({ ...f, note: e.target.value }))} placeholder="Called; wants a demo on Friday" /></label>
               <div className="grid grid-cols-2 gap-3">
                 <label className={labelCls}>Move to<select className={inputCls} aria-label="Move to stage" value={form.stage} onChange={(e) => setForm((f) => ({ ...f, stage: e.target.value }))}><option value="">Stay at {STAGE[lead.stage][1]}</option>{['new', 'contacted', 'demo', 'trial', 'lost'].filter((k) => k !== lead.stage).map((k) => <option key={k} value={k}>{STAGE[k][1]}</option>)}</select></label>
-                <label className={labelCls}>Follow up on<input type="date" className={inputCls} aria-label="Follow up on" value={form.next_followup_date} onChange={(e) => setForm((f) => ({ ...f, next_followup_date: e.target.value }))} /></label>
+                <label className={labelCls}>Follow up on<input type="date" className={inputCls} aria-label="Follow up on" value={form.next_followup_date} onChange={(e) => setForm((f) => ({ ...f, next_followup_date: e.target.value }))} /><DateShortcuts value={form.next_followup_date} onPick={(d) => setForm((f) => ({ ...f, next_followup_date: d }))} /></label>
               </div>
               <button type="submit" className="btn-primary text-xs" disabled={!form.note.trim()}>Save note</button>
             </form>

@@ -20,6 +20,7 @@ import { GenerateInvoiceButton } from './ClientInvoices.jsx';
 import { cleanParams } from './AttendanceSalaryTab.jsx';
 import { BillToFields, billToPayload } from './ClientInvoices.jsx';
 import { promptAction } from '../../lib/confirmAction.js';
+import DateShortcuts from '../../components/ui/DateShortcuts.jsx';
 
 const today = () => new Date().toISOString().slice(0, 10);
 
@@ -99,7 +100,7 @@ function VendorInvoiceDrawer({ target, onClose, onGenerated }) {
           </label>
           <label className="block text-xs font-medium text-tertiary-600">
             Due date (when the vendor has to be paid; optional)
-            <input type="date" value={form.due_date} onChange={(e) => set('due_date', e.target.value)} className="mt-1 w-full rounded-xl border px-3 py-2 text-sm" data-testid="vendor-invoice-due-date" />
+            <input type="date" value={form.due_date} onChange={(e) => set('due_date', e.target.value)} className="mt-1 w-full rounded-xl border px-3 py-2 text-sm" data-testid="vendor-invoice-due-date" /><DateShortcuts value={form.due_date} onPick={(d) => set('due_date', d)} />
           </label>
           {billTo && <BillToFields value={billTo} onChange={setBillTo} partyLabel="vendor" />}
           <label className="block text-xs font-medium text-tertiary-600 sm:col-span-2">

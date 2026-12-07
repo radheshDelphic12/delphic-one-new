@@ -10,6 +10,7 @@ import Pill from '../../components/ui/Pill.jsx';
 import Skeleton from '../../components/ui/Skeleton.jsx';
 import KpiCard from '../../components/ui/KpiCard.jsx';
 import { confirmAction } from '../../lib/confirmAction.js';
+import DateShortcuts from '../../components/ui/DateShortcuts.jsx';
 
 const DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
 const SHORT = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
@@ -87,7 +88,7 @@ function TaskForm({ initial, companies, onSubmit, onCancel, saving, error }) {
         </div>
       </div>
       {!recurring ? (
-        <label className={labelCls}>Due date<input required type="date" className={inputCls} value={v.due_date} onChange={set('due_date')} /></label>
+        <label className={labelCls}>Due date<input required type="date" className={inputCls} value={v.due_date} onChange={set('due_date')} /><DateShortcuts value={v.due_date} onPick={(d) => set('due_date')({ target: { value: d } })} /></label>
       ) : (
         <div className="space-y-3 rounded-xl border border-tertiary-100 bg-tertiary-50/40 p-3">
           <div className="grid gap-3 sm:grid-cols-2">

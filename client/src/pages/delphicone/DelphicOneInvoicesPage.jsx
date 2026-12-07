@@ -13,6 +13,7 @@ import { confirmAction } from '../../lib/confirmAction.js';
 import { downloadFile } from '../../lib/downloadFile.js';
 import { useAlerts } from '../../lib/alerts/alertContext.jsx';
 import { apiErrorMessage } from '../../lib/alerts/apiErrorMessage.js';
+import DateShortcuts from '../../components/ui/DateShortcuts.jsx';
 
 const FILTERS = [['', 'All'], ['open', 'Unpaid'], ['overdue', 'Overdue'], ['followup_due', 'Follow-up due'], ['no_due_date', 'No due date'], ['paid', 'Paid']];
 const STATUS = { unpaid: ['amber', 'Unpaid'], part_paid: ['blue', 'Part paid'], paid: ['green', 'Paid'], draft: ['gray', 'Draft'], cancelled: ['gray', 'Cancelled'] };
@@ -45,7 +46,7 @@ function NewInvoiceDrawer({ open, customers, onClose, onSaved }) {
         <label className={labelCls}>GST %<input type="number" min="0" max="40" step="0.5" className={inputCls} value={v.gst_rate} onChange={set('gst_rate')} /></label>
         <p className="text-xs text-tertiary-500 sm:col-span-2">GST {rupees(gst)} · total <b>{rupees((Number(v.amount) || 0) + gst)}</b></p>
         <label className={labelCls}>Invoice date<input type="date" className={inputCls} value={v.invoice_date} onChange={set('invoice_date')} /></label>
-        <label className={labelCls}>Due date<input type="date" aria-label="Due date" className={inputCls} value={v.due_date} onChange={set('due_date')} /></label>
+        <label className={labelCls}>Due date<input type="date" aria-label="Due date" className={inputCls} value={v.due_date} onChange={set('due_date')} /><DateShortcuts value={v.due_date} onPick={(d) => set('due_date')({ target: { value: d } })} /></label>
         <label className={`${labelCls} sm:col-span-2`}>Invoice number (leave empty to number it automatically)<input className={inputCls} value={v.number} onChange={set('number')} placeholder="DO/2026-27/0001" /></label>
         <label className={`${labelCls} sm:col-span-2`}>What it is for<input className={inputCls} value={v.description} onChange={set('description')} placeholder="November 2026 subscription, 12 users" /></label>
       </form>

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import Drawer from '../../components/ui/Drawer.jsx';
 import { useFinanceCategories, useLocationOptions } from '../../lib/lookups.js';
+import DateShortcuts from '../../components/ui/DateShortcuts.jsx';
 
 const CURRENCIES = ['INR', 'USD', 'AED', 'SAR', 'EUR', 'GBP'];
 const PAY_MODES = [['neft', 'NEFT'], ['rtgs', 'RTGS'], ['imps', 'IMPS'], ['upi', 'UPI'], ['cheque', 'Cheque'], ['cash', 'Cash'], ['card', 'Card'], ['other', 'Other']];
@@ -108,7 +109,7 @@ export function PurchaseDrawer({ open, purchase, vendors, onClose, onSubmit }) {
             </select>
           </label>
           <label className="block text-xs font-medium text-tertiary-600">Due date <span className="font-normal text-tertiary-400">(optional)</span>
-            <input type="date" value={f.due_date} onChange={(e) => set('due_date', e.target.value)} className={input} />
+            <input type="date" value={f.due_date} onChange={(e) => set('due_date', e.target.value)} className={input} /><DateShortcuts value={f.due_date} onPick={(d) => set('due_date', d)} />
           </label>
         </div>
         <div className="grid grid-cols-2 gap-3">

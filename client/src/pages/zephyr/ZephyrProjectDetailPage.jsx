@@ -16,6 +16,7 @@ import ZephyrProjectMoney from '../../components/zephyr/ZephyrProjectMoney.jsx';
 import { SECTION_TITLES, ServiceSectionView } from '../../components/zephyr/ZephyrServiceSection.jsx';
 import { ProgressBar, ProjectForm, ServiceBadge, cleanProjectBody } from './ZephyrProjectsPage.jsx';
 import { confirmAction } from '../../lib/confirmAction.js';
+import DateShortcuts from '../../components/ui/DateShortcuts.jsx';
 
 const TABS = [
   { key: 'overview', label: 'Overview', icon: Layers },
@@ -113,7 +114,7 @@ function MilestonesTab({ project, canEdit, closed, apply }) {
       {editable && (
         <form onSubmit={add} className={`${card} grid gap-3 md:grid-cols-[1.6fr_1fr_6rem_1fr_auto] md:items-end`}>
           <label className={labelCls}>New milestone<input className={inputCls} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} required maxLength={200} /></label>
-          <label className={labelCls}>Due date<input type="date" className={inputCls} value={form.due_date} onChange={(e) => setForm({ ...form, due_date: e.target.value })} /></label>
+          <label className={labelCls}>Due date<input type="date" className={inputCls} value={form.due_date} onChange={(e) => setForm({ ...form, due_date: e.target.value })} /><DateShortcuts value={form.due_date} onPick={(d) => setForm({ ...form, due_date: d })} /></label>
           <label className={labelCls}>Weight<input type="number" min="1" max="100" className={inputCls} value={form.weight} onChange={(e) => setForm({ ...form, weight: e.target.value })} /></label>
           <label className={labelCls}>Billing (INR)<input type="number" min="0" className={inputCls} value={form.billing_amount} onChange={(e) => setForm({ ...form, billing_amount: e.target.value })} /></label>
           <button type="submit" className="btn-primary inline-flex items-center justify-center gap-1"><Plus className="h-4 w-4" />Add</button>

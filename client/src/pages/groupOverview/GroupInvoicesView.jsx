@@ -13,6 +13,7 @@ import Pill from '../../components/ui/Pill.jsx';
 import Skeleton from '../../components/ui/Skeleton.jsx';
 import InvoiceCollectionDrawer from '../../components/payments/InvoiceCollectionDrawer.jsx';
 import { confirmAction } from '../../lib/confirmAction.js';
+import DateShortcuts from '../../components/ui/DateShortcuts.jsx';
 
 const inputCls = 'mt-1 w-full rounded-xl border border-tertiary-200 px-3 py-2 text-sm focus:border-primary-500 focus:outline-none focus:ring-2 focus:ring-primary-100';
 const labelCls = 'block text-xs font-medium text-tertiary-600';
@@ -128,7 +129,7 @@ function NewInvoiceDrawer({ open, options, entities, invoice, defaultEntityId, o
             </label>
           )}
           <label className={labelCls}>Invoice date<input required type="date" className={inputCls} value={v.invoice_date} onChange={set('invoice_date')} /></label>
-          <label className={labelCls}>Due date (optional)<input type="date" className={inputCls} value={v.due_date} onChange={set('due_date')} /></label>
+          <label className={labelCls}>Due date (optional)<input type="date" className={inputCls} value={v.due_date} onChange={set('due_date')} /><DateShortcuts value={v.due_date} onPick={(d) => set('due_date')({ target: { value: d } })} /></label>
           <label className={labelCls}>For company (optional tag)
             <select className={inputCls} value={v.workspace_id} onChange={set('workspace_id')}><option value="">None</option>{(options?.workspaces || []).map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}</select>
           </label>

@@ -7,6 +7,7 @@ import { dateLabel } from '../../lib/format.js';
 import Drawer from '../../components/ui/Drawer.jsx';
 import Pill from '../../components/ui/Pill.jsx';
 import { confirmAction } from '../../lib/confirmAction.js';
+import DateShortcuts from '../../components/ui/DateShortcuts.jsx';
 
 const INPUT = 'mt-1 w-full rounded-xl border px-3 py-2 text-sm';
 const ACTION_LABEL = {
@@ -109,7 +110,7 @@ export default function TicketPanel({ open, ticketId, presetStatus, project, met
                 <option value="">Unassigned</option>{memberOptions.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
               </select>
             </label>
-            <label className="block text-xs text-tertiary-500">Due date<input type="date" className={INPUT} value={form.due_date || ''} onChange={(e) => set('due_date', e.target.value)} disabled={!canEdit} /></label>
+            <label className="block text-xs text-tertiary-500">Due date<input type="date" className={INPUT} value={form.due_date || ''} onChange={(e) => set('due_date', e.target.value)} disabled={!canEdit} /><DateShortcuts value={form.due_date} onPick={(d) => set('due_date', d)} disabled={!canEdit} /></label>
             <label className="block text-xs text-tertiary-500">Type<select className={INPUT} value={form.type} onChange={(e) => set('type', e.target.value)} disabled={!canEdit}>{TYPE_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}</select></label>
             {project.contracts.length > 0 && (
               <label className="block text-xs text-tertiary-500">Contract

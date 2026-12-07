@@ -13,6 +13,7 @@ import StatCard from '../../components/ui/StatCard.jsx';
 import FilterBar from '../../components/zephyr/FilterBar.jsx';
 import ZephyrDocuments from '../../components/zephyr/ZephyrDocuments.jsx';
 import { confirmAction, promptAction } from '../../lib/confirmAction.js';
+import DateShortcuts from '../../components/ui/DateShortcuts.jsx';
 
 const KINDS = [
   { value: 'call', label: 'Call' },
@@ -224,7 +225,7 @@ function ActivityPanel({ lead, canEdit, onChanged }) {
         <form onSubmit={add} className="grid gap-2 rounded-xl border bg-primary-50/40 p-3 sm:grid-cols-[8rem_1fr_9rem_auto] sm:items-end">
           <label className={labelCls}>Type<select className={inputCls} value={form.kind} onChange={(e) => setForm({ ...form, kind: e.target.value })}>{KINDS.map((k) => <option key={k.value} value={k.value}>{k.label}</option>)}</select></label>
           <label className={labelCls}>What happened<input className={inputCls} value={form.summary} onChange={(e) => setForm({ ...form, summary: e.target.value })} required maxLength={1000} /></label>
-          <label className={labelCls}>Follow up on<input type="date" className={inputCls} min={today()} value={form.follow_up_date} onChange={(e) => setForm({ ...form, follow_up_date: e.target.value })} /></label>
+          <label className={labelCls}>Follow up on<input type="date" className={inputCls} min={today()} value={form.follow_up_date} onChange={(e) => setForm({ ...form, follow_up_date: e.target.value })} /><DateShortcuts value={form.follow_up_date} onPick={(d) => setForm({ ...form, follow_up_date: d })} /></label>
           <button type="submit" className="btn-primary" disabled={busy || !form.summary.trim()}>Add</button>
         </form>
       )}
@@ -236,7 +237,7 @@ function ActivityPanel({ lead, canEdit, onChanged }) {
             <form onSubmit={saveEdit} className="grid gap-2 sm:grid-cols-[8rem_1fr_9rem_auto] sm:items-end">
               <label className={labelCls}>Type<select className={inputCls} value={editing.kind} onChange={(e) => setEditing({ ...editing, kind: e.target.value })}>{KINDS.map((k) => <option key={k.value} value={k.value}>{k.label}</option>)}</select></label>
               <label className={labelCls}>What happened<input className={inputCls} value={editing.summary} onChange={(e) => setEditing({ ...editing, summary: e.target.value })} required maxLength={1000} /></label>
-              <label className={labelCls}>Follow up on<input type="date" className={inputCls} value={editing.follow_up_date} onChange={(e) => setEditing({ ...editing, follow_up_date: e.target.value })} /></label>
+              <label className={labelCls}>Follow up on<input type="date" className={inputCls} value={editing.follow_up_date} onChange={(e) => setEditing({ ...editing, follow_up_date: e.target.value })} /><DateShortcuts value={editing.follow_up_date} onPick={(d) => setEditing({ ...editing, follow_up_date: d })} /></label>
               <span className="flex gap-2"><button type="submit" className="btn-primary" disabled={busy || !editing.summary.trim()}>Save</button><button type="button" className="btn-secondary" onClick={() => setEditing(null)}>Cancel</button></span>
             </form>
           </li>

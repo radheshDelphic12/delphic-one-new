@@ -3,6 +3,7 @@ import apiClient from '../../lib/apiClient.js';
 import { useAlerts } from '../../lib/alerts/alertContext.jsx';
 import { apiErrorMessage } from '../../lib/alerts/apiErrorMessage.js';
 import Drawer from '../ui/Drawer.jsx';
+import DateShortcuts from '../ui/DateShortcuts.jsx';
 
 const today = () => new Date().toISOString().slice(0, 10);
 
@@ -66,10 +67,10 @@ export default function InvoiceCollectionDrawer({ invoice, title, basePath, onCl
             <h4 className="text-xs font-semibold uppercase tracking-wide text-tertiary-500">When to collect</h4>
             <div className="grid grid-cols-2 gap-3">
               <label className="block text-xs font-medium text-tertiary-600">Due date
-                <input type="date" aria-label="Due date" className={input} value={terms.due_date} disabled={!canSetDueDate} onChange={(e) => setTerms((t) => ({ ...t, due_date: e.target.value }))} />
+                <input type="date" aria-label="Due date" className={input} value={terms.due_date} disabled={!canSetDueDate} onChange={(e) => setTerms((t) => ({ ...t, due_date: e.target.value }))} /><DateShortcuts value={terms.due_date} onPick={(d) => setTerms((t) => ({ ...t, due_date: d }))} disabled={!canSetDueDate} />
               </label>
               <label className="block text-xs font-medium text-tertiary-600">Next follow-up date
-                <input type="date" aria-label="Next follow-up date" className={input} value={terms.next_followup_date} onChange={(e) => setTerms((t) => ({ ...t, next_followup_date: e.target.value }))} />
+                <input type="date" aria-label="Next follow-up date" className={input} value={terms.next_followup_date} onChange={(e) => setTerms((t) => ({ ...t, next_followup_date: e.target.value }))} /><DateShortcuts value={terms.next_followup_date} onPick={(d) => setTerms((t) => ({ ...t, next_followup_date: d }))} />
               </label>
             </div>
             {!canSetDueDate && <p className="text-xs text-tertiary-500">The due date is part of the invoice; change it by editing the invoice.</p>}
@@ -86,7 +87,7 @@ export default function InvoiceCollectionDrawer({ invoice, title, basePath, onCl
                 <input type="date" className={input} value={form.followed_on} onChange={(e) => setForm((f) => ({ ...f, followed_on: e.target.value }))} />
               </label>
               <label className="block text-xs font-medium text-tertiary-600">Follow up again on
-                <input type="date" aria-label="Follow up again on" className={input} value={form.next_followup_date} onChange={(e) => setForm((f) => ({ ...f, next_followup_date: e.target.value }))} />
+                <input type="date" aria-label="Follow up again on" className={input} value={form.next_followup_date} onChange={(e) => setForm((f) => ({ ...f, next_followup_date: e.target.value }))} /><DateShortcuts value={form.next_followup_date} onPick={(d) => setForm((f) => ({ ...f, next_followup_date: d }))} />
               </label>
             </div>
             <button type="submit" className="btn-primary text-xs" disabled={saving || !form.note.trim()}>Save follow-up</button>

@@ -6,6 +6,7 @@ import { apiErrorMessage } from '../../lib/alerts/apiErrorMessage.js';
 import { confirmAction } from '../../lib/confirmAction.js';
 import useSavedState from '../../lib/useSavedState.js';
 import Drawer from '../../components/ui/Drawer.jsx';
+import DateShortcuts from '../../components/ui/DateShortcuts.jsx';
 
 const STATUS = { in_connect: ['In connect', 'bg-success-50 text-success-800'], fresh: ['Fresh', 'bg-sky-50 text-sky-800'], left: ['Left', 'bg-tertiary-100 text-tertiary-600'] };
 const SOURCES = [['linkedin', 'LinkedIn'], ['event', 'Event'], ['reference', 'Reference'], ['other', 'Other']];
@@ -171,7 +172,7 @@ function ContactDrawer({ contact, companies, onClose, onSaved }) {
         <label className={label}>Status<select className={input} value={v.status} onChange={set('status')}>{Object.entries(STATUS).map(([k, [l]]) => <option key={k} value={k}>{l}</option>)}</select></label>
         <label className={label}>Source<select className={input} value={v.source} onChange={set('source')}><option value="">Not set</option>{SOURCES.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></label>
         <label className={label}>Last connected<input type="date" className={input} value={v.last_connected_on} onChange={set('last_connected_on')} /></label>
-        <label className={label}>Next follow-up<input type="date" className={input} value={v.next_followup_date} onChange={set('next_followup_date')} /></label>
+        <label className={label}>Next follow-up<input type="date" className={input} value={v.next_followup_date} onChange={set('next_followup_date')} /><DateShortcuts value={v.next_followup_date} onPick={(d) => set('next_followup_date')({ target: { value: d } })} /></label>
         <div className="sm:col-span-2">
           <p className={label}>Our companies (several if they are a network across them)</p>
           <div className="mt-1 flex flex-wrap gap-1.5">{companies.map((c) => <label key={c.id} className={`inline-flex cursor-pointer items-center rounded-full border px-2.5 py-1 text-xs ${v.company_ids.includes(c.id) ? 'border-primary-300 bg-primary-50 text-primary-800' : 'border-tertiary-200 text-tertiary-700'}`}><input type="checkbox" className="hidden" checked={v.company_ids.includes(c.id)} onChange={() => setV((x) => ({ ...x, company_ids: x.company_ids.includes(c.id) ? x.company_ids.filter((i) => i !== c.id) : [...x.company_ids, c.id] }))} />{c.name}</label>)}</div>
@@ -196,7 +197,7 @@ function FollowupDrawer({ contact, onClose, onSaved }) {
         <label className={label}>What happened<textarea rows={3} className={input} value={v.note} onChange={(e) => setV((x) => ({ ...x, note: e.target.value }))} required /></label>
         <div className="grid grid-cols-2 gap-2">
           <label className={label}>Contacted on<input type="date" className={input} value={v.contacted_on} onChange={(e) => setV((x) => ({ ...x, contacted_on: e.target.value }))} /></label>
-          <label className={label}>Next follow-up<input type="date" className={input} value={v.next_followup_date} onChange={(e) => setV((x) => ({ ...x, next_followup_date: e.target.value }))} /></label>
+          <label className={label}>Next follow-up<input type="date" className={input} value={v.next_followup_date} onChange={(e) => setV((x) => ({ ...x, next_followup_date: e.target.value }))} /><DateShortcuts value={v.next_followup_date} onPick={(d) => setV((x) => ({ ...x, next_followup_date: d }))} /></label>
         </div>
         <label className={label}>Status after this<select className={input} value={v.status} onChange={(e) => setV((x) => ({ ...x, status: e.target.value }))}><option value="">Keep (fresh becomes in connect)</option>{Object.entries(STATUS).map(([k, [l]]) => <option key={k} value={k}>{l}</option>)}</select></label>
         {contact?.followups?.length > 0 && (
