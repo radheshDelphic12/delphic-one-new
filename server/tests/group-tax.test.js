@@ -252,7 +252,7 @@ describe('GST & TDS tracking', () => {
     expect(list.items).toHaveLength(1);
     expect(list.items[0]).toMatchObject({ kind: 'tds_salary', kind_label: 'TDS on salaries (employees)', challan_number: 'CIN-0001', bsr_code: '6390340', bank: 'HDFC Bank', amount: 800000, company: 'Delphic Global', has_file: true, file_name: 'challan-281.pdf', fy: 'FY 2026-27' });
     expect(list.items[0].parties).toEqual([{ kind: 'employee', id: membership.id, label: 'Covered Employee', amount: 5000 }, { kind: 'vendor', id: vendor.id, label: 'EkamNext' }]);
-    expect(list.totals).toEqual([{ kind: 'tds_salary', label: 'TDS on salaries (employees)', challans: 1, amount: 800000 }]);
+    expect(list.totals).toEqual([{ kind: 'tds_salary', label: 'TDS on salaries (employees)', challans: 1, amount: 800000, interest: 0, fee: 0 }]);
     expect(list.kinds.map((k) => k.value)).toEqual(expect.arrayContaining(['gst', 'tds_salary', 'tds_vendor', 'advance_tax', 'pf', 'esi', 'pt', 'other']));
     expect((await get('/challans', { kind: 'gst' })).body.data.items).toHaveLength(0);
     expect((await get('/challans', { from: '2026-12', to: '2026-12' })).body.data.items).toHaveLength(0);

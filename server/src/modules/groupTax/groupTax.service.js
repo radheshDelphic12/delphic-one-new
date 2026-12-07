@@ -1,5 +1,6 @@
 const prisma = require('../../config/db');
 const exchangeRates = require('../billing/exchangeRates.service');
+const challanWallet = require('./challanWallet');
 
 // Group Dashboard > GST & TDS (docs/features/GROUP-TAX-TRACKING.md). Reads the invoices that already exist (Delphic's client invoices with their
 // contract charge lines, and the Book Keeping invoice generator) and tells, per invoice and per period: base amount, GST, TDS, what is payable and
@@ -339,8 +340,24 @@ const KIND_LABEL = {
   other: 'Other',
 };
 
-const serializeChallan = (c, orgName) => ({
+const mappedTotals = (list) => {
+  const sum = (side) => round2((list || []).filter((m) => m.side === side).reduce((s, m) => s + num(m.amount), 0));
+  const output = sum('output');
+  const input = sum('input');
+  const withheld = sum('withheld');
+  return { output, input, withheld, net: round2(output - input + withheld) };
+};
+
+const serializeChallan = (c, orgName, walletEntries) => ({
   id: c.id,
+  interest_amount: num(c.interest_amount),
+  fee_amount: num(c.fee_amount),
+  total_paid: challanWallet.totalPaid(c),
+  mappings: Array.isArray(c.mappings) ? c.mappings : [],
+  mapped: mappedTotals(c.mappings),
+  wallet: walletEntries?.get(c.id)
+    ? { id: walletEntries.get(c.id).wallet_id, name: walletEntries.get(c.id).wallet.name, mode: walletEntries.get(c.id).mode }
+    : null,
   kind: c.kind,
   kind_label: KIND_LABEL[c.kind] || c.kind,
   org_id: c.org_id,
@@ -384,12 +401,15 @@ async function challans(groupIds, { orgId, from, to, kind } = {}) {
     where: { org_group_id: { in: groupIds }, deleted_at: null, ...(kind ? { kind } : {}), ...(orgId ? { OR: [{ org_id: orgId }, { org_id: null }] } : {}), ...((start || end) ? { paid_on: { ...(start ? { gte: start } : {}), ...(end ? { lte: end } : {}) } } : {}) },
     orderBy: [{ paid_on: 'desc' }, { created_at: 'desc' }],
   });
-  const items = rows.map((c) => serializeChallan(c, orgName));
+  const entries = await challanWallet.entriesOf(rows.map((c) => c.id));
+  const items = rows.map((c) => serializeChallan(c, orgName, entries));
   const by = {};
   for (const c of items) {
-    const t = (by[c.kind] ||= { kind: c.kind, label: c.kind_label, challans: 0, amount: 0 });
+    const t = (by[c.kind] ||= { kind: c.kind, label: c.kind_label, challans: 0, amount: 0, interest: 0, fee: 0 });
     t.challans += 1;
     t.amount = round2(t.amount + c.amount);
+    t.interest = round2(t.interest + c.interest_amount);
+    t.fee = round2(t.fee + c.fee_amount);
   }
   return { items, totals: Object.values(by), kinds: Object.entries(KIND_LABEL).map(([value, label]) => ({ value, label })) };
 }
@@ -409,17 +429,103 @@ async function cleanParties(groupIds, list) {
   return { parties: out };
 }
 
+// ---- what a challan pays (mapping) -------------------------------------------------------------------------------------
+// A GST challan pays: GST on sales invoices (output) minus GST on vendor invoices (input). A vendor TDS challan pays the TDS withheld on vendor
+// invoices, a salary TDS challan the TDS taken from salaries. One record is paid once: it cannot sit on two challans of the same tax.
+
+const MAPPABLE_KINDS = ['gst', 'tds_vendor', 'tds_salary'];
+const family = (kind) => (kind === 'gst' ? ['gst'] : ['tds_vendor', 'tds_salary']);
+const refOf = (m) => `${m.source}:${m.id}`;
+
+/** Everything a challan of this kind could pay (INR), whatever the month. */
+async function mappable(groupIds, kind, orgId) {
+  const { ids: orgIds, all } = await orgIdsOf(groupIds, orgId);
+  const orgName = new Map(all.map((o) => [o.id, o.name]));
+  if (kind === 'tds_salary') {
+    const adj = await prisma.salaryAdjustment.findMany({ where: { org_id: { in: orgIds }, kind: 'tds' }, include: { org_membership: { select: { employee_code: true, person: { select: { name: true } } } } } });
+    return adj.filter((a) => num(a.amount) > 0).map((a) => ({
+      source: 'salary_tds', id: a.id, side: 'withheld', company: orgName.get(a.org_id) || '', number: a.org_membership?.employee_code || null, party: a.org_membership?.person?.name || '',
+      date: null, year: a.period_year, month: a.period_month, amount: num(a.amount),
+    }));
+  }
+  const field = kind === 'gst' ? 'gst_amount' : 'tds_amount';
+  const where = { [field]: { gt: 0 }, currency: 'INR' };
+  const vendorInvoices = await prisma.projectVendorInvoice.findMany({ where: { org_id: { in: orgIds }, ...where }, include: { vendor_account: { select: { name: true } } } });
+  vendorInvoices.push(...await vendorPurchasesAsInvoices(orgIds, where));
+  const out = vendorInvoices.map((r) => ({
+    source: r.is_purchase ? 'vendor_purchase' : 'vendor_invoice', id: r.id, side: kind === 'gst' ? 'input' : 'withheld', company: orgName.get(r.org_id) || '', number: r.invoice_number || null,
+    party: r.vendor_account?.name || '', date: ymd(r.invoice_date), ...vendorMonth(r, 'invoice'), amount: num(r[field]),
+  }));
+  if (kind !== 'gst') return out;
+  const sales = (await loadInvoices(groupIds, { orgId, currency: 'INR' })).filter((r) => r.gst > 0);
+  return [
+    ...sales.map((r) => ({ source: r.kind, id: r.id, side: 'output', company: r.company, number: r.number, party: r.client || '', date: r.invoice_date, year: r.period_year, month: r.period_month, amount: r.gst })),
+    ...out,
+  ];
+}
+
+/** `${source}:${id}` -> the other live challan of this tax that already pays it. */
+async function takenBy(groupIds, kind, exceptId) {
+  const rows = await prisma.taxChallan.findMany({ where: { org_group_id: { in: groupIds }, deleted_at: null, kind: { in: family(kind) }, ...(exceptId ? { id: { not: exceptId } } : {}) }, select: { challan_number: true, paid_on: true, mappings: true } });
+  const map = new Map();
+  for (const c of rows) for (const m of Array.isArray(c.mappings) ? c.mappings : []) map.set(refOf(m), c.challan_number || `paid on ${ymd(c.paid_on)}`);
+  return map;
+}
+
+/** The list to tick in the challan form: the records of the challan's month (or quarter), plus whatever this challan already pays. */
+async function challanCandidates(groupIds, { kind, orgId, period_month: month, period_year: year, covers_months: covers = 1, challan_id: challanId }) {
+  if (!MAPPABLE_KINDS.includes(kind)) return { items: [] };
+  const last = year * 12 + month - 1;
+  const own = challanId ? await prisma.taxChallan.findFirst({ where: { id: challanId, org_group_id: { in: groupIds }, deleted_at: null }, select: { mappings: true } }) : null;
+  const mine = new Set((Array.isArray(own?.mappings) ? own.mappings : []).map(refOf));
+  const taken = await takenBy(groupIds, kind, challanId);
+  const items = (await mappable(groupIds, kind, orgId))
+    .filter((r) => { const at = r.year * 12 + r.month - 1; return mine.has(refOf(r)) || (at <= last && at > last - covers); })
+    .map((r) => ({ ...r, period: `${MONTH_NAMES[r.month - 1]} ${r.year}`, taken_by: taken.get(refOf(r)) || null }))
+    .sort((a, b) => a.side.localeCompare(b.side) * -1 || a.party.localeCompare(b.party) || String(a.number).localeCompare(String(b.number)));
+  return { items };
+}
+
+/** Amounts and labels come from the records themselves, never from the form. */
+async function cleanMappings(groupIds, kind, orgId, list, challanId) {
+  if (!list?.length) return { mappings: [] };
+  if (!MAPPABLE_KINDS.includes(kind)) return { error: 'mapping_kind' };
+  const byRef = new Map((await mappable(groupIds, kind, orgId || undefined)).map((r) => [refOf(r), r]));
+  const taken = await takenBy(groupIds, kind, challanId);
+  const out = new Map();
+  for (const wanted of list) {
+    const found = byRef.get(refOf(wanted));
+    if (!found) return { error: 'mapping_not_found' };
+    if (taken.has(refOf(wanted))) return { error: 'mapping_taken', number: found.number || found.party, challan: taken.get(refOf(wanted)) };
+    out.set(refOf(wanted), { source: found.source, id: found.id, side: found.side, number: found.number, party: found.party, company: found.company, amount: found.amount });
+  }
+  return { mappings: [...out.values()] };
+}
+
 async function createChallan(groupIds, user, body, file) {
   const checked = await cleanParties(groupIds, body.parties);
   if (checked.error) return checked;
-  const row = await prisma.taxChallan.create({
-    data: {
-      org_group_id: groupIds[0], org_id: body.org_id || null, kind: body.kind, challan_number: body.challan_number || null, bsr_code: body.bsr_code || null, bank: body.bank || null,
-      period_month: body.period_month, period_year: body.period_year, covers_months: body.covers_months, amount: body.amount, paid_on: new Date(body.paid_on), parties: checked.parties, note: body.note || null,
-      ...(file ? { file_path: file.path, file_name: file.originalname.slice(0, 150), file_mime: file.mimetype } : {}), created_by: user.id,
-    },
+  const mapped = await cleanMappings(groupIds, body.kind, body.org_id, body.mappings);
+  if (mapped.error) return mapped;
+  let wallet = null;
+  if (body.wallet_payment && body.kind !== 'gst_credit') {
+    const allowed = await challanWallet.check(groupIds, body.wallet_payment.wallet_id);
+    if (allowed.error) return allowed;
+    wallet = allowed.wallet;
+  }
+  const row = await prisma.$transaction(async (tx) => {
+    const created = await tx.taxChallan.create({
+      data: {
+        org_group_id: groupIds[0], org_id: body.org_id || null, kind: body.kind, challan_number: body.challan_number || null, bsr_code: body.bsr_code || null, bank: body.bank || null,
+        period_month: body.period_month, period_year: body.period_year, covers_months: body.covers_months, amount: body.amount, paid_on: new Date(body.paid_on), parties: checked.parties, note: body.note || null,
+        interest_amount: body.interest_amount || 0, fee_amount: body.fee_amount || 0, mappings: mapped.mappings,
+        ...(file ? { file_path: file.path, file_name: file.originalname.slice(0, 150), file_mime: file.mimetype } : {}), created_by: user.id,
+      },
+    });
+    if (wallet) await challanWallet.sync(tx, { user, challan: created, label: KIND_LABEL[created.kind], choice: body.wallet_payment, wallet });
+    return created;
   });
-  await audit(user, 'tax_challan_add', row.id, `${KIND_LABEL[body.kind]} ${body.amount}${body.challan_number ? ` · challan ${body.challan_number}` : ''}`, { kind: body.kind, amount: body.amount, challan_number: body.challan_number || null, parties: checked.parties.length });
+  await audit(user, 'tax_challan_add', row.id, `${KIND_LABEL[body.kind]} ${body.amount}${body.challan_number ? ` · challan ${body.challan_number}` : ''}`, { kind: body.kind, amount: body.amount, challan_number: body.challan_number || null, parties: checked.parties.length, mapped: mapped.mappings.length, wallet: wallet?.name || null });
   return { challan: row };
 }
 
@@ -435,12 +541,36 @@ async function updateChallan(groupIds, user, id, body, file) {
     data.parties = checked.parties;
   }
   if (file) Object.assign(data, { file_path: file.path, file_name: file.originalname.slice(0, 150), file_mime: file.mimetype });
-  const row = await prisma.taxChallan.update({ where: { id }, data });
+  for (const k of ['interest_amount', 'fee_amount']) if (body[k] !== undefined) data[k] = body[k];
+  const kind = data.kind || existing.kind;
+  const orgId = data.org_id !== undefined ? data.org_id : existing.org_id;
+  if (body.mappings !== undefined || kind !== existing.kind || orgId !== existing.org_id) {
+    const mapped = await cleanMappings(groupIds, kind, orgId, body.mappings ?? existing.mappings, id);
+    if (mapped.error) return mapped;
+    data.mappings = mapped.mappings;
+  }
+  let wallet = null;
+  if (body.wallet_payment && kind !== 'gst_credit') {
+    const allowed = await challanWallet.check(groupIds, body.wallet_payment.wallet_id);
+    if (allowed.error) return allowed;
+    wallet = allowed.wallet;
+  }
+  const entry = (await challanWallet.entriesOf([id])).get(id);
+  const row = await prisma.$transaction(async (tx) => {
+    const saved = await tx.taxChallan.update({ where: { id }, data });
+    await challanWallet.sync(tx, { user, challan: saved, label: KIND_LABEL[saved.kind], existing: entry, choice: body.wallet_payment, wallet });
+    return saved;
+  });
   await audit(user, 'tax_challan_edit', id, `Challan ${row.challan_number || id} edited`, { before: { amount: num(existing.amount), challan_number: existing.challan_number }, after: { amount: num(row.amount), challan_number: row.challan_number } });
   return { challan: row };
 }
 
-const removeChallan = (g, u, id, reason) => removeRecord('taxChallan', 'tax_challan_remove', g, u, id, reason);
+// removing a challan also takes its wallet entry back; what it paid becomes free to map again
+async function removeChallan(groupIds, user, id, reason) {
+  const result = await removeRecord('taxChallan', 'tax_challan_remove', groupIds, user, id, reason);
+  if (!result.error) await prisma.$transaction((tx) => challanWallet.unlink(tx, user.id, id));
+  return result;
+}
 
 async function challanFile(groupIds, id) {
   const c = await prisma.taxChallan.findFirst({ where: { id, org_group_id: { in: groupIds }, deleted_at: null }, select: { file_path: true, file_name: true } });
@@ -465,7 +595,10 @@ async function gst(groupIds, { orgId, from, to, by = 'month', basis = 'invoice' 
     const b = ensure(bucketOf(p.period_year, p.period_month));
     const amount = num(p.amount);
     if (p.kind === 'gst_credit') b.credits = round2(b.credits + amount); else b.paid = round2(b.paid + amount);
-    b.payments.push({ id: p.id, kind: p.kind === 'gst_credit' ? 'credit' : 'payment', amount, paid_on: ymd(p.paid_on), challan_number: p.challan_number, has_file: Boolean(p.file_path), note: p.note, covers_months: p.covers_months, period_month: p.period_month, period_year: p.period_year });
+    // the vendor GST mapped on a payment challan was set off against it, so it counts as a credit of that period
+    const setOff = p.kind === 'gst' ? mappedTotals(p.mappings).input : 0;
+    b.credits = round2(b.credits + setOff);
+    b.payments.push({ input_credit: setOff, interest_amount: num(p.interest_amount), fee_amount: num(p.fee_amount), id: p.id,kind: p.kind === 'gst_credit' ? 'credit' : 'payment', amount, paid_on: ymd(p.paid_on), challan_number: p.challan_number, has_file: Boolean(p.file_path), note: p.note, covers_months: p.covers_months, period_month: p.period_month, period_year: p.period_year });
   }
   const vendorGst = await vendorGstIn(groupIds, { orgId, from, to, basis });
   const { start } = monthRange(from, null);
@@ -559,9 +692,10 @@ async function tdsPayable(groupIds, { orgId, from, to, currency, basis = 'invoic
     const deposited = deposits.filter((d) => d.kind === kind).reduce((s, d) => s + num(d.amount), 0);
     return { withheld: round2(withheldAll), deposited: round2(deposited), to_deposit: round2(withheldAll - deposited) };
   };
+  const depositEntries = await challanWallet.entriesOf(deposits.map((d) => d.id));
   const by = {};
   for (const r of vendorRows) {
-    const t = (by[r.currency] ||= { currency: r.currency, vendors_invoices: 0, withheld: 0 });
+    const t = (by[r.currency] ||={ currency: r.currency, vendors_invoices: 0, withheld: 0 });
     t.vendors_invoices += 1;
     t.withheld = round2(t.withheld + r.tds);
   }
@@ -569,7 +703,7 @@ async function tdsPayable(groupIds, { orgId, from, to, currency, basis = 'invoic
     rows: vendorRows,
     totals: Object.values(by),
     employee_rows: employeeRows,
-    deposits: deposits.map((d) => serializeChallan(d, orgs)),
+    deposits: deposits.map((d) => serializeChallan(d, orgs, depositEntries)),
     // INR only (a deposit is made in rupees): everything withheld so far minus everything deposited
     inr: summary(inv.filter((r) => r.currency === 'INR').reduce((s, r) => s + num(r.tds_amount), 0), 'tds_vendor'),
     employees: summary(adj.reduce((s, a) => s + num(a.amount), 0), 'tds_salary'),
@@ -824,6 +958,6 @@ module.exports = {
   syncReceivableWallets,
   receivableSetting, setReceivableSetting, receivables,
   options, invoices, tdsReceivable, addTdsReceipt, removeTdsReceipt, gst, tdsPayable,
-  challans, parties, createChallan, updateChallan, removeChallan, challanFile, KIND_LABEL,
+  challanCandidates, challans, parties, createChallan,updateChallan, removeChallan, challanFile, KIND_LABEL,
   chargeKind, fyOf, quarterOf,
 };

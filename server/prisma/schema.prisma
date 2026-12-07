@@ -9875,6 +9875,10 @@ model TaxChallan {
   amount         Decimal   @db.Decimal(16, 2)
   paid_on        DateTime  @db.Date
   parties        Json      @default("[]") // [{ kind: employee | vendor, id, label, amount? }]
+  // `amount` is the tax itself; interest and late fee are paid with it but never count as tax deposited
+  interest_amount Decimal  @default(0) @db.Decimal(16, 2)
+  fee_amount      Decimal  @default(0) @db.Decimal(16, 2)
+  mappings       Json      @default("[]") // what the challan pays: [{ source, id, side: output | input | withheld, number, party, company, amount }]
   note           String?
   file_path      String?
   file_name      String?

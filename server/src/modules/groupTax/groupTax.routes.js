@@ -8,6 +8,8 @@ const { authenticate, authorizeGroupSuperadmin } = require('../../middleware/aut
 const { ok, created, fail } = require('../../utils/response');
 const asyncHandler = require('../../utils/asyncHandler');
 const service = require('./groupTax.service');
+const challanWallet = require('./challanWallet');
+const cashHooks = require('../cashPosition/cash.hooks');
 
 // Group Dashboard > GST & TDS (docs/features/GROUP-TAX-TRACKING.md). Group superadmin only.
 const router = express.Router();
@@ -50,8 +52,24 @@ const challanFields = z.object({
   org_id: z.preprocess((v) => (v === '' ? undefined : v), uuid.optional()),
   note: optionalText(500),
   parties: partiesField,
+  interest_amount: z.preprocess((v) => (v === '' ? 0 : v), z.coerce.number().min(0).max(1e12).optional()),
+  fee_amount: z.preprocess((v) => (v === '' ? 0 : v), z.coerce.number().min(0).max(1e12).optional()),
+  // what the challan pays: a JSON list of { source, id }
+  mappings: z.preprocess((v) => {
+    if (v === undefined || v === '') return undefined;
+    if (typeof v !== 'string') return v;
+    try { return JSON.parse(v); } catch { return 'invalid'; }
+  }, z.array(z.object({ source: z.enum(['client_invoice', 'group_invoice', 'vendor_invoice', 'vendor_purchase', 'salary_tds']), id: uuid })).max(1000).optional()),
+  // paid from a wallet: JSON { wallet_id, mode, date? }, or "none"
+  wallet_payment: z.preprocess((v) => {
+    if (v === undefined || v === '') return undefined;
+    if (v === 'none') return null;
+    if (typeof v !== 'string') return v;
+    try { return JSON.parse(v); } catch { return 'invalid'; }
+  }, cashHooks.walletPaymentSchema.nullable().optional()),
 });
-const challanPatch = challanFields.partial().refine((v) => Object.values(v).some((x) => x !== undefined), { message: 'Change at least one field' });
+// on an edit an empty company means "all companies"
+const challanPatch = challanFields.extend({ org_id: z.preprocess((v) => (v === '' ? null : v), uuid.nullable().optional()) }).partial().refine((v) => Object.values(v).some((x) => x !== undefined), { message: 'Change at least one field' });
 
 const ALLOWED_EXT = ['.pdf', '.png', '.jpg', '.jpeg', '.webp'];
 fs.mkdirSync(env.uploadDir, { recursive: true });
@@ -71,9 +89,14 @@ const MESSAGES = {
   not_found: [404, 'Not found'],
   receivables_off: [409, 'Receivables are switched off for this group (Setup)'],
   party_not_found: [422, 'One of the chosen employees / vendors is not part of this group'],
+  mapping_kind: [422, 'Only a GST payment or a TDS challan can be mapped to invoices or salaries'],
+  mapping_not_found: [422, 'One of the chosen invoices or salary entries is not available for this challan (check the company)'],
+  ...cashHooks.HOOK_ERRORS,
+  wallet_not_allowed: [403, 'That wallet is not one of this group'],
 };
 const problem = (res, result) => {
   if (result.error === 'over_tds') return fail(res, 422, `The refunds would add up to more than the TDS deducted on this invoice (${result.tds}; already received ${result.received})`);
+  if (result.error === 'mapping_taken') return fail(res, 409, `${result.number} is already on the challan ${result.challan}`);
   const [status, message] = MESSAGES[result.error] || [400, 'Bad request'];
   return fail(res, status, message);
 };
@@ -111,7 +134,13 @@ router.get('/tds-payable', asyncHandler(async (req, res) => ok(res, await servic
 // Challans: every deposit made with the government (GST, TDS on salaries / vendors, advance tax, PF / ESI / PT, other).
 router.get('/challans', asyncHandler(async (req, res) => ok(res, await service.challans(req.user.org_group_ids, rename(challanQuery.parse(req.query))))));
 router.get('/parties', asyncHandler(async (req, res) => ok(res, await service.parties(req.user.org_group_ids, { orgId: req.query.org_id && uuid.parse(req.query.org_id) }))));
-router.post('/challans', takeFile, asyncHandler(async (req, res) => {
+router.get('/wallets', asyncHandler(async (req, res) => ok(res, await challanWallet.wallets(req.user.org_group_ids))));
+const candidateQuery = z.object({
+  kind: z.enum(KINDS), org_id: uuid.optional(), period_month: z.coerce.number().int().min(1).max(12), period_year: z.coerce.number().int().min(2000).max(2100),
+  covers_months: z.coerce.number().int().min(1).max(3).default(1), challan_id: uuid.optional(),
+});
+router.get('/challan-candidates', asyncHandler(async (req, res) => ok(res, await service.challanCandidates(req.user.org_group_ids, rename(candidateQuery.parse(req.query))))));
+router.post('/challans', takeFile,asyncHandler(async (req, res) => {
   const result = await service.createChallan(req.user.org_group_ids, req.user, challanFields.parse(req.body), req.file);
   return result.error ? problem(res, result) : created(res, { id: result.challan.id });
 }));

@@ -1,0 +1,113 @@
+jest.setTimeout(120000);
+
+/** Challans: paid from a wallet (tax + interest + late fee) and mapped to sales invoices / vendor invoices / salary TDS. */
+const { app, prisma, request, cleanDatabase, createUser, createOrg, createOrgMembership, loginAs, authed } = require('./helpers');
+
+const base = '/api/v1/group-tax';
+let alpha;
+let superUser;
+let token;
+let client;
+let vendor;
+let wallet;
+let sale;
+let bill;
+let salary;
+
+beforeEach(async () => {
+  await cleanDatabase();
+  alpha = await createOrg({ name: 'Delphic Global' });
+  superUser = await createUser({ role: 'admin', withOrg: false });
+  await prisma.user.update({ where: { id: superUser.id }, data: { is_group_superadmin: true } });
+  await prisma.orgGroupMembership.create({ data: { user_id: superUser.id, org_group_id: alpha.org_group_id } });
+  const membership = await createOrgMembership(superUser.id, alpha.id, { role: 'admin' });
+  ({ access_token: token } = await loginAs(superUser));
+  const account = (type, name) => prisma.account.create({ data: { org_id: alpha.id, type, name, stage: 'active', owner_id: superUser.id, origin_owner_id: superUser.id } });
+  client = await account('client', 'Ginnar Tech');
+  vendor = await account('vendor', 'EkamNext');
+  wallet = await prisma.wallet.create({ data: { org_group_id: alpha.org_group_id, owner_org_id: alpha.id, name: 'HDFC current', currency: 'INR', purpose: 'general' } });
+  sale = await prisma.clientInvoice.create({
+    data: {
+      org_id: alpha.id, client_account_id: client.id, period_month: 9, period_year: 2026, amount: 100000, status: 'sent', invoice_number: 'INV-1', invoice_date: new Date('2026-09-10'), created_by: superUser.id,
+      line_items: { details: { subtotal: 100000, total_amount: 118000, charges: [{ label: 'GST 18%', amount: 18000 }] } },
+    },
+  });
+  bill = await prisma.vendorPurchase.create({
+    data: { org_id: alpha.id, vendor_account_id: vendor.id, bill_number: 'B-7', bill_date: new Date('2026-09-15'), period_month: 9, period_year: 2026, amount: 50000, gst_amount: 9000, tds_amount: 5000, created_by: superUser.id },
+  });
+  salary = await prisma.salaryAdjustment.create({ data: { org_id: alpha.id, org_membership_id: membership.id, kind: 'tds', amount: 2500, period_month: 9, period_year: 2026, created_by: superUser.id } });
+});
+
+afterAll(async () => { await prisma.$disconnect(); });
+
+const form = (req, fields) => {
+  for (const [k, v] of Object.entries(fields)) req.field(k, typeof v === 'object' ? JSON.stringify(v) : String(v));
+  return req;
+};
+const add = (fields) => form(authed(request(app).post(`${base}/challans`), token), { period_month: 9, period_year: 2026, paid_on: '2026-10-18', ...fields });
+const edit = (id, fields) => form(authed(request(app).patch(`${base}/challans/${id}`), token), fields);
+const get = (path, query = {}) => authed(request(app).get(`${base}${path}`), token).query(query);
+const entries = () => prisma.walletTransaction.findMany({ where: { reference_type: 'tax_challan', deleted_at: null } });
+
+describe('challan wallet and mapping', () => {
+  test('the tax, interest and late fee leave the wallet; edits keep one entry in step; removing the challan puts it back', async () => {
+    expect((await get('/wallets')).body.data).toEqual([{ id: wallet.id, name: 'HDFC current', bank_account_name: null }]);
+    const made = await add({ kind: 'gst', amount: 9000, interest_amount: 150, fee_amount: 50, challan_number: 'CPIN-1', wallet_payment: { wallet_id: wallet.id, mode: 'neft' } });
+    expect(made.status).toBe(201);
+    let rows = await entries();
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ wallet_id: wallet.id, direction: 'out', party: 'Challan CPIN-1', reference_id: made.body.data.id });
+    expect(Number(rows[0].amount)).toBe(9200);
+
+    expect((await edit(made.body.data.id, { amount: 10000 })).status).toBe(200);
+    rows = await entries();
+    expect(rows).toHaveLength(1);
+    expect(Number(rows[0].amount)).toBe(10200);
+    const listed = (await get('/challans')).body.data;
+    expect(listed.items[0]).toMatchObject({ amount: 10000, interest_amount: 150, fee_amount: 50, total_paid: 10200, wallet: { name: 'HDFC current', mode: 'neft' } });
+
+    expect((await edit(made.body.data.id, { wallet_payment: 'none' })).status).toBe(200);
+    expect(await entries()).toHaveLength(0);
+    expect((await edit(made.body.data.id, { wallet_payment: { wallet_id: wallet.id, mode: 'upi' } })).status).toBe(200);
+    expect(await entries()).toHaveLength(1);
+    expect((await authed(request(app).delete(`${base}/challans/${made.body.data.id}`), token).send({})).status).toBe(200);
+    expect(await entries()).toHaveLength(0);
+  });
+
+  test('a challan saved without a wallet, and a GST credit, move no money', async () => {
+    expect((await add({ kind: 'gst', amount: 100 })).status).toBe(201);
+    expect((await add({ kind: 'gst_credit', amount: 100, wallet_payment: { wallet_id: wallet.id, mode: 'neft' } })).status).toBe(201);
+    expect(await entries()).toHaveLength(0);
+  });
+
+  test('a GST challan pays sales GST minus vendor GST; the vendor GST counts as set off; an invoice cannot be paid twice', async () => {
+    const candidates = (await get('/challan-candidates', { kind: 'gst', period_month: 9, period_year: 2026 })).body.data.items;
+    expect(candidates.map((c) => [c.source, c.side, c.amount, c.taken_by])).toEqual([['client_invoice', 'output', 18000, null], ['vendor_purchase', 'input', 9000, null]]);
+    const mappings = candidates.map((c) => ({ source: c.source, id: c.id }));
+    const made = await add({ kind: 'gst', amount: 9000, challan_number: 'CPIN-2', mappings });
+    expect(made.status).toBe(201);
+    const [row] = (await get('/challans')).body.data.items;
+    expect(row.mapped).toEqual({ output: 18000, input: 9000, withheld: 0, net: 9000 });
+
+    const gst = (await get('/gst', { from: '2026-09', to: '2026-09' })).body.data;
+    expect(gst.totals).toMatchObject({ collected: 18000, paid: 9000, credits: 9000, balance: 0 });
+
+    const twice = await add({ kind: 'gst', amount: 1, mappings: [{ source: 'client_invoice', id: sale.id }] });
+    expect(twice.status).toBe(409);
+    expect(twice.body.message).toContain('CPIN-2');
+    // editing the same challan keeps its own records
+    expect((await edit(made.body.data.id, { mappings })).status).toBe(200);
+  });
+
+  test('TDS challans map vendor invoices and salaries to the matching kind only', async () => {
+    const vendorTds = await add({ kind: 'tds_vendor', amount: 5000, mappings: [{ source: 'vendor_purchase', id: bill.id }] });
+    expect(vendorTds.status).toBe(201);
+    expect((await add({ kind: 'tds_vendor', amount: 2500, mappings: [{ source: 'salary_tds', id: salary.id }] })).status).toBe(422);
+    const salaryTds = await add({ kind: 'tds_salary', amount: 2500, interest_amount: 25, mappings: [{ source: 'salary_tds', id: salary.id }] });
+    expect(salaryTds.status).toBe(201);
+    expect((await add({ kind: 'advance_tax', amount: 10, mappings: [{ source: 'salary_tds', id: salary.id }] })).status).toBe(422);
+    const payable = (await get('/tds-payable', { from: '2026-09', to: '2026-10' })).body.data;
+    expect(payable.employees).toMatchObject({ withheld: 2500, deposited: 2500, to_deposit: 0 });
+    expect(payable.inr).toMatchObject({ withheld: 5000, deposited: 5000, to_deposit: 0 });
+  });
+});

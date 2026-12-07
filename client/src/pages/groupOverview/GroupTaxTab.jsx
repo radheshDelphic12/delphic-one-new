@@ -11,6 +11,7 @@ import MultiSelectDropdown from '../../components/ui/MultiSelectDropdown.jsx';
 import { FIELD_INPUT } from '../../components/ui/formLayout.jsx';
 import { KpiTile, SectionHeading } from './groupUi.jsx';
 import { confirmAction, promptAction } from '../../lib/confirmAction.js';
+import ChallanMapping, { canMap } from './ChallanMapping.jsx';
 
 // Group Dashboard > GST & TDS (docs/features/GROUP-TAX-TRACKING.md): invoice-wise base / GST / TDS, TDS receivable, GST payable, vendor TDS.
 
@@ -38,7 +39,9 @@ const TAX_BADGE = { gst_tds: ['blue', 'GST + TDS'], gst: ['blue', 'GST'], tds: [
 const TDS_STATUS = { receivable: ['amber', 'Receivable'], part_received: ['blue', 'Part received'], received: ['green', 'Received'], not_deducted: ['gray', 'Not deducted yet'] };
 const INV_STATUS = { sent: ['amber', 'Unpaid'], part_paid: ['blue', 'Part paid'], paid: ['green', 'Paid'] };
 
-const get = (path, params) => apiClient.get(`/group-tax${path}`, { params }).then((r) => r.data.data);
+const PAY_MODES = [['neft', 'NEFT'], ['rtgs', 'RTGS'], ['imps', 'IMPS'], ['upi', 'UPI'], ['cheque', 'Cheque'], ['cash', 'Cash'], ['other', 'Other']];
+
+const get = (path, params) =>apiClient.get(`/group-tax${path}`, { params }).then((r) => r.data.data);
 
 function useTax(path, params, extra = '') {
   const [state, setState] = useState({ data: null, loading: true });
@@ -268,6 +271,7 @@ function ChallanDrawer({ draft, companies, onClose, onSaved }) {
   const [parties, setParties] = useState({ employees: [], vendors: [] });
   const [file, setFile] = useState(null);
   const [busy, setBusy] = useState(false);
+  const [wallets, setWallets] = useState([]);
 
   useEffect(() => {
     if (!draft) { setForm(null); setFile(null); return; }
@@ -284,8 +288,15 @@ function ChallanDrawer({ draft, companies, onClose, onSaved }) {
       org_id: draft.org_id || '',
       note: draft.note || '',
       picked: (draft.parties || []).map((p) => ({ key: `${p.kind}:${p.id}`, kind: p.kind, id: p.id, label: p.label, amount: p.amount != null ? String(p.amount) : '' })),
+      interest_amount: draft.interest_amount ? String(draft.interest_amount) : '',
+      fee_amount: draft.fee_amount ? String(draft.fee_amount) : '',
+      mapped: (draft.mappings || []).map((m) => `${m.source}:${m.id}`),
+      // a new challan asks where the money came from; an old one keeps what it has
+      wallet_id: draft.wallet?.id || (draft.id ? 'none' : ''),
+      mode: draft.wallet?.mode || 'neft',
     });
     get('/parties').then(setParties).catch(() => {});
+    get('/wallets').then(setWallets).catch(() => setWallets([]));
   }, [draft]);
 
   if (!draft || !form) return <Drawer open={false} title="" onClose={onClose} />;
@@ -300,6 +311,10 @@ function ChallanDrawer({ draft, companies, onClose, onSaved }) {
     picked: keys.map((key) => p.picked.find((x) => x.key === key) || { key, kind: key.split(':')[0], id: key.split(':')[1], label: labelOf.get(key) || key, amount: '' }),
   }));
   const credit = form.kind === 'gst_credit';
+  const totalPaid = (Number(form.amount) || 0) + (Number(form.interest_amount) || 0) + (Number(form.fee_amount) || 0);
+  const walletOptions = draft.wallet && !wallets.some((w) => w.id === draft.wallet.id) ? [draft.wallet, ...wallets] : wallets;
+  const walletChanged = form.wallet_id !== (draft.wallet?.id || 'none') || (draft.wallet && form.mode !== draft.wallet.mode);
+  const onMapped = (mapped, net) => setForm((p) => ({ ...p, mapped, ...(net !== null && net > 0 ? { amount: String(net) } : {}) }));
 
   async function save() {
     setBusy(true);
@@ -309,6 +324,10 @@ function ChallanDrawer({ draft, companies, onClose, onSaved }) {
       for (const [k, v] of Object.entries(fields)) body.append(k, v ?? '');
       body.append('parties', JSON.stringify(form.picked.map((x) => ({ kind: x.kind, id: x.id, ...(Number(x.amount) > 0 ? { amount: Number(x.amount) } : {}) }))));
       if (file) body.append('file', file);
+      body.append('interest_amount', credit ? '' : form.interest_amount);
+      body.append('fee_amount', credit ? '' : form.fee_amount);
+      body.append('mappings', JSON.stringify(canMap(form.kind) ? form.mapped.map((ref) => ({ source: ref.split(':')[0], id: ref.split(':')[1] })) : []));
+      if (!credit && form.wallet_id && (!draft.id || walletChanged)) body.append('wallet_payment', form.wallet_id === 'none' ? 'none' : JSON.stringify({ wallet_id: form.wallet_id, mode: form.mode }));
       if (draft.id) await apiClient.patch(`/group-tax/challans/${draft.id}`, body);
       else await apiClient.post('/group-tax/challans', body);
       pushSuccess(draft.id ? 'Challan updated.' : 'Challan recorded.', 'Saved');
@@ -319,7 +338,7 @@ function ChallanDrawer({ draft, companies, onClose, onSaved }) {
 
   return (
     <Drawer open onClose={onClose} title={draft.id ? 'Edit challan' : credit ? 'Record a GST credit' : 'Record a challan'} tone={draft.id ? 'edit' : 'create'} size="lg"
-      footer={<div className="flex justify-end gap-2"><button type="button" className="btn-secondary" onClick={onClose}>Cancel</button><button type="button" className="btn-primary" data-testid="challan-save" disabled={busy || !(Number(form.amount) > 0) || !form.paid_on} onClick={save}>{busy ? 'Saving…' : 'Save challan'}</button></div>}>
+      footer={<div className="flex justify-end gap-2"><button type="button" className="btn-secondary" onClick={onClose}>Cancel</button><button type="button" className="btn-primary" data-testid="challan-save" disabled={busy || !(Number(form.amount) > 0) || !form.paid_on || (!credit && !form.wallet_id)} onClick={save}>{busy ? 'Saving…' : 'Save challan'}</button></div>}>
       <div className="space-y-3" data-testid="challan-form">
         <Field label="What was deposited *">
           <select className={FIELD_INPUT} aria-label="Challan type" value={form.kind} onChange={set('kind')}>
@@ -334,7 +353,7 @@ function ChallanDrawer({ draft, companies, onClose, onSaved }) {
           </div>
         )}
         <div className="grid gap-3 sm:grid-cols-3">
-          <Field label="Amount (INR) *"><input type="number" min="0.01" step="0.01" className={FIELD_INPUT} aria-label="Challan amount" value={form.amount} onChange={set('amount')} /></Field>
+          <Field label="Tax amount (INR) *"><input type="number" min="0.01" step="0.01" className={FIELD_INPUT} aria-label="Challan amount" value={form.amount} onChange={set('amount')} /></Field>
           <Field label={credit ? 'Date *' : 'Paid on *'}><input type="date" className={FIELD_INPUT} aria-label="Paid on" value={form.paid_on} onChange={set('paid_on')} /></Field>
           <Field label="Company">
             <select className={FIELD_INPUT} aria-label="Company" value={form.org_id} onChange={set('org_id')}>
@@ -348,6 +367,31 @@ function ChallanDrawer({ draft, companies, onClose, onSaved }) {
           <Field label="Year"><input type="number" className={FIELD_INPUT} aria-label="Period year" value={form.period_year} onChange={set('period_year')} /></Field>
           <Field label="Covers"><select className={FIELD_INPUT} aria-label="Covers" value={form.covers_months} onChange={(e) => setForm((p) => ({ ...p, covers_months: Number(e.target.value) }))}><option value={1}>That month</option><option value={3}>The quarter ending that month</option></select></Field>
         </div>
+        <ChallanMapping kind={form.kind} orgId={form.org_id} month={Number(form.period_month)} year={Number(form.period_year)} covers={form.covers_months} challanId={draft.id} value={form.mapped} onChange={onMapped} />
+        {!credit && (
+          <>
+            <div className="grid gap-3 sm:grid-cols-3">
+              <Field label="Interest (INR)"><input type="number" min="0" step="0.01" className={FIELD_INPUT} aria-label="Interest" value={form.interest_amount} onChange={set('interest_amount')} /></Field>
+              <Field label="Late fee / penalty (INR)"><input type="number" min="0" step="0.01" className={FIELD_INPUT} aria-label="Late fee" value={form.fee_amount} onChange={set('fee_amount')} /></Field>
+              <Field label="Total paid"><p className="px-1 py-2 text-sm font-semibold tabular-nums text-tertiary-900" data-testid="challan-total">{money(totalPaid)}</p></Field>
+            </div>
+            <div className="grid gap-3 sm:grid-cols-3">
+              <div className="sm:col-span-2">
+                <Field label="Paid from wallet *">
+                  <select className={FIELD_INPUT} aria-label="Paid from wallet" value={form.wallet_id} onChange={set('wallet_id')}>
+                    <option value="">Choose a wallet…</option>
+                    {walletOptions.map((w) => <option key={w.id} value={w.id}>{w.name}{w.bank_account_name ? ` · ${w.bank_account_name}` : ''}</option>)}
+                    <option value="none">Do not deduct from a wallet</option>
+                  </select>
+                </Field>
+              </div>
+              {form.wallet_id && form.wallet_id !== 'none' && (
+                <Field label="How it was paid"><select className={FIELD_INPUT} aria-label="Payment mode" value={form.mode} onChange={set('mode')}>{PAY_MODES.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></Field>
+              )}
+            </div>
+            {form.wallet_id && form.wallet_id !== 'none' && <p className="text-xs text-tertiary-500">{money(totalPaid)} goes out of this wallet in Book Keeping. Removing the challan puts it back.</p>}
+          </>
+        )}
         <Field label="Who this covers (pick employees and / or vendors)">
           <MultiSelectDropdown value={form.picked.map((x) => x.key)} onChange={onPick} options={options} placeholder="Choose employees and vendors" searchPlaceholder="Search people and vendors…" emptyMessage="No employees or vendors found." />
         </Field>
@@ -381,7 +425,12 @@ function ChallanRow({ c, onEdit, onRemove, onFile }) {
       <td className={td}>{c.company}</td>
       <td className={td}>{c.period}</td>
       <td className={td}>{c.parties.length ? <span title={c.parties.map((p) => p.label).join(', ')}>{c.parties.slice(0, 2).map((p) => p.label).join(', ')}{c.parties.length > 2 ? ` +${c.parties.length - 2} more` : ''}</span> : <span className="text-tertiary-300">—</span>}</td>
-      <td className={`${tdr} font-medium`}>{money(c.amount)}</td>
+      <td className={`${tdr} font-medium`}>
+        {money(c.amount)}
+        {(c.interest_amount > 0 || c.fee_amount > 0) && <span className="block text-[11px] font-normal text-tertiary-500" data-testid="challan-extras">{c.interest_amount > 0 ? `+ ${money(c.interest_amount)} interest ` : ''}{c.fee_amount > 0 ? `+ ${money(c.fee_amount)} late fee` : ''}</span>}
+        {c.mappings?.length > 0 && <span className="block text-[11px] font-normal text-tertiary-500" title={c.mappings.map((m) => `${m.party} ${m.number || ''}: ${money(m.amount)}`).join('\n')}>{c.mappings.length} mapped{c.mapped.net !== c.amount ? ` (${money(c.mapped.net)})` : ''}</span>}
+        {c.wallet && <span className="block text-[11px] font-normal text-tertiary-500" data-testid="challan-wallet">from {c.wallet.name}</span>}
+      </td>
       <td className={`${td} whitespace-nowrap text-right`}>
         {c.has_file ? <button type="button" className="btn-ghost text-xs" onClick={() => onFile(c)}>Challan</button> : <span className="text-[11px] text-tertiary-400">no file</span>}
         <button type="button" className="btn-ghost text-xs" onClick={() => onEdit(c)}>Edit</button>
@@ -413,10 +462,11 @@ function ChallansView({ params, companies }) {
   if (loading && !data) return <Skeleton className="h-48 w-full" />;
   if (!data) return <p className="text-sm text-tertiary-500">Could not load the challans.</p>;
   const total = data.totals.reduce((s, t) => s + t.amount, 0);
+  const extra = data.totals.reduce((s, t) => s + t.interest + t.fee, 0);
   return (
     <div className="space-y-4" data-testid="tax-challans">
       <Tiles>
-        <KpiTile label="Deposited with the government" value={money(total)} icon={Landmark} theme="blue" hint={`${data.items.length} challan${data.items.length === 1 ? '' : 's'} in these months (by paid date)`} />
+        <KpiTile label="Deposited with the government" value={money(total)} icon={Landmark} theme="blue" hint={`${data.items.length} challan${data.items.length === 1 ? '' : 's'} in these months (by paid date)${extra > 0 ? ` · plus ${money(extra)} interest and late fees` : ''}`} />
         {data.totals.slice(0, 3).map((t) => <KpiTile key={t.kind} label={t.label} value={money(t.amount)} icon={FileText} theme={t.kind.startsWith('gst') ? 'purple' : t.kind.startsWith('tds') ? 'orange' : 'green'} hint={`${t.challans} challan${t.challans === 1 ? '' : 's'}`} />)}
       </Tiles>
       <div className="flex flex-wrap items-end justify-between gap-3">
@@ -482,7 +532,7 @@ function GstView({ params, companies }) {
           </tbody>
         </table>
       </div>
-      <SectionHeading title="GST on vendor invoices" hint="GST the vendors charged the group in these months. Claim it as input credit, then record it above as a credit." />
+      <SectionHeading title="GST on vendor invoices" hint="GST the vendors charged the group in these months. Tick these on a GST challan to set them off; record a separate credit only for what is not ticked on a challan." />
       <div className="overflow-x-auto rounded-xl border border-tertiary-100 bg-white shadow-card">
         <table className="min-w-full text-sm">
           <thead className="bg-canvas-muted"><tr><th className={th}>Company</th><th className={th}>Vendor</th><th className={th}>Invoice</th><th className={th}>Invoice date</th><th className={th}>Billing month</th><th className={thr}>Base</th><th className={thr}>GST</th></tr></thead>
@@ -516,7 +566,7 @@ function GstPeriodRows({ p, open, onToggle, onPay, onRemove, onFile }) {
             <p className="text-xs font-semibold text-tertiary-600">Invoices ({p.invoices.length})</p>
             <ul className="mb-2 mt-1 space-y-0.5 text-xs">{p.invoices.map((i) => <li key={i.key} className="flex justify-between"><span>{i.number || '—'} · {i.client} · {i.company} · {i.invoice_date} · base {money(i.base)}</span><b className="tabular-nums">{money(i.gst)}</b></li>)}</ul>
             {p.payments.length > 0 && <p className="text-xs font-semibold text-tertiary-600">Challans and credits</p>}
-            <ul className="mt-1 space-y-0.5 text-xs">{p.payments.map((x) => <li key={x.id} className="flex items-center justify-between"><span>{x.kind === 'credit' ? 'Credit' : 'Paid'} on {x.paid_on}{x.challan_number ? ` · challan ${x.challan_number}` : ''}{x.note ? ` · ${x.note}` : ''}{x.covers_months === 3 ? ' · quarter' : ''}</span><span className="flex items-center gap-2"><b className="tabular-nums">{money(x.amount)}</b>{x.has_file && <button type="button" className="text-primary-700 hover:underline" onClick={() => onFile(x)}>Challan</button>}<button type="button" aria-label="Remove this entry" className="text-danger-600" onClick={() => onRemove(x)}><Trash2 className="h-3.5 w-3.5" /></button></span></li>)}</ul>
+            <ul className="mt-1 space-y-0.5 text-xs">{p.payments.map((x) => <li key={x.id} className="flex items-center justify-between"><span>{x.kind === 'credit' ? 'Credit' : 'Paid'} on {x.paid_on}{x.challan_number ? ` · challan ${x.challan_number}` : ''}{x.note ? ` · ${x.note}` : ''}{x.covers_months === 3 ? ' · quarter' : ''}{x.input_credit > 0 ? ` · vendor GST ${money(x.input_credit)} set off` : ''}{x.interest_amount > 0 ? ` · interest ${money(x.interest_amount)}` : ''}{x.fee_amount > 0 ? ` · late fee ${money(x.fee_amount)}` : ''}</span><span className="flex items-center gap-2"><b className="tabular-nums">{money(x.amount)}</b>{x.has_file && <button type="button" className="text-primary-700 hover:underline" onClick={() => onFile(x)}>Challan</button>}<button type="button" aria-label="Remove this entry" className="text-danger-600" onClick={() => onRemove(x)}><Trash2 className="h-3.5 w-3.5" /></button></span></li>)}</ul>
           </td>
         </tr>
       )}
