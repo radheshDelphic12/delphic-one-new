@@ -78,7 +78,19 @@ describe('group notebook', () => {
     expect(body).toContain('https://delphic.in');
   });
 
-  test('the notebook is private: another super admin of the group sees and changes nothing of it', async () => {
+  test('a heavily styled paste (over the 100 kB default) saves; only the cleaned text counts against the page size', async () => {
+    const styled = '<p style="font-family: Calibri; margin: 0cm; line-height: 107%; color: #000">Sales pipeline</p>'.repeat(2000); // ~200 kB sent
+    const page = await post({ title: 'JD', body: styled });
+    expect(page.status).toBe(201);
+    expect(page.body.data.body).not.toMatch(/style=/);
+    expect((await patch(page.body.data.id, { body: styled })).status).toBe(200);
+
+    const tooLong = await patch(page.body.data.id, { body: `<p>${'a'.repeat(200001)}</p>` });
+    expect(tooLong.status).toBe(422);
+    expect(tooLong.body.message).toMatch(/too long/i);
+  });
+
+  test('the notebook is private:another super admin of the group sees and changes nothing of it', async () => {
     const mine = await post({ title: 'Mine', body: '<p>secret</p>' });
     expect((await get('', bToken)).body.data.pages).toEqual([]);
     expect((await get(`/${mine.body.data.id}`, bToken)).status).toBe(404);

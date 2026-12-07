@@ -195,7 +195,7 @@ router.patch('/group/tasks/:id', asyncHandler(async (req, res) => taskResult(res
 router.delete('/group/tasks/:id', asyncHandler(async (req, res) => taskResult(res, await groupTasks.remove(req.user.org_group_ids, req.user.id, req.params.id))));
 router.put('/group/tasks/:id/occurrences/:date', asyncHandler(async (req, res) => taskResult(res, await groupTasks.setDone(req.user.org_group_ids, req.user.id, req.params.id, req.params.date, req.body))));
 // Group Dashboard > Notebook: the caller's own multi-page notebook (private to them).
-const NOTEBOOK_ERRORS = { not_found: [404, 'That page was not found'], too_many_pages: [422, 'The notebook is full - delete a page you no longer need'], stale: [409, 'This page was changed somewhere else (another tab?). Reload it to see the latest text'] };
+const NOTEBOOK_ERRORS = { not_found: [404, 'That page was not found'], too_long: [422, 'This page is too long to save. Move part of the text to a new page'],too_many_pages: [422, 'The notebook is full - delete a page you no longer need'], stale: [409, 'This page was changed somewhere else (another tab?). Reload it to see the latest text'] };
 function notebookResult(res, r, status = 200) {
   if (r.error) { const [code, message] = NOTEBOOK_ERRORS[r.error] || [422, r.error]; return fail(res, code, message, r.page ? { page: r.page } : undefined); }
   return status === 201 ? respondCreated(res, r.page || r) : ok(res, r.page || r);

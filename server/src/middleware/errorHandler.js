@@ -25,5 +25,8 @@ module.exports = function errorHandler(err, req, res, next) { // eslint-disable-
   if (status >= 500) logger.error('unhandled_error', meta);
   else logger.warn('request_error', meta);
 
+  // the body parser's own wording ("request entity too large") means nothing to the person saving
+  if (err.type === 'entity.too.large') return fail(res, status, 'This is too large to save. Remove pictures or shorten the text and try again');
+
   return fail(res, status, err.message || 'Internal server error');
 };

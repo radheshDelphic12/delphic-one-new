@@ -104,6 +104,9 @@ const app = express();
 app.set('trust proxy', 1);
 app.use(helmet());
 app.use(cors({ origin: env.corsOrigin, credentials: true }));
+// Notebook pages, letter templates and policies are formatted text: pasted from Word or a web page they carry a lot of styling (stripped
+// before storing), so they need more than the 100 kB default. Registered first: the general parser below skips a body that is already read.
+app.use(['/api/v1/super-dashboard/group/notebook', '/api/v1/letters/templates', '/api/v1/policies'], express.json({ limit: '3mb' }));
 app.use(express.json());
 app.use(requestLogger);
 // Stored files are never served statically — each download is authorized

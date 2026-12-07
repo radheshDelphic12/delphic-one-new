@@ -24,7 +24,10 @@ const templateSchema = z.object({
   kind: z.string().trim().toLowerCase().min(1).max(40).default('other'),
   audience: z.enum(AUDIENCES).default('any'),
   subject: text(200).nullable().optional(),
-  body: z.string().trim().min(1, 'The letter text is empty').max(120000),
+  // the size that counts is what gets stored: styling pasted from Word is removed first
+  body: z.string().trim().min(1, 'The letter text is empty').max(2000000, 'The letter text is too long')
+    .transform((v) => (htmlText.isHtml(v) ? richText.cleanHtml(v) : v))
+    .pipe(z.string().min(1, 'The letter text is empty').max(120000, 'The letter text is too long')),
   signatory_name: text(120).nullable().optional(),
   signatory_title: text(120).nullable().optional(),
   serial_prefix: text(12).min(1).max(12).regex(/^[A-Za-z0-9-]+$/, 'The prefix can hold letters, digits and a dash').default('LTR'),

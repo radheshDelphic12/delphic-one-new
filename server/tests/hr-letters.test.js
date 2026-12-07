@@ -58,6 +58,16 @@ describe('serial numbers and fields (pure)', () => {
 });
 
 describe('templates', () => {
+  test('a template pasted from Word, far over 100 kB of styling, is saved with the styling removed', async () => {
+    const junk = '<style>p.MsoNormal{margin:0}</style>'.repeat(2000);
+    const body = `${junk}${'<p class="MsoNormal" style="mso-fareast-font-family:Calibri;text-align:justify"><span lang="EN-IN">Dear {{employee_name}}</span></p>'.repeat(1500)}`;
+    expect(body.length).toBeGreaterThan(200000);
+    const res = await offerTemplate({ body });
+    expect(res.status).toBe(201);
+    expect(res.body.data.body).not.toMatch(/Mso|style/);
+    expect((await patch(`/templates/${res.body.data.id}`, { body })).status).toBe(200);
+  });
+
   test('an admin writes a template; a serial format without a running number is refused; the fields are listed', async () => {
     expect((await offerTemplate({ serial_format: '{PREFIX}/{FY}' })).status).toBe(422);
     const res = await offerTemplate();

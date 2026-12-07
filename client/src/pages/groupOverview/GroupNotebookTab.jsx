@@ -15,6 +15,16 @@ const AUTOSAVE_MS = 900;
 const stamp = (iso) => (iso ? new Date(iso).toLocaleString(undefined, { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : '');
 const textOf = (html) => String(html || '').replace(/<[^>]*>/g, ' ').replace(/&nbsp;/g, ' ').replace(/\s+/g, ' ').trim();
 
+// Pasted text brings inline styles, classes and pictures that the server does not keep: leave them out of what is sent.
+function slimHtml(html) {
+  const doc = new DOMParser().parseFromString(String(html || ''), 'text/html');
+  doc.body.querySelectorAll('style, script, meta, link, img, svg').forEach((el) => el.remove());
+  doc.body.querySelectorAll('*').forEach((el) => {
+    [...el.attributes].forEach((a) => { if (!['href', 'target', 'rel'].includes(a.name)) el.removeAttribute(a.name); });
+  });
+  return doc.body.innerHTML.replace(/<!--[\s\S]*?-->/g, '');
+}
+
 export default function GroupNotebookTab() {
   const { pushError } = useAlerts();
   const [pages, setPages] = useState(null);
@@ -56,7 +66,7 @@ export default function GroupNotebookTab() {
     setStatus('saving');
     const run = (async () => {
       try {
-        const { data } = await apiClient.patch(`${BASE}/${current.id}`, { title: d.title, body: d.body, base_updated_at: current.updated_at });
+        const { data } = await apiClient.patch(`${BASE}/${current.id}`, { title: d.title, body: slimHtml(d.body), base_updated_at: current.updated_at });
         const saved = data.data;
         setPage((p) => (p && p.id === saved.id ? { ...p, updated_at: saved.updated_at, title: saved.title } : p));
         setPages((list) => (list ? list.map((x) => (x.id === saved.id ? { ...x, title: saved.title, snippet: textOf(d.body).slice(0, 140), updated_at: saved.updated_at } : x)) : list));

@@ -8,13 +8,15 @@ const { cleanHtml, plainText } = require('../../lib/richText');
 // refused with 'stale' instead of silently overwriting the newer text.
 
 const MAX_PAGES = 200;
-const MAX_BODY = 200000;
+const MAX_BODY = 200000; // of the cleaned text that is stored
+const MAX_RAW_BODY = 2000000; // as sent: pasted styling is removed by cleanHtml before the size above is checked
 
 const titleField = z.preprocess((v) => (typeof v === 'string' ? v.trim() : v), z.string().max(150));
-const createSchema = z.object({ title: titleField.optional(), body: z.string().max(MAX_BODY).optional() });
+const bodyField = z.string().max(MAX_RAW_BODY);
+const createSchema = z.object({ title: titleField.optional(), body: bodyField.optional() });
 const updateSchema = z.object({
   title: titleField.optional(),
-  body: z.string().max(MAX_BODY).optional(),
+  body: bodyField.optional(),
   base_updated_at: z.string().datetime().optional(), // the page's updated_at when it was loaded
 }).refine((v) => v.title !== undefined || v.body !== undefined, { message: 'Nothing to save' });
 const orderSchema = z.object({ ids: z.array(z.string().uuid()).min(1).max(MAX_PAGES) });
@@ -46,7 +48,9 @@ async function create(groupIds, userId, input) {
   const where = mine(groupIds, userId);
   if ((await prisma.groupNotebookPage.count({ where })) >= MAX_PAGES) return { error: 'too_many_pages' };
   const last = await prisma.groupNotebookPage.findFirst({ where, orderBy: { position: 'desc' }, select: { position: true } });
-  const p = await prisma.groupNotebookPage.create({ data: { ...where, title: data.title || 'Untitled page', body: cleanHtml(data.body || ''), position: (last?.position ?? -1) + 1 } });
+  const body = cleanHtml(data.body || '');
+  if (body.length > MAX_BODY) return { error: 'too_long' };
+  const p = await prisma.groupNotebookPage.create({ data: { ...where, title: data.title || 'Untitled page', body, position: (last?.position ?? -1) + 1 } });
   return { page: pageOut(p) };
 }
 
@@ -55,9 +59,11 @@ async function update(groupIds, userId, id, input) {
   const existing = await prisma.groupNotebookPage.findFirst({ where: { id, ...mine(groupIds, userId) } });
   if (!existing) return { error: 'not_found' };
   if (data.base_updated_at && new Date(data.base_updated_at).getTime() !== existing.updated_at.getTime()) return { error: 'stale', page: pageOut(existing) };
+  const body = data.body === undefined ? undefined : cleanHtml(data.body);
+  if (body !== undefined && body.length > MAX_BODY) return { error: 'too_long' };
   const p = await prisma.groupNotebookPage.update({
     where: { id },
-    data: { ...(data.title !== undefined ? { title: data.title || 'Untitled page' } : {}), ...(data.body !== undefined ? { body: cleanHtml(data.body) } : {}) },
+    data: { ...(data.title !== undefined ? { title: data.title || 'Untitled page' } : {}), ...(body !== undefined ? { body } : {}) },
   });
   return { page: pageOut(p) };
 }
