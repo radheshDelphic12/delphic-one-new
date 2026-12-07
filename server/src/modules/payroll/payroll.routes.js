@@ -115,6 +115,12 @@ router.get(
   })
 );
 
+// Payroll > OT & hours: normal and overtime hours paid, per employee, month and project (at most 12 months).
+const otMonth = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, 'Use YYYY-MM');
+const otQuery = z.object({ from: otMonth, to: otMonth, org_membership_id: z.string().uuid().optional(), department_id: z.string().uuid().optional(), team_id: z.string().uuid().optional(), account_id: z.string().uuid().optional() })
+  .refine((q) => q.from <= q.to, { message: 'The "from" month must not be after the "to" month' });
+router.get('/ot-dashboard', canMethod('financials', 'admin'), asyncHandler(async (req, res) => ok(res, await require('./otDashboard.service').otDashboard(req.user.org_id, otQuery.parse(req.query)))));
+
 router.get(
   '/attendance-salary',
   canMethod('financials', 'admin'),

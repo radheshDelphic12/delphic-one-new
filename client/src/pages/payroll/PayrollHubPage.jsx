@@ -2,11 +2,12 @@ import HubTabs from '../../components/layout/HubTabs.jsx';
 import HubHeading from '../../components/layout/HubHeading.jsx';
 import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { Banknote, CalendarCheck, Landmark, CalendarClock, DoorOpen, FileText, Pencil, Play, Plus, Printer, SlidersHorizontal, Trash2, Wallet } from 'lucide-react';
+import { Banknote, CalendarCheck, Landmark, CalendarClock, Clock, DoorOpen, FileText, Pencil, Play, Plus, Printer, SlidersHorizontal, Trash2, Wallet } from 'lucide-react';
 import AttendanceSalaryTab, { EMPTY_PEOPLE_FILTERS, PeopleFilters, cleanParams } from '../analytics/AttendanceSalaryTab.jsx';
 import SalaryAdjustmentsTab from './SalaryAdjustmentsTab.jsx';
 import SalaryPaymentsTab from './SalaryPaymentsTab.jsx';
 import PfTab from './PfTab.jsx';
+import OtDashboardTab from './OtDashboardTab.jsx';
 import RefreshRunModal from './RefreshRunModal.jsx';
 import { FnfTab, IncrementRemindersTab, PreviousDuesModal } from './PeopleExitTabs.jsx';
 import apiClient from '../../lib/apiClient.js';
@@ -803,6 +804,8 @@ const ADMIN_TABS = [
   // Salary from attendance / check-ins on each employee's calendar — what a
   // run processes (and, once the month is locked, exactly the locked figures).
   { key: 'attendance-salary', label: 'Attendance Salary', icon: CalendarCheck },
+  // Normal and overtime hours paid per employee, month and project.
+  { key: 'ot', label: 'OT & Hours', icon: Clock },
   // What each person is paid from (timesheet hours or attendance), compared before switching.
   { key: 'salary-structures', label: 'Salary Structures', icon: Wallet },
   // TDS, OT adjustment, variable pay, reimbursements and the final payable salary.
@@ -818,6 +821,7 @@ const TAB_HELP = {
   'my-payslips': 'Your salary slips, month by month.',
   'salary-payments': 'Paid and unpaid salaries by month, with transaction details.',
   'attendance-salary': 'Salary worked out from attendance for the month.',
+  ot: 'Normal hours paid and extra (overtime) hours paid, by employee, month and project.',
   'salary-structures': 'Monthly CTC and salary components for each employee.',
   runs: 'Process payroll for a month and generate payslips.',
   pf: 'Provident Fund for every employee by month, and whether it was deposited, with the challans.',
@@ -863,6 +867,7 @@ export default function PayrollHubPage() {
       {section === 'my-payslips' && <MyPayslipsTab />}
       {section === 'salary-payments' && isAdmin && <SalaryPaymentsTab filters={people} />}
       {section === 'attendance-salary' && isAdmin && <AttendanceSalaryTab people={people} endpoint="/payroll/attendance-salary" />}
+      {section === 'ot' && isAdmin && <OtDashboardTab filters={people} />}
       {section === 'salary-structures' && isAdmin && <SalaryStructuresTab filters={people} />}
       {section === 'adjustments' && isAdmin && <SalaryAdjustmentsTab />}
       {section === 'runs' && isAdmin && <PayrollRunsTab filters={people} />}
