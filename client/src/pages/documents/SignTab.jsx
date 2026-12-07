@@ -196,13 +196,13 @@ function NewRequestDrawer({ open, signers, onClose, onCreated }) {
             <span className="mt-0.5 block text-[11px] text-tertiary-500">When you attach the signed copy, it counts as this document being on file.</span>
           </label>
         )}
-        <fieldset className="space-y-2" data-testid="sign-order">
+        <fieldset className="min-w-0 space-y-2" data-testid="sign-order">
           <legend className="text-xs font-medium text-tertiary-600">Who signs it, and in which order</legend>
           <p className="text-[11px] text-tertiary-500">The document goes to the first person; only when they have signed does it go to the next. Someone who &quot;only views&quot; reads it and confirms, so the next person can go ahead.</p>
           {steps.map((s, i) => (
-            <div key={i} className="flex flex-wrap items-center gap-2 rounded-xl border border-tertiary-100 bg-canvas-muted p-2" data-testid="sign-step">
+            <div key={i} className="flex min-w-0 flex-wrap items-center gap-2 rounded-xl border border-tertiary-100 bg-canvas-muted p-2" data-testid="sign-step">
               <span className="w-5 text-center text-xs font-semibold text-tertiary-500">{i + 1}</span>
-              <select aria-label={`Person ${i + 1}`} className="min-w-0 flex-1 rounded-xl border border-tertiary-200 bg-white px-2 py-1.5 text-sm" value={s.user_id} onChange={(e) => setStep(i, { user_id: e.target.value })} data-testid={i === 0 ? 'sign-signer' : undefined}>
+              <select aria-label={`Person ${i + 1}`} className="min-w-[10rem] flex-1 rounded-xl border border-tertiary-200 bg-white px-2 py-1.5 text-sm" value={s.user_id} onChange={(e) => setStep(i, { user_id: e.target.value })} data-testid={i === 0 ? 'sign-signer' : undefined}>
                 <option value="">Choose…</option>
                 {signers.filter((x) => x.id === s.user_id || !steps.some((t) => t.user_id === x.id)).map((x) => <option key={x.id} value={x.id}>{x.name}{s.role === 'sign' && !x.has_signature ? ' (no signature yet)' : ''}</option>)}
               </select>
