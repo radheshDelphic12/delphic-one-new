@@ -6,6 +6,7 @@ import KpiCard from '../../components/ui/KpiCard.jsx';
 import Skeleton from '../../components/ui/Skeleton.jsx';
 import { inr } from '../../components/finance/CalculationLockBar.jsx';
 import { FIELD_INPUT } from '../../components/ui/formLayout.jsx';
+import useSavedState from '../../lib/useSavedState.js';
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const thisMonth = () => new Date().toLocaleDateString('en-CA').slice(0, 7);
@@ -79,8 +80,8 @@ function TeamEarnings({ params }) {
  * default). A locked month shows its locked figures; an open month is live up to today, with the salary earned so far (not the whole month's pay).
  */
 export default function EarningsProfitTab() {
-  const [from, setFrom] = useState(thisMonth());
-  const [to, setTo] = useState(thisMonth());
+  const [from, setFrom] = useSavedState('analytics.earnings.from', thisMonth());
+  const [to, setTo] = useSavedState('analytics.earnings.to', thisMonth());
   const params = useMemo(() => ({ from, to }), [from, to]);
   const { data, loading } = useLiveData(() => apiClient.get('/analytics/earnings-profit', { params }).then((r) => r.data.data), { deps: [from, to], intervalMs: 60000 });
   const t = data?.totals;

@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo } from 'react';
 import { Banknote, CalendarCheck, TrendingDown, Users } from 'lucide-react';
 import apiClient from '../../lib/apiClient.js';
 import useLiveData from '../../lib/useLiveData.js';
@@ -9,6 +9,7 @@ import SearchableSelect from '../../components/ui/SearchableSelect.jsx';
 import PeriodPicker, { currentPeriod, periodLabel } from '../../components/finance/PeriodPicker.jsx';
 import { inr } from '../../components/finance/CalculationLockBar.jsx';
 import RecordLockButton from '../../components/finance/RecordLockButton.jsx';
+import useSavedState from '../../lib/useSavedState.js';
 
 /** Employee / Department / Team filters — combinable (Payroll + Live Analytics). */
 export function PeopleFilters({ value, onChange }) {
@@ -40,8 +41,8 @@ export function cleanParams(obj) {
  * moves to Live Analytics → Locked, and the payroll run pays exactly that.
  */
 export default function AttendanceSalaryTab({ showLock = true, people: externalPeople = null, endpoint = '/analytics/salary-attendance' }) {
-  const [period, setPeriod] = useState(currentPeriod());
-  const [ownPeople, setPeople] = useState(EMPTY_PEOPLE_FILTERS);
+  const [period, setPeriod] = useSavedState('analytics.salary.period', currentPeriod());
+  const [ownPeople, setPeople] = useSavedState('analytics.salary.people', EMPTY_PEOPLE_FILTERS);
   // Payroll passes its page-level Employee / Department / Team filters in.
   const people = externalPeople || ownPeople;
   const params = useMemo(() => cleanParams({ ...period, ...people }), [period, people]);

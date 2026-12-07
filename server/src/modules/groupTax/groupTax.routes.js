@@ -104,6 +104,7 @@ const problem = (res, result) => {
 router.get('/options', asyncHandler(async (req, res) => ok(res, await service.options(req.user.org_group_ids))));
 router.get('/invoices', asyncHandler(async (req, res) => ok(res, await service.invoices(req.user.org_group_ids, rename(filters.parse(req.query))))));
 
+router.get('/summary', asyncHandler(async (req, res) => ok(res, await service.summary(req.user.org_group_ids, rename(filters.parse(req.query))))));
 router.get('/tds-receivable', asyncHandler(async (req, res) => ok(res, await service.tdsReceivable(req.user.org_group_ids, rename(filters.parse(req.query))))));
 router.post('/tds-receipts', asyncHandler(async (req, res) => {
   const result = await service.addTdsReceipt(req.user.org_group_ids, req.user, receiptSchema.parse(req.body));

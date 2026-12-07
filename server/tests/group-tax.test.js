@@ -282,6 +282,20 @@ describe('GST & TDS tracking', () => {
     expect((await prisma.auditLog.findMany({ where: { entity_type: 'group_tax' }, select: { action: true } })).map((a) => a.action).sort()).toEqual(['tax_challan_add', 'tax_challan_add', 'tax_challan_edit', 'tax_challan_remove']);
   });
 
+  test('total tax of the chosen months: GST on invoices and withheld TDS, less what was deposited for those months', async () => {
+    await seedInvoices();
+    await challan({ kind: 'gst', amount: 200000, paid_on: '2026-10-20', period_month: 9, period_year: 2026 }).expect(201);
+    await challan({ kind: 'tds_vendor', amount: 500, paid_on: '2026-10-20', period_month: 8, period_year: 2026 }).expect(201); // for August: not these months
+    const res = await get('/summary', RANGE).expect(200);
+    expect(res.body.data.lines[0]).toMatchObject({ key: 'gst', amount: 306000, deposited: 200000, balance: 106000 });
+    expect(res.body.data.lines[2]).toMatchObject({ key: 'tds_vendor', amount: 0, deposited: 0 });
+    expect(res.body.data.total).toEqual({ amount: 306000, deposited: 200000, balance: 106000 });
+    expect(res.body.data.client_tds).toBe(160000);
+    const september = await get('/summary', { from: '2026-09', to: '2026-09' }).expect(200);
+    expect(september.body.data.total).toMatchObject({ amount: 270000, deposited: 200000, balance: 70000 });
+    await get('/summary', RANGE, adminToken).expect(403);
+  });
+
   test('options list the group\'s companies; only the group superadmin can open it', async () => {
     const options = await get('/options');
     expect(options.body.data.companies.map((c) => c.name)).toEqual(['Delphic Global']);

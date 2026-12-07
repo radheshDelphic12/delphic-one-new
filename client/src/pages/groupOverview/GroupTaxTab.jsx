@@ -71,6 +71,32 @@ function RecordDrawer({ open, title, onClose, onSave, busy, children, saveLabel 
   );
 }
 
+const monthLabel = (ym) => `${MONTHS[Number(ym.slice(5, 7)) - 1]} ${ym.slice(0, 4)}`;
+
+/** All taxes of the chosen months added up; each line opens the view that lists it. */
+function TaxSummary({ params, from, to, view, onOpen }) {
+  // reloads when the view changes, so a challan just recorded is counted
+  const { data } = useTax('/summary', params, view);
+  if (!data) return null;
+  const target = { gst: 'gst', tds_salary: 'vendors', tds_vendor: 'vendors' };
+  return (
+    <div className="overflow-x-auto rounded-2xl border border-tertiary-100 bg-white shadow-card" data-testid="tax-summary">
+      <table className="min-w-full text-sm">
+        <thead className="bg-canvas-muted"><tr><th className={th}>Total tax · {from === to ? monthLabel(from) : `${monthLabel(from)} to ${monthLabel(to)}`}</th><th className={thr}>Tax amount</th><th className={thr}>Deposited / set off</th><th className={thr}>Still to pay</th></tr></thead>
+        <tbody>
+          {data.lines.map((l) => (
+            <tr key={l.key} className="cursor-pointer border-t border-tertiary-100 hover:bg-primary-50/40" onClick={() => onOpen(target[l.key])}>
+              <td className={`${td} font-medium text-primary-700`}>{l.label}</td><td className={tdr}>{money(l.amount)}</td><td className={tdr}>{money(l.deposited)}</td><td className={tdr}>{money(l.balance)}</td>
+            </tr>
+          ))}
+        </tbody>
+        <tfoot className="border-t-2 border-tertiary-200 bg-canvas-muted"><tr data-testid="tax-summary-total"><td className={`${td} font-semibold`}>Total</td><td className={`${tdr} font-semibold`}>{money(data.total.amount)}</td><td className={`${tdr} font-semibold`}>{money(data.total.deposited)}</td><td className={`${tdr} font-semibold`}>{money(data.total.balance)}</td></tr></tfoot>
+      </table>
+      <p className="border-t border-tertiary-100 px-3 py-2 text-xs text-tertiary-500">INR only. TDS deducted by clients in these months: <button type="button" className="font-medium text-primary-700 hover:underline" onClick={() => onOpen('tds')}>{money(data.client_tds)}</button> (comes back as a refund, not included above).</p>
+    </div>
+  );
+}
+
 // ---------------------------------------------------------------------------------------------------------------------------
 function InvoicesView({ params, onOpenTds }) {
   const { data, loading } = useTax('/invoices', params);
@@ -663,6 +689,7 @@ export default function GroupTaxTab() {
         )}
         {(view === 'invoices' || view === 'tds') && <div className="w-36"><label className={labelCls}>Currency</label><SearchableSelect ariaLabel="Currency" allowClear value={currency} onChange={setCurrency} options={options.currencies.map((c) => ({ value: c, label: c }))} placeholder="All" searchPlaceholder="Search…" /></div>}
       </div>
+      {from && to && <TaxSummary params={{ from, to, ...(orgId ? { org_id: orgId } : {}), ...clientBasis }} from={from} to={to} view={view} onOpen={setView} />}
       <div className="flex flex-wrap gap-1.5" role="tablist" aria-label="GST and TDS views">
         {SUBTABS.map((s) => <button key={s.key} type="button" role="tab" aria-selected={view === s.key} data-testid={`tax-view-${s.key}`} onClick={() => setView(s.key)} className={`rounded-lg border px-3 py-1.5 text-xs font-medium ${view === s.key ? 'border-yellow-300 bg-yellow-100 text-yellow-900 shadow-sm' : 'border-tertiary-100 bg-canvas-muted text-tertiary-600 hover:bg-tertiary-50'}`}>{s.label}</button>)}
       </div>

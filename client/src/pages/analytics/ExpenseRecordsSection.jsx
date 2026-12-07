@@ -7,6 +7,7 @@ import Modal from '../../components/ui/Modal.jsx';
 import RecordLockButton from '../../components/finance/RecordLockButton.jsx';
 import PeriodPicker, { currentPeriod, periodLabel } from '../../components/finance/PeriodPicker.jsx';
 import { amountText, dateText } from '../../components/finance/financePrint.js';
+import useSavedState from '../../lib/useSavedState.js';
 
 const FILTERS = [
   { key: 'all', label: 'All' },
@@ -45,8 +46,8 @@ function ExpenseView({ record, onClose }) {
  * (Unlocked → Locked). Locked expenses move to Locked and count in Financials.
  */
 export default function ExpenseRecordsSection() {
-  const [period, setPeriod] = useState(currentPeriod());
-  const [filter, setFilter] = useState('all');
+  const [period, setPeriod] = useSavedState('analytics.expenses.period', currentPeriod());
+  const [filter, setFilter] = useSavedState('analytics.expenses.filter', 'all');
   const [viewing, setViewing] = useState(null);
   const { data, loading, refresh } = useLiveData(() => apiClient.get('/analytics/expense-records', { params: period }).then((r) => r.data.data), { deps: [period.period_month, period.period_year] });
   const rows = useMemo(() => (data?.records || [])

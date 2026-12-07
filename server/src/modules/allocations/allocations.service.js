@@ -663,6 +663,52 @@ async function endingSoon(orgId, { from, to, team_id, client_account_id } = {}) 
 }
 
 /**
+ * Projects / contracts still open on the date (not completed, agreement not over) with nobody allocated on that day,
+ * with the next allocation already booked and when the last one ended.
+ */
+async function unallocatedProjects(orgId, { date, client_account_id } = {}) {
+  const day = A.toDate(date) || todayIst();
+  const [accounts, ctx] = await Promise.all([
+    prisma.account.findMany({
+      where: {
+        AND: [
+          projectListWhere(orgId),
+          client_account_id ? { client_account_id } : {},
+          { OR: [{ contract_status: null }, { contract_status: { not: 'completed' } }] },
+          { OR: [{ agreement_end_date: null }, { agreement_end_date: { gte: day } }] },
+        ],
+      },
+      select: { ...ACCOUNT_SELECT, project_cost_rates: { select: { org_membership_id: true, start_date: true, end_date: true } } },
+    }),
+    loadPeopleAndTeams(orgId),
+  ]);
+  // someone who has left no longer counts, even where the allocation was never closed
+  const staysUntil = (s) => {
+    const left = ctx.membershipsById.get(s.org_membership_id)?.left_at;
+    if (!left) return s;
+    return { ...s, end_date: s.end_date && A.toDate(s.end_date) < A.toDate(left) ? s.end_date : left };
+  };
+  const rows = [];
+  for (const a of accounts) {
+    const spans = a.project_cost_rates.filter((s) => ctx.membershipsById.has(s.org_membership_id)).map(staysUntil);
+    if (spans.some((s) => A.overlaps(s, day, day))) continue;
+    const next = spans.filter((s) => s.start_date && A.toDate(s.start_date) > day).sort((x, y) => A.toDate(x.start_date) - A.toDate(y.start_date))[0];
+    const last = spans.filter((s) => s.end_date && A.toDate(s.end_date) < day).sort((x, y) => A.toDate(y.end_date) - A.toDate(x.end_date))[0];
+    const nameOf = (s) => ctx.membershipsById.get(s.org_membership_id)?.person.name || null;
+    rows.push({
+      ...describeProject(a),
+      contract_status: a.contract_status || null,
+      not_started: Boolean(a.agreement_start_date && A.toDate(a.agreement_start_date) > day),
+      excluded_from_capacity: Boolean(a.exclude_from_capacity),
+      next_allocation: next ? { name: nameOf(next), date: ymdOrNull(next.start_date) } : null,
+      last_allocation: last ? { name: nameOf(last), date: ymdOrNull(last.end_date) } : null,
+    });
+  }
+  rows.sort((x, y) => String(x.name).localeCompare(String(y.name)));
+  return { date: A.ymd(day), projects: rows, total_open: accounts.length };
+}
+
+/**
  * Resource Allocation: every allocation span overlapping [from, to]; with no
  * range, the ones in force today plus upcoming ones. Team = the person's team
  * during the span (at its last day in range, or today).
@@ -927,6 +973,7 @@ async function periodProjects(orgId, { date, period = 'month', team_id, team_ids
 }
 
 module.exports = {
+  unallocatedProjects,
   periodProjects,
   assign,
   endAllocation,

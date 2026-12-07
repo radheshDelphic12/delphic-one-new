@@ -39,6 +39,8 @@ const endingSoonQuerySchema = z.object({
   client_account_id: uuid,
 });
 
+const unallocatedQuerySchema = z.object({ date: optionalDate, client_account_id: uuid });
+
 const resourcesQuerySchema = z.object({
   team_id: uuid,
   org_membership_id: uuid,
@@ -78,4 +80,4 @@ const teamChangeSchema = z.object({
 
 const endAllocationSchema = z.object({ end_date: optionalDate });
 
-module.exports = { settingsSchema, capacityQuerySchema, periodQuerySchema, endingSoonQuerySchema, resourcesQuerySchema, movementsQuerySchema, moveSchema, teamChangeSchema, endAllocationSchema };
+module.exports = { settingsSchema, capacityQuerySchema, periodQuerySchema, endingSoonQuerySchema, unallocatedQuerySchema, resourcesQuerySchema, movementsQuerySchema, moveSchema, teamChangeSchema, endAllocationSchema };

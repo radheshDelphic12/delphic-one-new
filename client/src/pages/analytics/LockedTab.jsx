@@ -10,6 +10,7 @@ import KpiCard from '../../components/ui/KpiCard.jsx';
 import StatusBadge from '../../components/finance/StatusBadge.jsx';
 import { MONTHS, periodLabel } from '../../components/finance/PeriodPicker.jsx';
 import { amountText, billingCalculationLines, dateText, printLockedRecord, vendorLineText } from '../../components/finance/financePrint.js';
+import useSavedState from '../../lib/useSavedState.js';
 
 const KINDS = [
   { value: '', label: 'All records' },
@@ -96,9 +97,9 @@ export default function LockedTab() {
   const { user } = useAuth();
   const { pushError } = useAlerts();
   const now = new Date();
-  const [year, setYear] = useState(now.getFullYear());
-  const [month, setMonth] = useState('');
-  const [kind, setKind] = useState('');
+  const [year, setYear] = useSavedState('analytics.locked.year', now.getFullYear());
+  const [month, setMonth] = useSavedState('analytics.locked.month', '');
+  const [kind, setKind] = useSavedState('analytics.locked.kind', '');
   const [viewing, setViewing] = useState(null);
   const params = useMemo(() => ({ period_year: year, ...(month ? { period_month: Number(month) } : {}), ...(kind ? { kind } : {}) }), [year, month, kind]);
   const { data, loading } = useLiveData(() => apiClient.get('/calculations/locked', { params }).then((r) => r.data.data), { deps: [JSON.stringify(params)] });

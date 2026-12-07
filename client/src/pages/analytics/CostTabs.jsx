@@ -11,6 +11,7 @@ import DataTable from '../../components/ui/DataTable.jsx';
 import KpiCard from '../../components/ui/KpiCard.jsx';
 import { LiveIndicator } from './LiveSalesTab.jsx';
 import ExpenseRecordsSection from './ExpenseRecordsSection.jsx';
+import useSavedState from '../../lib/useSavedState.js';
 
 const POLL_MS = 60000;
 
@@ -78,7 +79,7 @@ export function SalaryTab() {
 }
 
 export function ExpensesTab() {
-  const [months, setMonths] = useState(6);
+  const [months, setMonths] = useSavedState('analytics.expenses.months', 6);
   const { data, loading, updatedAt } = useLiveData(() => apiClient.get('/analytics/expenses', { params: { months } }).then((r) => r.data.data), { intervalMs: POLL_MS, deps: [months] });
 
   const listCols = (label, key) => [

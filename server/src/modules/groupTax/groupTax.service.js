@@ -710,6 +710,37 @@ async function tdsPayable(groupIds, { orgId, from, to, currency, basis = 'invoic
   };
 }
 
+/**
+ * Every tax of the months chosen, added up (INR): GST on the invoices, TDS withheld from salaries and vendors, what was already
+ * deposited or set off for those months and what is left. TDS the clients deducted is shown apart (it comes back as a refund).
+ */
+async function summary(groupIds, q = {}) {
+  const { orgId, from, to, basis = 'invoice' } = q;
+  const [gstData, tds, bills] = await Promise.all([
+    gst(groupIds, { orgId, from, to, basis }),
+    tdsPayable(groupIds, { orgId, from, to, basis }),
+    invoices(groupIds, { orgId, from, to, basis, currency: 'INR' }),
+  ]);
+  const { start, end } = monthRange(from, to);
+  const index = (y, m) => y * 12 + m;
+  const inMonths = (y, m) => (!start || index(y, m) >= index(start.getUTCFullYear(), start.getUTCMonth() + 1)) && (!end || index(y, m) <= index(end.getUTCFullYear(), end.getUTCMonth() + 1));
+  // TDS challans count in the month they were paid FOR
+  const challanRows = await prisma.taxChallan.findMany({ where: { org_group_id: { in: groupIds }, deleted_at: null, kind: { in: ['tds_salary', 'tds_vendor'] }, ...(orgId ? { OR: [{ org_id: orgId }, { org_id: null }] } : {}) }, select: { kind: true, amount: true, period_month: true, period_year: true } });
+  const deposited = (kind) => round2(challanRows.filter((c) => c.kind === kind && inMonths(c.period_year, c.period_month)).reduce((s, c) => s + num(c.amount), 0));
+  const line = (key, label, charged, done) => ({ key, label, amount: round2(charged), deposited: round2(done), balance: round2(charged - done) });
+  const lines = [
+    line('gst', 'GST on invoices', gstData.totals.collected, gstData.totals.paid + gstData.totals.credits),
+    line('tds_salary', 'TDS on salaries', tds.employee_rows.reduce((s, r) => s + r.tds, 0), deposited('tds_salary')),
+    line('tds_vendor', 'TDS on vendor payments', tds.rows.filter((r) => r.currency === 'INR').reduce((s, r) => s + r.tds, 0), deposited('tds_vendor')),
+  ];
+  const sum = (k) => round2(lines.reduce((s, l) => s + l[k], 0));
+  return {
+    lines,
+    total: { amount: sum('amount'), deposited: sum('deposited'), balance: sum('balance') },
+    client_tds: round2(bills.totals.find((t) => t.currency === 'INR')?.tds || 0),
+  };
+}
+
 // ---- Book Keeping > Receivables (per group, off until a group admin switches it on) -------------------------------------------------
 
 const DEFAULT_SINCE = '2026-09';
@@ -955,6 +986,7 @@ async function syncReceivableWallets(groupIds, user, { walletId, ...q } = {}) {
 }
 
 module.exports = {
+  summary,
   syncReceivableWallets,
   receivableSetting, setReceivableSetting, receivables,
   options, invoices, tdsReceivable, addTdsReceipt, removeTdsReceipt, gst, tdsPayable,

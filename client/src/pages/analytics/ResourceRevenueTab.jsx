@@ -9,6 +9,7 @@ import StatusBadge from '../../components/finance/StatusBadge.jsx';
 import PeriodPicker, { currentPeriod, periodLabel } from '../../components/finance/PeriodPicker.jsx';
 import CalculationLockBar, { inr } from '../../components/finance/CalculationLockBar.jsx';
 import { cleanParams } from './AttendanceSalaryTab.jsx';
+import useSavedState from '../../lib/useSavedState.js';
 
 const BASIS = { attendance_salary: 'salary × allocation', vendor_rate: 'vendor rate', none: 'no cost set' };
 
@@ -19,8 +20,8 @@ const BASIS = { attendance_salary: 'salary × allocation', vendor_rate: 'vendor 
  * contractor), grouped by resource with a total. Lines are never merged.
  */
 export default function ResourceRevenueTab() {
-  const [period, setPeriod] = useState(currentPeriod());
-  const [filters, setFilters] = useState({ org_membership_id: '', account_id: '', client_account_id: '', project_type: 'all' });
+  const [period, setPeriod] = useSavedState('analytics.resources.period', currentPeriod());
+  const [filters, setFilters] = useSavedState('analytics.resources.filters', { org_membership_id: '', account_id: '', client_account_id: '', project_type: 'all' });
   const [open, setOpen] = useState(() => new Set());
   const [projects, setProjects] = useState([]);
   const members = useOrgMembershipOptions(true);

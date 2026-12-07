@@ -21,6 +21,7 @@ import { cleanParams } from './AttendanceSalaryTab.jsx';
 import { BillToFields, billToPayload } from './ClientInvoices.jsx';
 import { promptAction } from '../../lib/confirmAction.js';
 import DateShortcuts from '../../components/ui/DateShortcuts.jsx';
+import useSavedState from '../../lib/useSavedState.js';
 
 const today = () => new Date().toISOString().slice(0, 10);
 
@@ -399,8 +400,8 @@ function VendorInvoicesTable({ period, refreshKey, onEdit }) {
  * Locking a vendor creates its pending vendor payment and moves it to Locked.
  */
 export default function VendorPaymentsTab() {
-  const [period, setPeriod] = useState(currentPeriod());
-  const [vendorId, setVendorId] = useState('');
+  const [period, setPeriod] = useSavedState('analytics.vendors.period', currentPeriod());
+  const [vendorId, setVendorId] = useSavedState('analytics.vendors.vendor', '');
   const [invoiceFor, setInvoiceFor] = useState(null);
   const [invoicesKey, setInvoicesKey] = useState(0);
   const [editGroup, setEditGroup] = useState(null);

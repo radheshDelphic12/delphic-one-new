@@ -7,6 +7,7 @@ import SearchableSelect from '../../components/ui/SearchableSelect.jsx';
 import PeriodPicker, { currentPeriod, periodLabel } from '../../components/finance/PeriodPicker.jsx';
 import { inr } from '../../components/finance/CalculationLockBar.jsx';
 import { ClientInvoiceDrawer } from './ClientInvoices.jsx';
+import useSavedState from '../../lib/useSavedState.js';
 
 const short = (iso) => new Date(`${iso}T00:00:00Z`).toLocaleDateString(undefined, { day: '2-digit', month: 'short', timeZone: 'UTC' });
 const rangeText = (r) => (r.from === r.to ? short(r.from) : `${short(r.from)} – ${short(r.to)}`);
@@ -41,11 +42,11 @@ function Cell({ cell, currency, onInvoice }) {
 
 /** Live Analytics → Invoice tracker: invoiced and not-invoiced billable days, project by project and month by month. */
 export default function InvoiceTrackerTab() {
-  const [period, setPeriod] = useState(currentPeriod());
-  const [months, setMonths] = useState(6);
-  const [client, setClient] = useState('');
-  const [project, setProject] = useState('');
-  const [onlyPending, setOnlyPending] = useState(false);
+  const [period, setPeriod] = useSavedState('analytics.tracker.period', currentPeriod());
+  const [months, setMonths] = useSavedState('analytics.tracker.months', 6);
+  const [client, setClient] = useSavedState('analytics.tracker.client', '');
+  const [project, setProject] = useSavedState('analytics.tracker.project', '');
+  const [onlyPending, setOnlyPending] = useSavedState('analytics.tracker.onlyPending', false);
   const [invoiceFor, setInvoiceFor] = useState(null);
 
   const params = { period_month: period.period_month, period_year: period.period_year, months };

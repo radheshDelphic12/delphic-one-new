@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { CalendarClock, Gauge, History, Save, Search, Users } from 'lucide-react';
+import { CalendarClock, Gauge, History, Save, Search, Users, UserX } from 'lucide-react';
 import apiClient from '../../lib/apiClient.js';
 import { useAlerts } from '../../lib/alerts/alertContext.jsx';
 import { apiErrorMessage } from '../../lib/alerts/apiErrorMessage.js';
@@ -17,6 +17,7 @@ const TABS = [
   { key: 'employees', label: 'Employees & Projects', icon: Users },
   { key: 'period', label: 'Allocation by Period', icon: CalendarClock },
   { key: 'ending', label: 'Projects Ending Soon', icon: CalendarClock },
+  { key: 'unallocated', label: 'Projects Without Resources', icon: UserX },
   { key: 'movements', label: 'Movement History', icon: History },
 ];
 
@@ -458,6 +459,42 @@ function EndingSoonReport() {
   );
 }
 
+/** Open projects / contracts with nobody allocated on the chosen date. */
+function UnallocatedReport() {
+  const clients = useLeadClientOptions(true);
+  const [filters, setFilters] = useState(() => ({ date: localToday(), client_account_id: '' }));
+  const [search, setSearch] = useState('');
+  const { data, loading } = useReport('/allocations/reports/unallocated-projects', filters);
+  const set = (key, value) => setFilters((f) => ({ ...f, [key]: value }));
+  const q = search.trim().toLowerCase();
+  const rows = (data?.projects || []).filter((p) => !q || [p.name, p.code, p.client_name].some((v) => String(v || '').toLowerCase().includes(q)));
+  const columns = [
+    { key: 'name', header: 'Project', render: (p) => <span><span className="font-medium text-tertiary-900">{p.name}</span>{p.code && <span className="block text-xs text-tertiary-500">{p.code}</span>}</span> },
+    { key: 'client', header: 'Client', render: (p) => p.client_name || '—' },
+    { key: 'dates', header: 'Agreement', render: (p) => <span className="text-xs">{p.agreement_start_date ? formatDay(p.agreement_start_date) : 'No start date'} → {p.agreement_end_date ? formatDay(p.agreement_end_date) : 'No end date'}</span> },
+    { key: 'state', header: 'Status', render: (p) => <span className="flex flex-wrap gap-1">{p.not_started ? <Pill tone="blue">Not started</Pill> : <Pill tone="amber">Running, no one on it</Pill>}{p.excluded_from_capacity && <Pill tone="gray">Not counted in capacity</Pill>}</span> },
+    { key: 'last', header: 'Last resource', render: (p) => (p.last_allocation ? <span className="text-xs">{p.last_allocation.name}<span className="block text-tertiary-500">until {formatDay(p.last_allocation.date)}</span></span> : <span className="text-tertiary-400">Never allocated</span>) },
+    { key: 'next', header: 'Next resource', render: (p) => (p.next_allocation ? <span className="text-xs">{p.next_allocation.name}<span className="block text-tertiary-500">from {formatDay(p.next_allocation.date)}</span></span> : <span className="text-tertiary-400">None booked</span>) },
+  ];
+  return (
+    <div className="space-y-4" data-testid="unallocated-report">
+      <div className="grid gap-3 rounded-2xl border border-tertiary-100 bg-white p-3 sm:grid-cols-2 lg:grid-cols-4">
+        <Filter label="As of date"><input type="date" value={filters.date} onChange={(e) => set('date', e.target.value)} className={dateInput} /></Filter>
+        <Filter label="Client"><SearchableSelect value={filters.client_account_id} onChange={(v) => set('client_account_id', v)} options={clients} placeholder="All clients" allowClear /></Filter>
+        <Filter label="Search">
+          <div className="relative">
+            <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-tertiary-400" />
+            <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Project, code or client" className={`${dateInput} pl-9`} />
+          </div>
+        </Filter>
+      </div>
+      {data && <p className="text-sm text-tertiary-700"><b>{data.projects.length}</b> of {data.total_open} open projects have no resource on {formatDay(data.date)}.</p>}
+      <DataTable columns={columns} rows={rows} loading={loading} emptyLabel="Every open project has someone allocated." />
+      <p className="text-xs text-tertiary-500">Open = not marked completed and the agreement has not ended. Allocate people under Finance → Projects.</p>
+    </div>
+  );
+}
+
 function MovementReport() {
   const teams = useTeamOptions(true);
   const people = useOrgMembershipOptions(true);
@@ -504,6 +541,7 @@ export default function CapacityPage() {
       {tab === 'employees' && <EmployeeProjectsReport />}
       {tab === 'period' && <PeriodReport />}
       {tab === 'ending' && <EndingSoonReport />}
+      {tab === 'unallocated' && <UnallocatedReport />}
       {tab === 'movements' && <MovementReport />}
     </div>
   );

@@ -16,6 +16,7 @@ import CalculationLockBar, { inr } from '../../components/finance/CalculationLoc
 import RecordLockButton from '../../components/finance/RecordLockButton.jsx';
 import { ClientInvoiceDrawer, ClientInvoicesTable, GenerateInvoiceButton } from './ClientInvoices.jsx';
 import BillingAdjustmentDrawer from './BillingAdjustmentDrawer.jsx';
+import useSavedState from '../../lib/useSavedState.js';
 
 const dayLabel = (iso) => new Date(`${iso}T00:00:00Z`).toLocaleDateString(undefined, { weekday: 'short', day: '2-digit', month: 'short', timeZone: 'UTC' });
 const hrs = (n) => (n ? `${n}h` : '0');
@@ -134,8 +135,8 @@ function ProjectMonthDrawer({ row, filters, onClose, onChanged, onInvoice }) {
  * month is shown from its locked version.
  */
 export default function BillingSalesTab() {
-  const [period, setPeriod] = useState({ ...currentPeriod(), period: 'month' });
-  const [filters, setFilters] = useState({ project_type: 'all', client_account_id: '', account_id: '', org_membership_id: '', status: 'all', invoice_status: 'all', billing_type: 'all', include_overtime: 'true', date_from: '', date_to: '' });
+  const [period, setPeriod] = useSavedState('analytics.sales.period', { ...currentPeriod(), period: 'month' });
+  const [filters, setFilters] = useSavedState('analytics.sales.filters', { project_type: 'all', client_account_id: '', account_id: '', org_membership_id: '', status: 'all', invoice_status: 'all', billing_type: 'all', include_overtime: 'true', date_from: '', date_to: '' });
   const [openRow, setOpenRow] = useState(null);
   const [invoiceFor, setInvoiceFor] = useState(null);
   const [adjustFor, setAdjustFor] = useState(null);
