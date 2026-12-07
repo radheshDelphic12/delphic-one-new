@@ -30,8 +30,11 @@ export function TenantForm({ initial, saving, onSubmit, onCancel }) {
 
 /** New lease for a unit. `units` is [{ id, name, property? }] to pick from, or pass `unit` to fix it. */
 export function LeaseForm({ initial, tenants, units, unit, saving, onSubmit, onCancel, onNewTenant }) {
+  // An ended lease can still be corrected: the day it ended, the deposit, the payment method, the notes. Its rent and due day are fixed
+  // (the dues already ran on them) and the lease cannot be ended again, so those fields are read only.
+  const ended = initial?.status === 'ended';
   const [v, setV] = useState(initial
-    ? { tenant_id: initial.tenant_id, unit_id: initial.unit_id, start_date: String(initial.start_date).slice(0, 10), end_date: initial.end_date ? String(initial.end_date).slice(0, 10) : '', monthly_rent: initial.monthly_rent, security_deposit: initial.security_deposit ?? '', due_day: initial.due_day, payment_method: initial.payment_method || '', notes: initial.notes || '' }
+    ? { tenant_id: initial.tenant_id, unit_id: initial.unit_id, start_date: String(initial.start_date).slice(0, 10), end_date: initial.end_date ? String(initial.end_date).slice(0, 10) : '', ended_on: initial.ended_on ? String(initial.ended_on).slice(0, 10) : '', monthly_rent: initial.monthly_rent, security_deposit: initial.security_deposit ?? '', due_day: initial.due_day, payment_method: initial.payment_method || '', notes: initial.notes || '' }
     : { tenant_id: '', unit_id: unit?.id || '', start_date: today(), end_date: '', monthly_rent: '', security_deposit: '', due_day: 1, payment_method: '', notes: '' });
   const set = (key) => (e) => setV((cur) => ({ ...cur, [key]: e.target.value }));
   return (
@@ -40,6 +43,7 @@ export function LeaseForm({ initial, tenants, units, unit, saving, onSubmit, onC
         e.preventDefault();
         const body = toBody({ ...v, due_day: Number(v.due_day) }, { numbers: ['monthly_rent', 'security_deposit'] });
         if (initial) { delete body.tenant_id; delete body.unit_id; delete body.start_date; }
+        if (ended) { delete body.end_date; delete body.monthly_rent; delete body.due_day; } else delete body.ended_on;
         onSubmit(body);
       }}
       className="space-y-4"
@@ -55,15 +59,17 @@ export function LeaseForm({ initial, tenants, units, unit, saving, onSubmit, onC
           <label className={labelCls}>Unit<select className={inputCls} value={v.unit_id} onChange={set('unit_id')} required disabled={Boolean(initial)}><option value="">Select a unit…</option>{units.map((u) => <option key={u.id} value={u.id}>{u.property ? `${u.property} · ` : ''}{u.name}</option>)}</select></label>
         )}
         <label className={labelCls}>Lease start<input type="date" className={inputCls} value={v.start_date} onChange={set('start_date')} required disabled={Boolean(initial)} /></label>
-        <label className={labelCls}>Lease end (optional)<input type="date" className={inputCls} min={v.start_date} value={v.end_date} onChange={set('end_date')} /></label>
-        <label className={labelCls}>Monthly rent (₹)<input type="number" min="1" className={inputCls} value={v.monthly_rent} onChange={set('monthly_rent')} required /></label>
+        {ended
+          ? <label className={labelCls}>Lease ended on<input type="date" className={inputCls} min={v.start_date} value={v.ended_on} onChange={set('ended_on')} required /></label>
+          : <label className={labelCls}>Lease end (optional)<input type="date" className={inputCls} min={v.start_date} value={v.end_date} onChange={set('end_date')} /></label>}
+        <label className={labelCls}>Monthly rent (₹)<input type="number" min="1" className={inputCls} value={v.monthly_rent} onChange={set('monthly_rent')} required disabled={ended} /></label>
         <label className={labelCls}>Security deposit (₹)<input type="number" min="0" className={inputCls} value={v.security_deposit} onChange={set('security_deposit')} /></label>
-        <label className={labelCls}>Rent due on day of month<input type="number" min="1" max="28" className={inputCls} value={v.due_day} onChange={set('due_day')} required /></label>
+        <label className={labelCls}>Rent due on day of month<input type="number" min="1" max="28" className={inputCls} value={v.due_day} onChange={set('due_day')} required disabled={ended} /></label>
         <label className={labelCls}>Usual payment method<select className={inputCls} value={v.payment_method} onChange={set('payment_method')}><option value="">Not set</option>{PAYMENT_METHODS.map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}</select></label>
         <label className={`${labelCls} sm:col-span-2`}>Notes<textarea className={inputCls} rows={2} value={v.notes} onChange={set('notes')} maxLength={2000} /></label>
       </Section>
-      <p className="text-xs text-tertiary-500">Rent dues are created automatically every month from the start date. The due day can be 1 to 28.</p>
-      <Actions saving={saving} onCancel={onCancel} label="Create lease" />
+      <p className="text-xs text-tertiary-500">{ended ? 'This lease has ended. You can correct the day it ended, the deposit, the payment method and the notes; the rent and due day stay as they were because the dues already ran on them. A later end day adds the dues of the extra months; an earlier one removes unpaid dues after it.' : 'Rent dues are created automatically every month from the start date. The due day can be 1 to 28.'}</p>
+      <Actions saving={saving} onCancel={onCancel} label={initial ? 'Save changes' : 'Create lease'} />
     </form>
   );
 }

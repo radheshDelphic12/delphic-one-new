@@ -552,7 +552,7 @@ export default function ZephyrPropertyDetailPage() {
           {leases.length === 0 ? <Empty>No leases for this property yet.</Empty> : (
             <div className={`${card} overflow-x-auto p-0 md:p-0`}>
               <table className="w-full text-left text-sm">
-                <thead className="border-b bg-primary-50/60 text-xs uppercase tracking-wide text-tertiary-500"><tr><th className="px-4 py-2.5">Tenant</th><th className="px-4 py-2.5">Unit</th><th className="px-4 py-2.5">Period</th><th className="px-4 py-2.5 text-right">Rent</th><th className="px-4 py-2.5 text-right">Deposit</th><th className="px-4 py-2.5">Status</th><th className="w-24" /></tr></thead>
+                <thead className="border-b bg-primary-50/60 text-xs uppercase tracking-wide text-tertiary-500"><tr><th className="px-4 py-2.5">Tenant</th><th className="px-4 py-2.5">Unit</th><th className="px-4 py-2.5">Period</th><th className="px-4 py-2.5 text-right">Rent</th><th className="px-4 py-2.5 text-right">Deposit</th><th className="px-4 py-2.5">Status</th><th className="w-32" /></tr></thead>
                 <tbody className="divide-y">
                   {leases.map((l) => (
                     <tr key={l.id}>
@@ -562,7 +562,7 @@ export default function ZephyrPropertyDetailPage() {
                       <td className="px-4 py-2.5 text-right tabular-nums">{rupees(l.monthly_rent)}</td>
                       <td className="px-4 py-2.5 text-right tabular-nums">{rupees(l.security_deposit)}</td>
                       <td className="px-4 py-2.5"><Pill tone={l.status === 'active' ? 'green' : 'gray'}>{l.status === 'active' ? 'Active' : 'Ended'}</Pill></td>
-                      <td className="px-2 text-right">{canRent && l.status === 'active' && <><button type="button" className="rounded-lg px-2 py-1 text-xs font-medium text-primary-700 hover:bg-primary-50" onClick={() => setDrawer({ kind: 'lease', lease: l })}>Edit</button><button type="button" className="rounded-lg px-2 py-1 text-xs font-medium text-danger-600 hover:bg-danger-50" onClick={() => endLease(l)}>End lease</button></>}</td>
+                      <td className="px-2 text-right">{canRent && <><button type="button" className="rounded-lg px-2 py-1 text-xs font-medium text-primary-700 hover:bg-primary-50" onClick={() => setDrawer({ kind: 'lease', lease: l })}>Edit</button>{l.status === 'active' && <button type="button" className="rounded-lg px-2 py-1 text-xs font-medium text-danger-600 hover:bg-danger-50" onClick={() => endLease(l)}>End lease</button>}</>}</td>
                     </tr>
                   ))}
                 </tbody>

@@ -85,6 +85,44 @@ describe('zephyr tenants and leases (R4)', () => {
     expect((await a.get('/audit?entity=lease')).body.data.map((r) => r.action)).toEqual(expect.arrayContaining(['create', 'end']));
   });
 
+  test('an ended lease can still be corrected: end date, deposit, method, notes (not rent)', async () => {
+    const { org, token } = await setupZephyr();
+    const a = api(token);
+    const w = await world(a, org);
+    const lease = (await a.post('/leases', { tenant_id: w.tenant.id, unit_id: w.unit3.id, start_date: `${monthOffset(-3)}-01`, monthly_rent: 30000, security_deposit: 60000 })).body.data;
+    await a.post(`/leases/${lease.id}/end`, { ended_on: `${monthOffset(-2)}-20` });
+    // still running leases cannot take an end date through edit
+    const running = (await a.post('/leases', { tenant_id: w.tenant.id, unit_id: w.unit4.id, start_date: day(0), monthly_rent: 1000 })).body.data;
+    expect((await a.patch(`/leases/${running.id}`, { ended_on: day(0) })).status).toBe(409);
+
+    // deposit, method and notes
+    const edited = await a.patch(`/leases/${lease.id}`, { security_deposit: 90000, payment_method: 'upi', notes: 'Deposit topped up' });
+    expect(edited.status).toBe(200);
+    expect(edited.body.data).toMatchObject({ status: 'ended', security_deposit: 90000, payment_method: 'upi', notes: 'Deposit topped up' });
+    // rent and due day of an ended lease stay as they were
+    expect((await a.patch(`/leases/${lease.id}`, { monthly_rent: 1 })).status).toBe(409);
+    expect((await a.patch(`/leases/${lease.id}`, { due_day: 5 })).status).toBe(409);
+
+    // the end day was entered wrong: moving it later brings the dues of the extra months, still an ended lease
+    const later = await a.patch(`/leases/${lease.id}`, { ended_on: `${monthOffset(-1)}-10` });
+    expect(later.status).toBe(200);
+    expect(later.body.data.ended_on).toBe(`${monthOffset(-1)}-10`);
+    expect(later.body.data.dues.map((d) => d.period).sort()).toEqual([monthOffset(-3), monthOffset(-2), monthOffset(-1)]);
+    // earlier again: unpaid dues after it go, a month with rent received cannot be dropped
+    const earlier = await a.patch(`/leases/${lease.id}`, { ended_on: `${monthOffset(-2)}-25` });
+    expect(earlier.body.data.dues.map((d) => d.period).sort()).toEqual([monthOffset(-3), monthOffset(-2)]);
+    const due = earlier.body.data.dues.find((d) => d.period === monthOffset(-2));
+    expect((await a.post(`/rent/dues/${due.id}/payments`, { amount: 1000, paid_on: day(-1), method: 'cash' })).status).toBe(201);
+    expect((await a.patch(`/leases/${lease.id}`, { ended_on: `${monthOffset(-3)}-25` })).status).toBe(409);
+    // before the lease started
+    expect((await a.patch(`/leases/${lease.id}`, { ended_on: `${monthOffset(-4)}-25` })).status).toBe(422);
+    // a later end day that runs into another lease of the unit is refused
+    const next = await a.post('/leases', { tenant_id: w.tenant.id, unit_id: w.unit3.id, start_date: `${monthOffset(-1)}-01`, monthly_rent: 35000 });
+    expect(next.status).toBe(201);
+    expect((await a.patch(`/leases/${lease.id}`, { ended_on: `${monthOffset(-1)}-15` })).status).toBe(409);
+    expect((await a.get('/audit?entity=lease')).body.data.map((r) => r.action)).toEqual(expect.arrayContaining(['end_date_change', 'update']));
+  });
+
   test('a new rent applies to unpaid dues from this month on and is audited', async () => {
     const { org, token } = await setupZephyr();
     const a = api(token);

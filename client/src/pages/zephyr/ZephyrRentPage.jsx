@@ -266,10 +266,10 @@ export default function ZephyrRentPage() {
                 { key: 'rent', header: 'Monthly rent', render: (r) => <span className="tabular-nums">{rupees(r.monthly_rent)}</span> },
                 { key: 'due', header: 'Due day', render: (r) => r.due_day },
                 { key: 'status', header: 'Status', render: (r) => <Pill tone={r.status === 'active' ? 'green' : 'gray'}>{r.status === 'active' ? 'Active' : 'Ended'}</Pill> },
-                { key: 'x', header: '', render: (r) => canEdit && r.status === 'active' && (
+                { key: 'x', header: '', render: (r) => canEdit && (
                   <span className="inline-flex gap-1">
                     <button type="button" className="rounded-lg px-2 py-1 text-xs font-medium text-primary-700 hover:bg-primary-50" onClick={() => setDrawer({ kind: 'lease', lease: r })}>Edit</button>
-                    <button type="button" className="rounded-lg px-2 py-1 text-xs font-medium text-danger-600 hover:bg-danger-50" onClick={() => endLease(r)}>End lease</button>
+                    {r.status === 'active' && <button type="button" className="rounded-lg px-2 py-1 text-xs font-medium text-danger-600 hover:bg-danger-50" onClick={() => endLease(r)}>End lease</button>}
                   </span>
                 ) },
               ]}

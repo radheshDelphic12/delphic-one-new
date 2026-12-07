@@ -37,7 +37,8 @@ const leaseFields = {
   notes: text(2000),
 };
 const leaseCreateSchema = z.object({ ...leaseFields, security_deposit: leaseFields.security_deposit.default(0), due_day: leaseFields.due_day.default(1) });
-const leaseUpdateSchema = z.object({ end_date: leaseFields.end_date, monthly_rent: leaseFields.monthly_rent, security_deposit: leaseFields.security_deposit, due_day: leaseFields.due_day, payment_method: leaseFields.payment_method, notes: leaseFields.notes }).partial();
+// ended_on only applies to an ended lease: it corrects the day the lease really ended.
+const leaseUpdateSchema = z.object({ end_date: leaseFields.end_date, ended_on: dateStr, monthly_rent: leaseFields.monthly_rent, security_deposit: leaseFields.security_deposit, due_day: leaseFields.due_day, payment_method: leaseFields.payment_method, notes: leaseFields.notes }).partial();
 const leaseEndSchema = z.object({ ended_on: dateStr.optional(), reason: text(500) });
 const paymentSchema = z.object({
   amount: z.coerce.number().positive().max(1e13),
@@ -207,10 +208,49 @@ async function getLease(orgId, id) {
   return { lease: { ...leaseOut(l), dues: dues.map((d) => dueOut(d)) } };
 }
 
+// An ended lease can still be corrected: the day it ended, the security deposit, the usual payment method and the notes. Its rent and due day
+// stay as they were (the dues already ran on them), and the unit is only ever freed by ending the lease.
+async function updateEndedLease(orgId, actorId, before, input) {
+  if (input.monthly_rent !== undefined || input.due_day !== undefined) return { error: 'lease_ended_rent' };
+  const { ended_on, end_date, monthly_rent, due_day, ...rest } = input;
+  const oldEnd = dayOf(before.ended_on);
+  const data = { ...rest };
+  if (ended_on !== undefined && ended_on !== oldEnd) {
+    if (ended_on < dayOf(before.start_date)) return { error: 'bad_dates' };
+    const others = await prisma.zxLease.findMany({ where: { org_id: orgId, unit_id: before.unit_id, deleted_at: null, NOT: { id: before.id } } });
+    const clashes = others.some((l) => {
+      const ls = dayOf(l.start_date);
+      const le = (l.status === 'ended' ? dayOf(l.ended_on) || dayOf(l.end_date) : dayOf(l.end_date)) || '9999-12-31';
+      return dayOf(before.start_date) <= le && ended_on >= ls;
+    });
+    if (clashes) return { error: 'lease_overlap' };
+    const after = ended_on.slice(0, 7);
+    // rent already received for a month after the new end cannot be dropped: say so instead of losing the payment
+    if (oldEnd && after < oldEnd.slice(0, 7)) {
+      const paid = await prisma.zxRentDue.count({ where: { lease_id: before.id, org_id: orgId, period: { gt: after }, OR: [{ paid_amount: { gt: 0 } }, { waived: true }] } });
+      if (paid) return { error: 'paid_dues_after_end' };
+    }
+    data.ended_on = toDate(ended_on);
+    await prisma.$transaction(async (tx) => {
+      await tx.zxLease.update({ where: { id: before.id }, data });
+      await tx.zxRentDue.deleteMany({ where: { lease_id: before.id, org_id: orgId, period: { gt: after }, paid_amount: 0, waived: false } });
+    });
+    // a later end day brings the dues of the extra months
+    await generateForLease(orgId, { ...before, ...data });
+    await addEvent(prisma, orgId, actorId, { property_id: before.property_id, unit_id: before.unit_id, kind: 'rent', event_date: ended_on, title: 'Lease end date corrected', source_type: 'lease', source_id: before.id, notes: `Was ${oldEnd || 'not set'}` });
+    await writeAudit(null, { orgId, actorId, entity: 'lease', entityId: before.id, action: 'end_date_change', before: { ended_on: oldEnd }, after: { ended_on } });
+  } else if (Object.keys(data).length) {
+    await prisma.zxLease.update({ where: { id: before.id }, data });
+  }
+  if (Object.keys(rest).length) await writeAudit(null, { orgId, actorId, entity: 'lease', entityId: before.id, action: 'update', before: { security_deposit: num(before.security_deposit), payment_method: before.payment_method }, after: rest });
+  return getLease(orgId, before.id);
+}
+
 async function updateLease(orgId, actorId, id, input) {
   const before = await prisma.zxLease.findFirst({ where: { id, org_id: orgId, deleted_at: null } });
   if (!before) return { error: 'not_found' };
-  if (before.status === 'ended') return { error: 'lease_ended' };
+  if (before.status === 'ended') return updateEndedLease(orgId, actorId, before, input);
+  if (input.ended_on !== undefined) return { error: 'lease_not_ended' };
   const end = input.end_date !== undefined ? input.end_date : dayOf(before.end_date);
   if (end && end < dayOf(before.start_date)) return { error: 'bad_dates' };
   if (input.end_date !== undefined && (await overlapping(orgId, before.unit_id, dayOf(before.start_date), end, id))) return { error: 'lease_overlap' };
