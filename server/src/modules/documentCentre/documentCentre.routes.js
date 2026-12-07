@@ -44,6 +44,10 @@ const ERRORS = {
   not_signed: [409, 'This document is not signed yet'],
   no_entity: [409, 'This request is not tagged to a client, vendor or employee'],
   already_attached: [409, 'The signed copy is already attached'],
+  view_only_step: [409, 'Your step is only to read this and confirm. Press "I have seen it"'],
+  not_a_viewer: [409, 'Your step is to sign this, not only to read it'],
+  no_signing_step: [422, 'Add at least one person who signs'],
+  duplicate_step: [422, 'Each person can be in the order only once'],
 };
 const problem = (res, r) => { const [status, message] = ERRORS[r.error] || [400, 'Bad request']; return fail(res, status, message); };
 
@@ -72,7 +76,7 @@ router.put('/signatures/me', maySign, asyncHandler(async (req, res) => {
   return r.error ? problem(res, r) : ok(res, r);
 }));
 router.delete('/signatures/me', maySign, asyncHandler(async (req, res) => ok(res, await service.clearMySignature(req.user.org_id, req.user.id))));
-router.get('/signers', mayView, asyncHandler(async (req, res) => ok(res, await service.listSigners(req.user.org_id))));
+router.get('/signers', mayView, asyncHandler(async (req, res) => ok(res, await service.listSigners(req.user.org_id, { all: req.query.all === '1' }))));
 
 // ---- signing requests ----------------------------------------------------------------------------------------------------
 fs.mkdirSync(service.signingDir(), { recursive: true });
@@ -106,6 +110,12 @@ router.get('/sign-requests/:id/original', mayView, asyncHandler(async (req, res)
   res.set({ 'Cache-Control': 'private, no-store' });
   return res.download(r.path, r.name);
 }));
+router.get('/sign-requests/:id/current', mayView, asyncHandler(async (req, res) => {
+  const r = await service.currentFile(req.user.org_id, req.user, z.string().uuid().parse(req.params.id), decide);
+  if (r.error) return problem(res, r);
+  res.set({ 'Cache-Control': 'private, no-store' });
+  return res.download(r.path, r.name);
+}));
 router.get('/sign-requests/:id/signed', mayView, asyncHandler(async (req, res) => {
   const r = await service.signedFile(req.user.org_id, req.user, z.string().uuid().parse(req.params.id), decide);
   if (r.error) return problem(res, r);
@@ -120,6 +130,10 @@ router.post('/sign-requests/:id/sign', maySign, asyncHandler(async (req, res) =>
 router.post('/sign-requests/:id/sign-and-send', maySign, asyncHandler(async (req, res) => {
   const r = await require('../letters/letterSend.service').signAndSend(req.user.org_id, req.user, z.string().uuid().parse(req.params.id));
   return r.error ? problem(res, r) : ok(res, r);
+}));
+router.post('/sign-requests/:id/seen', maySign, asyncHandler(async (req, res) => {
+  const r = await service.seen(req.user.org_id, req.user, z.string().uuid().parse(req.params.id));
+  return r.error ? problem(res, r) : ok(res, r.request);
 }));
 router.post('/sign-requests/:id/decline', maySign, asyncHandler(async (req, res) => {
   const { reason } = z.object({ reason: z.string().trim().min(3, 'Say why').max(500) }).parse(req.body || {});

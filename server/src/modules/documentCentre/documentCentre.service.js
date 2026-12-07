@@ -313,12 +313,18 @@ async function clearCompanyStamp(orgId) {
   return { removed: true };
 }
 
-/** Everyone who can be asked to sign: people in this company who have a signature, and whether they have set one up. */
-async function listSigners(orgId) {
+/** Everyone who can be asked to sign: people in this company who have a signature. With `all`, every active person of the company (someone who only
+ *  views and confirms needs no signature), each with whether they have set a signature up. */
+async function listSigners(orgId, { all = false } = {}) {
   const sigs = await prisma.userSignature.findMany({ where: { org_id: orgId }, select: { user_id: true } });
-  const ids = sigs.map((s) => s.user_id);
-  const users = ids.length ? await prisma.user.findMany({ where: { id: { in: ids } }, select: { id: true, name: true } }) : [];
-  return users.sort((a, b) => a.name.localeCompare(b.name)).map((u) => ({ id: u.id, name: u.name, has_signature: true }));
+  const have = new Set(sigs.map((s) => s.user_id));
+  let ids = [...have];
+  if (all) {
+    const members = await prisma.orgMembership.findMany({ where: { org_id: orgId }, select: { person_id: true } });
+    ids = [...new Set([...ids, ...members.map((m) => m.person_id)])];
+  }
+  const users = ids.length ? await prisma.user.findMany({ where: { id: { in: ids } }, select: { id: true, name: true, active: true } }) : [];
+  return users.filter((u) => have.has(u.id) || u.active !== false).sort((a, b) => a.name.localeCompare(b.name)).map((u) => ({ id: u.id, name: u.name, has_signature: have.has(u.id) }));
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------
@@ -330,9 +336,14 @@ const requestMeta = z.object({
   entity_type: z.enum(['account', 'org_membership', 'project_vendor_invoice']).optional(),
   entity_id: z.string().uuid().optional(),
   doc_type: z.string().trim().max(80).optional(),
-  signer_user_id: z.string().uuid(),
+  // one signer (the old way), or the people in the order they act: role sign (places a signature) or view (reads it and confirms)
+  signer_user_id: z.string().uuid().optional(),
+  steps: z.preprocess((v) => {
+    if (typeof v === 'string') { if (!v.trim()) return undefined; try { return JSON.parse(v); } catch { return v; } }
+    return v;
+  }, z.array(z.object({ user_id: z.string().uuid(), role: z.enum(['sign', 'view']).default('sign') })).min(1).max(10).optional()),
   note: z.string().trim().max(1000).optional(),
-});
+}).refine((m) => m.signer_user_id || m.steps?.length, { message: 'Choose who signs', path: ['signer_user_id'] });
 
 const placementSchema = z.object({
   page: z.coerce.number().int().min(1).max(2000),
@@ -347,8 +358,17 @@ const signBody = z.object({ placements: z.array(placementSchema).min(1, 'Place t
 
 const isManager = (user, decide) => user.role === 'admin' || decide(user, 'documents.manage') === true;
 
+/** The people on a request in order. A request made before sequences existed (or a letter) has the one signer. */
+function stepsOf(r) {
+  if (Array.isArray(r.steps) && r.steps.length) return r.steps;
+  return [{ user_id: r.signer_user_id, role: 'sign', status: r.status === 'signed' ? 'done' : r.status === 'declined' ? 'declined' : 'pending', at: r.signed_at || null }];
+}
 function viewRequest(r, names, { stale = false } = {}) {
+  const steps = stepsOf(r);
+  const idx = r.step_index || 0;
   return {
+    steps: steps.map((s, i) => ({ user: { id: s.user_id, name: names.get(s.user_id) || null }, role: s.role, status: s.status, at: s.at || null, current: r.status === 'pending' && i === idx })),
+    step_role: r.status === 'pending' ? (steps[idx]?.role || 'sign') : null,
     id: r.id, title: r.title, tag_kind: r.tag_kind, entity_type: r.entity_type, entity_id: r.entity_id, entity_name: r.entity_name, doc_type: r.doc_type, note: r.note,
     original_name: r.original_name, original_size: r.original_size, original_available: !r.original_deleted_at,
     status: r.status, signer: { id: r.signer_user_id, name: names.get(r.signer_user_id) || null }, requested_by: { id: r.requested_by, name: names.get(r.requested_by) || null },
@@ -358,7 +378,7 @@ function viewRequest(r, names, { stale = false } = {}) {
   };
 }
 async function namesOf(rows) {
-  const ids = [...new Set(rows.flatMap((r) => [r.signer_user_id, r.requested_by]).filter(Boolean))];
+  const ids = [...new Set(rows.flatMap((r) => [r.signer_user_id, r.requested_by, ...stepsOf(r).map((s) => s.user_id)]).filter(Boolean))];
   const users = ids.length ? await prisma.user.findMany({ where: { id: { in: ids } }, select: { id: true, name: true } }) : [];
   return new Map(users.map((u) => [u.id, u.name]));
 }
@@ -390,6 +410,14 @@ async function mailSigning(orgId, toUserId, subject, lines) {
   } catch { /* an email problem never blocks signing */ }
 }
 
+/** Tell the person whose turn it is: a signer is asked to sign, a viewer to read it and confirm. */
+async function mailTurn(orgId, r, step, fromName, entityName) {
+  const about = `"${r.title}"${entityName || r.entity_name ? ` (${entityName || r.entity_name})` : ''}`;
+  const note = r.note ? [`Note: ${r.note}`] : [];
+  if (step.role === 'view') return mailSigning(orgId, step.user_id, `Please review: ${r.title}`, [`${fromName || 'A colleague'} sent ${about} for you to read and confirm.`, ...note, 'Open Documents > Sign documents, read it and press "I have seen it" so the next person can go ahead.']);
+  return mailSigning(orgId, step.user_id, `Please sign: ${r.title}`, [`${fromName || 'A colleague'} asked you to sign ${about}.`, ...note, 'Open Documents > Sign documents, place your signature and finish.']);
+}
+
 async function createRequest(orgId, user, meta, file) {
   if (!file) return { error: 'file_required' };
   const disk = storage.diskReport();
@@ -403,8 +431,12 @@ async function createRequest(orgId, user, meta, file) {
     pages = doc.getPageCount();
   } catch { return { error: 'unreadable_pdf' }; }
   if (!pages) return { error: 'unreadable_pdf' };
-  const signer = await prisma.orgMembership.findFirst({ where: { person_id: meta.signer_user_id, org_id: orgId }, select: { id: true } });
-  if (!signer) return { error: 'signer_not_found' };
+  const list = meta.steps?.length ? meta.steps : [{ user_id: meta.signer_user_id, role: 'sign' }];
+  if (!list.some((s) => s.role === 'sign')) return { error: 'no_signing_step' };
+  if (new Set(list.map((s) => s.user_id)).size !== list.length) return { error: 'duplicate_step' };
+  const members = await prisma.orgMembership.findMany({ where: { person_id: { in: list.map((s) => s.user_id) }, org_id: orgId }, select: { person_id: true } });
+  if (new Set(members.map((m) => m.person_id)).size !== list.length) return { error: 'signer_not_found' };
+  const steps = list.map((s, i) => ({ user_id: s.user_id, role: s.role, status: i === 0 ? 'pending' : 'waiting', at: null }));
   const resolved = await resolveEntity(orgId, meta.entity_type, meta.entity_id);
   if (resolved.error) return { error: resolved.error };
   const tag = meta.tag_kind !== 'other' || !resolved.entity ? meta.tag_kind : resolved.entity.kind; // tagged to a client / vendor / employee / invoice: its kind
@@ -412,11 +444,11 @@ async function createRequest(orgId, user, meta, file) {
     data: {
       org_id: orgId, title: meta.title, tag_kind: tag, entity_type: resolved.entity?.type || null, entity_id: resolved.entity?.id || null, entity_name: resolved.entity?.name || null,
       doc_type: meta.doc_type || null, note: meta.note || null, original_path: file.path, original_name: path.basename(file.originalname || 'document.pdf'), original_size: file.size,
-      signer_user_id: meta.signer_user_id, requested_by: user.id,
+      signer_user_id: steps[0].user_id, steps, step_index: 0, requested_by: user.id,
     },
   });
   const requester = await prisma.user.findUnique({ where: { id: user.id }, select: { name: true } });
-  await mailSigning(orgId, meta.signer_user_id, `Please sign: ${meta.title}`, [`${requester?.name || 'A colleague'} asked you to sign "${meta.title}"${resolved.entity?.name ? ` (${resolved.entity.name})` : ''}.`, ...(meta.note ? [`Note: ${meta.note}`] : []), 'Open Documents > Sign documents, place your signature and finish.']);
+  await mailTurn(orgId, row, steps[0], requester?.name, resolved.entity?.name);
   return { request: viewRequest(row, await namesOf([row])), pages };
 }
 
@@ -424,7 +456,7 @@ async function listRequests(orgId, user, { status, scope, decide }) {
   const manager = isManager(user, decide);
   const where = { org_id: orgId, ...(status ? { status } : {}) };
   if (scope === 'to_sign') where.signer_user_id = user.id;
-  else if (scope === 'all' && manager) { /* everything in the company */ } else where.OR = [{ signer_user_id: user.id }, { requested_by: user.id }];
+  else if (scope === 'all' && manager) { /* everything in the company */ } else where.OR = [{ signer_user_id: user.id }, { requested_by: user.id }, { steps: { array_contains: [{ user_id: user.id }] } }];
   const rows = await prisma.signatureRequest.findMany({ where, orderBy: [{ created_at: 'desc' }], take: 300 });
   const names = await namesOf(rows);
   const cutoff = Date.now() - STALE_DAYS * 86400000;
@@ -434,12 +466,22 @@ async function listRequests(orgId, user, { status, scope, decide }) {
 async function loadRequest(orgId, id) {
   return prisma.signatureRequest.findFirst({ where: { id, org_id: orgId } });
 }
-const mayRead = (r, user, decide) => r.signer_user_id === user.id || r.requested_by === user.id || isManager(user, decide);
+const mayRead = (r, user, decide) => r.signer_user_id === user.id || r.requested_by === user.id || stepsOf(r).some((s) => s.user_id === user.id) || isManager(user, decide);
 
 async function originalFile(orgId, user, id, decide) {
   const r = await loadRequest(orgId, id);
   if (!r) return { error: 'not_found' };
   if (!mayRead(r, user, decide)) return { error: 'forbidden' };
+  if (r.original_deleted_at || !fs.existsSync(r.original_path)) return { error: 'file_removed' };
+  return { path: r.original_path, name: r.original_name };
+}
+
+/** The document as it stands now: with the signatures of the people who already signed (or the original when nobody has). */
+async function currentFile(orgId, user, id, decide) {
+  const r = await loadRequest(orgId, id);
+  if (!r) return { error: 'not_found' };
+  if (!mayRead(r, user, decide)) return { error: 'forbidden' };
+  if (r.signed_path && fs.existsSync(r.signed_path)) return { path: r.signed_path, name: `${r.original_name.replace(/\.pdf$/i, '')}-${r.status === 'signed' ? 'signed' : 'so-far'}.pdf` };
   if (r.original_deleted_at || !fs.existsSync(r.original_path)) return { error: 'file_removed' };
   return { path: r.original_path, name: r.original_name };
 }
@@ -459,7 +501,12 @@ async function sign(orgId, user, id, body) {
   if (!r) return { error: 'not_found' };
   if (r.signer_user_id !== user.id) return { error: 'not_the_signer' };
   if (r.status !== 'pending') return { error: 'not_pending' };
-  if (r.original_deleted_at || !fs.existsSync(r.original_path)) return { error: 'file_removed' };
+  const steps = stepsOf(r).map((s) => ({ ...s }));
+  const idx = r.step_index || 0;
+  if (steps[idx]?.role === 'view') return { error: 'view_only_step' };
+  // later signers work on the copy with the earlier signatures
+  const source = r.signed_path && fs.existsSync(r.signed_path) ? r.signed_path : r.original_path;
+  if (!fs.existsSync(source) || (source === r.original_path && r.original_deleted_at)) return { error: 'file_removed' };
   // a letter from People > Letters is signed in its own signature block and emailed (no placing needed)
   if (r.letter_id) {
     const done = await require('../letters/letterSend.service').signAndSend(orgId, user, id);
@@ -476,7 +523,7 @@ async function sign(orgId, user, id, body) {
   const stampRow = wantsStamp ? await prisma.companyStamp.findUnique({ where: { org_id: orgId } }) : null;
   if (wantsStamp && (!stampRow || !fs.existsSync(stampRow.image_path))) return { error: 'no_stamp' };
 
-  const pdf = await PDFDocument.load(fs.readFileSync(r.original_path));
+  const pdf = await PDFDocument.load(fs.readFileSync(source));
   const image = sig.image_type === 'jpg' ? await pdf.embedJpg(fs.readFileSync(sig.image_path)) : await pdf.embedPng(fs.readFileSync(sig.image_path));
   const stampImage = stampRow ? (stampRow.image_type === 'jpg' ? await pdf.embedJpg(fs.readFileSync(stampRow.image_path)) : await pdf.embedPng(fs.readFileSync(stampRow.image_path))) : null;
   const font = await pdf.embedFont(StandardFonts.Helvetica);
@@ -501,8 +548,40 @@ async function sign(orgId, user, id, body) {
   ensure(signingDir());
   const out = path.join(signingDir(), `${crypto.randomUUID()}-signed.pdf`);
   fs.writeFileSync(out, bytes);
-  const row = await prisma.signatureRequest.update({ where: { id }, data: { status: 'signed', placements: body.placements, signed_path: out, signed_size: bytes.length, signed_at: new Date() } });
-  await mailSigning(orgId, r.requested_by, `Signed: ${r.title}`, [`${signer?.name || 'The signer'} signed "${r.title}".`, `Download the signed copy${r.entity_name ? ` or attach it to ${r.entity_name}` : ''} from Documents > Sign documents.`]);
+  const now = new Date();
+  steps[idx] = { ...steps[idx], status: 'done', at: now.toISOString() };
+  const placements = [...(Array.isArray(r.placements) ? r.placements : []), ...body.placements.map((p) => ({ ...p, by: user.id }))];
+  const laterSigner = steps.slice(idx + 1).some((s) => s.role === 'sign');
+  if (r.signed_path && r.signed_path !== out) safeUnlink(r.signed_path); // the copy before this signature is no longer needed
+  if (laterSigner) {
+    // on to the next person in the order
+    steps[idx + 1] = { ...steps[idx + 1], status: 'pending' };
+    const row = await prisma.signatureRequest.update({ where: { id }, data: { steps, step_index: idx + 1, signer_user_id: steps[idx + 1].user_id, placements, signed_path: out, signed_size: bytes.length } });
+    await mailTurn(orgId, row, steps[idx + 1], signer?.name);
+    return { request: viewRequest(row, await namesOf([row])) };
+  }
+  // the last signature: whoever only views after it is told, they do not hold anything up
+  const trailing = steps.map((s, i) => (i > idx ? { ...s, status: 'informed', at: now.toISOString() } : s));
+  const row = await prisma.signatureRequest.update({ where: { id }, data: { status: 'signed', steps: trailing, placements, signed_path: out, signed_size: bytes.length, signed_at: now } });
+  await mailSigning(orgId, r.requested_by, `Signed: ${r.title}`, [`${signer?.name || 'The signer'} signed "${r.title}"${steps.length > 1 ? ' - everyone in the order has now signed' : ''}.`, `Download the signed copy${r.entity_name ? ` or attach it to ${r.entity_name}` : ''} from Documents > Sign documents.`]);
+  for (const s of trailing.slice(idx + 1)) await mailSigning(orgId, s.user_id, `Signed copy: ${r.title}`, [`"${r.title}" is signed by everyone. For your information; nothing to do.`, 'You can open the signed copy from Documents > Sign documents.']);
+  return { request: viewRequest(row, await namesOf([row])) };
+}
+
+/** A person whose step is only to view: they read the document and confirm, and it moves on to the next person in the order. */
+async function seen(orgId, user, id) {
+  const r = await loadRequest(orgId, id);
+  if (!r) return { error: 'not_found' };
+  if (r.signer_user_id !== user.id) return { error: 'not_the_signer' };
+  if (r.status !== 'pending') return { error: 'not_pending' };
+  const steps = stepsOf(r).map((s) => ({ ...s }));
+  const idx = r.step_index || 0;
+  if (steps[idx]?.role !== 'view' || idx + 1 >= steps.length) return { error: 'not_a_viewer' };
+  steps[idx] = { ...steps[idx], status: 'done', at: new Date().toISOString() };
+  steps[idx + 1] = { ...steps[idx + 1], status: 'pending' };
+  const row = await prisma.signatureRequest.update({ where: { id }, data: { steps, step_index: idx + 1, signer_user_id: steps[idx + 1].user_id } });
+  const who = await prisma.user.findUnique({ where: { id: user.id }, select: { name: true } });
+  await mailTurn(orgId, row, steps[idx + 1], who?.name);
   return { request: viewRequest(row, await namesOf([row])) };
 }
 
@@ -511,7 +590,9 @@ async function decline(orgId, user, id, reason) {
   if (!r) return { error: 'not_found' };
   if (r.signer_user_id !== user.id) return { error: 'not_the_signer' };
   if (r.status !== 'pending') return { error: 'not_pending' };
-  const row = await prisma.signatureRequest.update({ where: { id }, data: { status: 'declined', decline_reason: reason } });
+  const steps = stepsOf(r).map((s, i) => (i === (r.step_index || 0) ? { ...s, status: 'declined', at: new Date().toISOString() } : s));
+  const row = await prisma.signatureRequest.update({ where: { id }, data: { status: 'declined', decline_reason: reason, steps, signed_path: null, signed_size: null } });
+  safeUnlink(r.signed_path); // a half-signed copy of a document nobody will finish
   const who = await prisma.user.findUnique({ where: { id: user.id }, select: { name: true } });
   await mailSigning(orgId, r.requested_by, `Not signed: ${r.title}`, [`${who?.name || 'The signer'} did not sign "${r.title}".`, `Reason: ${reason}`]);
   return { request: viewRequest(row, await namesOf([row])) };
@@ -522,7 +603,8 @@ async function cancel(orgId, user, id, decide) {
   if (!r) return { error: 'not_found' };
   if (r.requested_by !== user.id && !isManager(user, decide)) return { error: 'forbidden' };
   if (r.status !== 'pending') return { error: 'not_pending' };
-  const row = await prisma.signatureRequest.update({ where: { id }, data: { status: 'cancelled' } });
+  const row = await prisma.signatureRequest.update({ where: { id }, data: { status: 'cancelled', signed_path: null, signed_size: null } });
+  safeUnlink(r.signed_path);
   await mailSigning(orgId, r.signer_user_id, `No longer needed: ${r.title}`, [`The request to sign "${r.title}" was cancelled; nothing to do.`]);
   return { request: viewRequest(row, await namesOf([row])) };
 }
@@ -588,6 +670,6 @@ module.exports = {
   KINDS, TAGS, MAX_PDF_BYTES, signingDir, requirementSchema, overviewQuery, requestMeta, signBody,
   listRequirements, addRequirement, renameRequirement, removeRequirement, overview,
   mySignature, setMySignature, clearMySignature, listSigners,
-  createRequest, listRequests, originalFile, signedFile, sign, decline, cancel, attach,
+  createRequest, listRequests, originalFile, currentFile, signedFile, sign, seen, decline, cancel, attach,
   storageInfo, cleanup,
 };

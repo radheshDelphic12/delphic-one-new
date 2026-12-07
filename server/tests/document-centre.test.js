@@ -311,6 +311,86 @@ describe('signing', () => {
     expect((await get('/sign-requests', { status: 'pending' })).body.data[0].stale).toBe(true); // waiting for more than two weeks
   });
 
+  test('signing in a sequence: each person acts in the order the sender set; a view-only step confirms before the next signs; later signatures sit on the earlier ones; a trailing viewer is only informed', async () => {
+    await prisma.emailOutbox.deleteMany({ where: { kind: 'document_signing' } });
+    const second = await createUser({ role: 'admin', name: 'Second Signer', withOrg: false });
+    await createOrgMembership(second.id, org.id, { role: 'admin' });
+    const secondToken = (await loginAs(second)).access_token;
+    const viewer = await createUser({ role: 'admin', name: 'Legal Viewer', withOrg: false });
+    await createOrgMembership(viewer.id, org.id, { role: 'admin' });
+    const viewerToken = (await loginAs(viewer)).access_token;
+    const last = await createUser({ role: 'admin', name: 'Last Viewer', withOrg: false });
+    await createOrgMembership(last.id, org.id, { role: 'admin' });
+    const lastToken = (await loginAs(last)).access_token;
+    await authed(request(app).put(`${D}/signatures/me`), signerToken).send({ image: PNG });
+    await authed(request(app).put(`${D}/signatures/me`), secondToken).send({ image: PNG });
+
+    // everyone of the company can be picked for a view-only step; the default list is only people with a signature
+    expect((await get('/signers')).body.data.map((x) => x.name)).toEqual(['Paras Signer', 'Second Signer']);
+    const all = (await get('/signers', { all: '1' })).body.data;
+    expect(all.map((x) => x.name)).toEqual(expect.arrayContaining(['Legal Viewer', 'Paras Signer']));
+    expect(all.find((x) => x.name === 'Legal Viewer').has_signature).toBe(false);
+
+    const bytes = await pdfBytes(1);
+    const send = (steps) => authed(request(app).post(`${D}/sign-requests`), adminToken).field('title', 'Order test').field('steps', JSON.stringify(steps)).attach('file', bytes, 'order.pdf');
+    // refused: nobody signs, the same person twice, someone outside the company
+    expect((await send([{ user_id: viewer.id, role: 'view' }])).status).toBe(422);
+    expect((await send([{ user_id: signer.id }, { user_id: signer.id }])).status).toBe(422);
+    expect((await send([{ user_id: '00000000-0000-4000-8000-000000000001' }])).status).toBe(404);
+
+    const res = await send([{ user_id: signer.id, role: 'sign' }, { user_id: viewer.id, role: 'view' }, { user_id: second.id, role: 'sign' }, { user_id: last.id, role: 'view' }]);
+    expect(res.status).toBe(201);
+    const id = res.body.data.id;
+    expect(res.body.data.signer.name).toBe('Paras Signer');
+    expect(res.body.data.steps.map((x) => `${x.user.name}:${x.role}:${x.status}`)).toEqual(['Paras Signer:sign:pending', 'Legal Viewer:view:waiting', 'Second Signer:sign:waiting', 'Last Viewer:view:waiting']);
+    const mails = async () => (await prisma.emailOutbox.findMany({ where: { kind: 'document_signing' }, orderBy: { created_at: 'asc' } })).map((m) => `${m.to_email}|${m.subject}`);
+    expect(await mails()).toEqual([`${signer.email}|Please sign: Order test`]); // only the first is asked
+
+    // not their turn: nobody else signs or confirms; they can still look at it
+    const place = { placements: [{ page: 1, x: 0.1, y: 0.8, width: 0.2 }] };
+    expect((await post(`/sign-requests/${id}/sign`, place, secondToken)).status).toBe(403);
+    expect((await post(`/sign-requests/${id}/seen`, {}, viewerToken)).status).toBe(403);
+    expect((await get('/sign-requests', { scope: 'to_sign' }, viewerToken)).body.data).toHaveLength(0);
+    expect((await get('/sign-requests', {}, viewerToken)).body.data.map((r) => r.id)).toEqual([id]); // in the order, so it shows among theirs
+    expect((await authed(request(app).get(`${D}/sign-requests/${id}/current`), viewerToken)).status).toBe(200);
+    expect((await post(`/sign-requests/${id}/seen`, {}, signerToken)).status).toBe(409); // a signing step is not "seen"
+
+    // first signature: the turn moves to the viewer, who is asked to review
+    let r = await post(`/sign-requests/${id}/sign`, place, signerToken);
+    expect(r.status).toBe(200);
+    expect(r.body.data).toMatchObject({ status: 'pending', step_role: 'view', signer: { name: 'Legal Viewer' } });
+    expect((await mails()).slice(1)).toEqual([`${viewer.email}|Please review: Order test`]);
+    expect((await get('/sign-requests', { scope: 'to_sign' }, viewerToken)).body.data.map((x) => x.id)).toEqual([id]);
+    expect((await post(`/sign-requests/${id}/sign`, place, viewerToken)).status).toBe(409); // view only
+    expect((await authed(request(app).get(`${D}/sign-requests/${id}/signed`), adminToken)).status).toBe(409); // not finished
+
+    // the viewer confirms: the second signer is up
+    r = await post(`/sign-requests/${id}/seen`, {}, viewerToken);
+    expect(r.status).toBe(200);
+    expect(r.body.data).toMatchObject({ status: 'pending', step_role: 'sign', signer: { name: 'Second Signer' } });
+    expect((await mails()).slice(2)).toEqual([`${second.email}|Please sign: Order test`]);
+
+    // the second signs on the copy that already carries the first signature; the last viewer is only informed
+    const afterFirst = await authed(request(app).get(`${D}/sign-requests/${id}/current`), secondToken).buffer(true).parse((q, cb) => { const c = []; q.on('data', (d) => c.push(d)); q.on('end', () => cb(null, Buffer.concat(c))); });
+    expect(afterFirst.body.length).toBeGreaterThan(bytes.length);
+    r = await post(`/sign-requests/${id}/sign`, place, secondToken);
+    expect(r.status).toBe(200);
+    expect(r.body.data.status).toBe('signed');
+    expect(r.body.data.steps.map((x) => x.status)).toEqual(['done', 'done', 'done', 'informed']);
+    expect((await mails()).slice(3).sort()).toEqual([`${admin.email}|Signed: Order test`, `${last.email}|Signed copy: Order test`].sort());
+    const final = await authed(request(app).get(`${D}/sign-requests/${id}/signed`), lastToken).buffer(true).parse((q, cb) => { const c = []; q.on('data', (d) => c.push(d)); q.on('end', () => cb(null, Buffer.concat(c))); });
+    expect(final.status).toBe(200);
+    expect(final.body.length).toBeGreaterThan(afterFirst.body.length);
+    expect((await prisma.signatureRequest.findUnique({ where: { id } })).placements).toHaveLength(2);
+
+    // a request cancelled halfway leaves no half-signed copy behind
+    const half = (await send([{ user_id: signer.id }, { user_id: second.id }])).body.data;
+    await post(`/sign-requests/${half.id}/sign`, place, signerToken);
+    expect((await prisma.signatureRequest.findUnique({ where: { id: half.id } })).signed_path).toBeTruthy();
+    expect((await post(`/sign-requests/${half.id}/cancel`)).status).toBe(200);
+    expect((await prisma.signatureRequest.findUnique({ where: { id: half.id } })).signed_path).toBeNull();
+  });
+
   test('a person with no documents permission cannot open it', async () => {
     const emp = await createUser({ role: 'employee', name: 'Plain Employee', withOrg: false });
     await createOrgMembership(emp.id, org.id, { role: 'employee' });

@@ -11012,6 +11012,9 @@ model SignatureRequest {
   original_deleted_at  DateTime?
   status               String    @default("pending")
   signer_user_id       String    @db.Uuid
+  // signing in a sequence: [{ user_id, role: sign|view, status: waiting|pending|done|informed|declined, at }]; null = the one signer. signer_user_id is whoever is up now (step_index)
+  steps                Json?
+  step_index           Int       @default(0)
   requested_by         String    @db.Uuid
   placements           Json?
   signed_path          String?

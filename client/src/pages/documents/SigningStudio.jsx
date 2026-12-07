@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ChevronLeft, ChevronRight, Download, Trash2 } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Download, Eye, Trash2 } from 'lucide-react';
 import apiClient, { fetchAuthenticatedBlob, downloadAuthenticatedFile } from '../../lib/apiClient.js';
 import { useAlerts } from '../../lib/alerts/alertContext.jsx';
 import { apiErrorMessage } from '../../lib/alerts/apiErrorMessage.js';
@@ -33,6 +33,9 @@ export default function SigningStudio({ request, signature, stamp = null, onClos
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [signed, setSigned] = useState(false);
+  // a person whose step is only to read it and confirm sees no signature tray; when others sign after me the signed copy is not final yet
+  const viewOnly = request.step_role === 'view';
+  const laterSigners = (request.steps || []).filter((s) => !s.current && s.status === 'waiting' && s.role === 'sign');
   const canvasRef = useRef(null);
   const overlayRef = useRef(null);
   const drag = useRef(null);
@@ -42,7 +45,7 @@ export default function SigningStudio({ request, signature, stamp = null, onClos
     let cancelled = false;
     (async () => {
       try {
-        const [lib, blob] = await Promise.all([loadPdfjs(), fetchAuthenticatedBlob(`${API}/sign-requests/${request.id}/original`)]);
+        const [lib, blob] = await Promise.all([loadPdfjs(), fetchAuthenticatedBlob(`${API}/sign-requests/${request.id}/current`)]);
         const doc = await lib.getDocument({ data: new Uint8Array(await blob.arrayBuffer()), isEvalSupported: false }).promise;
         if (!cancelled) { setPdf(doc); setLoading(false); }
       } catch (err) {
@@ -126,8 +129,17 @@ export default function SigningStudio({ request, signature, stamp = null, onClos
       onDone?.();
     } catch (err) { pushError(apiErrorMessage(err, 'Could not sign the document'), 'Not signed'); } finally { setBusy(false); }
   }
+  async function seen() {
+    setBusy(true);
+    try {
+      await apiClient.post(`/document-centre/sign-requests/${request.id}/seen`);
+      pushSuccess('Confirmed. It goes to the next person');
+      onDone?.();
+      onClose();
+    } catch (err) { pushError(apiErrorMessage(err, 'Could not confirm'), 'Not confirmed'); } finally { setBusy(false); }
+  }
   async function decline() {
-    const reason = await promptAction('Why are you not signing this document? (required)\nThe person who sent it will see this.');
+    const reason = await promptAction(viewOnly ? 'Why are you sending this back? (required)\nThe person who sent it will see this.' : 'Why are you not signing this document? (required)\nThe person who sent it will see this.');
     if (reason === null) return;
     try {
       await apiClient.post(`/document-centre/sign-requests/${request.id}/decline`, { reason: reason.trim() });
@@ -146,17 +158,19 @@ export default function SigningStudio({ request, signature, stamp = null, onClos
           <h3 className="font-heading text-base font-semibold text-tertiary-900">{request.title}</h3>
           <p className="text-xs text-tertiary-500">{[request.entity_name, request.doc_type, `from ${request.requested_by?.name || ''}`].filter(Boolean).join(' · ')}{request.note ? ` · "${request.note}"` : ''}</p>
         </div>
-        {signed ? (
+        {signed && laterSigners.length > 0 ? null : signed ? (
           <button type="button" className="btn-primary inline-flex items-center gap-1.5" data-testid="download-signed" onClick={() => downloadAuthenticatedFile(`${API}/sign-requests/${request.id}/signed`, `${request.title}-signed.pdf`).catch((e) => pushError(e.message, 'Download failed'))}><Download className="h-4 w-4" />Download the signed PDF</button>
         ) : (
           <div className="flex gap-2">
-            <button type="button" className="btn-secondary" onClick={decline}>Do not sign</button>
-            <button type="button" className="btn-primary" disabled={busy || !placements.some((p) => p.kind === 'signature')} onClick={finish} data-testid="finish-signing">{busy ? 'Signing…' : `Sign and finish (${placements.length})`}</button>
+            <button type="button" className="btn-secondary" onClick={decline} data-testid="decline-sign">{viewOnly ? 'Send back' : 'Do not sign'}</button>
+            {viewOnly
+              ? <button type="button" className="btn-primary inline-flex items-center gap-1.5" disabled={busy || !pdf} onClick={seen} data-testid="mark-seen"><Eye className="h-4 w-4" />{busy ? 'Confirming…' : 'I have seen it'}</button>
+              : <button type="button" className="btn-primary" disabled={busy || !placements.some((p) => p.kind === 'signature')} onClick={finish} data-testid="finish-signing">{busy ? 'Signing…' : `Sign and finish (${placements.length})`}</button>}
           </div>
         )}
       </div>
 
-      {signed && <p className="rounded-xl border border-green-200 bg-green-50 px-3 py-2 text-sm text-green-800" data-testid="signed-banner">Signed. The signed copy is saved; the person who sent it can download it or attach it to the record.</p>}
+      {signed && <p className="rounded-xl border border-green-200 bg-green-50 px-3 py-2 text-sm text-green-800" data-testid="signed-banner">{laterSigners.length > 0 ? `Signed. It now goes to ${(request.steps || []).find((s) => s.status === 'waiting')?.user?.name || 'the next person'}; the finished copy is ready when everyone in the order has signed.` : 'Signed. The signed copy is saved; the person who sent it can download it or attach it to the record.'}</p>}
 
       <div className="grid gap-4 lg:grid-cols-[1fr_16rem]">
         <div ref={wrapRef} className="min-w-0">
@@ -166,13 +180,13 @@ export default function SigningStudio({ request, signature, stamp = null, onClos
               <span data-testid="page-indicator">Page {pageNo} of {pages || '…'}</span>
               <button type="button" aria-label="Next page" className="rounded-lg border border-tertiary-200 p-1 disabled:opacity-40" disabled={pageNo >= pages} onClick={() => setPageNo((n) => n + 1)}><ChevronRight className="h-4 w-4" /></button>
             </div>
-            <span>Drag your signature onto the page, then move it where you want it</span>
+            <span>{viewOnly ? 'Read the document, then press "I have seen it"' : 'Drag your signature onto the page, then move it where you want it'}</span>
           </div>
           {loading ? <p className="py-10 text-center text-sm text-tertiary-500">Opening the document…</p> : (
             <div className="overflow-auto rounded-xl border border-tertiary-200 bg-tertiary-100 p-2">
               <div className="relative mx-auto" style={{ width: size.w || undefined, height: size.h || undefined }}>
                 <canvas ref={canvasRef} className="block bg-white shadow" data-testid="pdf-page" />
-                {!signed && (
+                {!signed && !viewOnly && (
                   <div
                     ref={overlayRef}
                     className="absolute inset-0"
@@ -204,6 +218,16 @@ export default function SigningStudio({ request, signature, stamp = null, onClos
         </div>
 
         <aside className="space-y-3">
+          {(request.steps || []).length > 1 && (
+            <div className="rounded-xl border border-tertiary-100 bg-white p-3 text-xs text-tertiary-600" data-testid="studio-order">
+              <p className="font-semibold text-tertiary-700">The order</p>
+              <ol className="mt-1 space-y-0.5">
+                {request.steps.map((s, i) => <li key={i} className={s.current ? 'font-semibold text-tertiary-900' : s.status === 'done' ? 'text-green-700' : ''}>{i + 1}. {s.user?.name}{s.role === 'view' ? ' (views)' : ''}{s.status === 'done' ? ' ✓' : ''}{s.current ? ' - you' : ''}</li>)}
+              </ol>
+            </div>
+          )}
+          {viewOnly && <p className="rounded-xl border border-tertiary-100 bg-white p-3 text-xs text-tertiary-600">Your step is only to read this. Press &quot;I have seen it&quot; when you are done; the next person is then asked to sign. If something is wrong, use &quot;Send back&quot; and say why.</p>}
+          {!viewOnly && (<>
           <div className="rounded-xl border border-tertiary-100 bg-white p-3">
             <p className="text-xs font-semibold text-tertiary-700">Your signature</p>
             <div className="mt-2 flex items-center justify-center rounded-lg border border-dashed border-tertiary-300 bg-canvas-muted p-3">
@@ -239,6 +263,7 @@ export default function SigningStudio({ request, signature, stamp = null, onClos
               </ul>
             )}
           </div>
+          </>)}
         </aside>
       </div>
     </div>
