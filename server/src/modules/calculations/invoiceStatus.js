@@ -95,6 +95,26 @@ function annotate(info, raw, now = new Date()) {
   return { ...info, partial: days > 0, uncovered_days: days, uncovered_ranges: runs };
 }
 
+/** What an invoice bills for earlier months (added to a later month's invoice), as stored on it. */
+const arrearsOf = (row) => (row?.line_items && !Array.isArray(row.line_items) && row.line_items.has_arrears ? row.line_items.arrears || [] : []);
+const arrearsTotal = (row) => arrearsOf(row).reduce((s, a) => s + Number(a.amount || 0), 0);
+
+/**
+ * Days of the given months that a LATER month's invoice bills, one entry each, shaped like an invoice row of that month
+ * (so it counts as invoiced there). `projectIds` null = every project of the company.
+ */
+async function arrearsClaims(orgId, projectIds, months) {
+  if (!months.length || (projectIds && !projectIds.length)) return [];
+  const rows = await prisma.clientInvoice.findMany({
+    where: { org_id: orgId, deleted_at: null, line_items: { path: ['has_arrears'], equals: true }, ...(projectIds ? { client_account_id: { in: projectIds } } : {}) },
+    select: { id: true, client_account_id: true, period_month: true, period_year: true, status: true, sent_at: true, paid_at: true, invoice_number: true, invoice_date: true, currency: true, line_items: true },
+  });
+  const wanted = new Set(months.map((m) => `${m.period_year}-${m.period_month}`));
+  return rows.flatMap((r) => arrearsOf(r)
+    .filter((a) => wanted.has(`${a.period_year}-${a.period_month}`))
+    .map((a) => ({ ...r, line_items: undefined, period_month: a.period_month, period_year: a.period_year, billable_from: a.from, billable_to: a.to, amount: a.amount, billed_in: { period_month: r.period_month, period_year: r.period_year } })));
+}
+
 // Map "projectId|year-month" -> invoice state, for the given projects and months.
 async function load(orgId, projectIds, months) {
   const out = new Map();
@@ -105,10 +125,12 @@ async function load(orgId, projectIds, months) {
       client_account_id: { in: projectIds },
       OR: months.map((m) => ({ period_month: m.period_month, period_year: m.period_year })),
     },
-    select: { id: true, client_account_id: true, period_month: true, period_year: true, status: true, sent_at: true, paid_at: true, invoice_number: true, invoice_date: true, amount: true, currency: true, billable_from: true, billable_to: true },
+    select: { id: true, client_account_id: true, period_month: true, period_year: true, status: true, sent_at: true, paid_at: true, invoice_number: true, invoice_date: true, amount: true, currency: true, billable_from: true, billable_to: true, line_items: true },
   });
   const grouped = new Map();
-  for (const r of rows) {
+  // a month's own figure leaves out what its invoice bills for earlier months; those count in the earlier month
+  const own = rows.map((r) => (arrearsOf(r).length ? { ...r, amount: Math.round((Number(r.amount) - arrearsTotal(r)) * 100) / 100 } : r));
+  for (const r of [...own, ...(await arrearsClaims(orgId, projectIds, months))]) {
     const key = `${r.client_account_id}|${r.period_year}-${r.period_month}`;
     if (!grouped.has(key)) grouped.set(key, []);
     grouped.get(key).push(r);
@@ -165,4 +187,4 @@ function summarize(infos) {
   };
 }
 
-module.exports = { FILTERS, describe, describeMany, rangeOf, billableDates, uncoveredRuns, annotate, matches, load, keyOf, summarize, billingTypeOf, consolidatedInvoices, itemAmount };
+module.exports = { FILTERS, describe, describeMany, rangeOf, billableDates, uncoveredRuns, annotate, matches, load, keyOf, summarize, billingTypeOf, consolidatedInvoices, itemAmount, arrearsOf, arrearsClaims };

@@ -86,6 +86,12 @@ const saveToAccount = z.boolean().optional();
 const INVOICE_CURRENCY = z.enum(['INR', 'USD', 'AED', 'SAR', 'EUR', 'GBP']).optional().or(z.literal('').transform(() => undefined));
 
 const BILLABLE_DAY = z.preprocess((v) => (v === '' || v === null ? undefined : v), z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use a date as YYYY-MM-DD').optional());
+// Days of earlier months added to this invoice: [{ from, to }], each inside one month (a query string sends "from:to,from:to").
+const ARREARS_DAY = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use a date as YYYY-MM-DD');
+const ARREARS = z.preprocess(
+  (v) => (typeof v === 'string' ? v.split(',').filter(Boolean).map((p) => { const [from, to] = p.split(':'); return { from, to }; }) : v),
+  z.array(z.object({ from: ARREARS_DAY, to: ARREARS_DAY })).max(24).optional(),
+);
 const createInvoiceSchema = z.object({
   client_account_id: z.string().uuid(),
   period_month: z.coerce.number().int().min(1).max(12),
@@ -101,6 +107,7 @@ const createInvoiceSchema = z.object({
   // Bill only some days of the month (inside it; empty = the whole month).
   billable_from: BILLABLE_DAY,
   billable_to: BILLABLE_DAY,
+  arrears: ARREARS,
 });
 
 // One invoice for several contracts (projects) of the same customer, for one month.
@@ -143,6 +150,7 @@ const previewInvoiceQuerySchema = z.object({
   period_year: z.coerce.number().int().min(2000).max(2100),
   billable_from: BILLABLE_DAY,
   billable_to: BILLABLE_DAY,
+  arrears: ARREARS,
 });
 
 // Admin tweak (+ or -) to a project's billed amount for a month; the reason is mandatory.

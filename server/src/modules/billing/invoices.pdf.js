@@ -83,6 +83,21 @@ function clientLines(inv, opts = {}) {
       line_items: { lines: it.lines || [] },
     }, opts).map((row) => ({ ...row, key: `${it.account_id}:${row.key}` })));
   }
+  // days of earlier months billed on this invoice print as their own lines, each with its own dates
+  if (inv.line_items?.has_arrears) {
+    const own = clientLines({ ...inv, line_items: { ...inv.line_items, has_arrears: false } }, opts);
+    const earlier = (inv.line_items.arrears || []).flatMap((a) => clientLines({
+      currency: cur,
+      period_month: a.period_month,
+      period_year: a.period_year,
+      details: a.details || {},
+      project,
+      client_account: inv.client_account,
+      amount: a.amount,
+      line_items: { lines: a.lines || [] },
+    }, opts).map((row) => ({ ...row, key: `arr:${a.from}:${row.key}` })));
+    return [...own, ...earlier];
+  }
   const resources = inv.line_items?.lines || [];
   const overtime = d.overtime_billed && D(d.overtime_amount || 0).gt(0)
     ? [{ key: 'overtime', description: 'Overtime', details: [`${d.overtime_hours}h at ${d.overtime_multiplier}x`], qty: String(d.overtime_hours || 1), unit: d.overtime_hours ? 'hrs' : '', rate: d.overtime_hours ? num2(D(d.overtime_amount).dividedBy(d.overtime_hours)) : num2(d.overtime_amount), amount: num2(d.overtime_amount) }]
@@ -162,7 +177,7 @@ function adjustmentItems(inv) {
   const label = (p) => `${p?.name || 'Project'}${p?.code ? ` (${p.code})` : ''}`;
   const take = (details, project) => (details?.adjustments || []).map((a) => ({ ref: label(project), reason: String(a.reason || 'Adjustment'), amount: num2(a.amount) }));
   if (inv.line_items?.consolidated) return (inv.line_items.items || []).flatMap((it) => take(it.details, it.project));
-  return take(inv.details, inv.project);
+  return [...take(inv.details, inv.project), ...(inv.line_items?.arrears || []).flatMap((a) => take(a.details, inv.project))];
 }
 
 /**

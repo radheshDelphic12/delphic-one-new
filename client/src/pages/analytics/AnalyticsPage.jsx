@@ -1,7 +1,8 @@
 import { useSearchParams } from 'react-router-dom';
-import { Banknote, LineChart, Lock, Receipt, TrendingUp, Truck, Users2 } from 'lucide-react';
+import { Banknote, CalendarCheck, LineChart, Lock, Receipt, TrendingUp, Truck, Users2 } from 'lucide-react';
 import SectionTabs from '../../components/ui/SectionTabs.jsx';
 import BillingSalesTab from './BillingSalesTab.jsx';
+import InvoiceTrackerTab from './InvoiceTrackerTab.jsx';
 import ResourceRevenueTab from './ResourceRevenueTab.jsx';
 import AttendanceSalaryTab from './AttendanceSalaryTab.jsx';
 import VendorPaymentsTab from './VendorPaymentsTab.jsx';
@@ -17,6 +18,8 @@ import EarningsProfitTab from './EarningsProfitTab.jsx';
 
 const TABS = [
   { key: 'sales', label: 'Billing & sales', icon: LineChart },
+  // Invoiced and not-invoiced days of every project, month by month.
+  { key: 'invoices', label: 'Invoice tracker', icon: CalendarCheck },
   { key: 'resources', label: 'Resource revenue', icon: Users2 },
   { key: 'salary', label: 'Salary', icon: Banknote },
   { key: 'expenses', label: 'Expenses', icon: Receipt },
@@ -44,6 +47,7 @@ export default function AnalyticsPage() {
     <div className="space-y-4">
       <SectionTabs tabs={TABS} value={section} onChange={(key) => setParams({ section: key })} />
       {section === 'sales' && <BillingSalesTab />}
+      {section === 'invoices' && <InvoiceTrackerTab />}
       {section === 'resources' && <ResourceRevenueTab />}
       {section === 'salary' && <AttendanceSalaryTab />}
       {section === 'expenses' && <ExpensesTab />}

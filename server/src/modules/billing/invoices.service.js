@@ -126,6 +126,55 @@ function narrowRaw(raw, range, period) {
   return { ...raw, days: raw.days.filter((d) => d.date >= range.from && d.date <= range.to), adjustments: range.to === last ? raw.adjustments : { items: [], total: 0 } };
 }
 
+// ---- earlier months on a later invoice: days of past months nobody invoiced, billed as extra lines ------------------------------
+const periodOf = (day) => ({ period_month: Number(day.slice(5, 7)), period_year: Number(day.slice(0, 4)) });
+const monthIndex = (p) => p.period_year * 12 + p.period_month;
+
+/** Every invoice that already holds days of this project month: its own invoices and later invoices that billed some of its days. */
+async function monthHolders(orgId, accountId, period) {
+  const [own, claims] = await Promise.all([monthInvoices(orgId, accountId, period), invoiceStatus.arrearsClaims(orgId, [accountId], [period])]);
+  return { own, claims };
+}
+
+/**
+ * The extra lines for [{ from, to }] of months before `period`, each worked out from its own month's contract.
+ * `ignoreId` is the draft being refreshed (its own earlier lines do not block themselves).
+ */
+async function arrearsSources(orgId, accountId, period, currency, asked, ignoreId) {
+  const out = [];
+  for (const a of [...asked].sort((x, y) => x.from.localeCompare(y.from))) {
+    const month = periodOf(a.from);
+    if (monthIndex(month) >= monthIndex(period) || a.to.slice(0, 7) !== a.from.slice(0, 7) || a.to < a.from) return { error: 'bad_arrears' };
+    if (out.some((o) => o.from <= a.to && a.from <= o.to)) return { error: 'bad_arrears' };
+    const norm = normalizeRange(month, a.from, a.to);
+    if (norm.error) return { error: 'bad_arrears' };
+    const covering = await consolidatedCovering(orgId, accountId, month);
+    if (covering) return { error: 'in_consolidated', number: covering.invoice_number };
+    const { own, claims } = await monthHolders(orgId, accountId, month);
+    const hit = [...own, ...claims].find((o) => o.id !== ignoreId && overlapsRange(o, { from: a.from, to: a.to }, month));
+    if (hit) return { error: 'range_overlap', number: hit.invoice_number, ...rangeFor(hit, month) };
+    const src = await clientInvoiceSource(orgId, accountId, month, currency, { range: norm.range });
+    if (src.error) return src;
+    if (src.fixed_bid) return { error: 'range_fixed_bid' };
+    if (!(src.details.amount > 0)) return { error: 'nothing_to_invoice' };
+    // charges and totals belong to the whole invoice, not to one earlier month
+    const details = { ...src.details };
+    for (const k of ['charges', 'total_amount', 'subtotal', 'billable_from', 'billable_to']) delete details[k];
+    out.push({ ...month, from: a.from, to: a.to, amount: src.details.amount, details, lines: src.lines });
+  }
+  return { arrears: out };
+}
+
+/** The invoice's own month plus the earlier lines: charges (GST, TDS) are worked out once on the whole amount. */
+async function withArrears(orgId, accountId, src, arrears) {
+  if (!arrears.length) return src;
+  const subtotal = round2(src.details.amount + arrears.reduce((s, a) => s + a.amount, 0));
+  const contractCharges = await prisma.contractCharge.findMany({ where: { org_id: orgId, account_id: accountId }, orderBy: { created_at: 'asc' } });
+  const worked = chargesService.applyCharges(subtotal, contractCharges, src.details.conversion ? src.details.conversion.exchange_rate : 1);
+  return { ...src, details: { ...src.details, amount: subtotal, subtotal, charges: worked.lines, total_amount: worked.total } };
+}
+const arrearsSummary = (list) => (list || []).map((a) => ({ period_month: a.period_month, period_year: a.period_year, from: a.from, to: a.to, amount: a.amount }));
+
 // The project month an invoice is built from, with how its amount was worked out.
 // `currency` (optional) invoices in a currency other than the project's rate currency.
 async function clientInvoiceSource(orgId, accountId, period, currency, { amount, replacing = 0, range = null } = {}) {
@@ -266,7 +315,8 @@ async function generateConsolidatedInvoice(orgId, user, { account_ids, period_mo
   for (const id of ids) {
     const covering = await consolidatedCovering(orgId, id, period);
     const own = await prisma.clientInvoice.findFirst({ where: { org_id: orgId, deleted_at: null, client_account_id: id, ...period }, select: { invoice_number: true } });
-    const hit = covering || own;
+    const claim = (await invoiceStatus.arrearsClaims(orgId, [id], [period]))[0];
+    const hit = covering || own || claim;
     if (hit) return { error: 'consolidated_already_invoiced', number: hit.invoice_number };
   }
   const sources = [];
@@ -315,18 +365,24 @@ async function generateConsolidatedInvoice(orgId, user, { account_ids, period_mo
   return { invoice: serializeClientInvoice({ ...invoice, client_account: sources[0].src.account }) };
 }
 
-async function previewClientInvoice(orgId, accountId, period, currency, amount, { billable_from, billable_to } = {}) {
+async function previewClientInvoice(orgId, accountId, period, currency, amount, { billable_from, billable_to, arrears } = {}) {
   const norm = normalizeRange(period, billable_from, billable_to);
   if (norm.error) return norm;
   const src = await clientInvoiceSource(orgId, accountId, period, currency, { amount, range: norm.range });
   if (src.error) return src;
-  const [others, suggested, customer] = await Promise.all([
-    src.fixed_bid ? [] : monthInvoices(orgId, accountId, period),
+  const [holders, suggested, customer] = await Promise.all([
+    src.fixed_bid ? { own: [], claims: [] } : monthHolders(orgId, accountId, period),
     suggestClientNumber(orgId, period.period_year),
     customerAccount(orgId, accountId),
   ]);
-  const existing = src.fixed_bid ? null : others.find((o) => sameRange(o, norm.range, period)) || null;
+  const others = [...holders.own, ...holders.claims];
+  const existing = src.fixed_bid ? null : holders.own.find((o) => sameRange(o, norm.range, period)) || null;
   const overlap = others.find((o) => o !== existing && overlapsRange(o, norm.range, period)) || null;
+  // earlier months on this invoice: as asked, else what the draft being refreshed already carries
+  const askedArrears = src.fixed_bid ? [] : arrears ?? invoiceStatus.arrearsOf(existing);
+  const extra = await arrearsSources(orgId, accountId, period, currency, askedArrears, existing?.id);
+  if (extra.error) return extra;
+  const full = await withArrears(orgId, accountId, src, extra.arrears);
   const invoicedRanges = others.map((o) => ({ ...rangeFor(o, period), number: o.invoice_number || null, status: o.status }));
   const saved = existing?.line_items && !Array.isArray(existing.line_items) ? existing.line_items.bill_to : null;
   return {
@@ -334,12 +390,14 @@ async function previewClientInvoice(orgId, accountId, period, currency, amount, 
       bill_to: { ...billToDefaults(customer), ...(saved ? { gstin: saved.gstin || '', address: saved.address || '' } : {}) },
       project: src.project,
       ...period,
-      details: src.details,
+      details: full.details,
       lines: src.lines,
-      amount: src.details.amount,
-      total_amount: src.details.total_amount,
-      charges: src.details.charges,
+      amount: full.details.amount,
+      total_amount: full.details.total_amount,
+      charges: full.details.charges,
       currency: src.details.currency,
+      // the earlier months billed on this invoice (the amounts above include them)
+      arrears: arrearsSummary(extra.arrears),
       source: src.source,
       calculation_version: src.version?.version || null,
       fixed_bid: src.fixed_bid ? src.summary : null,
@@ -357,25 +415,30 @@ async function previewClientInvoice(orgId, accountId, period, currency, amount, 
 
 // Creates the project's invoice for the month, or refreshes it while it is
 // still a draft. Sent / paid invoices are never rewritten.
-async function generateClientInvoice(orgId, user, { account_id, period_month, period_year, invoice_number, invoice_date, notes, currency, amount, bill_to, save_to_account, billable_from, billable_to }) {
+async function generateClientInvoice(orgId, user, { account_id, period_month, period_year, invoice_number, invoice_date, notes, currency, amount, bill_to, save_to_account, billable_from, billable_to, arrears }) {
   const period = { period_month, period_year };
   const frozen = await financialLock.assertOpen(orgId, period_month, period_year);
   if (frozen) return frozen;
   const norm = normalizeRange(period, billable_from, billable_to);
   if (norm.error) return norm;
   const range = norm.range;
-  const src = await clientInvoiceSource(orgId, account_id, period, currency, { amount, range });
+  let src = await clientInvoiceSource(orgId, account_id, period, currency, { amount, range });
   if (src.error) return src;
-  if (!(src.details.amount > 0)) return { error: src.fixed_bid ? 'fixed_bid_exhausted' : 'nothing_to_invoice' };
+  if (!(src.details.amount > 0) && !arrears?.length) return { error: src.fixed_bid ? 'fixed_bid_exhausted' : 'nothing_to_invoice' };
   // Fixed bid: every call is a new invoice (the cap above keeps the total within the contract).
   const covering = await consolidatedCovering(orgId, account_id, period);
   if (covering) return { error: 'in_consolidated', number: covering.invoice_number };
   // The same days again refresh that invoice while it is a draft; other days of the month are a separate invoice - but never the same day twice.
-  const others = src.fixed_bid ? [] : await monthInvoices(orgId, account_id, period);
-  const existing = others.find((o) => sameRange(o, range, period)) || null;
-  const overlap = others.find((o) => o !== existing && overlapsRange(o, range, period));
+  const holders = src.fixed_bid ? { own: [], claims: [] } : await monthHolders(orgId, account_id, period);
+  const existing = holders.own.find((o) => sameRange(o, range, period)) || null;
+  const overlap = [...holders.own, ...holders.claims].find((o) => o !== existing && overlapsRange(o, range, period));
   if (overlap) return { error: 'range_overlap', number: overlap.invoice_number, ...rangeFor(overlap, period) };
   if (existing && existing.status !== 'draft') return { error: 'invoice_sent' };
+  // not saying anything about earlier months keeps the ones the draft already carries
+  const extra = await arrearsSources(orgId, account_id, period, currency, src.fixed_bid ? [] : arrears ?? invoiceStatus.arrearsOf(existing), existing?.id);
+  if (extra.error) return extra;
+  src = await withArrears(orgId, account_id, src, extra.arrears);
+  if (!(src.details.amount > 0)) return { error: 'nothing_to_invoice' };
   const number = (invoice_number || '').trim() || existing?.invoice_number || (await suggestClientNumber(orgId, period_year));
   const clash = await prisma.clientInvoice.findFirst({ where: { org_id: orgId, invoice_number: number, ...(existing ? { NOT: { id: existing.id } } : {}) }, select: { id: true } });
   if (clash) return { error: 'invoice_number_taken' };
@@ -404,6 +467,7 @@ async function generateClientInvoice(orgId, user, { account_id, period_month, pe
       overtime_enabled: src.details.overtime_billed,
       calculation_version: src.version?.version || null,
       lines: src.lines,
+      ...(extra.arrears.length ? { has_arrears: true, arrears: extra.arrears } : {}),
     },
     calculation_version_id: src.version?.id || null,
   };
@@ -411,7 +475,7 @@ async function generateClientInvoice(orgId, user, { account_id, period_month, pe
     ? await prisma.clientInvoice.update({ where: { id: existing.id }, data })
     : await prisma.clientInvoice.create({ data: { ...data, org_id: orgId, client_account_id: account_id, ...period, created_by: user.id } });
   await prisma.auditLog.create({
-    data: { org_id: orgId, actor_id: user.id, action: existing ? 'client_invoice_refresh' : 'client_invoice_generate', entity_type: 'client_invoice', entity_id: invoice.id, reason: `Invoice ${number} for ${src.project.name} ${period_month}/${period_year}${range ? ` (${range.from} to ${range.to})` : ''}`, snapshot: { amount: src.details.amount, currency: src.details.currency, source: src.source, ...(range ? { billable_from: range.from, billable_to: range.to } : {}) } },
+    data: { org_id: orgId, actor_id: user.id, action: existing ? 'client_invoice_refresh' : 'client_invoice_generate', entity_type: 'client_invoice', entity_id: invoice.id, reason: `Invoice ${number} for ${src.project.name} ${period_month}/${period_year}${range ? ` (${range.from} to ${range.to})` : ''}`, snapshot: { amount: src.details.amount, currency: src.details.currency, source: src.source, ...(range ? { billable_from: range.from, billable_to: range.to } : {}), ...(extra.arrears.length ? { arrears: arrearsSummary(extra.arrears) } : {}) } },
   });
   // From a locked month: the calculation's own history records it too.
   if (src.version) {
@@ -442,6 +506,7 @@ function serializeClientInvoice(row) {
     // the entries printed on the invoice, so a description can be added under each
     print_rows: items && project ? require('./invoices.pdf').invoiceRows({ ...row, project, details: items.details || {}, line_items: items }) : [],
     line_notes: items?.line_notes || {},
+    arrears: arrearsSummary(items?.arrears),
   };
 }
 

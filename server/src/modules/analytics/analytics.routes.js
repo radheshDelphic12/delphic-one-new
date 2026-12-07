@@ -18,6 +18,7 @@ const orgId = (req) => req.user.org_id;
 
 // --- Live Analytics (attendance / timesheet based; locked months are served
 //     from their locked version — see calculations/live.service.js). ---
+router.get('/invoice-coverage', asyncHandler(async (req, res) => ok(res, await live.invoiceCoverage(orgId(req), live.coverageQuerySchema.parse(req.query)))));
 router.get('/billing', asyncHandler(async (req, res) => ok(res, await live.billingOverview(orgId(req), live.billingQuerySchema.parse(req.query)))));
 router.get(
   '/billing/projects/:id',

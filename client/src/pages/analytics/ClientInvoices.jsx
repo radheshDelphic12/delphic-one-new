@@ -77,6 +77,15 @@ function InvoicePreview({ preview, fixedAmount }) {
         {billingCalculationLines(d).map((line) => <li key={line}>{line}</li>)}
       </ul>
       )}
+      {(preview.arrears || []).length > 0 && (
+        <ul className="space-y-0.5 border-t border-tertiary-200 pt-2 text-xs text-tertiary-700" data-testid="preview-arrears">
+          <li className="flex justify-between"><span>{periodLabel(preview)}</span><span className="tabular-nums">{amountText(preview.amount - preview.arrears.reduce((s, a) => s + a.amount, 0), preview.currency)}</span></li>
+          {preview.arrears.map((a) => (
+            <li key={a.from} className="flex justify-between"><span>Earlier days {dateText(a.from)} – {dateText(a.to)}</span><span className="tabular-nums">+ {amountText(a.amount, preview.currency)}</span></li>
+          ))}
+          {(d.charges || []).length === 0 && <li className="flex justify-between font-medium"><span>Total</span><span className="tabular-nums">{amountText(preview.amount, preview.currency)}</span></li>}
+        </ul>
+      )}
       {!preview.fixed_bid && (d.charges || []).length > 0 && (
         <ul className="space-y-0.5 border-t border-tertiary-200 pt-2 text-xs text-tertiary-700">
           <li className="flex justify-between"><span>Final approved amount</span><span className="tabular-nums">{amountText(preview.amount, preview.currency)}</span></li>
@@ -125,6 +134,8 @@ export function ClientInvoiceDrawer({ open, initial, onClose, onGenerated }) {
       // the days this invoice bills (empty = the whole month)
       billable_from: editing?.billable_from || initial?.billable_from || '',
       billable_to: editing?.billable_to || initial?.billable_to || '',
+      // days of earlier months on this invoice (null = not touched: an existing draft keeps its own)
+      arrears: null,
       notes: editing?.notes || '',
       lineNotes: { ...(editing?.line_notes || {}) },
       currency: editing?.currency || '',
@@ -141,7 +152,7 @@ export function ClientInvoiceDrawer({ open, initial, onClose, onGenerated }) {
     if (!open || !form?.account_id) { setPreview(null); return undefined; }
     let alive = true;
     setPreviewError('');
-    apiClient.get('/billing/invoices/preview', { params: { account_id: form.account_id, ...form.period, ...(form.currency ? { currency: form.currency } : {}), ...(!consolidatedCreate && form.billable_from ? { billable_from: form.billable_from } : {}), ...(!consolidatedCreate && form.billable_to ? { billable_to: form.billable_to } : {}) } })
+    apiClient.get('/billing/invoices/preview', { params: { account_id: form.account_id, ...form.period, ...(form.currency ? { currency: form.currency } : {}), ...(!consolidatedCreate && form.billable_from ? { billable_from: form.billable_from } : {}), ...(!consolidatedCreate && form.billable_to ? { billable_to: form.billable_to } : {}), ...(!consolidatedCreate && form.arrears ? { arrears: form.arrears.map((a) => `${a.from}:${a.to}`).join(',') } : {}) } })
       .then(({ data }) => {
         if (!alive) return;
         setPreview(data.data);
@@ -151,7 +162,20 @@ export function ClientInvoiceDrawer({ open, initial, onClose, onGenerated }) {
       })
       .catch((err) => { if (alive) { setPreview(null); setPreviewError(apiErrorMessage(err, 'Nothing to invoice for that selection')); } });
     return () => { alive = false; };
-  }, [open, form?.account_id, form?.period.period_month, form?.period.period_year, form?.currency, form?.billable_from, form?.billable_to]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [open, form?.account_id, form?.period.period_month, form?.period.period_year, form?.currency, form?.billable_from, form?.billable_to, form?.arrears]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Billable days of the 12 months before the billing month that no invoice covers: they can be added to this invoice.
+  const [earlier, setEarlier] = useState([]);
+  useEffect(() => {
+    setEarlier([]);
+    if (!open || !form?.account_id || editing || consolidatedCreate) return undefined;
+    let alive = true;
+    const before = new Date(Date.UTC(form.period.period_year, form.period.period_month - 2, 1));
+    apiClient.get('/analytics/invoice-coverage', { params: { account_id: form.account_id, period_month: before.getUTCMonth() + 1, period_year: before.getUTCFullYear(), months: 12 } })
+      .then(({ data }) => { if (alive) setEarlier((data.data.projects[0]?.cells || []).filter(Boolean).flatMap((c) => c.uninvoiced_ranges)); })
+      .catch(() => {});
+    return () => { alive = false; };
+  }, [open, form?.account_id, form?.period.period_month, form?.period.period_year]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!open || !form) return <Drawer open={false} title="" onClose={onClose} />;
   const set = (key, value) => setForm((f) => ({ ...f, [key]: value }));
@@ -164,6 +188,10 @@ export function ClientInvoiceDrawer({ open, initial, onClose, onGenerated }) {
   const conflict = !editing && !consolidatedCreate ? preview?.conflict : null;
   const month = monthEdges(form.period);
   const partMonth = Boolean(form.billable_from || form.billable_to);
+  const chosen = form.arrears ?? (preview?.arrears || []).map(({ from, to }) => ({ from, to }));
+  const sameDays = (a, b) => a.from === b.from && a.to === b.to;
+  const earlierOptions = [...earlier, ...chosen.filter((c) => !earlier.some((e) => sameDays(e, c)))].sort((a, b) => a.from.localeCompare(b.from));
+  const toggleEarlier = (r) => set('arrears', chosen.some((c) => sameDays(c, r)) ? chosen.filter((c) => !sameDays(c, r)) : [...chosen, { from: r.from, to: r.to }]);
 
   async function submit(event) {
     event.preventDefault();
@@ -172,6 +200,7 @@ export function ClientInvoiceDrawer({ open, initial, onClose, onGenerated }) {
       const fields = { invoice_number: form.invoice_number.trim(), invoice_date: form.invoice_date, notes: form.notes.trim() || null, ...(form.currency ? { currency: form.currency } : {}), ...billToPayload(billTo) };
       if (!editing && fixedBidPreview) fields.amount = Number(form.fixedAmount || preview.amount);
       if (!editing && !consolidatedCreate && !fixedBidPreview && partMonth) { fields.billable_from = form.billable_from || month.from; fields.billable_to = form.billable_to || month.to; }
+      if (!editing && !consolidatedCreate && !fixedBidPreview && form.arrears) fields.arrears = form.arrears;
       if (editing) {
         if (form.amount !== '' && Number(form.amount) !== Number(editing.amount)) fields.amount = Number(form.amount);
         if (form.reason.trim()) fields.reason = form.reason.trim();
@@ -215,7 +244,7 @@ export function ClientInvoiceDrawer({ open, initial, onClose, onGenerated }) {
               <ul className="mt-1 space-y-0.5 rounded-xl border border-tertiary-100 bg-tertiary-50/60 px-3 py-2 text-sm font-normal text-tertiary-800">
                 {accountIds.map((id) => <li key={id}>{projectOptions.find((o) => o.value === id)?.label || 'Contract'}</li>)}
               </ul>
-            ) : <div className="mt-1"><SearchableSelect value={form.account_id} onChange={(v) => set('account_id', v)} options={projectOptions} placeholder="Select project" searchPlaceholder="Search projects…" disabled={Boolean(editing)} /></div>}
+            ) : <div className="mt-1"><SearchableSelect value={form.account_id} onChange={(v) => setForm((f) => ({ ...f, account_id: v, arrears: null }))} options={projectOptions} placeholder="Select project" searchPlaceholder="Search projects…" disabled={Boolean(editing)} /></div>}
           </label>
           <label className="block text-xs font-medium text-tertiary-600 sm:col-span-2">
             Invoice currency
@@ -225,7 +254,7 @@ export function ClientInvoiceDrawer({ open, initial, onClose, onGenerated }) {
             </select>
             <span className="mt-0.5 block font-normal text-tertiary-400">Another currency is converted with the exchange rates set in Finance.</span>
           </label>
-          <div className="sm:col-span-2"><PeriodPicker value={form.period} onChange={(p) => setForm((f) => ({ ...f, period: { period_month: p.period_month, period_year: p.period_year }, billable_from: '', billable_to: '' }))} label="Billing month" /></div>
+          <div className="sm:col-span-2"><PeriodPicker value={form.period} onChange={(p) => setForm((f) => ({ ...f, period: { period_month: p.period_month, period_year: p.period_year }, billable_from: '', billable_to: '', arrears: null }))} label="Billing month" /></div>
           {!consolidatedCreate && !fixed && !editing && (
             <fieldset className="space-y-2 rounded-xl border border-tertiary-100 p-3 sm:col-span-2" data-testid="billable-days">
               <legend className="px-1 text-xs font-semibold text-tertiary-700">Billable days <span className="font-normal text-tertiary-400">(optional: leave empty to bill the whole month)</span></legend>
@@ -251,6 +280,21 @@ export function ClientInvoiceDrawer({ open, initial, onClose, onGenerated }) {
               {conflict && <p className="text-xs font-medium text-danger-700" data-testid="billable-conflict">These days are already on invoice {conflict.number || ''} ({dayRange(conflict)}). Pick days no other invoice covers.</p>}
             </fieldset>
           )}
+          {!consolidatedCreate && !fixed && !editing && earlierOptions.length > 0 && (
+            <fieldset className="space-y-1 rounded-xl border border-amber-200 bg-amber-50/50 p-3 sm:col-span-2" data-testid="earlier-days">
+              <legend className="px-1 text-xs font-semibold text-tertiary-700">Not invoiced from earlier months <span className="font-normal text-tertiary-400">(tick to add them to this invoice)</span></legend>
+              <div className="max-h-40 space-y-1 overflow-y-auto">
+                {earlierOptions.map((r) => (
+                  <label key={`${r.from}:${r.to}`} className="flex items-center gap-2 text-xs text-tertiary-800">
+                    <input type="checkbox" checked={chosen.some((c) => sameDays(c, r))} onChange={() => toggleEarlier(r)} />
+                    <span>{dayRange(r)}{r.days ? ` (${r.days} ${r.days === 1 ? 'day' : 'days'})` : ''}</span>
+                  </label>
+                ))}
+              </div>
+              {earlierOptions.length > 1 && <button type="button" className="text-xs font-medium text-primary-700 hover:underline" onClick={() => set('arrears', earlierOptions.map(({ from, to }) => ({ from, to })))}>Tick all</button>}
+            </fieldset>
+          )}
+          {editing && (editing.arrears || []).length > 0 && <p className="text-xs text-tertiary-600 sm:col-span-2">Also bills earlier days: <span className="font-medium">{editing.arrears.map(dayRange).join('; ')}</span></p>}
           {editing && (editing.billable_from || editing.billable_to) && <p className="text-xs text-tertiary-600 sm:col-span-2">Billable days of this invoice: <span className="font-medium">{dayRange({ from: editing.billable_from || month.from, to: editing.billable_to || month.to })}</span></p>}
           <label className="block text-xs font-medium text-tertiary-600">
             Invoice number
@@ -390,7 +434,7 @@ export function ClientInvoicesTable({ period, refreshKey = 0, onEdit }) {
     { key: 'project', header: 'Project', render: (r) => <span>{r.project?.name || '—'}{r.project?.code && <span className="block text-xs text-tertiary-500">{r.project.code}</span>}</span> },
     { key: 'client', header: 'Client', render: (r) => <span>{r.project?.client_name || '—'}{r.line_items?.bill_to?.gstin && <span className="block font-mono text-[11px] text-tertiary-500">GST {r.line_items.bill_to.gstin}</span>}</span> },
     { key: 'date', header: 'Invoice date', render: (r) => (r.invoice_date ? dateText(r.invoice_date) : '—') },
-    { key: 'period', header: 'Period', render: (r) => (r.details?.period_from ? `${dateText(r.details.period_from)} – ${dateText(r.details.period_to)}` : periodLabel(r)) },
+    { key: 'period', header: 'Period', render: (r) => (<>{r.details?.period_from ? `${dateText(r.details.period_from)} – ${dateText(r.details.period_to)}` : periodLabel(r)}{(r.arrears || []).map((a) => <span key={a.from} className="block text-xs text-tertiary-500">+ {dateText(a.from)} – {dateText(a.to)}</span>)}</>) },
     { key: 'type', header: 'Billing', render: (r) => (r.details ? `${r.details.billing_type === 'consolidated' ? `Combined (${r.details.contracts} contracts)` : r.details.billing_type === 'one_time' ? 'One time' : r.details.billing_type === 'monthly' ? 'Monthly' : 'Hourly'} · ${amountText(r.details.rate, r.currency)}` : '—') },
     { key: 'amount', header: 'Amount', render: (r) => (
       <span className="tabular-nums">

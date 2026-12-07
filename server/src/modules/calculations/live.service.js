@@ -253,6 +253,87 @@ async function billingProject(orgId, accountId, q, now = new Date()) {
   };
 }
 
+const coverageQuerySchema = monthSchema.extend({
+  // how many months, ending at period_month / period_year
+  months: z.coerce.number().int().min(1).max(12).default(6),
+  account_id: uuid,
+  client_account_id: uuid,
+});
+
+// Invoice tracker: for every project and month, how many billable days there are, how many an invoice covers and which are still
+// not invoiced (already past), with what those days are worth. Fixed-bid projects are invoiced by amount, so they are not listed.
+async function invoiceCoverage(orgId, q, now = new Date()) {
+  const months = [];
+  for (let i = q.months - 1; i >= 0; i -= 1) {
+    const d = new Date(Date.UTC(q.period_year, q.period_month - 1 - i, 1));
+    months.push({ period_month: d.getUTCMonth() + 1, period_year: d.getUTCFullYear() });
+  }
+  const [projects, fx, frozen] = await Promise.all([
+    billingEngine.listProjects(orgId, { project_type: 'all', account_id: q.account_id, client_account_id: q.client_account_id }),
+    exchangeRates.inrRates(orgId),
+    frozenCalcs(orgId, 'billing', months),
+  ]);
+  const invoices = await invoiceStatus.load(orgId, projects.map((p) => p.id), months);
+  const todayText = ymd(todayIst(now));
+  const missing = new Set();
+  const rows = [];
+  for (const account of projects) {
+    const cells = [];
+    let described = null;
+    for (const m of months) {
+      const key = `${account.id}|${m.period_year}-${m.period_month}`;
+      const lock = frozen.get(key);
+      const { start, end } = monthBounds(m.period_month, m.period_year);
+      if (!lock?.version && !billingEngine.overlapsMonth(account, start, end)) { cells.push(null); continue; }
+      const raw = lock?.version ? lock.version.snapshot : await billingEngine.computeProjectMonth(orgId, account, m, now);
+      if (!raw.supported || !raw.billing_type || raw.fixed_bid || raw.billing_type === 'one_time') { cells.push(null); continue; }
+      const dates = invoiceStatus.billableDates(raw);
+      const info = invoices.get(invoiceStatus.keyOf(account.id, m.period_month, m.period_year));
+      const ranges = info?.ranges || [];
+      const covered = (d) => ranges.some((r) => d >= r.from && d <= r.to);
+      const pending = new Set(dates.filter((d) => d < todayText && !covered(d)));
+      const currency = raw.currency || 'INR';
+      const amount = round2(raw.days.filter((d) => pending.has(d.date)).reduce((s, d) => s + Number(d.base_amount || 0) + (raw.overtime?.enabled ? Number(d.overtime_amount || 0) : 0), 0));
+      if (amount && !fx.has(currency)) missing.add(currency);
+      if (dates.length) described = { project: raw.project, currency };
+      cells.push(dates.length ? {
+        ...m,
+        billable_days: dates.length,
+        invoiced_days: dates.filter(covered).length,
+        uninvoiced_days: pending.size,
+        uninvoiced_ranges: invoiceStatus.uncoveredRuns(dates, ranges, { before: todayText }),
+        uninvoiced_amount: amount,
+        uninvoiced_inr: fx.has(currency) ? round2(amount * fx.get(currency)) : null,
+        invoices: ranges,
+      } : null);
+    }
+    if (!described) continue;
+    const sum = (pick) => round2(cells.reduce((s, c) => s + (c ? Number(pick(c) || 0) : 0), 0));
+    rows.push({
+      id: account.id,
+      ...described,
+      cells,
+      totals: { billable_days: sum((c) => c.billable_days), invoiced_days: sum((c) => c.invoiced_days), uninvoiced_days: sum((c) => c.uninvoiced_days), uninvoiced_amount: sum((c) => c.uninvoiced_amount), uninvoiced_inr: sum((c) => c.uninvoiced_inr) },
+    });
+  }
+  const total = (list, key) => round2(list.reduce((s, c) => s + Number(c?.[key] || 0), 0));
+  return {
+    months: months.map((m, i) => {
+      const column = rows.map((r) => r.cells[i]);
+      return { ...m, billable_days: total(column, 'billable_days'), invoiced_days: total(column, 'invoiced_days'), uninvoiced_days: total(column, 'uninvoiced_days'), uninvoiced_inr: total(column, 'uninvoiced_inr') };
+    }),
+    projects: rows,
+    totals: {
+      projects: rows.length,
+      pending_projects: rows.filter((r) => r.totals.uninvoiced_days > 0).length,
+      invoiced_days: total(rows.map((r) => r.totals), 'invoiced_days'),
+      uninvoiced_days: total(rows.map((r) => r.totals), 'uninvoiced_days'),
+      uninvoiced_inr: total(rows.map((r) => r.totals), 'uninvoiced_inr'),
+    },
+    missing_rates: [...missing],
+  };
+}
+
 function salaryTotals(result, lines) {
   const sum = (key) => round2(lines.reduce((s, l) => s + Number(l[key] || 0), 0));
   return { ...result.totals, employees: lines.length, ctc: sum('ctc'), deductions: sum('deductions'), net: sum('net'), earned_to_date: sum('earned_to_date'), projected_net: sum('projected_net'), pending_amount: sum('pending_amount'), ot_amount: sum('ot_amount') };
@@ -670,6 +751,8 @@ async function financialsSummary(orgId, { period_year, from_month, to_month }) {
 }
 
 module.exports = {
+  coverageQuerySchema,
+  invoiceCoverage,
   summaryQuerySchema,
   financialsSummary,
   monthSchema,

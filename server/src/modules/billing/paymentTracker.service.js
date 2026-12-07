@@ -173,7 +173,11 @@ async function monthRows(orgId, period, vendor_account_id) {
   ]);
   const markOf = new Map(marks.map((m) => [`${m.org_membership_id}|${m.project_id}`, m]));
 
+  // a month whose days were billed on a later month's invoice shows that invoice
+  const claims = await require('../calculations/invoiceStatus').arrearsClaims(orgId, null, [period]);
+  const later = claims.length ? await Promise.all(claims.map((c) => invoices.getClientInvoice(orgId, c.id))) : [];
   const clientInvoiceOf = (projectId) => clientInvoices.find((i) => i.client_account_id === projectId)
+    || later.map((r) => r.invoice).find((i) => i?.client_account_id === projectId)
     || clientInvoices.find((i) => i.line_items?.consolidated && (i.line_items.items || []).some((x) => x.account_id === projectId))
     || null;
   const vendorInvoiceOf = (projectId, vendorId) => vendorInvoices.find((i) => i.account_id === projectId && i.vendor_account_id === vendorId) || null;

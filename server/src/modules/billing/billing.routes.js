@@ -162,6 +162,9 @@ function failFor(res, error, result) {
   if (error === 'bad_range') {
     return fail(res, 422, `Pick the billable days inside the month (${result?.first} to ${result?.last}), start before end`);
   }
+  if (error === 'bad_arrears') {
+    return fail(res, 422, 'Earlier days must be from months before the billing month, each stretch inside one month and not repeated');
+  }
   if (error === 'range_fixed_bid') {
     return fail(res, 422, 'A fixed-bid project is invoiced by amount, not by days');
   }
@@ -718,8 +721,8 @@ router.get(
   requireOrgMembership,
   canMethod('financials', 'admin'),
   asyncHandler(async (req, res) => {
-    const { account_id, currency, amount, billable_from, billable_to, ...period } = previewInvoiceQuerySchema.parse(req.query);
-    const result = await invoices.previewClientInvoice(req.user.org_id, account_id, period, currency, amount, { billable_from, billable_to });
+    const { account_id, currency, amount, billable_from, billable_to, arrears, ...period } = previewInvoiceQuerySchema.parse(req.query);
+    const result = await invoices.previewClientInvoice(req.user.org_id, account_id, period, currency, amount, { billable_from, billable_to, arrears });
     if (result.error) return failFor(res, result.error, result);
     return ok(res, result.preview);
   })
