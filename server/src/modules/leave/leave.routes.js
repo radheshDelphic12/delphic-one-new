@@ -4,6 +4,7 @@ const { ok, created, fail } = require('../../utils/response');
 const asyncHandler = require('../../utils/asyncHandler');
 const service = require('./leave.service');
 const history = require('./leaveHistory.service');
+const yearEnd = require('./leaveYearEnd.service');
 const {
   createLeaveTypeSchema,
   updateLeaveTypeSchema,
@@ -126,6 +127,31 @@ router.post(
     return ok(res, result);
   })
 );
+
+// Year-end: what happens to the unused days of every employee when a year ends (carry forward / pay in salary / lapse), and the
+// yearly balance for a new year. Admin only. docs/features/LEAVE-YEAR-END.md
+function yearEndFail(res, result) {
+  const messages = {
+    more_than_unused: () => [422, `${result.employee}: ${result.leave_type} has only ${result.unused} unused day(s) - carry forward plus pay cannot be more`],
+    no_salary: () => [422, `${result.employee} has no salary structure, so the amount cannot be worked out - type the amount`],
+    not_eligible: () => [422, 'That leave type has no unused days to decide for this employee'],
+    pay_month_too_early: () => [422, 'The salary month must be in December of that year or later'],
+    leave_type_not_found: () => [404, 'Leave type not found'],
+    type_has_no_balance: () => [422, `${result.leave_type} has no yearly balance (unpaid, comp off or switched off)`],
+    membership_not_found: () => [404, 'Employee not found in this organization'],
+  };
+  const [code, message] = (messages[result.error] || (() => [422, result.error]))();
+  return fail(res, code, message);
+}
+router.get('/year-end', authorize('admin'), asyncHandler(async (req, res) => ok(res, await yearEnd.view(req.user.org_id, req.query))));
+router.put('/year-end', authorize('admin'), asyncHandler(async (req, res) => {
+  const result = await yearEnd.save(req.user.org_id, req.user, req.body);
+  return result.error ? yearEndFail(res, result) : ok(res, result);
+}));
+router.post('/new-year', authorize('admin'), asyncHandler(async (req, res) => {
+  const result = await yearEnd.addNewYear(req.user.org_id, req.user, req.body);
+  return result.error ? yearEndFail(res, result) : ok(res, result);
+}));
 
 // Admin: set (or clear, with null) one employee's entitlement for a leave type/year.
 router.put(

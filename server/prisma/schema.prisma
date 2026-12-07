@@ -1026,6 +1026,32 @@ model LeaveBalanceChange {
   @@map("leave_balance_changes")
 }
 
+// Year-end leave decision (Leave > Balances > Year-end): what happens to an employee's unused days of a paid leave type when `year` ends -
+// carried into the next year's balance (carry_days), paid in salary (pay_days, as a 'addition' salary adjustment for pay_month / pay_year,
+// linked in salary_adjustment_id), or neither (the rest lapses). One row per employee, type and year; saved again to change the decision.
+model LeaveYearEndDecision {
+  id                   String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  org_id               String   @db.Uuid
+  org_membership_id    String   @db.Uuid
+  leave_type_id        String   @db.Uuid
+  year                 Int
+  unused_days          Decimal  @db.Decimal(5, 1)
+  carry_days           Decimal  @default(0) @db.Decimal(5, 1)
+  pay_days             Decimal  @default(0) @db.Decimal(5, 1)
+  pay_amount           Decimal  @default(0) @db.Decimal(12, 2)
+  pay_month            Int?
+  pay_year             Int?
+  salary_adjustment_id String?  @db.Uuid
+  note                 String?
+  decided_by           String?  @db.Uuid
+  decided_at           DateTime @default(now())
+  updated_at           DateTime @default(now()) @updatedAt
+
+  @@unique([org_membership_id, leave_type_id, year])
+  @@index([org_id, year])
+  @@map("leave_year_end_decisions")
+}
+
 // A public holiday that falls on a weekend gives a comp off - only once admin / HR approves it for the employee (never automatically).
 // One row per employee and holiday date once decided; until then the holiday shows as waiting for approval.
 model CompOffGrant {

@@ -112,7 +112,7 @@ async function balanceHistory(orgId, orgMembershipId, year) {
     const typeChanges = changes.filter((c) => c.leave_type_id === b.leave_type_id);
     // The allotment as it stood before any change by hand: the first change's "previous" (or the rule when that was blank).
     const rule = leave.entitlementFor(t, null, 0, { joinedAt: member.joined_at, year, joinerShare: leave.newJoinerShareCount(types) }) || 0;
-    const current = b.allocated - (b.comp_off_credit || 0);
+    const current = b.allocated - (b.comp_off_credit || 0) - (b.carried_forward || 0);
     const opening = typeChanges.length ? (typeChanges[0].previous === null ? rule : Number(typeChanges[0].previous)) : current;
     entries.push({ date: startOfYear, kind: 'allotted', leave_type_id: t.id, leave_type: t.name, days: opening, text: ymd(member.joined_at) > ymd(from) ? `Allotted on joining for ${year}` : `Allotted for ${year}` });
     for (const c of typeChanges) {
@@ -120,6 +120,12 @@ async function balanceHistory(orgId, orgMembershipId, year) {
       const after = c.allocated === null ? rule : Number(c.allocated);
       entries.push({ date: ymd(c.created_at), at: c.created_at, kind: 'adjusted', leave_type_id: t.id, leave_type: t.name, days: r1(after - before), text: `Allotment changed from ${before} to ${after}${c.allocated === null ? ' (back to the standard figure)' : ''}`, by: changerName.get(c.changed_by) || null, note: c.note || null });
     }
+  }
+  // days carried in from the year before (admin's year-end decision)
+  for (const b of balances) {
+    if (!b.carried_forward) continue;
+    const t = typeById.get(b.leave_type_id);
+    entries.push({ date: startOfYear, kind: 'credited', leave_type_id: t.id, leave_type: t.name, days: b.carried_forward, text: `Carried forward from ${year - 1}` });
   }
   if (compOffType) {
     for (const o of otCompOffs) entries.push({ date: ymd(o.date), kind: 'credited', leave_type_id: compOffType.id, leave_type: compOffType.name, days: 1, text: 'Comp off for overtime worked' });

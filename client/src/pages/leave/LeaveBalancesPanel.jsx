@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { CalendarCheck, History, Pencil, Search } from 'lucide-react';
+import { CalendarCheck, CalendarClock, CalendarPlus, History, Pencil, Search } from 'lucide-react';
 import apiClient from '../../lib/apiClient.js';
 import { useAlerts } from '../../lib/alerts/alertContext.jsx';
 import { apiErrorMessage } from '../../lib/alerts/apiErrorMessage.js';
 import Drawer from '../../components/ui/Drawer.jsx';
 import EmptyState from '../../components/ui/EmptyState.jsx';
 import LeaveHistoryDrawer from './LeaveHistoryDrawer.jsx';
+import LeaveYearEndDrawer from './LeaveYearEndDrawer.jsx';
+import LeaveNewYearDrawer from './LeaveNewYearDrawer.jsx';
 
 const num = (n) => (Number.isInteger(n) ? String(n) : n.toFixed(1));
 
@@ -25,6 +27,7 @@ function Counter({ balance }) {
       <span className={`font-semibold ${tone}`}>{num(balance.used)}</span>
       <span className="text-tertiary-400"> / {balance.unlimited ? '∞' : num(balance.allocated)}</span>
       {balance.customised && <span className="ml-1 text-[10px] font-medium uppercase text-primary-600" title="Set by an admin for this employee">set</span>}
+      {balance.carried_forward > 0 && <span className="ml-1 text-[10px] font-medium text-green-700" title="Carried forward from the year before (admin's year-end decision); already in the figure">+{num(balance.carried_forward)} carried</span>}
       <p className="text-[11px] text-tertiary-500">
         {balance.unlimited ? 'uncapped' : `${num(balance.remaining)} left`}
         {balance.upcoming > 0 && ` · +${num(balance.upcoming)} ahead`}
@@ -150,6 +153,8 @@ export default function LeaveBalancesPanel({ compact = false }) {
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [editing, setEditing] = useState(null);
+  const [yearEnd, setYearEnd] = useState(false);
+  const [newYear, setNewYear] = useState(false);
 
   const load = useCallback(() => {
     setLoading(true);
@@ -200,6 +205,12 @@ export default function LeaveBalancesPanel({ compact = false }) {
             <select value={year} onChange={(e) => setYear(Number(e.target.value))} aria-label="Year" className="rounded-xl border px-2 py-2 text-xs">
               {[thisYear + 1, thisYear, thisYear - 1, thisYear - 2].map((y) => <option key={y} value={y}>{y}</option>)}
             </select>
+          )}
+          {!compact && (
+            <>
+              <button type="button" className="btn-secondary inline-flex items-center gap-1.5 px-3 py-2 text-xs" onClick={() => setYearEnd(true)} data-testid="open-year-end"><CalendarClock className="h-3.5 w-3.5" aria-hidden="true" />Year-end</button>
+              <button type="button" className="btn-secondary inline-flex items-center gap-1.5 px-3 py-2 text-xs" onClick={() => setNewYear(true)} data-testid="open-new-year"><CalendarPlus className="h-3.5 w-3.5" aria-hidden="true" />New year balance</button>
+            </>
           )}
           {compact && <Link to="/attendance?section=leave" className="text-xs font-medium text-primary-700 hover:underline">Manage</Link>}
         </div>
@@ -257,6 +268,8 @@ export default function LeaveBalancesPanel({ compact = false }) {
       </div>
 
       {!compact && <EntitlementDrawer employee={editing} year={year} types={data?.types || []} onClose={() => setEditing(null)} onSaved={load} />}
+      {!compact && <LeaveYearEndDrawer open={yearEnd} initialYear={year} onClose={() => setYearEnd(false)} onSaved={load} />}
+      {!compact && <LeaveNewYearDrawer open={newYear} types={data?.types || []} onClose={() => setNewYear(false)} onDone={(y) => { setYear(y); load(); }} />}
       {!compact && <LeaveHistoryDrawer open={Boolean(history)} membershipId={history?.org_membership_id} name={history?.name} onClose={() => setHistory(null)} />}
     </section>
   );

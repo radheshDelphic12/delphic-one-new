@@ -38,6 +38,14 @@ async function compOffCredits(orgId, membershipIds, year) {
   return out;
 }
 
+// Days carried forward INTO `year`: what admin decided at the end of the year before (Leave > Balances > Year-end), as a Map of
+// `membershipId|leaveTypeId` -> days. They are added to that year's entitlement, on top of the allotment.
+async function carriedForward(orgId, membershipIds, year) {
+  if (!membershipIds.length) return new Map();
+  const rows = await prisma.leaveYearEndDecision.findMany({ where: { org_id: orgId, org_membership_id: { in: membershipIds }, year: year - 1, carry_days: { gt: 0 } } });
+  return new Map(rows.map((r) => [`${r.org_membership_id}|${r.leave_type_id}`, Number(r.carry_days)]));
+}
+
 async function ensureDefaultTypes(orgId) {
   const existing = await prisma.leaveType.findMany({ where: { org_id: orgId }, select: { name: true } });
   const existingNames = new Set(existing.map((type) => type.name));
@@ -210,8 +218,8 @@ function entitlementFor(leaveType, balance, credit = 0, { joinedAt = null, year 
   return base === null ? null : base + credit;
 }
 
-function balanceRow(leaveType, balance, usage, { year, today, credit = 0, joinedAt = null, joinerShare = 0 }) {
-  const entitlement = entitlementFor(leaveType, balance, credit, { joinedAt, year, joinerShare });
+function balanceRow(leaveType, balance, usage, { year, today, credit = 0, carried = 0, joinedAt = null, joinerShare = 0 }) {
+  const entitlement = entitlementFor(leaveType, balance, credit + carried, { joinedAt, year, joinerShare });
   // Unpaid leave, a type excluded from the balance, and any type with no quota are uncapped - there is no balance to run out of.
   const unlimited = !leaveType.paid || leaveType.counts_in_balance === false || entitlement === null;
   const allocated = unlimited ? 0 : entitlement;
@@ -223,6 +231,8 @@ function balanceRow(leaveType, balance, usage, { year, today, credit = 0, joined
     counts_in_balance: leaveType.counts_in_balance !== false,
     overflow_to_unpaid: Boolean(leaveType.overflow_to_unpaid),
     comp_off_credit: credit || 0,
+    // days carried in from the year before (admin's year-end decision); already part of `allocated`
+    carried_forward: carried || 0,
     year,
     as_of: today.getUTCFullYear() === year ? today.toISOString().slice(0, 10) : null,
     allocated,
@@ -274,8 +284,9 @@ async function listMyBalances(orgId, orgMembershipId, year, today = todayIst()) 
   ]);
   const balanceByType = new Map(balances.map((b) => [b.leave_type_id, b]));
   const countDays = await leaveDayCounter(orgId, orgMembershipId, range.gte, range.lte);
+  const carried = await carriedForward(orgId, [orgMembershipId], year);
   return leaveTypes.map((leaveType) =>
-    balanceRow(leaveType, balanceByType.get(leaveType.id), summariseUsage(requests.filter((r) => r.leave_type_id === leaveType.id), { year, today, countDays }), { year, today, joinedAt: membership?.joined_at, joinerShare: newJoinerShareCount(leaveTypes), credit: isCompOff(leaveType) ? credits.get(orgMembershipId) || 0 : 0 })
+    balanceRow(leaveType, balanceByType.get(leaveType.id), summariseUsage(requests.filter((r) => r.leave_type_id === leaveType.id), { year, today, countDays }), { year, today, joinedAt: membership?.joined_at, joinerShare: newJoinerShareCount(leaveTypes), credit: isCompOff(leaveType) ? credits.get(orgMembershipId) || 0 : 0, carried: carried.get(`${orgMembershipId}|${leaveType.id}`) || 0 })
   );
 }
 
@@ -315,13 +326,14 @@ async function balancesOverview(orgId, { year, department_id, search }, today = 
 
   const counters = await leaveDayCounters(orgId, memberships.map((m) => m.id), range.gte, range.lte);
   const credits = await compOffCredits(orgId, memberships.map((m) => m.id), year);
+  const carried = await carriedForward(orgId, memberships.map((m) => m.id), year);
   const employees = memberships.map((m) => ({
     org_membership_id: m.id,
     name: m.person?.name || 'Unknown',
     department: m.department?.name || null,
     balances: leaveTypes.map((leaveType) => {
       const key = keyOf(m.id, leaveType.id);
-      return balanceRow(leaveType, balanceByKey.get(key), summariseUsage(requestsByKey.get(key) || [], { year, today, countDays: counters.get(m.id) }), { year, today, joinedAt: m.joined_at, joinerShare: newJoinerShareCount(leaveTypes), credit: isCompOff(leaveType) ? credits.get(m.id) || 0 : 0 });
+      return balanceRow(leaveType, balanceByKey.get(key), summariseUsage(requestsByKey.get(key) || [], { year, today, countDays: counters.get(m.id) }), { year, today, joinedAt: m.joined_at, joinerShare: newJoinerShareCount(leaveTypes), credit: isCompOff(leaveType) ? credits.get(m.id) || 0 : 0, carried: carried.get(key) || 0 });
     }),
   }));
 
@@ -435,7 +447,8 @@ async function remainingPaidDays(orgId, orgMembershipId, leaveType, year, exclud
     prisma.leaveType.findMany({ where: { org_id: orgId, is_applicable: true } }),
   ]);
   const credit = isCompOff(leaveType) ? (await compOffCredits(orgId, [orgMembershipId], year)).get(orgMembershipId) || 0 : 0;
-  const entitlement = entitlementFor(leaveType, balance, credit, { joinedAt: membership?.joined_at, year, joinerShare: newJoinerShareCount(applicableTypes) });
+  const carried = (await carriedForward(orgId, [orgMembershipId], year)).get(`${orgMembershipId}|${leaveType.id}`) || 0;
+  const entitlement = entitlementFor(leaveType, balance, credit + carried, { joinedAt: membership?.joined_at, year, joinerShare: newJoinerShareCount(applicableTypes) });
   if (entitlement === null) return Infinity;
   const countDays = await leaveDayCounter(orgId, orgMembershipId, range.gte, range.lte);
   const { used, upcoming, pending } = summariseUsage(requests, { year, today: todayIst(), countDays });
@@ -1009,6 +1022,8 @@ module.exports = {
   setLeaveManager,
   updateType,
   compOffCredits,
+  carriedForward,
+  yearRange,
   listTypes,
   listMyBalances,
   leaveTakenInRange,
