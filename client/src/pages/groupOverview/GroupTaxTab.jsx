@@ -41,7 +41,7 @@ const INV_STATUS = { sent: ['amber', 'Unpaid'], part_paid: ['blue', 'Part paid']
 
 const PAY_MODES = [['neft', 'NEFT'], ['rtgs', 'RTGS'], ['imps', 'IMPS'], ['upi', 'UPI'], ['cheque', 'Cheque'], ['cash', 'Cash'], ['other', 'Other']];
 
-const get = (path, params) =>apiClient.get(`/group-tax${path}`, { params }).then((r) => r.data.data);
+const get = (path, params) => apiClient.get(`/group-tax${path}`, { params }).then((r) => r.data.data);
 
 function useTax(path, params, extra = '') {
   const [state, setState] = useState({ data: null, loading: true });
