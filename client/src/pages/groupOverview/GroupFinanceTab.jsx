@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { AlertTriangle, Building2, History, PiggyBank, Plus, RefreshCw, Scale, TrendingUp, Wallet } from 'lucide-react';
+import { AlertTriangle, Building2, Download, History, PiggyBank, Pin, Plus, RefreshCw, TrendingUp } from 'lucide-react';
 import apiClient from '../../lib/apiClient.js';
 import { useAuth } from '../../lib/authContext.jsx';
 import { useAlerts } from '../../lib/alerts/alertContext.jsx';
@@ -22,7 +22,7 @@ import CompanyInsightSection from './CompanyInsightSection.jsx';
 import GroupTotalCharts from './GroupTotalCharts.jsx';
 import useSavedState from '../../lib/useSavedState.js';
 import { GROUPINGS, GroupFilterBar, FigureSwitch, periodBinding, usePeriod } from './groupFilters.jsx';
-import { COMPANY_COLORS, CompanyCard, ContributionLines, Disclosure, RankCard, SectionHeading, StatTile, TrendLines } from './groupUi.jsx';
+import { COMPANY_COLORS, CompanyAvatar, ContributionLines, DeltaPill, Disclosure, SectionHeading, TrendLines } from './groupUi.jsx';
 
 // Series colours are assigned by position, so any number of companies gets a legend entry automatically.
 const PALETTE = COMPANY_COLORS;
@@ -36,6 +36,9 @@ const compact = (n) => {
   return `${sign}₹${v.toLocaleString('en-IN', { maximumFractionDigits: 0 })}`;
 };
 const pctText = (p) => (p === null || p === undefined ? 'N/A' : `${p > 0 ? '+' : ''}${p}%`);
+
+const monthName = (m) => new Date(`${m}-01T00:00:00Z`).toLocaleDateString('en-IN', { month: 'short', year: 'numeric', timeZone: 'UTC' });
+const periodText = ({ from, to }) => (from === to ? monthName(from) : `${monthName(from)} – ${monthName(to)}`);
 
 const LIVE_EVERY_MS = 30000;
 const DEFAULTS = { granularity: 'month', state: 'all' };
@@ -296,6 +299,9 @@ export default function GroupFinanceTab() {
   const [openOrgId, setOpenOrgId] = useState(null);
   const [insight, setInsight] = useState('');
   const [activityOpen, setActivityOpen] = useState(false);
+  // Pinned companies stay at the top of the table; one list per person.
+  const [pinned, setPinned] = useSavedState('group.finance.pinned', [], { perCompany: false });
+  const togglePin = (id) => setPinned((list) => (list.includes(id) ? list.filter((x) => x !== id) : [...list, id]));
 
   const { range, valid: validRange } = period;
   const selectedKey = selected ? selected.join(',') : '';
@@ -352,10 +358,11 @@ export default function GroupFinanceTab() {
       name: (c) => c.org.name.toLowerCase(), revenue: (c) => c.totals.revenue, expenses: (c) => c.totals.expenses, profit: (c) => c.totals.profit,
       margin: (c) => c.totals.margin_pct ?? -Infinity, assets: (c) => c.assets, valuation: (c) => c.valuation?.current ?? -Infinity, growth: (c) => c.valuation?.growth_pct ?? -Infinity,
     }[sort.key];
-    return everyCompany.filter((c) => !needle || c.org.name.toLowerCase().includes(needle)).sort((a, b) => (pick(a) > pick(b) ? 1 : -1) * (sort.dir === 'asc' ? 1 : -1));
-  }, [everyCompany, search, sort]);
+    return everyCompany.filter((c) => !needle || c.org.name.toLowerCase().includes(needle))
+      .sort((a, b) => Number(pinned.includes(b.org.id)) - Number(pinned.includes(a.org.id)) || (pick(a) > pick(b) ? 1 : -1) * (sort.dir === 'asc' ? 1 : -1));
+  }, [everyCompany, search, sort, pinned]);
   const th = (key, label, right = true) => (
-    <th className={`cursor-pointer px-3 py-2 ${right ? 'text-right' : 'text-left'}`} onClick={() => setSort((s) => ({ key, dir: s.key === key && s.dir === 'desc' ? 'asc' : 'desc' }))}>
+    <th className={`cursor-pointer select-none whitespace-nowrap px-3 py-2.5 font-semibold uppercase tracking-wide hover:text-tertiary-900 ${right ? 'text-right' : 'text-left'}`} onClick={() => setSort((s) => ({ key, dir: s.key === key && s.dir === 'desc' ? 'asc' : 'desc' }))}>
       {label}{sort.key === key ? (sort.dir === 'desc' ? ' ↓' : ' ↑') : ''}
     </th>
   );
@@ -387,8 +394,6 @@ export default function GroupFinanceTab() {
     const i = allCompanies.findIndex((o) => o.id === id);
     return PALETTE[(i < 0 ? 0 : i) % PALETTE.length];
   }, [allCompanies]);
-  // Every company gets the same card: live ones by valuation, coming-soon ones last.
-  const cardOrder = useMemo(() => [...everyCompany].sort((x, y) => Number(Boolean(x.coming_soon)) - Number(Boolean(y.coming_soon)) || (y.valuation?.current ?? -Infinity) - (x.valuation?.current ?? -Infinity)), [everyCompany]);
   const t = data?.totals;
   const openCompanyData = companies.find((c) => c.org.id === openOrgId) || null;
 
@@ -417,9 +422,9 @@ export default function GroupFinanceTab() {
     <div className="space-y-5">
       <div className="rounded-2xl border border-tertiary-100 bg-white shadow-card">
         <div className={`h-1 overflow-hidden rounded-t-2xl bg-primary-100 ${loading ? '' : 'invisible'}`} aria-hidden="true"><div className="h-full w-1/3 animate-pulse rounded-r bg-primary-500" /></div>
-        <div className="space-y-3 p-4">
-          <GroupFilterBar fields={filterFields} values={filterValues} defaults={filterDefaults} onChange={changeFilter} onToggle={(key, id) => toggleCompany(id)} onReset={resetFilters} below={<FigureSwitch value={state} onChange={setState} />}>
-            {validRange && <span className="rounded-full bg-primary-50 px-2.5 py-0.5 text-xs font-medium text-primary-700">{range.from} to {range.to}</span>}
+        <div className="px-3 py-2.5">
+          <GroupFilterBar fields={filterFields} values={filterValues} defaults={filterDefaults} onChange={changeFilter} onToggle={(key, id) => toggleCompany(id)} onReset={resetFilters} lead={<FigureSwitch value={state} onChange={setState} bare compactLook />}>
+            {validRange && <span className="rounded-full bg-primary-50 px-2.5 py-0.5 text-xs font-medium text-primary-700">{periodText(range)}</span>}
             <LiveIndicator updatedAt={updatedAt} everyMs={LIVE_EVERY_MS} />
             <button type="button" className="inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-medium text-tertiary-700 hover:bg-tertiary-50" onClick={() => setActivityOpen(true)}>
               <History className="h-3.5 w-3.5" aria-hidden="true" />Activity{activity.length > 0 && <span className="rounded-full bg-primary-100 px-1.5 text-[10px] font-bold text-primary-800">{activity.length}</span>}
@@ -427,18 +432,23 @@ export default function GroupFinanceTab() {
             <button type="button" className="inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-medium text-tertiary-700 hover:bg-tertiary-50" onClick={refresh} aria-label="Refresh now">
               <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} aria-hidden="true" />Refresh
             </button>
+            <details className="relative" data-testid="export-menu">
+              <summary className="inline-flex cursor-pointer list-none items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-medium text-tertiary-700 hover:bg-tertiary-50 [&::-webkit-details-marker]:hidden">
+                <Download className="h-3.5 w-3.5" aria-hidden="true" />Export
+              </summary>
+              <div className="absolute right-0 z-30 mt-2 w-64 space-y-2 rounded-xl border border-tertiary-200 bg-white p-3 shadow-xl">
+                <select value={exportKey} onChange={(e) => setExportKey(e.target.value)} className="w-full rounded-lg border px-2 py-1.5 text-sm" aria-label="Report to export">
+                  <option value="comparison">Company comparison</option><option value="revenue">Revenue report</option><option value="profit">Profit report</option>
+                  <option value="expenses">Expense report</option><option value="assets">Asset report</option><option value="valuation">Valuation report</option><option value="group">Group financial report</option>
+                </select>
+                <div className="grid grid-cols-2 gap-2">
+                  <button type="button" className="btn-secondary text-sm" disabled={!data} onClick={() => doExport('csv')}>CSV</button>
+                  <button type="button" className="btn-secondary text-sm" disabled={!data} onClick={() => doExport('pdf')}>PDF</button>
+                </div>
+              </div>
+            </details>
           </GroupFilterBar>
 
-          <div className="flex flex-wrap items-center gap-2 border-t border-tertiary-100 pt-3">
-            <span className="text-[11px] font-semibold uppercase tracking-wide text-tertiary-400">Export</span>
-            <select value={exportKey} onChange={(e) => setExportKey(e.target.value)} className="rounded-lg border px-2 py-1 text-sm" aria-label="Report to export">
-              <option value="comparison">Company comparison</option><option value="revenue">Revenue report</option><option value="profit">Profit report</option>
-              <option value="expenses">Expense report</option><option value="assets">Asset report</option><option value="valuation">Valuation report</option><option value="group">Group financial report</option>
-            </select>
-            <button type="button" className="btn-secondary text-sm" disabled={!data} onClick={() => doExport('csv')}>CSV</button>
-            <button type="button" className="btn-secondary text-sm" disabled={!data} onClick={() => doExport('pdf')}>PDF</button>
-            <span className="ml-auto text-[11px] text-tertiary-500">Month is the finest period; quarter and year follow the April-March financial year. Group totals add live companies together.{allCompanies.some((o) => o.coming_soon) ? ` Coming soon: ${allCompanies.filter((o) => o.coming_soon).map((o) => o.name).join(', ')}.` : ''}</span>
-          </div>
         </div>
       </div>
 
@@ -446,16 +456,17 @@ export default function GroupFinanceTab() {
       {validRange && loading && !data ? <Skeleton className="h-40 w-full" /> : !data ? null : (
         <div className={`space-y-5 transition-opacity ${loading ? 'pointer-events-none opacity-60' : ''}`}>
           {t.mixed_currency && <div className="rounded-xl border border-warning-200 bg-warning-50 px-3 py-2 text-sm">Companies report in different currencies, so group totals are shown as plain sums.</div>}
-          <SectionTitle title="1. Group at a glance" hint={`${range.from} to ${range.to} - ${t.active_companies} companies`} />
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
-            <StatTile label="Group revenue" value={compact(t.revenue)} icon={Wallet} tone="green" pct={t.change_pct?.revenue} series={(trend.trends || data.trends).revenue.map((r) => r.total)} />
-            <StatTile label="Group profit" value={compact(t.profit)} icon={TrendingUp} tone="blue" pct={t.change_pct?.profit} series={(trend.trends || data.trends).profit.map((r) => r.total)} />
-            <StatTile label="Group expenses" value={compact(t.expenses)} icon={Scale} tone="amber" pct={t.change_pct?.expenses} invert series={(trend.trends || data.trends).expenses.map((r) => r.total)} />
-            <StatTile label="Group assets" value={compact(t.assets)} icon={PiggyBank} tone="violet" pct={t.change_pct?.assets} series={(trend.trends || data.trends).assets.map((r) => r.total)} />
-            <StatTile label="Group valuation" value={compact(t.valuation)} icon={PiggyBank} tone="teal" pct={t.change_pct?.valuation} series={(trend.trends || data.trends).valuation.map((r) => r.total)} />
-            <StatTile label="Active companies" value={t.active_companies} icon={Building2} tone="rose" note={t.coming_soon_companies ? `${t.coming_soon_companies} coming soon` : `${t.employees} employees · ${t.contractors} contractors`} />
-          </div>
-          <p className="text-xs text-tertiary-500">Profit margin {t.margin_pct === null ? 'N/A' : `${t.margin_pct}%`} · {t.employees} employees · {t.contractors} contractors. Group valuation = sum of each company&apos;s valuation (profit × {data.formula.profit} + asset value × {data.formula.asset_value}).</p>
+          <SectionTitle title="1. Group at a glance" hint={`${periodText(range)} · ${t.active_companies} companies`} />
+          <dl className="grid gap-px overflow-hidden rounded-xl border border-tertiary-200 bg-tertiary-200 sm:grid-cols-2 lg:grid-cols-5" data-testid="group-figures">
+            {[['Revenue', t.revenue, t.change_pct?.revenue], ['Expenses', t.expenses, t.change_pct?.expenses, true], ['Profit', t.profit, t.change_pct?.profit], ['Assets', t.assets, t.change_pct?.assets], ['Valuation', t.valuation, t.change_pct?.valuation]].map(([label, value, pct, invert]) => (
+              <div key={label} className="bg-white px-4 py-3.5 sm:last:col-span-2 lg:last:col-span-1">
+                <dt className="text-[11px] font-semibold uppercase tracking-wide text-tertiary-500">{label}</dt>
+                <dd className={`mt-1 font-heading text-2xl font-semibold tabular-nums ${value < 0 ? 'text-rose-700' : 'text-tertiary-900'}`}>{compact(value)}</dd>
+                <dd className="mt-1"><DeltaPill pct={pct} invert={invert} /></dd>
+              </div>
+            ))}
+          </dl>
+          <p className="text-xs text-tertiary-500">{t.active_companies} companies · {t.employees} employees · {t.contractors} contractors · profit margin {t.margin_pct === null ? 'N/A' : `${t.margin_pct}%`}. Valuation = profit × {data.formula.profit} + asset value × {data.formula.asset_value}. Month is the finest period; quarter and year follow the April-March financial year.{allCompanies.some((o) => o.coming_soon) ? ` Coming soon: ${allCompanies.filter((o) => o.coming_soon).map((o) => o.name).join(', ')}.` : ''}</p>
 
           {data.alerts.length > 0 && (
             <Disclosure title="Needs attention" count={data.alerts.length} icon={AlertTriangle}>
@@ -463,51 +474,68 @@ export default function GroupFinanceTab() {
             </Disclosure>
           )}
 
-          <SectionTitle title="2. Companies" hint="Click a company for its valuation, history, drill-down and asset values" />
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">
-            {cardOrder.map((c) => <CompanyCard key={c.org.id} company={c} color={colorOfOrg(c.org.id)} groupRevenue={t.revenue} series={trend.companies?.find((x) => x.org.id === c.org.id)?.series} onOpen={(org) => (c.coming_soon ? pushInfo(`${org.name} is coming soon. Its figures will appear here once it is ready.`) : setOpenOrgId(org.id))} />)}
-          </div>
-          <div className="rounded-2xl border border-tertiary-100 bg-white p-4 shadow-card">
-            <div className="mb-3 flex items-center justify-between gap-3">
-              <h3 className="font-heading text-sm font-semibold">Company comparison</h3>
-              <input placeholder="Search company…" value={search} onChange={(e) => setSearch(e.target.value)} className="rounded-lg border px-2 py-1 text-sm" />
+          <SectionTitle title="2. Companies" hint="Click a row for details, a heading to sort, the pin to keep a company on top" />
+          <div className="overflow-hidden rounded-xl border border-tertiary-200 bg-white">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-tertiary-100 px-4 py-2.5">
+              <h3 className="font-heading text-sm font-semibold text-tertiary-900">Company comparison</h3>
+              <input placeholder="Search company…" aria-label="Search company" value={search} onChange={(e) => setSearch(e.target.value)} className="w-full rounded-lg border border-tertiary-200 px-3 py-1.5 text-sm sm:w-60" />
             </div>
             <div className="overflow-x-auto">
-              <table className="w-full text-sm">
-                <thead><tr className="text-xs text-tertiary-500">{th('name', 'Company', false)}{th('revenue', 'Revenue')}{th('expenses', 'Expenses')}{th('profit', 'Profit')}{th('margin', 'Margin')}{th('assets', 'Assets')}{th('valuation', 'Valuation')}{th('growth', 'Growth')}<th className="px-3 text-right">People</th></tr></thead>
-                <tbody>
-                  {rows.map((c) => (
-                    c.coming_soon ? (
-                      <tr key={c.org.id} className="cursor-pointer border-t border-dashed border-tertiary-200 bg-tertiary-50/50 text-tertiary-400" onClick={() => pushInfo(`${c.org.name} is coming soon. Its figures will appear here once it is ready.`)}>
-                        <td className="px-3 py-2 font-medium">{c.org.name} <span className="ml-1 rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-semibold uppercase text-amber-700">Coming soon</span></td>
-                        <td className="px-3 text-center italic" colSpan={8}>Not live yet - will be added here when it is ready</td>
+              <table className="w-full min-w-[60rem] text-sm" data-testid="company-table">
+                <thead className="border-b border-tertiary-200 bg-tertiary-50 text-[11px] text-tertiary-500"><tr>{th('name', 'Company', false)}{th('revenue', 'Revenue')}{th('expenses', 'Expenses')}{th('profit', 'Profit')}{th('margin', 'Margin')}{th('assets', 'Assets')}{th('valuation', 'Valuation')}{th('growth', 'Growth')}<th className="px-4 py-2.5 text-right font-semibold uppercase tracking-wide">People</th></tr></thead>
+                <tbody className="divide-y divide-tertiary-100">
+                  {rows.map((c) => {
+                    const isPinned = pinned.includes(c.org.id);
+                    // Zeros are shown as a dash, so the figures that matter stand out.
+                    const figure = (v) => (c.has_data && v ? money(v) : <span className="text-tertiary-300">—</span>);
+                    const growth = c.valuation?.growth_pct;
+                    return (
+                      <tr key={c.org.id} className={`cursor-pointer tabular-nums hover:bg-tertiary-50 ${isPinned ? 'bg-primary-50/40' : ''}`} onClick={() => (c.coming_soon ? pushInfo(`${c.org.name} is coming soon. Its figures will appear here once it is ready.`) : setOpenOrgId(c.org.id))}>
+                        <td className="px-3 py-2">
+                          <span className="flex items-center gap-2.5">
+                            <button type="button" aria-pressed={isPinned} aria-label={`${isPinned ? 'Unpin' : 'Pin'} ${c.org.name}`} title={isPinned ? 'Unpin' : 'Pin to top'} data-testid="pin-company" onClick={(e) => { e.stopPropagation(); togglePin(c.org.id); }} className={`shrink-0 rounded p-1 ${isPinned ? 'text-primary-700' : 'text-tertiary-300 hover:text-tertiary-700'}`}>
+                              <Pin className={`h-3.5 w-3.5 ${isPinned ? 'fill-current' : ''}`} aria-hidden="true" />
+                            </button>
+                            <CompanyAvatar org={c.org} color={colorOfOrg(c.org.id)} />
+                            <span className="whitespace-nowrap font-medium text-tertiary-900">{c.org.name}</span>
+                            {c.coming_soon && <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-semibold uppercase text-amber-700">Coming soon</span>}
+                          </span>
+                        </td>
+                        <td className="px-3 text-right">{figure(c.totals?.revenue)}</td>
+                        <td className="px-3 text-right">{figure(c.totals?.expenses)}</td>
+                        <td className={`px-3 text-right ${c.totals?.profit < 0 ? 'text-rose-700' : ''}`}>{figure(c.totals?.profit)}</td>
+                        <td className="px-3 text-right">{c.totals?.margin_pct === null || c.totals?.margin_pct === undefined ? <span className="text-tertiary-300">—</span> : `${c.totals.margin_pct}%`}</td>
+                        <td className="px-3 text-right">{c.assets ? money(c.assets) : <span className="text-tertiary-300">—</span>}</td>
+                        <td className={`px-3 text-right font-semibold ${c.valuation?.current < 0 ? 'text-rose-700' : 'text-tertiary-900'}`}>{c.valuation?.current ? money(c.valuation.current) : <span className="font-normal text-tertiary-300">—</span>}</td>
+                        <td className={`px-3 text-right ${growth > 0 ? 'text-emerald-700' : growth < 0 ? 'text-rose-700' : 'text-tertiary-300'}`}>{growth ? pctText(growth) : '—'}</td>
+                        <td className="px-4 text-right text-tertiary-600">{c.people ? c.people.employees + c.people.contractors : 0}</td>
                       </tr>
-                    ) : (
-                    <tr key={c.org.id} className="cursor-pointer border-t border-tertiary-100 hover:bg-tertiary-50" onClick={() => setOpenOrgId(c.org.id)}>
-                      <td className="px-3 py-2 font-medium text-primary-700">{c.org.name}</td>
-                      <td className="px-3 text-right">{c.has_data ? money(c.totals.revenue) : 'No data'}</td>
-                      <td className="px-3 text-right">{c.has_data ? money(c.totals.expenses) : 'No data'}</td>
-                      <td className={`px-3 text-right ${c.totals.profit < 0 ? 'text-danger-600' : ''}`}>{c.has_data ? money(c.totals.profit) : 'No data'}</td>
-                      <td className="px-3 text-right">{c.totals.margin_pct === null ? 'N/A' : `${c.totals.margin_pct}%`}</td>
-                      <td className="px-3 text-right">{c.assets ? money(c.assets) : 'Not set'}</td>
-                      <td className="px-3 text-right font-semibold">{c.valuation ? money(c.valuation.current) : 'N/A'}</td>
-                      <td className="px-3 text-right">{pctText(c.valuation?.growth_pct)}</td>
-                      <td className="px-3 text-right text-xs text-tertiary-500">{c.people.employees} emp · {c.people.contractors} con</td>
-                    </tr>
-                    )
-                  ))}
+                    );
+                  })}
                   {rows.length === 0 && <tr><td colSpan={9} className="py-6 text-center text-tertiary-500">No companies match.</td></tr>}
                 </tbody>
+                <tfoot className="border-t-2 border-tertiary-200 bg-tertiary-50 font-semibold tabular-nums text-tertiary-900">
+                  <tr>
+                    <td className="px-4 py-2.5">Group total</td>
+                    <td className="px-3 text-right">{money(t.revenue)}</td>
+                    <td className="px-3 text-right">{money(t.expenses)}</td>
+                    <td className="px-3 text-right">{money(t.profit)}</td>
+                    <td className="px-3 text-right">{t.margin_pct === null ? '—' : `${t.margin_pct}%`}</td>
+                    <td className="px-3 text-right">{money(t.assets)}</td>
+                    <td className="px-3 text-right">{money(t.valuation)}</td>
+                    <td className="px-3 text-right">{t.change_pct?.valuation ? pctText(t.change_pct.valuation) : '—'}</td>
+                    <td className="px-4 text-right">{t.employees + t.contractors}</td>
+                  </tr>
+                </tfoot>
               </table>
             </div>
-            <p className="mt-2 text-[11px] text-tertiary-500">Click a company for the valuation breakdown, history and monthly asset values. Projects, leads, receivables and payables are company-specific and are shown inside each company.</p>
           </div>
 
           <SectionTitle title="3. Trends" hint={trendView === 'group' ? 'The group as one business: totals of the selected companies' : 'Every company has its own line and legend'} />
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="inline-flex rounded-xl border border-tertiary-200 bg-white p-0.5" role="tablist" aria-label="Trend view">
               {[['companies', 'By company'], ['group', 'Whole group']].map(([k, label]) => (
-                <button key={k} type="button" role="tab" aria-selected={trendView === k} onClick={() => setTrendView(k)} data-testid={`trend-view-${k}`} className={`rounded-lg px-3.5 py-1.5 text-sm font-medium transition-colors ${trendView === k ? 'bg-primary-700 text-white shadow-sm' : 'text-tertiary-600 hover:bg-tertiary-50 hover:text-tertiary-900'}`}>{label}</button>
+                <button key={k} type="button" role="tab" aria-selected={trendView === k} onClick={() => setTrendView(k)} data-testid={`trend-view-${k}`} className={`rounded-lg px-3.5 py-1.5 text-sm font-medium transition-colors ${trendView === k ? 'group-tab-active bg-primary-700 text-white shadow-sm' : 'text-tertiary-600 hover:bg-tertiary-50 hover:text-tertiary-900'}`}>{label}</button>
               ))}
             </div>
             {trendView === 'companies' && (
@@ -522,24 +550,19 @@ export default function GroupFinanceTab() {
             ? <GroupTotalCharts trends={trend.trends || data.trends} note={trend.note} />
             : <TrendChart title={`${TREND_METRICS.find(([k]) => k === trendMetric)[1]} comparison`} subtitle={[TREND_METRICS.find(([k]) => k === trendMetric)[2], trend.note].filter(Boolean).join(' - ')} rows={(trend.trends || data.trends)[trendMetric]} companies={companies} metric={trendMetric} colorOfOrg={colorOfOrg} />}
 
-          <SectionTitle title="4. Who contributes and who leads" />
-          <div className="grid gap-4 lg:grid-cols-2">
-            <ContributionLines title="Revenue contribution" subtitle="Share of the group total over time (a company in loss counts as 0%)" trendRows={(trend.trends || data.trends).revenue} rows={data.contribution.revenue} companies={companies} colorOfOrg={colorOfOrg} />
-            <ContributionLines title="Profit contribution" subtitle="Share of the group total over time (a company in loss counts as 0%)" trendRows={(trend.trends || data.trends).profit} rows={data.contribution.profit} companies={companies} colorOfOrg={colorOfOrg} />
-          </div>
-
-          <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
-            {[['revenue', 'Highest revenue', money], ['profit', 'Highest profit', money], ['valuation', 'Highest valuation', money], ['growth', 'Highest valuation growth', pctText]].map(([k, label, fmt]) => (
-              <RankCard key={k} title={label} rows={data.rankings[k]} format={fmt} />
-            ))}
-          </div>
+          <Disclosure title="Share of revenue and profit over time" icon={TrendingUp} tone="slate">
+            <div className="grid gap-4 lg:grid-cols-2">
+              <ContributionLines title="Revenue contribution" subtitle="Share of the group total over time (a company in loss counts as 0%)" trendRows={(trend.trends || data.trends).revenue} rows={data.contribution.revenue} companies={companies} colorOfOrg={colorOfOrg} />
+              <ContributionLines title="Profit contribution" subtitle="Share of the group total over time (a company in loss counts as 0%)" trendRows={(trend.trends || data.trends).profit} rows={data.contribution.profit} companies={companies} colorOfOrg={colorOfOrg} />
+            </div>
+          </Disclosure>
 
           {(data.foundation || data.zklyrera || data.valterra || data.novarex || data.companies.some((c) => c.insight)) && (
             <>
-              <SectionTitle title="5. Company insights" hint="Open a company-specific view only when you need it" />
-              <div className="flex flex-wrap gap-2" role="tablist" aria-label="Company insights">
+              <SectionTitle title="4. Company insights" hint="Open a company-specific view only when you need it" />
+              <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4" role="tablist" aria-label="Company insights">
                 {[...data.companies.filter((c) => c.insight).map((c) => [`insight-${c.org.id}`, c.org.name, c.insight.subtitle]), data.foundation && ['foundation', 'Gulati Foundation', 'Campaigns, budgets and fund projections'], data.zklyrera && ['zklyrera', 'Zklyrera Spirits', 'Investments, returns and projections'], data.valterra && ['valterra', 'Valterra Resources', 'Mining sites, investments, returns and projections'], data.novarex && ['novarex', 'Novarex Pharmaceuticals', 'Outlets, sales, investments, returns and projections']].filter(Boolean).map(([key, label, hint]) => (
-                  <button key={key} type="button" role="tab" aria-selected={insight === key} onClick={() => setInsight((cur) => (cur === key ? '' : key))} className={`flex items-center gap-3 rounded-xl border px-4 py-2.5 text-left transition-all ${insight === key ? 'border-primary-300 bg-primary-50 shadow-card ring-1 ring-primary-200' : 'border-tertiary-100 bg-white hover:border-tertiary-200 hover:shadow-card'}`}>
+                  <button key={key} type="button" role="tab" aria-selected={insight === key} onClick={() => setInsight((cur) => (cur === key ? '' : key))} className={`flex items-center justify-between gap-3 rounded-xl border px-4 py-2.5 text-left transition-all ${insight === key ? 'border-primary-300 bg-primary-50 shadow-card ring-1 ring-primary-200' : 'border-tertiary-100 bg-white hover:border-tertiary-200 hover:shadow-card'}`}>
                     <span className="min-w-0"><span className="block text-sm font-semibold text-tertiary-900">{label}</span><span className="block text-xs text-tertiary-500">{hint}</span></span>
                     <span className="text-xs font-semibold text-primary-700">{insight === key ? 'Hide' : 'View'}</span>
                   </button>

@@ -1,8 +1,7 @@
 import { ResponsiveContainer, Tooltip as RTooltip, XAxis, YAxis, CartesianGrid, Line, LineChart } from 'recharts';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ArrowDownRight, ArrowUpRight, Building2, ChevronDown, Minus } from 'lucide-react';
 import { orgLogo } from '../../lib/orgLogo.js';
-import SectionTabs from '../../components/ui/SectionTabs.jsx';
 
 /**
  * Presentation-only building blocks for the Group Dashboard (hero, tab bar, stat tiles, company cards, donut,
@@ -22,26 +21,49 @@ export const compact = (n) => {
   return `${sign}₹${v.toLocaleString('en-IN', { maximumFractionDigits: 0 })}`;
 };
 
-/** Page banner: kept exactly as the original design (green gradient, large logo, short description). */
-export function GroupHero({ title = 'Gulati Industries', logo = '/group-logo.svg' }) {
+/** Page banner in the group's green: logo, name and one line about the page. `aside` sits on the right, `children` along the bottom edge. */
+export function GroupHero({ title = 'Gulati Industries', logo = '/group-logo.svg', aside, children }) {
   return (
-    <div className="flex flex-wrap items-center gap-5 overflow-hidden rounded-2xl bg-gradient-to-r from-[#1f3a2c] via-[#2f5d43] to-[#4f8f60] p-4 text-white shadow-card sm:p-5">
-      <div className="flex h-24 w-32 shrink-0 items-center justify-center rounded-xl bg-white p-2 shadow-soft sm:h-28 sm:w-40">
-        <img src={logo} alt={title} className="h-full w-full object-contain" />
+    <div className="relative overflow-hidden bg-gradient-to-r from-[#1f3a2c] via-[#2f5d43] to-[#4f8f60] text-white">
+      {/* the logo again, large and faint, so the plain end of the banner is not empty */}
+      <img src={logo} alt="" aria-hidden="true" className="pointer-events-none absolute -right-12 -top-16 h-80 w-80 object-contain opacity-[0.09] brightness-0 invert" />
+      <div className="relative flex flex-wrap items-center gap-5 px-6 pb-7 pt-8">
+        <div className="flex h-20 w-24 shrink-0 items-center justify-center rounded-2xl bg-white p-2 shadow-lg sm:h-28 sm:w-36">
+          <img src={logo} alt={title} className="h-full w-full object-contain" />
+        </div>
+        <div className="min-w-0 flex-1">
+          <p className="text-xs font-semibold uppercase tracking-[0.2em] text-white/65">Multi-organization group</p>
+          <h2 className="mt-1 font-heading text-2xl font-bold leading-tight tracking-tight sm:text-4xl">{title}</h2>
+          <p className="mt-2 hidden text-base text-white/80 sm:block">Revenue, profit, assets and valuation of every company, in one place.</p>
+        </div>
+        {aside}
       </div>
-      <div className="min-w-0 flex-1">
-        <p className="text-[11px] font-semibold uppercase tracking-[0.2em] text-white/70">Multi-organization group</p>
-        <h2 className="font-heading text-xl font-bold tracking-tight sm:text-2xl">{title}</h2>
-        <p className="mt-1 max-w-2xl text-sm text-white/80">One view of every company in the group: revenue, profit, assets and valuation side by side. Open any company from the sidebar to work inside it; the Group Dashboard link brings you back.</p>
-      </div>
+      {children && <div className="relative px-4">{children}</div>}
     </div>
   );
 }
 
-/** Section tabs: kept exactly as the original underline bar. */
-/** Group dashboard tab strip: the shared SectionTabs look (soft oval on the open tab, gliding hover oval). */
+/** Section tabs under the banner: the open one filled in the group's green. On a phone the row can be swiped. */
 export function GroupTabs({ tabs, value, onChange }) {
-  return <SectionTabs tabs={tabs} value={value} onChange={onChange} />;
+  const list = useRef(null);
+  useEffect(() => {
+    if (window.innerWidth >= 640) return;
+    list.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest', inline: 'center' });
+  }, [value]);
+  return (
+    <div ref={list} role="tablist" className="flex flex-wrap gap-1.5 max-sm:w-0 max-sm:min-w-full max-sm:flex-nowrap max-sm:overflow-x-auto max-sm:[scrollbar-width:none]">
+      {tabs.map(({ key, label, icon: Icon }) => {
+        const on = value === key;
+        return (
+          <button key={key} type="button" role="tab" aria-selected={on} onClick={() => onChange(key)}
+            className={`inline-flex items-center gap-2 whitespace-nowrap rounded-xl px-3.5 py-2 text-sm font-semibold transition-all duration-200 max-sm:shrink-0 ${on ? 'group-tab-active bg-gradient-to-r from-[#2f5d43] to-[#4f8f60] text-white shadow-md' : 'text-tertiary-600 hover:bg-primary-50 hover:text-primary-800'}`}>
+            {Icon && <Icon className={`h-4 w-4 ${on ? 'text-white' : 'text-primary-600'}`} aria-hidden="true" />}
+            {label}
+          </button>
+        );
+      })}
+    </div>
+  );
 }
 
 /** Section heading: title on the left, a muted hint on the right, a hairline underneath. */
@@ -108,7 +130,7 @@ export function StatTile({ label, value, icon: Icon, pct, invert, series, note }
   );
 }
 
-function Avatar({ org, color }) {
+export function CompanyAvatar({ org, color }) {
   const logo = orgLogo(org);
   return (
     <span className="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-tertiary-100 bg-white shadow-sm">
@@ -133,7 +155,7 @@ export function CompanyCard({ company, color, groupRevenue, onOpen, series: seri
   if (company.coming_soon) {
     return (
       <div className="flex items-center gap-3 rounded-xl border border-dashed border-tertiary-300 bg-tertiary-50/60 p-4 text-tertiary-400">
-        <Avatar org={org} color="#94a3b8" />
+        <CompanyAvatar org={org} color="#94a3b8" />
         <div className="min-w-0">
           <p className="truncate font-heading text-sm font-semibold text-tertiary-500">{org.name}</p>
           <span className="text-[11px] font-medium uppercase tracking-wide text-amber-700">Coming soon</span>
@@ -154,7 +176,7 @@ export function CompanyCard({ company, color, groupRevenue, onOpen, series: seri
       className="group flex flex-col rounded-xl border border-tertiary-200 bg-white p-4 text-left shadow-sm transition-colors hover:border-tertiary-300 hover:bg-tertiary-50/40 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-400"
     >
       <div className="flex items-center gap-3">
-        <Avatar org={org} color={color} />
+        <CompanyAvatar org={org} color={color} />
         <div className="min-w-0 flex-1">
           <p className="flex items-center gap-1.5 truncate font-heading text-sm font-semibold leading-tight text-tertiary-900">
             <span className="h-2 w-2 shrink-0 rounded-sm" style={{ background: color }} aria-hidden="true" />
@@ -363,6 +385,9 @@ export function TrendLines({ rows, companies, colorOfOrg, metric }) {
     for (let i = rows.length - 1; i >= 0; i -= 1) if (rows[i][id] != null && rows[i][id] !== '') return Number(rows[i][id]);
     return null;
   };
+  // A company that never moved in this window adds only a flat line on zero: leave it out and say how many.
+  const drawn = companies.filter((c) => rows.some((r) => Number(r[c.org.id]))).sort((a, b) => (latest(b.org.id) || 0) - (latest(a.org.id) || 0));
+  const quiet = companies.length - drawn.length;
   return (
     <div>
       <ChartFrame>
@@ -372,7 +397,7 @@ export function TrendLines({ rows, companies, colorOfOrg, metric }) {
             <XAxis dataKey="label" tick={AXIS_TICK} axisLine={{ stroke: '#d5ddd8' }} tickLine={false} />
             <YAxis tick={AXIS_TICK} tickFormatter={compact} width={72} axisLine={false} tickLine={false} />
             <RTooltip content={<TrendTooltip companies={companies} />} cursor={{ stroke: '#b9c6be' }} />
-            {companies.map((c) => (
+            {drawn.map((c) => (
               <Line key={`${metric}-${c.org.id}`} dataKey={c.org.id} name={c.org.name} connectNulls {...lineProps(colorOfOrg(c.org.id), rows.length)} />
             ))}
           </LineChart>
@@ -380,7 +405,7 @@ export function TrendLines({ rows, companies, colorOfOrg, metric }) {
       </ChartFrame>
       <ShortPeriodHint count={rows.length} />
       <ul className="mt-3 grid gap-x-6 gap-y-1.5 border-t border-tertiary-100 pt-3 text-xs sm:grid-cols-2 xl:grid-cols-3">
-        {companies.map((c) => (
+        {drawn.map((c) => (
           <li key={c.org.id} className="flex items-center gap-2">
             <span className="h-2 w-2 shrink-0 rounded-sm" style={{ background: colorOfOrg(c.org.id) }} aria-hidden="true" />
             <span className="min-w-0 flex-1 truncate text-tertiary-600">{c.org.name}</span>
@@ -388,31 +413,7 @@ export function TrendLines({ rows, companies, colorOfOrg, metric }) {
           </li>
         ))}
       </ul>
-    </div>
-  );
-}
-
-/** Top-N list: plain rank numbers and a thin relative bar. */
-export function RankCard({ title, rows, format }) {
-  const max = Math.max(...rows.map((r) => Math.max(0, Number(r.value) || 0)), 1);
-  return (
-    <div className="rounded-xl border border-tertiary-200 bg-white p-4 shadow-sm">
-      <h4 className="mb-3 text-xs font-semibold uppercase tracking-wide text-tertiary-500">{title}</h4>
-      <ol className="space-y-2.5">
-        {rows.map((r) => (
-          <li key={r.org_id}>
-            <div className="flex items-center gap-2 text-sm">
-              <span className="w-4 shrink-0 text-xs font-medium tabular-nums text-tertiary-400">{r.rank}</span>
-              <span className="min-w-0 flex-1 truncate text-tertiary-800">{r.org_name}</span>
-              <span className="font-semibold tabular-nums text-tertiary-900">{format(r.value)}</span>
-            </div>
-            <div className="ml-6 mt-1 h-1 overflow-hidden rounded-full bg-tertiary-100">
-              <div className="h-full rounded-full bg-primary-600/80" style={{ width: `${Math.max(3, Math.min(100, (Math.max(0, Number(r.value) || 0) / max) * 100))}%` }} />
-            </div>
-          </li>
-        ))}
-        {rows.length === 0 && <li className="text-sm text-tertiary-500">Nothing to rank yet.</li>}
-      </ol>
+      {quiet > 0 && <p className="mt-2 text-[11px] text-tertiary-400">{quiet} {quiet === 1 ? 'company has' : 'companies have'} nothing recorded in this window and {quiet === 1 ? 'is' : 'are'} not drawn.</p>}
     </div>
   );
 }

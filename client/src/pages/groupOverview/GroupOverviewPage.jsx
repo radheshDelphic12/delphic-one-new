@@ -34,6 +34,7 @@ import GroupCompaniesTab from './GroupCompaniesTab.jsx';
 import GroupTaxTab from './GroupTaxTab.jsx';
 import GroupInvoiceNumbersTab from './GroupInvoiceNumbersTab.jsx';
 import { GroupHero, GroupTabs } from './groupUi.jsx';
+import SectionHeading from '../../components/ui/SectionHeading.jsx';
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const CURRENCIES = ['INR', 'USD', 'AED', 'SAR', 'EUR', 'GBP'];
@@ -186,6 +187,14 @@ const TABS = [
   { key: 'settings', label: 'Settings', icon: Settings },
 ];
 
+// The sections in four families, so the menu is one short row instead of three wrapped lines.
+const FAMILIES = [
+  ['Finance', PiggyBank, ['finance', 'dashboard', 'cash', 'taxes', 'invoice-numbers', 'projections', 'group-charges', 'debt']],
+  ['People & places', Users, ['org-chart', 'directory', 'cross-teams', 'headcount', 'companies', 'offices', 'map', 'seating']],
+  ['Work', ListChecks, ['tasks', 'notebook', 'travel', 'marketing']],
+  ['Admin', Settings, ['month-lock', 'logs', 'settings']],
+];
+
 /** Group Overview — visible only to org-group superadmins (gated in navItems.js / AppLayout). */
 export default function GroupOverviewPage() {
   const [params] = useSearchParams();
@@ -195,12 +204,30 @@ export default function GroupOverviewPage() {
   const section = TABS.some((t) => t.key === requested) ? requested : 'finance';
   // a new "Group reports from" month reloads the open section
   const [startKey, setStartKey] = useState(0);
+  const open = (key) => navigate(key === 'settings' ? '/group-overview/settings' : `/group-overview?section=${key}`);
+  const family = FAMILIES.find(([, , keys]) => keys.includes(section)) || FAMILIES[0];
+  // The title of the open section is drawn under the header card (Group Finance needs none: its tab says it).
+  const familyTabs = family[2].map((key) => ({ ...TABS.find((t) => t.key === key), description: undefined }));
+  const current = TABS.find((t) => t.key === section);
 
   return (
     <div className="space-y-4">
-      <GroupHero />
-      <GroupReportStartBar onChanged={() => setStartKey((k) => k + 1)} />
-      <GroupTabs tabs={TABS} value={section} onChange={(key) => navigate(key === 'settings' ? '/group-overview/settings' : `/group-overview?section=${key}`)} />
+      <div className="overflow-hidden rounded-2xl border border-tertiary-200 bg-white shadow-card">
+        <GroupHero aside={<GroupReportStartBar onChanged={() => setStartKey((k) => k + 1)} />}>
+          <div className="flex gap-1 overflow-x-auto overflow-y-hidden" role="group" aria-label="Group dashboard areas">
+            {FAMILIES.map(([label, Icon, keys]) => (
+              <button key={label} type="button" aria-pressed={family[0] === label} onClick={() => family[0] !== label && open(keys[0])}
+                className={`inline-flex shrink-0 items-center gap-2 whitespace-nowrap rounded-t-xl px-5 py-2.5 text-sm font-semibold transition-colors ${family[0] === label ? 'bg-white text-primary-800' : 'text-white/75 hover:bg-white/10 hover:text-white'}`}>
+                <Icon className="h-4 w-4" aria-hidden="true" />{label}
+              </button>
+            ))}
+          </div>
+        </GroupHero>
+        <div className="px-3 py-3">
+          <GroupTabs tabs={familyTabs} value={section} onChange={open} />
+        </div>
+      </div>
+      {section !== 'finance' && current.description && <SectionHeading icon={current.icon} title={current.heading || current.label} description={current.description} />}
       <div key={startKey} className="space-y-4">
       {section === 'finance' && <GroupFinanceTab />}
       {section === 'dashboard' && <GroupDashboardTab />}

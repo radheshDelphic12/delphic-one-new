@@ -5,7 +5,7 @@ import { ArrowLeft, ChevronDown, ChevronLeft, ChevronRight, LayoutDashboard, Log
 import RouteFallback from '../ui/RouteFallback.jsx';
 import { useAuth } from '../../lib/authContext.jsx';
 import { useAlerts } from '../../lib/alerts/alertContext.jsx';
-import WorkspaceLogo from '../ui/WorkspaceLogo.jsx';
+import SidebarCompanies from './SidebarCompanies.jsx';
 import { orgLogo } from '../../lib/orgLogo.js';
 import { useNotifications } from '../../lib/notifications/notificationsContext.jsx';
 import { usePermissions } from '../../lib/permissions.js';
@@ -426,7 +426,7 @@ export default function AppLayout() {
           <div className="h-0.5 bg-[rgb(var(--gx-copper))]" />
         </Link>
       )}
-      <nav className="flex-1 space-y-1 overflow-y-auto px-2">
+      <nav className={`space-y-1 overflow-y-auto px-2 ${isGroupSuperadmin && isGroupPath && !collapsed && memberships?.length > 0 ? 'pb-2' : 'flex-1'}`}>
         {navItems.map((item, navIndex) => {
           const section = showNavSections ? navSectionOf(item.to) : null;
           const showHeading = Boolean(section) && section !== navSectionOf(navItems[navIndex - 1]?.to);
@@ -488,32 +488,18 @@ export default function AppLayout() {
         })}
       </nav>
       {isGroupSuperadmin && isGroupPath && !collapsed && memberships?.length > 0 && (
-        <div className="border-t border-tertiary-100 px-2 pb-1 pt-3">
-          <p className="px-3 pb-1 text-[11px] font-semibold uppercase tracking-wider text-tertiary-400">Open a company</p>
-          <ul className="space-y-0.5">
-            {memberships.map((m) => (
-              <li key={m.org.id}>
-                <button
-                  type="button"
-                  onClick={async () => {
-                    if (m.org.enabled_modules?.includes('coming_soon')) {
-                      pushInfo(`${m.org.name} is coming soon. It will appear here once it is ready.`);
-                      return;
-                    }
-                    setMobileOpen(false);
-                    await switchOrg(m.org.id);
-                    navigate('/');
-                  }}
-                  className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-sm text-tertiary-700 transition-colors hover:bg-tertiary-50 hover:text-tertiary-900"
-                >
-                  <WorkspaceLogo name={m.org.name} logoUrl={orgLogo(m.org)} size="sm" />
-                  <span className="min-w-0 flex-1 truncate">{m.org.name}</span>
-                  {m.org.enabled_modules?.includes('coming_soon') && <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-semibold uppercase text-amber-700">Soon</span>}
-                </button>
-              </li>
-            ))}
-          </ul>
-        </div>
+        <SidebarCompanies
+          memberships={memberships}
+          onOpen={async (org) => {
+            if (org.enabled_modules?.includes('coming_soon')) {
+              pushInfo(`${org.name} is coming soon. It will appear here once it is ready.`);
+              return;
+            }
+            setMobileOpen(false);
+            await switchOrg(org.id);
+            navigate('/');
+          }}
+        />
       )}
       <div className="mt-auto space-y-2 border-t border-tertiary-100 p-2">
         {!inDrawer && (

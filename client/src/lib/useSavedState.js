@@ -6,9 +6,10 @@ import { useAuth } from './authContext.jsx';
  * Used for report filters, so a refresh (or coming back later) shows the same report with the same filters.
  * Falls back to plain state when the browser does not allow storage (a private window).
  */
-export default function useSavedState(name, initial) {
+export default function useSavedState(name, initial, { perCompany = true } = {}) {
   const { user } = useAuth();
-  const key = `saved.${user?.id || 'anon'}.${user?.org_id || 'none'}.${name}`;
+  // Group-level choices (e.g. pinned companies) must not change with the company that happens to be open.
+  const key = `saved.${user?.id || 'anon'}.${perCompany ? user?.org_id || 'none' : 'group'}.${name}`;
   const [value, setValue] = useState(() => {
     try {
       const raw = window.localStorage.getItem(key);
@@ -17,7 +18,24 @@ export default function useSavedState(name, initial) {
     return typeof initial === 'function' ? initial() : initial;
   });
   useEffect(() => {
-    try { window.localStorage.setItem(key, JSON.stringify(value)); } catch { /* no storage */ }
+    try {
+      const raw = JSON.stringify(value);
+      if (window.localStorage.getItem(key) === raw) return;
+      window.localStorage.setItem(key, raw);
+      window.dispatchEvent(new CustomEvent('saved-state', { detail: key }));
+    } catch { /* no storage */ }
   }, [key, value]);
+  // the same setting used by another part of the page
+  useEffect(() => {
+    const follow = (e) => {
+      if (e.detail !== key) return;
+      try {
+        const raw = window.localStorage.getItem(key);
+        setValue((cur) => (JSON.stringify(cur) === raw ? cur : JSON.parse(raw)));
+      } catch { /* no storage */ }
+    };
+    window.addEventListener('saved-state', follow);
+    return () => window.removeEventListener('saved-state', follow);
+  }, [key]);
   return [value, setValue];
 }

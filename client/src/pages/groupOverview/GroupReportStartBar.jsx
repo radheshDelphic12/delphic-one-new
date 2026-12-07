@@ -35,21 +35,20 @@ export default function GroupReportStartBar({ onChanged }) {
   }
   if (month === undefined) return null;
   return (
-    <div className="flex flex-wrap items-center gap-2 rounded-xl border border-tertiary-100 bg-white px-3 py-2 text-sm shadow-card" data-testid="group-report-start">
-      <CalendarClock className="h-4 w-4 text-primary-600" />
-      <span className="text-tertiary-600">Group reports from:</span>
+    <div className="flex flex-wrap items-center gap-2 rounded-xl bg-white/10 px-3.5 py-2 text-sm text-white ring-1 ring-white/20" data-testid="group-report-start">
+      <CalendarClock className="h-4 w-4 text-white/70" />
+      <span className="text-white/75">Group reports from:</span>
       {!editing ? (
         <>
-          <b className="text-tertiary-900">{month ? title(month) : 'All months'}</b>
-          <span className="text-xs text-tertiary-400">{month ? 'nothing before this month shows in the group reports' : 'no start month set'}</span>
-          <button type="button" className="ml-auto text-xs font-medium text-primary-700 hover:underline" onClick={() => { setValue(month || ''); setEditing(true); }}>{month ? 'Change' : 'Set start month'}</button>
+          <b>{month ? title(month) : 'All months'}</b>
+          <button type="button" title={month ? 'Nothing before this month shows in the group reports' : 'Reports show every month'} className="rounded-lg bg-white px-2.5 py-1 text-xs font-semibold text-[#1f3a2c] hover:bg-white/90" onClick={() => { setValue(month || ''); setEditing(true); }}>{month ? 'Change' : 'Set start month'}</button>
         </>
       ) : (
         <form className="flex flex-wrap items-center gap-2" onSubmit={(e) => { e.preventDefault(); if (value) save(value); }}>
-          <input type="month" value={value} onChange={(e) => setValue(e.target.value)} className="rounded-lg border px-2 py-1 text-sm" aria-label="Start month" required />
+          <input type="month" value={value} onChange={(e) => setValue(e.target.value)} className="rounded-lg border px-2 py-1 text-sm text-tertiary-900" aria-label="Start month" required />
           <button type="submit" className="btn-primary px-3 py-1 text-xs" disabled={saving || !value}>{saving ? 'Saving...' : 'Save'}</button>
           {month && <button type="button" className="btn-secondary px-3 py-1 text-xs" disabled={saving} onClick={() => save(null)}>Show all months</button>}
-          <button type="button" className="text-xs text-tertiary-500 hover:underline" onClick={() => setEditing(false)} disabled={saving}>Cancel</button>
+          <button type="button" className="text-xs text-white/80 hover:underline" onClick={() => setEditing(false)} disabled={saving}>Cancel</button>
         </form>
       )}
     </div>

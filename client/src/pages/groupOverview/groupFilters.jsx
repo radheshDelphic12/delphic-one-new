@@ -182,23 +182,23 @@ const FIGURE_LOOK = {
 };
 
 /** Which figures to read - shown under the filters, not inside them: All (live), Locked or Unlocked. */
-export function FigureSwitch({ value, onChange }) {
+export function FigureSwitch({ value, onChange, bare = false, compactLook = false }) {
   return (
-    <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-tertiary-100 pt-3">
-      <span className="text-[11px] font-semibold uppercase tracking-wider text-tertiary-400">Figures</span>
+    <div className={`flex flex-wrap items-center gap-x-4 gap-y-2 ${bare ? '' : 'border-t border-tertiary-100 pt-3'}`}>
+      {!compactLook && <span className="text-[11px] font-semibold uppercase tracking-wider text-tertiary-400">Figures</span>}
       <div className="inline-flex rounded-xl border border-tertiary-200 bg-tertiary-50/70 p-1" role="group" aria-label="Figures">
         {FIGURES.map(([k, text]) => {
           const Icon = FIGURE_LOOK[k].icon;
           const on = value === k;
           return (
-            <button key={k} type="button" aria-pressed={on} onClick={() => onChange(k)}
+            <button key={k} type="button" aria-pressed={on} title={FIGURE_LOOK[k].hint} onClick={() => onChange(k)}
               className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-sm font-medium transition ${on ? 'bg-primary-600 text-white shadow-sm' : 'text-tertiary-600 hover:bg-white hover:text-tertiary-900'}`}>
               <Icon className="h-3.5 w-3.5" aria-hidden="true" />{text}
             </button>
           );
         })}
       </div>
-      <span className="text-xs text-tertiary-500">{FIGURE_LOOK[value]?.hint}</span>
+      {!compactLook && <span className="text-xs text-tertiary-500">{FIGURE_LOOK[value]?.hint}</span>}
     </div>
   );
 }
@@ -238,7 +238,7 @@ export function periodBinding(period, label = 'Period') {
  *   (empty = all, which is the default); month: a YYYY-MM input.
  * A field is "on" when its value differs from defaults[key]. onToggle(key, id) is called for 'checks'.
  */
-export function GroupFilterBar({ fields, values, defaults = {}, onChange, onToggle, onReset, below, children }) {
+export function GroupFilterBar({ fields, values, defaults = {}, onChange, onToggle, onReset, below, lead, children }) {
   const [open, setOpen] = useState(false);
   const wrap = useRef(null);
   const list = fields.filter((f) => !f.hidden);
@@ -317,6 +317,7 @@ export function GroupFilterBar({ fields, values, defaults = {}, onChange, onTogg
             </div>
           )}
         </div>
+        {lead}
         {children && <div className="ml-auto flex flex-wrap items-center gap-2">{children}</div>}
       </div>
       {active.length > 0 && (
