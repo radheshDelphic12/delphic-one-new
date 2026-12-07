@@ -38,6 +38,8 @@ Use **either** option A **or** option B (A wins if both are set).
 Every mail of Delphic One (invoices, reminders, letters, resumes, timesheets, notifications) goes out as **`Delphic One <one@delphic.in>`**. Nothing in the code
 hard-codes the sender: it is the single value `NOTIFICATIONS_EMAIL_FROM` in `/opt/delphic/.env`, so changing it is an environment change, not a release.
 
+**Status:** done on production on 2026-12-07 (the mailbox was the old noreply one renamed). `.env` was backed up as `/opt/delphic/.env.bak-before-one-sender-20261207` (to roll back: copy it over `.env` and `up -d server`); a Graph test mail from `one@delphic.in` was accepted (202).
+
 To switch the box (in this order, otherwise every mail fails with `graph_send_failed 403` / `404`):
 1. In Microsoft 365, `one@delphic.in` must exist as a mailbox (a shared mailbox is enough; it needs no licence and no password for Graph sending).
 2. Add it to the mail-enabled security group the Delphic One mailer policy is scoped to, then check
