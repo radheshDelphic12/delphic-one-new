@@ -1,7 +1,7 @@
 const express = require('express');
 const { z } = require('zod');
 const { authenticate, authorizeGroupSuperadmin } = require('../../middleware/auth');
-const { ok } = require('../../utils/response');
+const { ok, created: respondCreated } = require('../../utils/response');
 const asyncHandler = require('../../utils/asyncHandler');
 const profitabilityService = require('../profitability/profitability.service');
 const superDashboardService = require('./superDashboard.service');
@@ -9,6 +9,7 @@ const { computeSchema, rollupQuerySchema, financialsRollupQuerySchema } = requir
 const financialsService = require('../financials/financials.service');
 const groupFinance = require('./groupFinance.service');
 const groupTasks = require('./groupTasks.service');
+const groupNotebook = require('./groupNotebook.service');
 const groupTravel = require('./groupTravel.service');
 const groupDebt = require('./groupDebt.service');
 const { fail } = require('../../utils/response');
@@ -186,6 +187,18 @@ router.post('/group/tasks', asyncHandler(async (req, res) => taskResult(res, awa
 router.patch('/group/tasks/:id', asyncHandler(async (req, res) => taskResult(res, await groupTasks.update(req.user.org_group_ids, req.user.id, req.params.id, req.body), 'task')));
 router.delete('/group/tasks/:id', asyncHandler(async (req, res) => taskResult(res, await groupTasks.remove(req.user.org_group_ids, req.user.id, req.params.id))));
 router.put('/group/tasks/:id/occurrences/:date', asyncHandler(async (req, res) => taskResult(res, await groupTasks.setDone(req.user.org_group_ids, req.user.id, req.params.id, req.params.date, req.body))));
+// Group Dashboard > Notebook: the caller's own multi-page notebook (private to them).
+const NOTEBOOK_ERRORS = { not_found: [404, 'That page was not found'], too_many_pages: [422, 'The notebook is full - delete a page you no longer need'], stale: [409, 'This page was changed somewhere else (another tab?). Reload it to see the latest text'] };
+function notebookResult(res, r, status = 200) {
+  if (r.error) { const [code, message] = NOTEBOOK_ERRORS[r.error] || [422, r.error]; return fail(res, code, message, r.page ? { page: r.page } : undefined); }
+  return status === 201 ? respondCreated(res, r.page || r) : ok(res, r.page || r);
+}
+router.get('/group/notebook', asyncHandler(async (req, res) => ok(res, await groupNotebook.list(req.user.org_group_ids, req.user.id, req.query))));
+router.put('/group/notebook/order', asyncHandler(async (req, res) => notebookResult(res, await groupNotebook.reorder(req.user.org_group_ids, req.user.id, req.body))));
+router.post('/group/notebook', asyncHandler(async (req, res) => notebookResult(res, await groupNotebook.create(req.user.org_group_ids, req.user.id, req.body), 201)));
+router.get('/group/notebook/:id', asyncHandler(async (req, res) => notebookResult(res, await groupNotebook.get(req.user.org_group_ids, req.user.id, req.params.id))));
+router.patch('/group/notebook/:id', asyncHandler(async (req, res) => notebookResult(res, await groupNotebook.update(req.user.org_group_ids, req.user.id, req.params.id, req.body))));
+router.delete('/group/notebook/:id', asyncHandler(async (req, res) => notebookResult(res, await groupNotebook.remove(req.user.org_group_ids, req.user.id, req.params.id))));
 router.get('/group/weekly-plan', asyncHandler(async (req, res) => ok(res, await groupTasks.weeklyPlan(req.user.org_group_ids, req.query))));
 router.put('/group/weekly-plan', asyncHandler(async (req, res) => { const r = await groupTasks.setWeeklyPlan(req.user.org_group_ids, req.user.id, req.body); return r.error ? taskResult(res, r) : ok(res, r); }));
 

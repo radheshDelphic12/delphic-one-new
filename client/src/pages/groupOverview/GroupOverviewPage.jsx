@@ -8,7 +8,7 @@ import GroupMarketingTab from './GroupMarketingTab.jsx';
 import { useEffect, useState } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { useSearchParams } from 'react-router-dom';
-import { Armchair, Banknote, Building2, Landmark, Lock, Map as MapIcon, MapPin, Percent, PieChart, Users, ListChecks, Network, Plane, PiggyBank, Plus, Receipt, ScrollText, Settings, TrendingUp } from 'lucide-react';
+import { Armchair, Banknote, BookOpen, Building2, Landmark, Lock, Map as MapIcon, MapPin, Percent, PieChart, Users, ListChecks, Network, Plane, PiggyBank, Plus, Receipt, ScrollText, Settings, TrendingUp } from 'lucide-react';
 import apiClient from '../../lib/apiClient.js';
 import { useAlerts } from '../../lib/alerts/alertContext.jsx';
 import { apiErrorMessage } from '../../lib/alerts/apiErrorMessage.js';
@@ -23,6 +23,7 @@ import GroupFinanceTab from './GroupFinanceTab.jsx';
 import GroupDashboardTab from './GroupDashboardTab.jsx';
 import GroupSettingsTab from './GroupSettingsTab.jsx';
 import GroupTasksTab from './GroupTasksTab.jsx';
+import GroupNotebookTab from './GroupNotebookTab.jsx';
 import GroupTravelHub from './GroupTravelHub.jsx';
 import GroupCashTab from './GroupCashTab.jsx';
 import GroupLogsTab from './GroupLogsTab.jsx';
@@ -165,6 +166,7 @@ const TABS = [
   { key: 'taxes', label: 'GST & TDS', icon: Percent, description: 'Invoice-wise GST and TDS across the group: TDS receivable, GST payable and vendor TDS.' },
   { key: 'projections', label: 'Projections & Valuation', icon: TrendingUp, description: 'Where each company is heading: projections from recent history, and the valuation of the group.' },
   { key: 'tasks', label: 'Tasks & Weekly plan', icon: ListChecks },
+  { key: 'notebook', label: 'Notebook', icon: BookOpen, description: 'Your own notebook with as many pages as you need. Only you can see it.' },
   { key: 'travel', label: 'Travel', icon: Plane, description: 'Group trips and client deployments, linked to the calendar.' },
   { key: 'org-chart', label: 'Org Chart', icon: Network },
   { key: 'marketing', label: 'Marketing', icon: TrendingUp, description: 'Campaigns across the group: budget, spend, leads, deals won and the return on the spend.' },
@@ -207,6 +209,7 @@ export default function GroupOverviewPage() {
       {section === 'marketing' && <GroupMarketingTab />}
       {section === 'projections' && <ProjectionsTab />}
       {section === 'tasks' && <GroupTasksTab />}
+      {section === 'notebook' && <GroupNotebookTab />}
       {section === 'travel' && <GroupTravelHub />}
       {section === 'org-chart' && <GroupOrgChartTab />}
       {section === 'headcount' && <GroupHeadcountTab />}
