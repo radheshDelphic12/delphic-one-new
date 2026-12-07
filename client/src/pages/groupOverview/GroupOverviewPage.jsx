@@ -32,6 +32,7 @@ import GroupHeadcountTab from './GroupHeadcountTab.jsx';
 import GroupOfficesTab from './GroupOfficesTab.jsx';
 import GroupCompaniesTab from './GroupCompaniesTab.jsx';
 import GroupTaxTab from './GroupTaxTab.jsx';
+import GroupInvoiceNumbersTab from './GroupInvoiceNumbersTab.jsx';
 import { GroupHero, GroupTabs } from './groupUi.jsx';
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -164,6 +165,7 @@ const TABS = [
   { key: 'dashboard', label: 'Dashboard', icon: Building2, description: 'Live figures for every company in the group, across locked and unlocked months.' },
   { key: 'cash', label: 'Book Keeping', icon: Banknote },
   { key: 'taxes', label: 'GST & TDS', icon: Percent, description: 'Invoice-wise GST and TDS across the group: TDS receivable, GST payable and vendor TDS.' },
+  { key: 'invoice-numbers', label: 'Invoice numbers', icon: Receipt, description: 'The latest invoice number of every company, by invoice date.' },
   { key: 'projections', label: 'Projections & Valuation', icon: TrendingUp, description: 'Where each company is heading: projections from recent history, and the valuation of the group.' },
   { key: 'tasks', label: 'Tasks & Weekly plan', icon: ListChecks },
   { key: 'notebook', label: 'Notebook', icon: BookOpen, description: 'Your own notebook with as many pages as you need. Only you can see it.' },
@@ -204,6 +206,7 @@ export default function GroupOverviewPage() {
       {section === 'dashboard' && <GroupDashboardTab />}
       {section === 'cash' && <GroupCashTab />}
       {section === 'taxes' && <GroupTaxTab />}
+      {section === 'invoice-numbers' && <GroupInvoiceNumbersTab />}
       {section === 'cross-teams' && <GroupCrossTeamsTab />}
       {section === 'directory' && <GroupDirectoryTab />}
       {section === 'marketing' && <GroupMarketingTab />}

@@ -12,6 +12,7 @@ const groupTasks = require('./groupTasks.service');
 const groupNotebook = require('./groupNotebook.service');
 const groupTravel = require('./groupTravel.service');
 const groupDebt = require('./groupDebt.service');
+const groupInvoiceNumbers = require('./groupInvoiceNumbers.service');
 const { fail } = require('../../utils/response');
 
 // HLD §7: a single cross-org read API, org_id-agnostic by design, gated to
@@ -50,6 +51,12 @@ router.get(
     });
     return ok(res, rows);
   })
+);
+
+// Group Dashboard > Invoice numbers: the latest invoice number of every company, by invoice date
+router.get(
+  '/group/invoice-numbers',
+  asyncHandler(async (req, res) => ok(res, await groupInvoiceNumbers.latestInvoiceNumbers(req.user.org_group_ids)))
 );
 
 router.get(
