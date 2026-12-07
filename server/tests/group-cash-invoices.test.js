@@ -63,7 +63,7 @@ describe('group cash: invoices', () => {
 
     // the currency has to match the receiving wallet, and only USD / AED are allowed for an export
     expect((await invoice({ ...body, currency: 'AED', receiving_wallet_id: usdWallet.id })).status).toBe(422);
-    expect((await invoice({ ...body, currency: 'AED', receiving_wallet_id: aedWallet.id.replace(/.$/, '0') })).status).toBeGreaterThanOrEqual(400);
+    expect((await invoice({ ...body, currency: 'AED', receiving_wallet_id: '00000000-0000-4000-8000-000000000000' })).status).toBeGreaterThanOrEqual(400);
     expect((await invoice({ ...body, currency: 'EUR', receiving_wallet_id: aedWallet.id })).status).toBe(422);
     expect((await invoice({ ...body, receiving_wallet_id: aedWallet.id })).status).toBe(422); // no currency = USD, but the wallet is AED
 
