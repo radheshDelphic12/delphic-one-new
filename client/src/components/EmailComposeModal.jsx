@@ -43,11 +43,12 @@ export default function EmailComposeModal({ open, onClose, title, previewUrl, se
   const [useSignature, setUseSignature] = useState(false); // optional, off by default
   const [signature, setSignature] = useState('');
   const [greeting, setGreeting] = useState({ on: true, text: '', standard: '' }); // optional, on by default
+  const [saveDefault, setSaveDefault] = useState(false); // keep this To list as the customer's default list (invoice emails)
 
   useEffect(() => {
     if (!open) return undefined;
     let live = true;
-    setData(null); setLoadError(''); setAdded([]); setDraft(''); setDraftAs('to'); setMessage(''); setShowText(false); setUseSignature(false); setSignature('');
+    setData(null); setLoadError(''); setSaveDefault(false); setAdded([]); setDraft(''); setDraftAs('to'); setMessage(''); setShowText(false); setUseSignature(false); setSignature('');
     apiClient.get(previewUrl)
       .then(({ data: res }) => {
         if (!live) return;
@@ -57,7 +58,9 @@ export default function EmailComposeModal({ open, onClose, title, previewUrl, se
         setSignature(d.signature_default || '');
         const standard = String(d.body_text || '').split('\n')[0] || '';
         setGreeting({ on: true, text: standard, standard });
-        setToPicked(d.contacts?.length ? [d.contacts[0].email] : []);
+        // the customer's default list is ticked to start with (optional: tick or untick anyone); without one, the main contact
+        const defaults = (d.default_to || []).filter((e) => (d.contacts || []).some((c) => c.email === e));
+        setToPicked(defaults.length ? defaults : d.contacts?.length ? [d.contacts[0].email] : []);
         setCcPicked([]);
         setCcInternal((d.cc_suggestions || []).map((p) => p.email));
         // an invoice that is still a draft offers to be marked sent in the same step (on by default)
@@ -96,7 +99,7 @@ export default function EmailComposeModal({ open, onClose, title, previewUrl, se
   async function send() {
     setBusy(true);
     try {
-      const { data: res } = await apiClient.post(sendUrl, { to, cc, subject: subject.trim() || undefined, message: message.trim() || undefined, ...salutationPayload(greeting), ...(useSignature && signature.trim() ? { signature: signature.trim() } : {}), ...(extraPayload ? extraPayload(extra) : {}) });
+      const { data: res } = await apiClient.post(sendUrl, { to, cc, subject: subject.trim() || undefined, message: message.trim() || undefined, ...salutationPayload(greeting), ...(useSignature && signature.trim() ? { signature: signature.trim() } : {}), ...(saveDefault && data?.can_save_default ? { save_default: true } : {}), ...(extraPayload ? extraPayload(extra) : {}) });
       pushInfo(`One email queued to ${res.data.to.join(', ')}${res.data.cc?.length ? ` (cc ${res.data.cc.join(', ')})` : ''}`);
       // an invoice mail that went out but could not mark the invoice sent: say so, so nobody sends it twice
       if (res.data.mark_error) pushError('The email was queued, but the invoice could not be marked as sent. Do not send it again: use Mark sent on the invoice.', 'Invoice not marked sent');
@@ -155,6 +158,15 @@ export default function EmailComposeModal({ open, onClose, title, previewUrl, se
               <select className="shrink-0 rounded-lg border border-tertiary-200 px-2 text-sm" value={draftAs} onChange={(e) => setDraftAs(e.target.value)} aria-label="Add as To or CC"><option value="to">To</option><option value="cc">CC</option></select>
               <button type="button" className="btn-secondary inline-flex shrink-0 items-center gap-1" onClick={addDraft}><Plus className="h-4 w-4" />Add</button>
             </div>
+            {data.can_save_default && (
+              <div className="mt-2 rounded-lg border border-tertiary-100 px-3 py-2" data-testid="default-list-box">
+                {data.default_to?.length > 0 && <p className="text-xs text-tertiary-500">Default list of {data.customer?.name || 'this customer'}: {data.default_to.join(', ')}. It only decides who is ticked to start with; tick or untick anyone for this email.</p>}
+                <label className="mt-1 flex cursor-pointer items-center gap-2 text-xs font-medium text-tertiary-700">
+                  <input type="checkbox" checked={saveDefault} onChange={(e) => setSaveDefault(e.target.checked)} disabled={to.length === 0} data-testid="save-default-list" />
+                  Keep the people in To as the default list of {data.customer?.name || 'this customer'} <span className="font-normal text-tertiary-400">(optional)</span>
+                </label>
+              </div>
+            )}
           </div>
 
           {data.cc_suggestions?.length > 0 && (

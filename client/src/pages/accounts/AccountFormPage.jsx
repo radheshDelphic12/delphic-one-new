@@ -23,6 +23,63 @@ import { FIELD_INPUT } from '../../components/ui/formLayout.jsx';
 
 const INPUT_CLASS = FIELD_INPUT;
 
+const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+/** The customer's default invoice email list (optional): who is ticked in To when an invoice is emailed. Anyone can still be ticked / unticked for one email. */
+function InvoiceEmailList({ form, updateField }) {
+  const [draft, setDraft] = useState('');
+  const list = form.invoice_email_defaults || [];
+  const seen = new Set();
+  const contacts = [
+    { name: form.poc_name, email: form.poc_email, role: form.poc_designation || 'Main contact' },
+    ...form.additional_contacts.map((c) => ({ name: c.name, email: c.email, role: c.designation || 'Contact' })),
+  ]
+    .map((c) => ({ ...c, email: String(c.email || '').trim().toLowerCase() }))
+    .filter((c) => EMAIL.test(c.email) && !seen.has(c.email) && seen.add(c.email));
+  const has = (email) => list.some((p) => p.email === email);
+  const extras = list.filter((p) => !contacts.some((c) => c.email === p.email));
+  const toggle = (c) => updateField('invoice_email_defaults', has(c.email) ? list.filter((p) => p.email !== c.email) : [...list, { email: c.email, name: c.name || '' }]);
+  function addDraft() {
+    const email = draft.trim().toLowerCase();
+    if (!EMAIL.test(email) || has(email) || list.length >= 10) return;
+    updateField('invoice_email_defaults', [...list, { email, name: '' }]);
+    setDraft('');
+  }
+  return (
+    <section className="overflow-hidden rounded-xl border border-tertiary-100 bg-white shadow-soft" data-testid="invoice-email-list">
+      <h2 className="border-b border-tertiary-100 bg-tertiary-50/60 px-4 py-2.5 font-heading text-sm font-semibold text-tertiary-800">
+        Invoice email list <span className="font-normal text-tertiary-400">(optional)</span>
+      </h2>
+      <div className="space-y-3 p-4 text-sm">
+        <p className="text-xs text-tertiary-500">The people ticked here are ticked in <b>To</b> when an invoice or a payment reminder is emailed to this customer. It is only a starting choice: whoever sends the email can tick or untick anyone for that email. Leave it empty to start with the main contact.</p>
+        {contacts.length === 0 && extras.length === 0 && <p className="text-xs text-tertiary-500">Add an email to a contact above, or type an address below.</p>}
+        <ul className="space-y-1">
+          {contacts.map((c) => (
+            <li key={c.email}>
+              <label className="flex cursor-pointer items-center gap-2.5 rounded-lg border border-tertiary-100 px-3 py-2 hover:bg-tertiary-50/60">
+                <input type="checkbox" checked={has(c.email)} onChange={() => toggle(c)} aria-label={`Default invoice email: ${c.email}`} />
+                <span className="min-w-0 flex-1"><span className="font-medium text-tertiary-900">{c.name || c.email}</span>{c.name && <span className="ml-2 text-xs text-tertiary-500">{c.email}</span>}</span>
+                <span className="shrink-0 rounded-full bg-tertiary-100 px-2 py-0.5 text-[11px] text-tertiary-600">{c.role}</span>
+              </label>
+            </li>
+          ))}
+          {extras.map((p) => (
+            <li key={p.email} className="flex items-center gap-2.5 rounded-lg border border-tertiary-100 px-3 py-2">
+              <input type="checkbox" checked readOnly aria-label={`Default invoice email: ${p.email}`} />
+              <span className="min-w-0 flex-1 font-medium text-tertiary-900">{p.email}</span>
+              <button type="button" className="text-xs text-red-700 hover:underline" onClick={() => updateField('invoice_email_defaults', list.filter((x) => x.email !== p.email))}>Remove</button>
+            </li>
+          ))}
+        </ul>
+        <div className="flex gap-2">
+          <input type="email" value={draft} placeholder="Add another address (for example accounts@client.com)" aria-label="Add a default invoice email address" className={INPUT_CLASS} onChange={(e) => setDraft(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); addDraft(); } }} />
+          <button type="button" className="btn-secondary shrink-0" onClick={addDraft}>Add</button>
+        </div>
+      </div>
+    </section>
+  );
+}
+
 function Field({ label, children, required = false }) {
   return (
     <label className="block">
@@ -384,6 +441,8 @@ export default function AccountFormPage({ asPanel = false, onDone, onCancel, acc
             ))}
           </div>
         </section>
+
+        {form.type === 'client' && <InvoiceEmailList form={form} updateField={updateField} />}
 
         {form.type ? (
         <section className="overflow-hidden rounded-xl border border-tertiary-100 bg-white shadow-soft">

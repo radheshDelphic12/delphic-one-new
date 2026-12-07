@@ -33,6 +33,12 @@ const baseFields = {
 
   additional_contacts: z.array(contactSchema).optional(),
 
+  // The customer's default invoice email list: who is ticked in To when an invoice is emailed (optional; empty clears it).
+  invoice_email_defaults: z.array(z.object({
+    email: z.string().trim().toLowerCase().email().max(200),
+    name: z.preprocess((v) => (typeof v === 'string' && v.trim() === '' ? null : v), z.string().trim().max(120).nullable().optional()),
+  })).max(10).refine((list) => new Set(list.map((p) => p.email)).size === list.length, { message: 'An email address is on the list twice' }).optional(),
+
   source: z.string().optional(),
   is_premium: z.boolean().optional(),
   // Vendor type: assets or bgv; empty clears it.

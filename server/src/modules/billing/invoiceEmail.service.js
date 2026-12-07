@@ -6,7 +6,7 @@ const prisma = require('../../config/db');
 const env = require('../../config/env');
 const logger = require('../../config/logger');
 const { enqueue } = require('../../lib/email/outbox');
-const { accountContacts, cleanRecipients, greetingName, internalCc } = require('../../lib/email/accountContacts');
+const { accountContacts, cleanRecipients, greetingName, internalCc, isEmail } = require('../../lib/email/accountContacts');
 const invoices = require('./invoices.service');
 const invoicePdf = require('./invoices.pdf');
 const billing = require('./billing.service');
@@ -31,7 +31,14 @@ const fileSafe = (v) => label(v).replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^-+|
 async function customerOf(orgId, invoice) {
   const id = invoice.line_items?.bill_to?.account_id || invoice.client_account?.client_account?.id || invoice.client_account?.id || null;
   if (!id) return null;
-  return prisma.account.findFirst({ where: { id, org_id: orgId }, select: { id: true, name: true, owner_id: true, poc_name: true, poc_email: true, poc_designation: true, additional_contacts: true } });
+  return prisma.account.findFirst({ where: { id, org_id: orgId }, select: { id: true, name: true, owner_id: true, poc_name: true, poc_email: true, poc_designation: true, additional_contacts: true, invoice_email_defaults: true } });
+}
+
+/** The customer's saved default list as [{ email, name }] (bad entries from older data are dropped). */
+function defaultList(customer) {
+  const list = Array.isArray(customer?.invoice_email_defaults) ? customer.invoice_email_defaults : [];
+  const seen = new Set();
+  return list.map((p) => ({ email: String(p?.email || '').trim().toLowerCase(), name: String(p?.name || '').trim() || null })).filter((p) => isEmail(p.email) && !seen.has(p.email) && seen.add(p.email));
 }
 
 /** A payment reminder only makes sense for an invoice that has been sent and is not fully paid. */
@@ -107,13 +114,20 @@ async function preview(orgId, user, invoiceId, mode = 'invoice') {
   if (got.error) return got;
   const invoice = got.invoice;
   const customer = await customerOf(orgId, invoice);
+  const defaults = defaultList(customer);
+  // the customer's default list is offered with its contacts: a default address that is not a saved contact shows up as its own row
   const contacts = accountContacts(customer);
+  for (const d of defaults) if (!contacts.some((c) => c.email === d.email)) contacts.push({ email: d.email, name: d.name, role: 'Default list' });
+  const defaultTo = defaults.map((d) => d.email);
   const orgName = await orgNameOf(orgId);
   return {
     mode,
     invoice: { id: invoice.id, number: invoice.invoice_number || null, date: invoice.invoice_date || null, due_date: invoice.due_date || null, currency: invoice.currency, total_amount: invoice.total_amount ?? invoice.amount, pending_amount: invoice.pending_amount ?? null, overdue: Boolean(invoice.overdue), days_overdue: invoice.days_overdue || 0, status: invoice.status, sent: Boolean(invoice.sent_at), project: invoice.project?.name || null },
     customer: customer ? { id: customer.id, name: customer.name } : null,
     contacts,
+    // who is ticked in To to start with (the customer's default list; empty = the main contact) - only a starting choice
+    default_to: defaultTo,
+    can_save_default: Boolean(customer),
     cc_suggestions: await internalPeople(user, customer),
     subject: defaultSubject(mode, invoice, orgName),
     message_default: composeText({ mode, invoice, recipientName: '', message: '', sender: user, orgName }).split('\n')[2],
@@ -127,14 +141,14 @@ async function preview(orgId, user, invoiceId, mode = 'invoice') {
 }
 
 /** Queues ONE email to every recipient (CC on it) with the invoice PDF attached; a draft is marked sent in the same step when asked to. */
-async function send(orgId, user, invoiceId, { mode = 'invoice', to, cc, subject, message, signature, salutation, cc_me, mark_sent, next_followup_date }) {
+async function send(orgId, user, invoiceId, { mode = 'invoice', to, cc, subject, message, signature, salutation, cc_me, mark_sent, next_followup_date, save_default }) {
   const got = await load(orgId, invoiceId, mode);
   if (got.error) return got;
   const invoice = got.invoice;
 
   const customer = await customerOf(orgId, invoice);
   const internal = await internalPeople(user, customer);
-  const nameOf = new Map([...accountContacts(customer), ...internal].map((c) => [c.email, c.name]));
+  const nameOf = new Map([...defaultList(customer), ...accountContacts(customer), ...internal].map((c) => [c.email, c.name]));
   const toClean = cleanRecipients(to, nameOf);
   if (toClean.error) return toClean;
   const recipients = toClean.people;
@@ -199,6 +213,18 @@ async function send(orgId, user, invoiceId, { mode = 'invoice', to, cc, subject,
       logger.error('invoice_reminder_followup_failed', { invoice_id: invoice.id, err });
     }
   }
+  // "Keep this list for next time": the To list becomes the customer's default (best effort - the mail is already queued)
+  let defaultSaved = false;
+  if (save_default && customer) {
+    try {
+      const list = recipients.map((r) => ({ email: r.email, name: r.name || null }));
+      await prisma.account.update({ where: { id: customer.id }, data: { invoice_email_defaults: list } });
+      await prisma.auditLog.create({ data: { org_id: orgId, actor_id: user.id, action: 'account_invoice_email_defaults', entity_type: 'account', entity_id: customer.id, reason: `Default invoice email list of ${customer.name} set to ${list.map((p) => p.email).join(', ')}`, snapshot: { before: defaultList(customer).map((p) => p.email), after: list.map((p) => p.email) } } });
+      defaultSaved = true;
+    } catch (err) {
+      logger.error('invoice_email_default_save_failed', { invoice_id: invoice.id, err });
+    }
+  }
   // best effort: the mail is already queued, so a failure to write the log must not turn the send into an error
   try {
     await prisma.auditLog.create({
@@ -215,7 +241,7 @@ async function send(orgId, user, invoiceId, { mode = 'invoice', to, cc, subject,
   } catch (err) {
     logger.error('invoice_email_audit_failed', { err });
   }
-  return { queued: 1, to: recipients.map((r) => r.email), cc: ccPeople.map((r) => r.email), marked_sent: markedSent, mark_error: markError, followup_logged: followupLogged };
+  return { queued: 1, to: recipients.map((r) => r.email), cc: ccPeople.map((r) => r.email), marked_sent: markedSent, mark_error: markError, followup_logged: followupLogged, default_saved: defaultSaved };
 }
 
 module.exports = { preview, send, history, MAX_RECIPIENTS, MAX_CC };

@@ -770,6 +770,7 @@ const emailInvoiceSchema = z.object({
   salutation: z.string().max(200).optional(), // the greeting: absent = the standard one, '' = none, text = that greeting
   cc_me: z.boolean().optional(),
   mark_sent: z.boolean().optional(),
+  save_default: z.boolean().optional(), // keep the To list as this customer's default invoice email list
 });
 
 router.get(

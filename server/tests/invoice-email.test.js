@@ -177,6 +177,37 @@ describe('Email invoice to the customer', () => {
     expect((await remind({ to: ['meera@miicare.test'] })).status).toBe(409);
   });
 
+  test('the default invoice email list of a customer: offered ticked, optional, and saved from the send screen', async () => {
+    // no default saved: nothing is preselected by the server (the screen ticks the main contact)
+    let d = (await get()).body.data;
+    expect(d.default_to).toEqual([]);
+    expect(d.can_save_default).toBe(true);
+
+    // a default list saved on the account (it may hold an address that is not a saved contact)
+    const saved = await authed(request(app).patch(`/api/v1/accounts/${ctx.customer.id}`), ctx.adminToken).send({ invoice_email_defaults: [{ email: 'Raj@Miicare.test', name: 'Raj CFO' }, { email: 'accounts@miicare.test', name: '' }] });
+    expect(saved.status).toBe(200);
+    expect(saved.body.data.invoice_email_defaults).toEqual([{ email: 'raj@miicare.test', name: 'Raj CFO' }, { email: 'accounts@miicare.test', name: null }]);
+    d = (await get()).body.data;
+    expect(d.default_to).toEqual(['raj@miicare.test', 'accounts@miicare.test']);
+    expect(d.contacts.map((c) => c.email)).toEqual(['meera@miicare.test', 'raj@miicare.test', 'accounts@miicare.test']);
+    expect(d.contacts.find((c) => c.email === 'accounts@miicare.test').role).toBe('Default list');
+
+    // the default is only a starting choice: a send to someone else works and leaves the list as it was
+    expect((await post({ to: ['meera@miicare.test'], mark_sent: false })).status).toBe(200);
+    expect((await prisma.account.findUnique({ where: { id: ctx.customer.id } })).invoice_email_defaults).toHaveLength(2);
+
+    // "keep this list for next time" replaces the default with the To list of that email, audited
+    const res = await post({ to: ['meera@miicare.test', 'raj@miicare.test'], mark_sent: false, save_default: true });
+    expect(res.status).toBe(200);
+    expect(res.body.data.default_saved).toBe(true);
+    expect((await prisma.account.findUnique({ where: { id: ctx.customer.id } })).invoice_email_defaults).toEqual([{ email: 'meera@miicare.test', name: 'Meera Accounts' }, { email: 'raj@miicare.test', name: 'Raj CFO' }]);
+    expect(await prisma.auditLog.count({ where: { action: 'account_invoice_email_defaults', entity_id: ctx.customer.id } })).toBe(1);
+    // an empty list clears the default; duplicates and bad addresses are refused
+    expect((await authed(request(app).patch(`/api/v1/accounts/${ctx.customer.id}`), ctx.adminToken).send({ invoice_email_defaults: [] })).body.data.invoice_email_defaults).toEqual([]);
+    expect((await authed(request(app).patch(`/api/v1/accounts/${ctx.customer.id}`), ctx.adminToken).send({ invoice_email_defaults: [{ email: 'a@x.test' }, { email: 'A@x.test' }] })).status).toBe(422);
+    expect((await authed(request(app).patch(`/api/v1/accounts/${ctx.customer.id}`), ctx.adminToken).send({ invoice_email_defaults: [{ email: 'nope' }] })).status).toBe(422);
+  });
+
   test('bad recipients, a cancelled invoice and a person without finance access are all refused; nothing is queued', async () => {
     expect((await post({ to: ['nobody'] })).status).toBe(422);
     expect((await post({ to: [] })).status).toBe(422);

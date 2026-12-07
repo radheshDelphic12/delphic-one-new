@@ -79,6 +79,7 @@ export const EMPTY_FORM = {
   poc_phone: '',
   poc_designation: '',
   additional_contacts: [{ ...EMPTY_CONTACT }],
+  invoice_email_defaults: [], // [{ email, name }]: ticked in To when an invoice is emailed to this customer
   source: '',
   is_premium: false,
   vendor_type: '',
@@ -137,6 +138,7 @@ export function formFromAccount(account) {
       ? contacts.map((contact) => ({ ...EMPTY_CONTACT, ...sanitizeContact(contact) }))
       : [{ ...EMPTY_CONTACT }],
     vendor_specializations: (account.vendor_specializations || []).join(', '),
+    invoice_email_defaults: Array.isArray(account.invoice_email_defaults) ? account.invoice_email_defaults.map((p) => ({ email: String(p.email || '').toLowerCase(), name: p.name || '' })) : [],
     // the account number arrives masked: keep it only as a hint, so the masked text is never saved back
     vendor_bank_account_masked: account.vendor_bank_account_number || '',
     vendor_bank_account_number: '',
@@ -176,6 +178,7 @@ export function buildAccountBody(form, isEditing, canEditType, canEditOriginOwne
     additional_contacts: form.additional_contacts
       .map((contact) => Object.fromEntries(Object.entries(contact).map(([key, value]) => [key, str(value)])))
       .filter((contact) => contact.name),
+    invoice_email_defaults: (form.invoice_email_defaults || []).map((p) => ({ email: String(p.email || '').trim().toLowerCase(), name: str(p.name) })),
     source: str(form.source),
     is_premium: Boolean(form.is_premium),
   };

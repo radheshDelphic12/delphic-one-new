@@ -2731,6 +2731,9 @@ model Account {
   poc_designation String?
 
   additional_contacts Json @default("[]")
+  // Default recipients of this customer's invoice emails, [{ email, name }]: ticked in the To list when an invoice is emailed. Only a starting
+  // choice (optional): the sender can untick or tick anyone for that email. Empty = no default (the main contact is ticked).
+  invoice_email_defaults Json @default("[]")
 
   source                   String?
   // Premium account (yes/no), set by hand on the Accounts form. Accounts is a Delphic Global (master workspace) module.
