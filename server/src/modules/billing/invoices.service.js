@@ -830,10 +830,18 @@ function serializeVendorInvoice(row) {
 }
 
 // Every vendor invoice of the org (optionally one month / vendor), newest first.
-async function listVendorInvoices(orgId, { period_month, period_year, vendor_account_id } = {}) {
+async function listVendorInvoices(orgId, { period_month, period_year, vendor_account_id, invoice_from, invoice_to } = {}) {
+  // an invoice-date range replaces the billing month: the invoices dated from..to, whatever month they bill
+  const byDate = Boolean(invoice_from || invoice_to);
   const rows = await prisma.projectVendorInvoice.findMany({
-    where: { org_id: orgId, ...(period_month ? { period_month } : {}), ...(period_year ? { period_year } : {}), ...(vendor_account_id ? { vendor_account_id } : {}) },
-    orderBy: [{ period_year: 'desc' }, { period_month: 'desc' }, { created_at: 'desc' }],
+    where: {
+      org_id: orgId,
+      ...(!byDate && period_month ? { period_month } : {}),
+      ...(!byDate && period_year ? { period_year } : {}),
+      ...(byDate ? { invoice_date: { ...(invoice_from ? { gte: new Date(invoice_from) } : {}), ...(invoice_to ? { lte: new Date(invoice_to) } : {}) } } : {}),
+      ...(vendor_account_id ? { vendor_account_id } : {}),
+    },
+    orderBy: byDate ? [{ invoice_date: 'desc' }, { created_at: 'desc' }] : [{ period_year: 'desc' }, { period_month: 'desc' }, { created_at: 'desc' }],
     include: VENDOR_INVOICE_INCLUDE,
   });
   // Paid / unpaid comes from the vendor payment of the same vendor and month.

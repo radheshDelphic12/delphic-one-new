@@ -205,10 +205,14 @@ const vendorAdjustmentSchema = vendorInvoicePeriodSchema.extend({
   amount: z.coerce.number().refine((n) => n !== 0, { message: 'Amount cannot be zero' }).refine((n) => Math.abs(n) <= 1e12),
   reason: z.string().trim().min(3).max(500),
 });
+const queryDay = z.preprocess((v) => (v === '' ? undefined : v), z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use a date as YYYY-MM-DD').optional());
 const listVendorInvoicesQuerySchema = z.object({
   vendor_account_id: z.string().uuid().optional(),
   period_month: z.coerce.number().int().min(1).max(12).optional(),
   period_year: z.coerce.number().int().min(2000).max(2100).optional(),
+  // by the date printed on the invoice (instead of the billing month): both ends optional
+  invoice_from: queryDay,
+  invoice_to: queryDay,
 });
 
 const transitionInvoiceSchema = z.object({
@@ -375,6 +379,8 @@ const listVendorPurchasesQuerySchema = z.object({
   period_month: z.coerce.number().int().min(1).max(12).optional(),
   period_year: z.coerce.number().int().min(2000).max(2100).optional(),
   vendor_account_id: z.string().uuid().optional(),
+  invoice_from: queryDay,
+  invoice_to: queryDay,
 });
 const purchasePaySchema = z.object({
   paid_on: optionalDate,

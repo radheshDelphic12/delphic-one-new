@@ -104,6 +104,10 @@ export default function VendorInvoicesTab() {
   const now = new Date();
   const [year, setYear] = useState(now.getFullYear());
   const [month, setMonth] = useState(now.getMonth() + 1);
+  // invoice date range (optional): when either end is set, the list is by the date on the invoice instead of the billing month
+  const [dateFrom, setDateFrom] = useState('');
+  const [dateTo, setDateTo] = useState('');
+  const byDate = Boolean(dateFrom || dateTo);
   const [rows, setRows] = useState(null);
   const [purchases, setPurchases] = useState([]);
   const [vendors, setVendors] = useState([]);
@@ -121,12 +125,12 @@ export default function VendorInvoicesTab() {
   const load = useCallback(() => {
     setRows(null);
     // Project invoices (generated from Live Analytics > Vendors) and normal purchases (a vendor bill with no project) of the month, side by side.
-    const params = { period_month: month, period_year: year };
+    const params = byDate ? { ...(dateFrom ? { invoice_from: dateFrom } : {}), ...(dateTo ? { invoice_to: dateTo } : {}) } : { period_month: month, period_year: year };
     Promise.all([
       apiClient.get('/billing/vendor-invoices', { params }).then(({ data }) => data.data || []).catch(() => []),
       apiClient.get('/billing/vendor-purchases', { params }).then(({ data }) => data.data || []).catch(() => []),
     ]).then(([invoices, bought]) => { setPurchases(bought); setRows(invoices); });
-  }, [month, year]);
+  }, [month, year, dateFrom, dateTo, byDate]);
   useEffect(() => { load(); }, [load]);
   useEffect(() => { apiClient.get('/billing/vendors').then(({ data }) => setVendors(data.data || [])).catch(() => setVendors([])); }, []);
 
@@ -332,11 +336,18 @@ export default function VendorInvoicesTab() {
         </div>
         <div className="flex flex-wrap items-end gap-2">
           <label className="text-xs font-medium text-tertiary-600">Month
-            <select value={month} onChange={(e) => setMonth(Number(e.target.value))} className="mt-1 block rounded-xl border px-3 py-2 text-sm">{MONTHS.map((m, i) => <option key={m} value={i + 1}>{m}</option>)}</select>
+            <select value={month} onChange={(e) => setMonth(Number(e.target.value))} disabled={byDate} title={byDate ? 'The invoice dates are used instead' : undefined} className="mt-1 block rounded-xl border px-3 py-2 text-sm disabled:bg-tertiary-50 disabled:text-tertiary-400">{MONTHS.map((m, i) => <option key={m} value={i + 1}>{m}</option>)}</select>
           </label>
           <label className="text-xs font-medium text-tertiary-600">Year
-            <select value={year} onChange={(e) => setYear(Number(e.target.value))} className="mt-1 block rounded-xl border px-3 py-2 text-sm">{[now.getFullYear() - 2, now.getFullYear() - 1, now.getFullYear(), now.getFullYear() + 1].map((y) => <option key={y} value={y}>{y}</option>)}</select>
+            <select value={year} onChange={(e) => setYear(Number(e.target.value))} disabled={byDate} title={byDate ? 'The invoice dates are used instead' : undefined} className="mt-1 block rounded-xl border px-3 py-2 text-sm disabled:bg-tertiary-50 disabled:text-tertiary-400">{[now.getFullYear() - 2, now.getFullYear() - 1, now.getFullYear(), now.getFullYear() + 1].map((y) => <option key={y} value={y}>{y}</option>)}</select>
           </label>
+          <label className="text-xs font-medium text-tertiary-600">Invoice date from
+            <input type="date" value={dateFrom} max={dateTo || undefined} onChange={(e) => setDateFrom(e.target.value)} aria-label="Invoice date from" data-testid="vendor-date-from" className="mt-1 block rounded-xl border px-3 py-2 text-sm" />
+          </label>
+          <label className="text-xs font-medium text-tertiary-600">to
+            <input type="date" value={dateTo} min={dateFrom || undefined} onChange={(e) => setDateTo(e.target.value)} aria-label="Invoice date to" data-testid="vendor-date-to" className="mt-1 block rounded-xl border px-3 py-2 text-sm" />
+          </label>
+          {byDate && <button type="button" className="btn-ghost text-xs" onClick={() => { setDateFrom(''); setDateTo(''); }} data-testid="vendor-date-clear">Back to the month</button>}
           <label className="text-xs font-medium text-tertiary-600">Collection
             <select value={collect} onChange={(e) => setCollect(e.target.value)} aria-label="Collection" data-testid="vendor-collection-filter" className="mt-1 block rounded-xl border px-3 py-2 text-sm"><option value="">All</option><option value="overdue">Overdue ({overdueCount})</option><option value="followup_due">Follow-up due ({followupDueCount})</option><option value="no_due_date">No due date set ({noDueDateCount})</option></select>
           </label>
@@ -344,7 +355,7 @@ export default function VendorInvoicesTab() {
           <button type="button" className="btn-primary inline-flex items-center gap-1.5" data-testid="vendor-purchase-add" onClick={() => setPurchaseDrawer({ open: true, purchase: null })}><Plus className="h-4 w-4" /> Add purchase</button>
         </div>
       </div>
-      <DataTable columns={columns} rows={tableRows} loading={!rows} emptyLabel="No vendor invoices or purchases for this month" maxHeight="calc(100dvh - 22rem)" />
+      <DataTable columns={columns} rows={tableRows} loading={!rows} emptyLabel={byDate ? 'No vendor invoices or purchases dated in this range' : 'No vendor invoices or purchases for this month'} maxHeight="calc(100dvh - 22rem)" />
       {paymentDialog.dialog}
       <TraceDrawer invoiceId={traceId} onClose={() => setTraceId(null)} />
       <InvoiceCollectionDrawer invoice={chaseFor} title={chaseFor ? `Payment follow-up: ${chaseFor.vendor_account?.name || 'Vendor'} ${chaseFor.invoice_number || ''}`.trim() : ''} basePath={chaseFor ? `/billing/vendor-invoices/${chaseFor.id}` : ''} onClose={() => setChaseFor(null)} onChanged={load} />

@@ -89,9 +89,16 @@ function chargeNotes(vendorName, p) {
   return `Purchase - ${vendorName} - bill ${p.bill_number}${p.description ? ` - ${p.description}` : ''}`.slice(0, 500);
 }
 
-async function list(orgId, { period_month, period_year, vendor_account_id } = {}) {
+async function list(orgId, { period_month, period_year, vendor_account_id, invoice_from, invoice_to } = {}) {
+  const byDate = Boolean(invoice_from || invoice_to); // the bill date range replaces the month
   const rows = await prisma.vendorPurchase.findMany({
-    where: { org_id: orgId, ...(period_month ? { period_month } : {}), ...(period_year ? { period_year } : {}), ...(vendor_account_id ? { vendor_account_id } : {}) },
+    where: {
+      org_id: orgId,
+      ...(!byDate && period_month ? { period_month } : {}),
+      ...(!byDate && period_year ? { period_year } : {}),
+      ...(byDate ? { bill_date: { ...(invoice_from ? { gte: new Date(invoice_from) } : {}), ...(invoice_to ? { lte: new Date(invoice_to) } : {}) } } : {}),
+      ...(vendor_account_id ? { vendor_account_id } : {}),
+    },
     orderBy: [{ bill_date: 'desc' }, { created_at: 'desc' }],
     include: INCLUDE,
   });
