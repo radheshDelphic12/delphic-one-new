@@ -157,7 +157,7 @@ async function billingOverview(orgId, q, now = new Date()) {
         readiness: lock?.version ? null : raw.readiness,
         resources: view.resources,
         resource_rates: raw.resource_rates || [],
-        invoice: invoices.get(invoiceStatus.keyOf(account.id, m.period_month, m.period_year)) || invoiceStatus.describe(null),
+        invoice: invoiceStatus.annotate(invoices.get(invoiceStatus.keyOf(account.id, m.period_month, m.period_year)) || invoiceStatus.describe(null), raw, now),
       };
       // Finance filters: invoice state and billing type.
       if (!invoiceStatus.matches(row.invoice, q.invoice_status)) continue;
@@ -215,6 +215,16 @@ async function billingProject(orgId, accountId, q, now = new Date()) {
   const raw = locked ? locked.snapshot : await billingEngine.computeProjectMonth(orgId, account, period, now);
   const view = billingEngine.viewOf(raw, { org_membership_id: q.org_membership_id, include_overtime: q.include_overtime, status: q.status, date_from: q.date_from, date_to: q.date_to });
   const { state } = await calculations.getState(orgId, 'billing', accountId, period, { withLive: true });
+  // which days an invoice covers: a day nobody invoiced (billable, already past) is flagged so Finance sees what is still to be invoiced
+  const invoiceInfo = invoiceStatus.annotate((await invoiceStatus.load(orgId, [accountId], [period])).get(invoiceStatus.keyOf(accountId, period.period_month, period.period_year)) || invoiceStatus.describe(null), raw, now);
+  const billableSet = new Set(raw.fixed_bid ? [] : invoiceStatus.billableDates(raw));
+  const ranges = invoiceInfo.ranges || [];
+  const todayText = ymd(todayIst(now));
+  const dayView = view.days.map((d) => {
+    const billable = billableSet.has(d.date);
+    const invoiced = ranges.some((r) => d.date >= r.from && d.date <= r.to);
+    return { ...d, billable, invoiced, uninvoiced: billable && !invoiced && d.date < todayText };
+  });
   return {
     project: raw.project,
     engine: raw.engine,
@@ -233,6 +243,12 @@ async function billingProject(orgId, accountId, q, now = new Date()) {
     estimate: billingEngine.estimateFor(account, raw, view.totals),
     minimum: billingEngine.minimumFor(account, raw, view.totals),
     ...view,
+    days: dayView,
+    invoice_coverage: raw.fixed_bid ? null : {
+      invoices: ranges,
+      uncovered_days: dayView.filter((d) => d.uninvoiced).length,
+      uncovered_ranges: invoiceStatus.uncoveredRuns(invoiceStatus.billableDates(raw), ranges, { before: todayText }),
+    },
     calculation: state,
   };
 }

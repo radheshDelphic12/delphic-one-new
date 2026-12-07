@@ -20,6 +20,7 @@ import Skeleton from './Skeleton.jsx';
  *   selectedIds: Controlled selected id set (array).
  *   onSelectionChange: Called with next selected id array.
  *   actions: [{ key, label, onClick, danger? }] for the floating bar.
+ *   rowClassName: (row) => extra classes for a row (for example a tinted background to flag it); a selected row keeps its own tint.
  *   rowSelectable: (row) => boolean. Rows it refuses get a greyed-out checkbox and are left out of "select all" (default: every row).
  */
 export default function DataTable({
@@ -30,6 +31,7 @@ export default function DataTable({
   onRowClick,
   selectable = false,
   rowSelectable = () => true,
+  rowClassName,
   selectedIds = [],
   onSelectionChange,
   actions = [],
@@ -122,7 +124,7 @@ export default function DataTable({
                 <tr
                   key={row.id}
                   className={`transition-colors hover:bg-tertiary-50/80 ${onRowClick ? 'cursor-pointer' : ''} ${
-                    selected.has(row.id) ? 'bg-primary-50/40' : striped && rowIndex % 2 === 1 ? 'bg-canvas-muted/60' : 'bg-white'
+                    selected.has(row.id) ? 'bg-primary-50/40' : rowClassName?.(row) || (striped && rowIndex % 2 === 1 ? 'bg-canvas-muted/60' : 'bg-white')
                   }`}
                   onClick={() => onRowClick?.(row)}
                 >

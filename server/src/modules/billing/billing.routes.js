@@ -156,6 +156,15 @@ function failFor(res, error, result) {
   if (error === 'after_agreement_end') {
     return fail(res, 422, `That period starts after the client agreement ended (${result?.agreement_end}) — nothing is billed after the Agreement End Date`);
   }
+  if (error === 'range_overlap') {
+    return fail(res, 409, `Those days are already on invoice ${result?.number || ''} (${result?.from} to ${result?.to}). Pick days that no other invoice of this project and month covers`.replace('  ', ' '));
+  }
+  if (error === 'bad_range') {
+    return fail(res, 422, `Pick the billable days inside the month (${result?.first} to ${result?.last}), start before end`);
+  }
+  if (error === 'range_fixed_bid') {
+    return fail(res, 422, 'A fixed-bid project is invoiced by amount, not by days');
+  }
   if (error === 'fixed_bid_exceeds_balance') {
     return fail(res, 422, `That invoice is more than what is left of the fixed-bid contract value - at most ${result?.currency || ''} ${result?.remaining} can still be invoiced (contract value ${result?.total})`.replace('  ', ' '));
   }
@@ -709,8 +718,8 @@ router.get(
   requireOrgMembership,
   canMethod('financials', 'admin'),
   asyncHandler(async (req, res) => {
-    const { account_id, currency, amount, ...period } = previewInvoiceQuerySchema.parse(req.query);
-    const result = await invoices.previewClientInvoice(req.user.org_id, account_id, period, currency, amount);
+    const { account_id, currency, amount, billable_from, billable_to, ...period } = previewInvoiceQuerySchema.parse(req.query);
+    const result = await invoices.previewClientInvoice(req.user.org_id, account_id, period, currency, amount, { billable_from, billable_to });
     if (result.error) return failFor(res, result.error, result);
     return ok(res, result.preview);
   })

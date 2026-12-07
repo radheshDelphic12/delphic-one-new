@@ -35,7 +35,8 @@ const paymentsService = require('../payments/payments.service');
 const chargesService = require('./charges.service');
 const vendorCharges = require('./vendorCharges.service');
 const { findVendorAccount } = require('../../lib/workerType');
-const { round2, ymd } = require('../calculations/period');
+const { round2, ymd, monthBounds } = require('../calculations/period');
+const invoiceStatus = require('../calculations/invoiceStatus');
 const financialLock = require('../calculations/financialLock');
 const fixedBid = require('./fixedBid.service');
 
@@ -94,9 +95,40 @@ async function convertToCurrency(orgId, details, lines, target) {
   return { details: converted, lines: convertedLines };
 }
 
+// ---- part-month invoices: an invoice can bill from one day to another inside the month (null = the whole month) ----------------
+/** { range } (null = the whole month) from the optional billable start / end; the days must lie inside the month and start <= end. */
+function normalizeRange(period, from, to) {
+  if (!from && !to) return { range: null };
+  const { start, end } = monthBounds(period.period_month, period.period_year);
+  const first = ymd(start);
+  const last = ymd(end);
+  const f = from || first;
+  const t = to || last;
+  if (f > t || f < first || t > last) return { error: 'bad_range', first, last };
+  return { range: f === first && t === last ? null : { from: f, to: t } };
+}
+const rangeFor = (row, period) => invoiceStatus.rangeOf({ billable_from: row.billable_from, billable_to: row.billable_to, ...period });
+const sameRange = (row, range, period) => {
+  const a = rangeFor(row, period);
+  const b = range || invoiceStatus.rangeOf({ billable_from: null, billable_to: null, ...period });
+  return a.from === b.from && a.to === b.to;
+};
+const overlapsRange = (row, range, period) => {
+  const a = rangeFor(row, period);
+  const b = range || invoiceStatus.rangeOf({ billable_from: null, billable_to: null, ...period });
+  return a.from <= b.to && b.from <= a.to;
+};
+const monthInvoices = (orgId, accountId, period) => prisma.clientInvoice.findMany({ where: { org_id: orgId, client_account_id: accountId, ...period }, orderBy: { created_at: 'asc' } });
+/** The month cut down to the chosen days. The month's admin adjustments go on the invoice that reaches the last day of the month. */
+function narrowRaw(raw, range, period) {
+  if (!range || raw.fixed_bid) return raw;
+  const last = ymd(monthBounds(period.period_month, period.period_year).end);
+  return { ...raw, days: raw.days.filter((d) => d.date >= range.from && d.date <= range.to), adjustments: range.to === last ? raw.adjustments : { items: [], total: 0 } };
+}
+
 // The project month an invoice is built from, with how its amount was worked out.
 // `currency` (optional) invoices in a currency other than the project's rate currency.
-async function clientInvoiceSource(orgId, accountId, period, currency, { amount, replacing = 0 } = {}) {
+async function clientInvoiceSource(orgId, accountId, period, currency, { amount, replacing = 0, range = null } = {}) {
   const account = await prisma.account.findFirst({ where: { id: accountId, org_id: orgId, type: 'client' }, select: billingEngine.PROJECT_SELECT });
   if (!account) return { error: 'account_not_found' };
   // Nothing is invoiced outside the agreement dates.
@@ -104,14 +136,15 @@ async function clientInvoiceSource(orgId, accountId, period, currency, { amount,
   const monthEnd = new Date(Date.UTC(period.period_year, period.period_month, 0));
   if (account.agreement_start_date && account.agreement_start_date > monthEnd) return { error: 'before_agreement_start', agreement_start: ymd(account.agreement_start_date) };
   if (account.agreement_end_date && account.agreement_end_date < monthStart) return { error: 'after_agreement_end', agreement_end: ymd(account.agreement_end_date) };
-  if (fixedBid.isFixedBid(account)) return fixedBidSource(orgId, account, period, { amount, replacing, currency });
+  if (fixedBid.isFixedBid(account)) return range ? { error: 'range_fixed_bid' } : fixedBidSource(orgId, account, period, { amount, replacing, currency });
   const calc = await calculations().findCalc(orgId, 'billing', accountId, period);
   const frozen = calc && calculations().FROZEN_STATUSES.includes(calc.status);
   if (frozen && calc.status === 'change_detected') return { error: 'change_detected' };
   const version = frozen ? await calculations().latestVersion(calc) : null;
-  const raw = version ? version.snapshot : await billingEngine.computeProjectMonth(orgId, account, period);
-  if (!raw.supported) return { error: 'not_supported', note: raw.note };
-  if (!raw.billing_type) return { error: 'no_billing_rate' };
+  const fullMonth = version ? version.snapshot : await billingEngine.computeProjectMonth(orgId, account, period);
+  if (!fullMonth.supported) return { error: 'not_supported', note: fullMonth.note };
+  if (!fullMonth.billing_type) return { error: 'no_billing_rate' };
+  const raw = narrowRaw(fullMonth, range, period);
   const view = billingEngine.viewOf(raw, { include_overtime: raw.overtime.enabled });
   const baseLines = view.resources.map((r) => ({
     org_membership_id: r.org_membership_id,
@@ -129,9 +162,11 @@ async function clientInvoiceSource(orgId, accountId, period, currency, { amount,
   // fixed ones are in the contract currency, so they follow the conversion factor.
   const contractCharges = await prisma.contractCharge.findMany({ where: { org_id: orgId, account_id: accountId }, orderBy: { created_at: 'asc' } });
   const worked = chargesService.applyCharges(converted.details.amount, contractCharges, converted.details.conversion ? converted.details.conversion.exchange_rate : 1);
-  const details = { ...converted.details, subtotal: converted.details.amount, charges: worked.lines, total_amount: worked.total };
+  const details = { ...converted.details, subtotal: converted.details.amount, charges: worked.lines, total_amount: worked.total, ...(range ? { billable_from: range.from, billable_to: range.to } : {}) };
   return {
     account,
+    range,
+    month_dates: invoiceStatus.billableDates(fullMonth),
     // Identity as the project is NOW (its own name and linked client).
     project: billingEngine.describeProject(account),
     details,
@@ -280,14 +315,19 @@ async function generateConsolidatedInvoice(orgId, user, { account_ids, period_mo
   return { invoice: serializeClientInvoice({ ...invoice, client_account: sources[0].src.account }) };
 }
 
-async function previewClientInvoice(orgId, accountId, period, currency, amount) {
-  const src = await clientInvoiceSource(orgId, accountId, period, currency, { amount });
+async function previewClientInvoice(orgId, accountId, period, currency, amount, { billable_from, billable_to } = {}) {
+  const norm = normalizeRange(period, billable_from, billable_to);
+  if (norm.error) return norm;
+  const src = await clientInvoiceSource(orgId, accountId, period, currency, { amount, range: norm.range });
   if (src.error) return src;
-  const [existing, suggested, customer] = await Promise.all([
-    prisma.clientInvoice.findFirst({ where: { client_account_id: accountId, org_id: orgId, ...period }, orderBy: { created_at: 'desc' }, select: { id: true, invoice_number: true, status: true, invoice_date: true, line_items: true } }),
+  const [others, suggested, customer] = await Promise.all([
+    src.fixed_bid ? [] : monthInvoices(orgId, accountId, period),
     suggestClientNumber(orgId, period.period_year),
     customerAccount(orgId, accountId),
   ]);
+  const existing = src.fixed_bid ? null : others.find((o) => sameRange(o, norm.range, period)) || null;
+  const overlap = others.find((o) => o !== existing && overlapsRange(o, norm.range, period)) || null;
+  const invoicedRanges = others.map((o) => ({ ...rangeFor(o, period), number: o.invoice_number || null, status: o.status }));
   const saved = existing?.line_items && !Array.isArray(existing.line_items) ? existing.line_items.bill_to : null;
   return {
     preview: {
@@ -303,7 +343,12 @@ async function previewClientInvoice(orgId, accountId, period, currency, amount) 
       source: src.source,
       calculation_version: src.version?.version || null,
       fixed_bid: src.fixed_bid ? src.summary : null,
-      // A fixed-bid project always gets a NEW invoice; a monthly one refreshes its draft.
+      // Part-month invoicing: the days this invoice bills, the days other invoices of the month already bill, and the billable days nobody invoiced yet.
+      billable_range: src.range || null,
+      month_range: invoiceStatus.rangeOf({ billable_from: null, billable_to: null, ...period }),
+      coverage: src.fixed_bid ? null : { invoiced: invoicedRanges, uncovered: invoiceStatus.uncoveredRuns(src.month_dates || [], invoicedRanges) },
+      conflict: overlap ? { number: overlap.invoice_number || null, ...rangeFor(overlap, period) } : null,
+      // A fixed-bid project always gets a NEW invoice; a monthly one refreshes its draft for the same days.
       existing: existing && !src.fixed_bid ? { id: existing.id, invoice_number: existing.invoice_number, status: existing.status, invoice_date: existing.invoice_date ? ymd(existing.invoice_date) : null } : null,
       suggested_number: (!src.fixed_bid && existing?.invoice_number) || suggested,
     },
@@ -312,17 +357,24 @@ async function previewClientInvoice(orgId, accountId, period, currency, amount) 
 
 // Creates the project's invoice for the month, or refreshes it while it is
 // still a draft. Sent / paid invoices are never rewritten.
-async function generateClientInvoice(orgId, user, { account_id, period_month, period_year, invoice_number, invoice_date, notes, currency, amount, bill_to, save_to_account }) {
+async function generateClientInvoice(orgId, user, { account_id, period_month, period_year, invoice_number, invoice_date, notes, currency, amount, bill_to, save_to_account, billable_from, billable_to }) {
   const period = { period_month, period_year };
   const frozen = await financialLock.assertOpen(orgId, period_month, period_year);
   if (frozen) return frozen;
-  const src = await clientInvoiceSource(orgId, account_id, period, currency, { amount });
+  const norm = normalizeRange(period, billable_from, billable_to);
+  if (norm.error) return norm;
+  const range = norm.range;
+  const src = await clientInvoiceSource(orgId, account_id, period, currency, { amount, range });
   if (src.error) return src;
   if (!(src.details.amount > 0)) return { error: src.fixed_bid ? 'fixed_bid_exhausted' : 'nothing_to_invoice' };
   // Fixed bid: every call is a new invoice (the cap above keeps the total within the contract).
   const covering = await consolidatedCovering(orgId, account_id, period);
   if (covering) return { error: 'in_consolidated', number: covering.invoice_number };
-  const existing = src.fixed_bid ? null : await prisma.clientInvoice.findFirst({ where: { org_id: orgId, client_account_id: account_id, ...period } });
+  // The same days again refresh that invoice while it is a draft; other days of the month are a separate invoice - but never the same day twice.
+  const others = src.fixed_bid ? [] : await monthInvoices(orgId, account_id, period);
+  const existing = others.find((o) => sameRange(o, range, period)) || null;
+  const overlap = others.find((o) => o !== existing && overlapsRange(o, range, period));
+  if (overlap) return { error: 'range_overlap', number: overlap.invoice_number, ...rangeFor(overlap, period) };
   if (existing && existing.status !== 'draft') return { error: 'invoice_sent' };
   const number = (invoice_number || '').trim() || existing?.invoice_number || (await suggestClientNumber(orgId, period_year));
   const clash = await prisma.clientInvoice.findFirst({ where: { org_id: orgId, invoice_number: number, ...(existing ? { NOT: { id: existing.id } } : {}) }, select: { id: true } });
@@ -335,6 +387,8 @@ async function generateClientInvoice(orgId, user, { account_id, period_month, pe
     currency: src.details.currency,
     invoice_number: number,
     invoice_date: new Date(invoice_date || existing?.invoice_date || todayYmd()),
+    billable_from: range ? new Date(range.from) : null,
+    billable_to: range ? new Date(range.to) : null,
     notes: notes === undefined ? existing?.notes ?? null : notes || null,
     line_items: {
       project: src.project,
@@ -357,7 +411,7 @@ async function generateClientInvoice(orgId, user, { account_id, period_month, pe
     ? await prisma.clientInvoice.update({ where: { id: existing.id }, data })
     : await prisma.clientInvoice.create({ data: { ...data, org_id: orgId, client_account_id: account_id, ...period, created_by: user.id } });
   await prisma.auditLog.create({
-    data: { org_id: orgId, actor_id: user.id, action: existing ? 'client_invoice_refresh' : 'client_invoice_generate', entity_type: 'client_invoice', entity_id: invoice.id, reason: `Invoice ${number} for ${src.project.name} ${period_month}/${period_year}`, snapshot: { amount: src.details.amount, currency: src.details.currency, source: src.source } },
+    data: { org_id: orgId, actor_id: user.id, action: existing ? 'client_invoice_refresh' : 'client_invoice_generate', entity_type: 'client_invoice', entity_id: invoice.id, reason: `Invoice ${number} for ${src.project.name} ${period_month}/${period_year}${range ? ` (${range.from} to ${range.to})` : ''}`, snapshot: { amount: src.details.amount, currency: src.details.currency, source: src.source, ...(range ? { billable_from: range.from, billable_to: range.to } : {}) } },
   });
   // From a locked month: the calculation's own history records it too.
   if (src.version) {
@@ -379,6 +433,8 @@ function serializeClientInvoice(row) {
     ...row,
     amount: Number(row.amount),
     invoice_date: row.invoice_date ? ymd(row.invoice_date) : null,
+    billable_from: row.billable_from ? ymd(row.billable_from) : null,
+    billable_to: row.billable_to ? ymd(row.billable_to) : null,
     project,
     details: items?.details || null,
     // What the client pays: the final approved amount plus / minus the contract's charges.
@@ -421,6 +477,8 @@ async function updateClientInvoice(orgId, user, invoiceId, { invoice_number, inv
       period_year: invoice.period_year,
       invoice_number: invoice_number || invoice.invoice_number,
       invoice_date: invoice_date || (invoice.invoice_date ? ymd(invoice.invoice_date) : undefined),
+      billable_from: invoice.billable_from ? ymd(invoice.billable_from) : undefined,
+      billable_to: invoice.billable_to ? ymd(invoice.billable_to) : undefined,
       notes,
       currency,
       bill_to,

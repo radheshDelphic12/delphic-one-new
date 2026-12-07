@@ -1825,6 +1825,9 @@ model ClientInvoice {
   // The company's own numbering (e.g. INV-2026-001) — editable, unique per org.
   invoice_number         String?
   invoice_date           DateTime?           @db.Date
+  // The days of the month this invoice bills (null = the whole month). Several invoices of one project and month are allowed when their days do not overlap.
+  billable_from          DateTime?           @db.Date
+  billable_to            DateTime?           @db.Date
   // Payment collection: when the client should pay, and when we next chase it (the notes of each chase live in invoice_followups).
   due_date               DateTime?           @db.Date
   next_followup_date     DateTime?           @db.Date

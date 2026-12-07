@@ -85,6 +85,7 @@ const saveToAccount = z.boolean().optional();
 
 const INVOICE_CURRENCY = z.enum(['INR', 'USD', 'AED', 'SAR', 'EUR', 'GBP']).optional().or(z.literal('').transform(() => undefined));
 
+const BILLABLE_DAY = z.preprocess((v) => (v === '' || v === null ? undefined : v), z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use a date as YYYY-MM-DD').optional());
 const createInvoiceSchema = z.object({
   client_account_id: z.string().uuid(),
   period_month: z.coerce.number().int().min(1).max(12),
@@ -97,6 +98,9 @@ const createInvoiceSchema = z.object({
   save_to_account: saveToAccount,
   // Fixed-bid projects only: what this invoice bills (<= what is left of the contract value).
   amount: z.coerce.number().positive().max(1e12).optional(),
+  // Bill only some days of the month (inside it; empty = the whole month).
+  billable_from: BILLABLE_DAY,
+  billable_to: BILLABLE_DAY,
 });
 
 // One invoice for several contracts (projects) of the same customer, for one month.
@@ -137,6 +141,8 @@ const previewInvoiceQuerySchema = z.object({
   amount: z.coerce.number().positive().max(1e12).optional(),
   period_month: z.coerce.number().int().min(1).max(12),
   period_year: z.coerce.number().int().min(2000).max(2100),
+  billable_from: BILLABLE_DAY,
+  billable_to: BILLABLE_DAY,
 });
 
 // Admin tweak (+ or -) to a project's billed amount for a month; the reason is mandatory.

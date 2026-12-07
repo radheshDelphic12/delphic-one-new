@@ -33,6 +33,24 @@ function Approvers({ approvers }) {
   );
 }
 
+/** Which days of the month an invoice covers, and the billable days nobody invoiced yet (they are tinted in the table below). */
+function InvoiceCoverage({ coverage, onInvoice }) {
+  if (!coverage) return null;
+  const runs = coverage.uncovered_ranges || [];
+  const text = (r) => (r.from === r.to ? dayLabel(r.from) : `${dayLabel(r.from)} – ${dayLabel(r.to)}`);
+  return (
+    <div className={`rounded-xl border px-3 py-2 text-xs ${runs.length ? 'border-amber-200 bg-amber-50/60 text-amber-900' : 'border-tertiary-100 bg-tertiary-50/60 text-tertiary-600'}`} data-testid="invoice-coverage">
+      {(coverage.invoices || []).length > 0 && <p>Invoiced: {coverage.invoices.map((i) => `${i.number || 'invoice'} (${text(i)})`).join('; ')}.</p>}
+      {runs.length > 0 ? (
+        <>
+          <p className="font-medium">{coverage.uncovered_days} billable {coverage.uncovered_days === 1 ? 'day is' : 'days are'} not invoiced yet (marked below).</p>
+          <p className="mt-1 flex flex-wrap items-center gap-1.5">{runs.map((r) => <button key={r.from} type="button" className="rounded-full border border-amber-300 bg-white px-2 py-0.5 font-medium text-amber-900 hover:bg-amber-100" onClick={() => onInvoice(r)}>Invoice {text(r)}</button>)}</p>
+        </>
+      ) : <p>{(coverage.invoices || []).length ? 'Every billable day so far is invoiced.' : 'Nothing is due to be invoiced yet.'}</p>}
+    </div>
+  );
+}
+
 /** One project's month: date rows with every entry, approver and time, plus its lock and invoice. */
 function ProjectMonthDrawer({ row, filters, onClose, onChanged, onInvoice }) {
   const { pushError } = useAlerts();
@@ -48,7 +66,7 @@ function ProjectMonthDrawer({ row, filters, onClose, onChanged, onInvoice }) {
   useEffect(() => { setData(null); load(); }, [row?.id, JSON.stringify(filters)]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const columns = [
-    { key: 'date', header: 'Date', render: (d) => <span className={d.is_working_day ? '' : 'text-tertiary-400'}>{dayLabel(d.date)}{d.holiday ? <span className="block text-[11px] text-tertiary-500">{d.holiday}</span> : null}</span> },
+    { key: 'date', header: 'Date', render: (d) => <span className={d.is_working_day ? '' : 'text-tertiary-400'}>{dayLabel(d.date)}{d.holiday ? <span className="block text-[11px] text-tertiary-500">{d.holiday}</span> : null}{d.uninvoiced ? <span className="block text-[11px] font-medium text-amber-700" data-testid="day-not-invoiced">Not invoiced</span> : null}</span> },
     { key: 'status', header: 'Status', render: (d) => <StatusBadge status={d.status} size="xs" /> },
     {
       key: 'entries',
@@ -99,7 +117,8 @@ function ProjectMonthDrawer({ row, filters, onClose, onChanged, onInvoice }) {
               </>
             )}
           </p>
-          <DataTable columns={columns} rows={data.days.map((d) => ({ ...d, id: d.date }))} emptyLabel="No dates in range" />
+          <InvoiceCoverage coverage={data.invoice_coverage} onInvoice={(range) => onInvoice({ account_id: row.project.id, ...period, ...(range ? { billable_from: range.from, billable_to: range.to } : {}) })} />
+          <DataTable columns={columns} rows={data.days.map((d) => ({ ...d, id: d.date }))} emptyLabel="No dates in range" rowClassName={(d) => (d.uninvoiced ? 'bg-amber-50/70' : 'bg-white')} />
         </div>
       )}
     </Drawer>
@@ -184,7 +203,7 @@ export default function BillingSalesTab() {
     { key: 'approval', header: 'Approval', render: (r) => <StatusBadge status={r.totals.rejected_days ? 'rejected' : r.totals.pending_days ? 'pending' : r.totals.approved_days ? 'approved' : 'no_entries'} size="xs" /> },
     { key: 'lock', header: 'Lock', render: (r) => <RecordLockButton kind="billing" scopeKey={r.project.id} period={{ period_month: r.period_month, period_year: r.period_year }} lock={r.lock} label={`${r.project.name} billing`} onChanged={() => refresh?.()} /> },
     { key: 'adjust', header: 'Adjust', render: (r) => (r.supported && r.billing_type && r.billing_type !== 'one_time' ? <button type="button" className="btn-ghost px-2 py-1 text-xs" onClick={() => setAdjustFor(r)}>± Adjust</button> : <span className="text-xs text-tertiary-400">—</span>) },
-    { key: 'invoice_state', header: 'Invoice status', render: (r) => (r.invoice?.generated ? <span className="text-xs">{r.invoice.number || 'Generated'}<span className="block text-tertiary-500">{r.invoice.sent ? 'Sent' : 'Unsent'} · {r.invoice.paid ? 'Paid' : 'Unpaid'}</span></span> : <span className="text-xs text-tertiary-400">Not generated</span>) },
+    { key: 'invoice_state', header: 'Invoice status', render: (r) => (r.invoice?.generated ? <span className="text-xs">{r.invoice.number || 'Generated'}<span className="block text-tertiary-500">{r.invoice.sent ? 'Sent' : 'Unsent'} · {r.invoice.paid ? 'Paid' : 'Unpaid'}</span>{r.invoice.partial && <span className="block font-medium text-amber-700" data-testid="invoice-partial">{r.invoice.uncovered_days} {r.invoice.uncovered_days === 1 ? 'day' : 'days'} not invoiced</span>}</span> : <span className="text-xs text-tertiary-400">Not generated</span>) },
     { key: 'invoice', header: 'Invoice', render: (r) => (r.supported && r.billing_type ? <GenerateInvoiceButton compact onClick={() => setInvoiceFor({ account_id: r.project.id, period_month: r.period_month, period_year: r.period_year })} /> : <span className="text-xs text-tertiary-400">—</span>) },
   ];
 

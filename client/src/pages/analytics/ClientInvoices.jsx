@@ -19,6 +19,9 @@ import { promptAction } from '../../lib/confirmAction.js';
 
 const today = () => new Date().toISOString().slice(0, 10);
 const CURRENCIES = ['INR', 'USD', 'AED', 'SAR', 'EUR', 'GBP'];
+const shortDay = (iso) => new Date(`${iso}T00:00:00Z`).toLocaleDateString(undefined, { day: '2-digit', month: 'short', timeZone: 'UTC' });
+const dayRange = (r) => (r.from === r.to ? shortDay(r.from) : `${shortDay(r.from)} – ${shortDay(r.to)}`);
+const monthEdges = (p) => ({ from: `${p.period_year}-${String(p.period_month).padStart(2, '0')}-01`, to: new Date(Date.UTC(p.period_year, p.period_month, 0)).toISOString().slice(0, 10) });
 
 /** Bill-to details printed on an invoice: GST number + billing address of the customer / vendor, editable and optionally saved back to the account. */
 export function BillToFields({ value, onChange, partyLabel = 'customer' }) {
@@ -119,6 +122,9 @@ export function ClientInvoiceDrawer({ open, initial, onClose, onGenerated }) {
       period: { period_month: initial.period_month, period_year: initial.period_year },
       invoice_number: editing?.invoice_number || '',
       invoice_date: editing?.invoice_date || today(),
+      // the days this invoice bills (empty = the whole month)
+      billable_from: editing?.billable_from || initial?.billable_from || '',
+      billable_to: editing?.billable_to || initial?.billable_to || '',
       notes: editing?.notes || '',
       lineNotes: { ...(editing?.line_notes || {}) },
       currency: editing?.currency || '',
@@ -129,13 +135,13 @@ export function ClientInvoiceDrawer({ open, initial, onClose, onGenerated }) {
     setNumberEdited(Boolean(editing));
     setPreview(null);
     setBillTo(null);
-  }, [open, initial?.account_id, accountIds?.join(','), initial?.period_month, initial?.period_year, editing?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [open, initial?.account_id, accountIds?.join(','), initial?.period_month, initial?.period_year, initial?.billable_from, initial?.billable_to, editing?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (!open || !form?.account_id) { setPreview(null); return undefined; }
     let alive = true;
     setPreviewError('');
-    apiClient.get('/billing/invoices/preview', { params: { account_id: form.account_id, ...form.period, ...(form.currency ? { currency: form.currency } : {}) } })
+    apiClient.get('/billing/invoices/preview', { params: { account_id: form.account_id, ...form.period, ...(form.currency ? { currency: form.currency } : {}), ...(!consolidatedCreate && form.billable_from ? { billable_from: form.billable_from } : {}), ...(!consolidatedCreate && form.billable_to ? { billable_to: form.billable_to } : {}) } })
       .then(({ data }) => {
         if (!alive) return;
         setPreview(data.data);
@@ -145,7 +151,7 @@ export function ClientInvoiceDrawer({ open, initial, onClose, onGenerated }) {
       })
       .catch((err) => { if (alive) { setPreview(null); setPreviewError(apiErrorMessage(err, 'Nothing to invoice for that selection')); } });
     return () => { alive = false; };
-  }, [open, form?.account_id, form?.period.period_month, form?.period.period_year, form?.currency]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [open, form?.account_id, form?.period.period_month, form?.period.period_year, form?.currency, form?.billable_from, form?.billable_to]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!open || !form) return <Drawer open={false} title="" onClose={onClose} />;
   const set = (key, value) => setForm((f) => ({ ...f, [key]: value }));
@@ -155,6 +161,9 @@ export function ClientInvoiceDrawer({ open, initial, onClose, onGenerated }) {
   // Fixed bid: the contract value is split into several invoices, each for an amount entered here.
   const fixedBidPreview = consolidatedCreate ? null : preview?.fixed_bid;
   const fixed = fixedBidPreview || (editing?.details?.billing_type === 'one_time' ? editing.details.fixed_bid : null);
+  const conflict = !editing && !consolidatedCreate ? preview?.conflict : null;
+  const month = monthEdges(form.period);
+  const partMonth = Boolean(form.billable_from || form.billable_to);
 
   async function submit(event) {
     event.preventDefault();
@@ -162,6 +171,7 @@ export function ClientInvoiceDrawer({ open, initial, onClose, onGenerated }) {
     try {
       const fields = { invoice_number: form.invoice_number.trim(), invoice_date: form.invoice_date, notes: form.notes.trim() || null, ...(form.currency ? { currency: form.currency } : {}), ...billToPayload(billTo) };
       if (!editing && fixedBidPreview) fields.amount = Number(form.fixedAmount || preview.amount);
+      if (!editing && !consolidatedCreate && !fixedBidPreview && partMonth) { fields.billable_from = form.billable_from || month.from; fields.billable_to = form.billable_to || month.to; }
       if (editing) {
         if (form.amount !== '' && Number(form.amount) !== Number(editing.amount)) fields.amount = Number(form.amount);
         if (form.reason.trim()) fields.reason = form.reason.trim();
@@ -193,7 +203,7 @@ export function ClientInvoiceDrawer({ open, initial, onClose, onGenerated }) {
       footer={(
         <>
           <button type="button" className="btn-secondary" onClick={onClose} disabled={saving}>Cancel</button>
-          <button type="submit" form="client-invoice-form" className="btn-primary" disabled={saving || !preview || locked || reasonMissing || !form.invoice_number.trim() || (!editing && Boolean(fixedBidPreview) && !(Number(form.fixedAmount) > 0))}>{saving ? 'Saving…' : editing ? 'Save changes' : preview?.existing ? 'Update invoice' : 'Generate invoice'}</button>
+          <button type="submit" form="client-invoice-form" className="btn-primary" disabled={saving || !preview || locked || Boolean(conflict) || reasonMissing || !form.invoice_number.trim() || (!editing && Boolean(fixedBidPreview) && !(Number(form.fixedAmount) > 0))}>{saving ? 'Saving…' : editing ? 'Save changes' : preview?.existing ? 'Update invoice' : 'Generate invoice'}</button>
         </>
       )}
     >
@@ -215,7 +225,33 @@ export function ClientInvoiceDrawer({ open, initial, onClose, onGenerated }) {
             </select>
             <span className="mt-0.5 block font-normal text-tertiary-400">Another currency is converted with the exchange rates set in Finance.</span>
           </label>
-          <div className="sm:col-span-2"><PeriodPicker value={form.period} onChange={(p) => set('period', { period_month: p.period_month, period_year: p.period_year })} label="Billing month" /></div>
+          <div className="sm:col-span-2"><PeriodPicker value={form.period} onChange={(p) => setForm((f) => ({ ...f, period: { period_month: p.period_month, period_year: p.period_year }, billable_from: '', billable_to: '' }))} label="Billing month" /></div>
+          {!consolidatedCreate && !fixed && !editing && (
+            <fieldset className="space-y-2 rounded-xl border border-tertiary-100 p-3 sm:col-span-2" data-testid="billable-days">
+              <legend className="px-1 text-xs font-semibold text-tertiary-700">Billable days <span className="font-normal text-tertiary-400">(optional: leave empty to bill the whole month)</span></legend>
+              <div className="grid gap-3 sm:grid-cols-[1fr_1fr_auto] sm:items-end">
+                <label className="block text-xs font-medium text-tertiary-600">From
+                  <input type="date" min={month.from} max={month.to} value={form.billable_from} onChange={(e) => set('billable_from', e.target.value)} className="mt-1 w-full rounded-xl border px-3 py-2 text-sm" data-testid="billable-from" />
+                </label>
+                <label className="block text-xs font-medium text-tertiary-600">To
+                  <input type="date" min={form.billable_from || month.from} max={month.to} value={form.billable_to} onChange={(e) => set('billable_to', e.target.value)} className="mt-1 w-full rounded-xl border px-3 py-2 text-sm" data-testid="billable-to" />
+                </label>
+                <button type="button" className="btn-ghost text-xs" disabled={!partMonth} onClick={() => setForm((f) => ({ ...f, billable_from: '', billable_to: '' }))}>Whole month</button>
+              </div>
+              {preview?.coverage && (preview.coverage.invoiced.length > 0 || preview.coverage.uncovered.length > 0) && (
+                <div className="space-y-1 text-xs text-tertiary-600" data-testid="billable-coverage">
+                  {preview.coverage.invoiced.length > 0 && <p>Already invoiced: {preview.coverage.invoiced.map((i) => `${i.number || 'invoice'} (${dayRange(i)})`).join('; ')}.</p>}
+                  {preview.coverage.uncovered.length > 0 && (
+                    <p className="flex flex-wrap items-center gap-1.5">Not invoiced yet:
+                      {preview.coverage.uncovered.map((r) => <button key={r.from} type="button" className="rounded-full border border-amber-300 bg-amber-50 px-2 py-0.5 font-medium text-amber-900 hover:bg-amber-100" onClick={() => setForm((f) => ({ ...f, billable_from: r.from, billable_to: r.to }))}>{dayRange(r)} ({r.days} {r.days === 1 ? 'day' : 'days'})</button>)}
+                    </p>
+                  )}
+                </div>
+              )}
+              {conflict && <p className="text-xs font-medium text-danger-700" data-testid="billable-conflict">These days are already on invoice {conflict.number || ''} ({dayRange(conflict)}). Pick days no other invoice covers.</p>}
+            </fieldset>
+          )}
+          {editing && (editing.billable_from || editing.billable_to) && <p className="text-xs text-tertiary-600 sm:col-span-2">Billable days of this invoice: <span className="font-medium">{dayRange({ from: editing.billable_from || month.from, to: editing.billable_to || month.to })}</span></p>}
           <label className="block text-xs font-medium text-tertiary-600">
             Invoice number
             <input required maxLength={50} value={form.invoice_number} onChange={(e) => { setNumberEdited(true); set('invoice_number', e.target.value); }} placeholder="INV-2026-001" className="mt-1 w-full rounded-xl border px-3 py-2 text-sm" />
