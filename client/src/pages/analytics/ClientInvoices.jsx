@@ -136,6 +136,8 @@ export function ClientInvoiceDrawer({ open, initial, onClose, onGenerated }) {
       billable_to: editing?.billable_to || initial?.billable_to || '',
       // days of earlier months on this invoice (null = not touched: an existing draft keeps its own)
       arrears: null,
+      // benchmark hours of the billing month ('' = leave as the month has it)
+      benchmark: '',
       notes: editing?.notes || '',
       lineNotes: { ...(editing?.line_notes || {}) },
       currency: editing?.currency || '',
@@ -148,11 +150,13 @@ export function ClientInvoiceDrawer({ open, initial, onClose, onGenerated }) {
     setBillTo(null);
   }, [open, initial?.account_id, accountIds?.join(','), initial?.period_month, initial?.period_year, initial?.billable_from, initial?.billable_to, editing?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const benchmarkValue = Number.isInteger(Number(form?.benchmark)) && Number(form?.benchmark) >= 1 && Number(form?.benchmark) <= 744 ? Number(form.benchmark) : null;
+
   useEffect(() => {
     if (!open || !form?.account_id) { setPreview(null); return undefined; }
     let alive = true;
     setPreviewError('');
-    apiClient.get('/billing/invoices/preview', { params: { account_id: form.account_id, ...form.period, ...(form.currency ? { currency: form.currency } : {}), ...(!consolidatedCreate && form.billable_from ? { billable_from: form.billable_from } : {}), ...(!consolidatedCreate && form.billable_to ? { billable_to: form.billable_to } : {}), ...(!consolidatedCreate && form.arrears ? { arrears: form.arrears.map((a) => `${a.from}:${a.to}`).join(',') } : {}) } })
+    apiClient.get('/billing/invoices/preview', { params: { account_id: form.account_id, ...form.period, ...(form.currency ? { currency: form.currency } : {}), ...(!consolidatedCreate && form.billable_from ? { billable_from: form.billable_from } : {}), ...(!consolidatedCreate && form.billable_to ? { billable_to: form.billable_to } : {}), ...(!consolidatedCreate && form.arrears ? { arrears: form.arrears.map((a) => `${a.from}:${a.to}`).join(',') } : {}), ...(!consolidatedCreate && !consolidatedEdit && benchmarkValue ? { benchmark_hours: benchmarkValue } : {}) } })
       .then(({ data }) => {
         if (!alive) return;
         setPreview(data.data);
@@ -162,7 +166,7 @@ export function ClientInvoiceDrawer({ open, initial, onClose, onGenerated }) {
       })
       .catch((err) => { if (alive) { setPreview(null); setPreviewError(apiErrorMessage(err, 'Nothing to invoice for that selection')); } });
     return () => { alive = false; };
-  }, [open, form?.account_id, form?.period.period_month, form?.period.period_year, form?.currency, form?.billable_from, form?.billable_to, form?.arrears]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [open, form?.account_id, form?.period.period_month, form?.period.period_year, form?.currency, form?.billable_from, form?.billable_to, form?.arrears, benchmarkValue]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Billable days of the 12 months before the billing month that no invoice covers: they can be added to this invoice.
   const [earlier, setEarlier] = useState([]);
@@ -201,9 +205,11 @@ export function ClientInvoiceDrawer({ open, initial, onClose, onGenerated }) {
       if (!editing && fixedBidPreview) fields.amount = Number(form.fixedAmount || preview.amount);
       if (!editing && !consolidatedCreate && !fixedBidPreview && partMonth) { fields.billable_from = form.billable_from || month.from; fields.billable_to = form.billable_to || month.to; }
       if (!editing && !consolidatedCreate && !fixedBidPreview && form.arrears) fields.arrears = form.arrears;
+      if (!editing && !consolidatedCreate && !fixedBidPreview && benchmarkValue && preview?.benchmark) fields.benchmark_hours = benchmarkValue;
       if (editing) {
         if (form.amount !== '' && Number(form.amount) !== Number(editing.amount)) fields.amount = Number(form.amount);
         if (form.reason.trim()) fields.reason = form.reason.trim();
+        if (benchmarkValue && preview?.benchmark && benchmarkValue !== editing.details?.benchmark_hours) fields.benchmark_hours = benchmarkValue;
         // descriptions under each entry (an emptied box removes that description)
         fields.line_notes = Object.fromEntries((editing.print_rows || []).map((r) => [r.key, (form.lineNotes[r.key] || '').trim()]));
       }
@@ -244,7 +250,7 @@ export function ClientInvoiceDrawer({ open, initial, onClose, onGenerated }) {
               <ul className="mt-1 space-y-0.5 rounded-xl border border-tertiary-100 bg-tertiary-50/60 px-3 py-2 text-sm font-normal text-tertiary-800">
                 {accountIds.map((id) => <li key={id}>{projectOptions.find((o) => o.value === id)?.label || 'Contract'}</li>)}
               </ul>
-            ) : <div className="mt-1"><SearchableSelect value={form.account_id} onChange={(v) => setForm((f) => ({ ...f, account_id: v, arrears: null }))} options={projectOptions} placeholder="Select project" searchPlaceholder="Search projects…" disabled={Boolean(editing)} /></div>}
+            ) : <div className="mt-1"><SearchableSelect value={form.account_id} onChange={(v) => setForm((f) => ({ ...f, account_id: v, arrears: null, benchmark: '' }))} options={projectOptions} placeholder="Select project" searchPlaceholder="Search projects…" disabled={Boolean(editing)} /></div>}
           </label>
           <label className="block text-xs font-medium text-tertiary-600 sm:col-span-2">
             Invoice currency
@@ -254,7 +260,7 @@ export function ClientInvoiceDrawer({ open, initial, onClose, onGenerated }) {
             </select>
             <span className="mt-0.5 block font-normal text-tertiary-400">Another currency is converted with the exchange rates set in Finance.</span>
           </label>
-          <div className="sm:col-span-2"><PeriodPicker value={form.period} onChange={(p) => setForm((f) => ({ ...f, period: { period_month: p.period_month, period_year: p.period_year }, billable_from: '', billable_to: '', arrears: null }))} label="Billing month" /></div>
+          <div className="sm:col-span-2"><PeriodPicker value={form.period} onChange={(p) => setForm((f) => ({ ...f, period: { period_month: p.period_month, period_year: p.period_year }, billable_from: '', billable_to: '', arrears: null, benchmark: '' }))} label="Billing month" /></div>
           {!consolidatedCreate && !fixed && !editing && (
             <fieldset className="space-y-2 rounded-xl border border-tertiary-100 p-3 sm:col-span-2" data-testid="billable-days">
               <legend className="px-1 text-xs font-semibold text-tertiary-700">Billable days <span className="font-normal text-tertiary-400">(optional: leave empty to bill the whole month)</span></legend>
@@ -278,6 +284,17 @@ export function ClientInvoiceDrawer({ open, initial, onClose, onGenerated }) {
                 </div>
               )}
               {conflict && <p className="text-xs font-medium text-danger-700" data-testid="billable-conflict">These days are already on invoice {conflict.number || ''} ({dayRange(conflict)}). Pick days no other invoice covers.</p>}
+            </fieldset>
+          )}
+          {!consolidatedCreate && !consolidatedEdit && !fixed && preview?.benchmark && (
+            <fieldset className="space-y-2 rounded-xl border border-tertiary-100 p-3 sm:col-span-2" data-testid="benchmark-hours">
+              <legend className="px-1 text-xs font-semibold text-tertiary-700">Benchmark hours <span className="font-normal text-tertiary-400">(overtime rate = monthly rate / these hours)</span></legend>
+              <div className="flex flex-wrap items-center gap-2">
+                <input type="number" min="1" max="744" step="1" aria-label="Benchmark hours" value={form.benchmark === '' ? editing?.details?.benchmark_hours ?? preview.benchmark.hours : form.benchmark} onChange={(e) => set('benchmark', e.target.value)} disabled={preview.benchmark.locked} className="w-28 rounded-xl border px-3 py-2 text-sm disabled:bg-tertiary-50" />
+                {!preview.benchmark.locked && <button type="button" className="btn-ghost text-xs" onClick={() => set('benchmark', String(preview.benchmark.suggested_hours))}>This month: {preview.benchmark.working_days} days × {preview.benchmark.day_hours}h = {preview.benchmark.suggested_hours}</button>}
+                {!preview.benchmark.locked && <button type="button" className="btn-ghost text-xs" onClick={() => set('benchmark', String(preview.benchmark.project_hours))}>Project default: {preview.benchmark.project_hours}</button>}
+              </div>
+              <p className="text-xs text-tertiary-500">{preview.benchmark.locked ? "This month's billing is locked; unlock it to change the benchmark." : editing ? `Changing it recalculates this invoice${benchmarkValue ? ` to ${amountText(preview.amount, preview.currency)}` : ''} on save, and keeps the value for this project and month.` : 'Saved for this project and month when the invoice is generated, so Billing & sales shows the same amount.'}</p>
             </fieldset>
           )}
           {!consolidatedCreate && !fixed && !editing && earlierOptions.length > 0 && (

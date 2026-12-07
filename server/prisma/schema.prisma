@@ -1784,6 +1784,22 @@ model ContractCharge {
   @@map("contract_charges")
 }
 
+// The benchmark hours of one project month, when it differs from the project's own (overtime on a monthly rate = rate / benchmark).
+model ProjectMonthBenchmark {
+  id           String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  org_id       String   @db.Uuid
+  account_id   String   @db.Uuid
+  account      Account  @relation(fields: [account_id], references: [id], onDelete: Cascade)
+  period_month Int
+  period_year  Int
+  hours        Int
+  set_by       String   @db.Uuid
+  updated_at   DateTime @default(now()) @updatedAt
+
+  @@unique([account_id, period_month, period_year])
+  @@map("project_month_benchmarks")
+}
+
 // A vendor's GST / TDS / other lines, set up the same way as a contract's charges (percent or fixed, added or deducted).
 // Worked out on each project row of the vendor's invoice when it is generated; the invoice keeps the lines (details.charges).
 model VendorCharge {
@@ -2889,6 +2905,7 @@ model Account {
   // "first_half": 0.5, "second_half": 0.5, "half_day": 0.5 }. null = the defaults.
   billing_leave_rules     Json?
   billing_adjustments     BillingAdjustment[]
+  month_benchmarks        ProjectMonthBenchmark[]
   contract_charges        ContractCharge[]
   vendor_charges          VendorCharge[]
   overtime_tickets        OvertimeTicket[]

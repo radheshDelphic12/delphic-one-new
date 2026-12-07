@@ -22,3 +22,11 @@ Asked 2026-12-07: "it should give option to invoice previous month uninvoiced da
 
 ## Open
 - Month-wise lists of invoices (Billing & Sales table, collections) show the whole invoice under its own billing month, earlier days included.
+
+## Benchmark hours on Generate invoice (2026-12-07)
+Overtime on a monthly rate is `rate / benchmark hours x multiplier`. The project's own benchmark (Finance > Projects, default 160) stays the default; Generate invoice can change it for the billing month, with one click for `working days x day hours`.
+- Saved per project and month (`project_month_benchmarks`, migration `20261231320000`) only when the invoice is generated, so Billing & sales shows the same amount. Choosing the project's own value removes it. Cancelling the invoice keeps it.
+- **Edit invoice** has the same box: it recalculates the invoice for the same days (sent / paid ones need a reason).
+- Shown only for monthly rates with billable overtime. A locked billing month keeps its benchmark.
+- Earlier days added to an invoice use their own month's value. Vendor payouts are unchanged (project benchmark).
+- Test: `server/tests/invoice-benchmark-hours.test.js`.

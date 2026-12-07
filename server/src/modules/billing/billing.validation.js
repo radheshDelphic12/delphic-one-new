@@ -92,6 +92,8 @@ const ARREARS = z.preprocess(
   (v) => (typeof v === 'string' ? v.split(',').filter(Boolean).map((p) => { const [from, to] = p.split(':'); return { from, to }; }) : v),
   z.array(z.object({ from: ARREARS_DAY, to: ARREARS_DAY })).max(24).optional(),
 );
+// Benchmark hours of the billing month (overtime rate on a monthly contract = rate / benchmark); empty = keep what the month has.
+const BENCHMARK_HOURS = z.preprocess((v) => (v === '' || v === null ? undefined : v), z.coerce.number().int().min(1).max(744).optional());
 const createInvoiceSchema = z.object({
   client_account_id: z.string().uuid(),
   period_month: z.coerce.number().int().min(1).max(12),
@@ -108,6 +110,7 @@ const createInvoiceSchema = z.object({
   billable_from: BILLABLE_DAY,
   billable_to: BILLABLE_DAY,
   arrears: ARREARS,
+  benchmark_hours: BENCHMARK_HOURS,
 });
 
 // One invoice for several contracts (projects) of the same customer, for one month.
@@ -140,6 +143,8 @@ const updateInvoiceSchema = z.object({
   reason: z.string().trim().max(500).optional(),
   // Free text printed under each entry of the invoice, by entry key (an empty text removes it)
   line_notes: z.record(z.string().max(200), z.string().trim().max(1000)).optional(),
+  // Recalculates the invoice with these benchmark hours (kept for its project month)
+  benchmark_hours: BENCHMARK_HOURS,
 });
 
 const previewInvoiceQuerySchema = z.object({
@@ -151,6 +156,7 @@ const previewInvoiceQuerySchema = z.object({
   billable_from: BILLABLE_DAY,
   billable_to: BILLABLE_DAY,
   arrears: ARREARS,
+  benchmark_hours: BENCHMARK_HOURS,
 });
 
 // Admin tweak (+ or -) to a project's billed amount for a month; the reason is mandatory.

@@ -165,6 +165,12 @@ function failFor(res, error, result) {
   if (error === 'bad_arrears') {
     return fail(res, 422, 'Earlier days must be from months before the billing month, each stretch inside one month and not repeated');
   }
+  if (error === 'benchmark_locked') {
+    return fail(res, 409, "This month's billing is locked, so its benchmark hours cannot be changed. Unlock the billing first");
+  }
+  if (error === 'benchmark_not_applicable') {
+    return fail(res, 422, 'Benchmark hours apply only to a monthly contract that bills overtime');
+  }
   if (error === 'range_fixed_bid') {
     return fail(res, 422, 'A fixed-bid project is invoiced by amount, not by days');
   }
@@ -721,8 +727,8 @@ router.get(
   requireOrgMembership,
   canMethod('financials', 'admin'),
   asyncHandler(async (req, res) => {
-    const { account_id, currency, amount, billable_from, billable_to, arrears, ...period } = previewInvoiceQuerySchema.parse(req.query);
-    const result = await invoices.previewClientInvoice(req.user.org_id, account_id, period, currency, amount, { billable_from, billable_to, arrears });
+    const { account_id, currency, amount, billable_from, billable_to, arrears, benchmark_hours, ...period } = previewInvoiceQuerySchema.parse(req.query);
+    const result = await invoices.previewClientInvoice(req.user.org_id, account_id, period, currency, amount, { billable_from, billable_to, arrears, benchmark_hours });
     if (result.error) return failFor(res, result.error, result);
     return ok(res, result.preview);
   })

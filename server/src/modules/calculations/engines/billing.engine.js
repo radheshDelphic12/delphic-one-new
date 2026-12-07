@@ -225,7 +225,7 @@ async function computeProjectMonth(orgId, accountOrId, { period_month, period_ye
   const project = describeProject(account);
   if (engine === 'fixed_price') return computeFixedMonth(orgId, account, { period_month, period_year }, { end });
 
-  const [rates, rawEntries, cal, adjustmentRows, otTicketRows, rbData] = await Promise.all([
+  const [rates, rawEntries, cal, adjustmentRows, otTicketRows, rbData, monthBenchmark] = await Promise.all([
     prisma.billingRate.findMany({
       where: { org_id: orgId, account_id: account.id, requirement_id: null },
       select: { id: true, rate_type: true, rate: true, currency: true, effective_from: true, created_at: true },
@@ -259,6 +259,7 @@ async function computeProjectMonth(orgId, accountOrId, { period_month, period_ye
     }),
     // Resources billed on their own rate (monthly for one, hourly for another, in the same month).
     resourceBilling.load(orgId, account.id, start, end),
+    prisma.projectMonthBenchmark.findFirst({ where: { org_id: orgId, account_id: account.id, period_month, period_year }, select: { hours: true } }),
   ]);
   const rbRules = resourceBilling.rulesFor(account);
   const ownMembers = [...new Set(rbData.rates.map((r) => r.org_membership_id))];
@@ -271,7 +272,8 @@ async function computeProjectMonth(orgId, accountOrId, { period_month, period_ye
   const pendingTickets = otTicketRows.filter((t) => t.status === 'pending' || t.status === 'manager_approved').length;
   const entries = markResolved(rawEntries);
   const monthRate = rateOn(rates, end);
-  const benchmark = account.benchmark_hours || DEFAULT_BENCHMARK_HOURS;
+  const projectBenchmark = account.benchmark_hours || DEFAULT_BENCHMARK_HOURS;
+  const benchmark = account.benchmark_override || monthBenchmark?.hours || projectBenchmark;
   const overtimeEnabled = Boolean(account.overtime_billable);
   const multiplier = Number(account.overtime_multiplier ?? 1) || 1;
   // Monthly rate billed by the contract (retainer) or by approved hours per day.
@@ -480,6 +482,7 @@ async function computeProjectMonth(orgId, accountOrId, { period_month, period_ye
     status_rules: rbRules,
     adjustments: { items: adjustmentItems, total: adjustmentTotal },
     benchmark_hours: benchmark,
+    project_benchmark_hours: projectBenchmark,
     working_days: cal.working_days,
     calendar: cal.calendar,
     agreement_start_date: agreementStart ? ymd(agreementStart) : null,
@@ -640,6 +643,7 @@ function invoiceDetails(raw) {
     overtime_hours: overtimeBilled ? sum(billedDays, (d) => d.hours.overtime_approved) : 0,
     billing_basis: raw.billing_basis || 'contract',
     day_hours: raw.day_hours ?? null,
+    benchmark_hours: raw.benchmark_hours ?? null,
     payable_days: round2(billedDays.reduce((s, d) => s + (d.payable_fraction ?? (d.is_working_day ? 1 : 0)), 0)),
     base_amount: sum(raw.days, (d) => d.base_amount),
     overtime_amount: overtimeBilled ? sum(raw.days, (d) => d.overtime_amount) : 0,

@@ -177,7 +177,7 @@ const arrearsSummary = (list) => (list || []).map((a) => ({ period_month: a.peri
 
 // The project month an invoice is built from, with how its amount was worked out.
 // `currency` (optional) invoices in a currency other than the project's rate currency.
-async function clientInvoiceSource(orgId, accountId, period, currency, { amount, replacing = 0, range = null } = {}) {
+async function clientInvoiceSource(orgId, accountId, period, currency, { amount, replacing = 0, range = null, benchmark } = {}) {
   const account = await prisma.account.findFirst({ where: { id: accountId, org_id: orgId, type: 'client' }, select: billingEngine.PROJECT_SELECT });
   if (!account) return { error: 'account_not_found' };
   // Nothing is invoiced outside the agreement dates.
@@ -190,7 +190,9 @@ async function clientInvoiceSource(orgId, accountId, period, currency, { amount,
   const frozen = calc && calculations().FROZEN_STATUSES.includes(calc.status);
   if (frozen && calc.status === 'change_detected') return { error: 'change_detected' };
   const version = frozen ? await calculations().latestVersion(calc) : null;
-  const fullMonth = version ? version.snapshot : await billingEngine.computeProjectMonth(orgId, account, period);
+  // a locked month keeps the benchmark it was locked with
+  if (version && benchmark && benchmark !== version.snapshot.benchmark_hours) return { error: 'benchmark_locked' };
+  const fullMonth = version ? version.snapshot : await billingEngine.computeProjectMonth(orgId, benchmark ? { ...account, benchmark_override: benchmark } : account, period);
   if (!fullMonth.supported) return { error: 'not_supported', note: fullMonth.note };
   if (!fullMonth.billing_type) return { error: 'no_billing_rate' };
   const raw = narrowRaw(fullMonth, range, period);
@@ -216,6 +218,17 @@ async function clientInvoiceSource(orgId, accountId, period, currency, { amount,
     account,
     range,
     month_dates: invoiceStatus.billableDates(fullMonth),
+    // overtime on a monthly rate is rate / benchmark hours, so the form can change it where both apply
+    benchmark: fullMonth.overtime.enabled && (fullMonth.billing_type === 'monthly' || (fullMonth.resource_rates || []).some((r) => r.rate_type === 'monthly'))
+      ? {
+        hours: fullMonth.benchmark_hours,
+        project_hours: fullMonth.project_benchmark_hours ?? account.benchmark_hours ?? fullMonth.benchmark_hours,
+        working_days: fullMonth.working_days,
+        day_hours: fullMonth.day_hours || 8,
+        suggested_hours: Math.round(fullMonth.working_days * (fullMonth.day_hours || 8)),
+        locked: Boolean(version),
+      }
+      : null,
     // Identity as the project is NOW (its own name and linked client).
     project: billingEngine.describeProject(account),
     details,
@@ -263,6 +276,18 @@ async function fixedBidSource(orgId, account, period, { amount, replacing = 0, c
     fixed_bid: true,
     summary,
   };
+}
+
+/** Keeps the benchmark chosen on the invoice for that project month (so Billing & Sales shows the same amount); the project's own value removes it. */
+async function saveMonthBenchmark(orgId, user, accountId, period, benchmark) {
+  if (!benchmark || benchmark.locked) return;
+  const key = { account_id: accountId, ...period };
+  const before = await prisma.projectMonthBenchmark.findFirst({ where: { org_id: orgId, ...key }, select: { hours: true } });
+  const value = benchmark.hours === benchmark.project_hours ? null : benchmark.hours;
+  if ((before?.hours ?? null) === value) return;
+  if (value === null) await prisma.projectMonthBenchmark.deleteMany({ where: { org_id: orgId, ...key } });
+  else await prisma.projectMonthBenchmark.upsert({ where: { account_id_period_month_period_year: key }, create: { org_id: orgId, ...key, hours: value, set_by: user.id }, update: { hours: value, set_by: user.id } });
+  await prisma.auditLog.create({ data: { org_id: orgId, actor_id: user.id, action: 'project_month_benchmark', entity_type: 'account', entity_id: accountId, reason: `Benchmark hours for ${period.period_month}/${period.period_year}: ${value ?? `${benchmark.project_hours} (project default)`}`, snapshot: { before: before?.hours ?? null, after: value } } });
 }
 
 // The customer on a project invoice is the project's client account (else the account itself); a vendor invoice's is the vendor account.
@@ -365,10 +390,10 @@ async function generateConsolidatedInvoice(orgId, user, { account_ids, period_mo
   return { invoice: serializeClientInvoice({ ...invoice, client_account: sources[0].src.account }) };
 }
 
-async function previewClientInvoice(orgId, accountId, period, currency, amount, { billable_from, billable_to, arrears } = {}) {
+async function previewClientInvoice(orgId, accountId, period, currency, amount, { billable_from, billable_to, arrears, benchmark_hours } = {}) {
   const norm = normalizeRange(period, billable_from, billable_to);
   if (norm.error) return norm;
-  const src = await clientInvoiceSource(orgId, accountId, period, currency, { amount, range: norm.range });
+  const src = await clientInvoiceSource(orgId, accountId, period, currency, { amount, range: norm.range, benchmark: benchmark_hours });
   if (src.error) return src;
   const [holders, suggested, customer] = await Promise.all([
     src.fixed_bid ? { own: [], claims: [] } : monthHolders(orgId, accountId, period),
@@ -399,6 +424,7 @@ async function previewClientInvoice(orgId, accountId, period, currency, amount, 
       // the earlier months billed on this invoice (the amounts above include them)
       arrears: arrearsSummary(extra.arrears),
       source: src.source,
+      benchmark: src.benchmark || null,
       calculation_version: src.version?.version || null,
       fixed_bid: src.fixed_bid ? src.summary : null,
       // Part-month invoicing: the days this invoice bills, the days other invoices of the month already bill, and the billable days nobody invoiced yet.
@@ -415,14 +441,14 @@ async function previewClientInvoice(orgId, accountId, period, currency, amount, 
 
 // Creates the project's invoice for the month, or refreshes it while it is
 // still a draft. Sent / paid invoices are never rewritten.
-async function generateClientInvoice(orgId, user, { account_id, period_month, period_year, invoice_number, invoice_date, notes, currency, amount, bill_to, save_to_account, billable_from, billable_to, arrears }) {
+async function generateClientInvoice(orgId, user, { account_id, period_month, period_year, invoice_number, invoice_date, notes, currency, amount, bill_to, save_to_account, billable_from, billable_to, arrears, benchmark_hours }) {
   const period = { period_month, period_year };
   const frozen = await financialLock.assertOpen(orgId, period_month, period_year);
   if (frozen) return frozen;
   const norm = normalizeRange(period, billable_from, billable_to);
   if (norm.error) return norm;
   const range = norm.range;
-  let src = await clientInvoiceSource(orgId, account_id, period, currency, { amount, range });
+  let src = await clientInvoiceSource(orgId, account_id, period, currency, { amount, range, benchmark: benchmark_hours });
   if (src.error) return src;
   if (!(src.details.amount > 0) && !arrears?.length) return { error: src.fixed_bid ? 'fixed_bid_exhausted' : 'nothing_to_invoice' };
   // Fixed bid: every call is a new invoice (the cap above keeps the total within the contract).
@@ -474,6 +500,7 @@ async function generateClientInvoice(orgId, user, { account_id, period_month, pe
   const invoice = existing
     ? await prisma.clientInvoice.update({ where: { id: existing.id }, data })
     : await prisma.clientInvoice.create({ data: { ...data, org_id: orgId, client_account_id: account_id, ...period, created_by: user.id } });
+  if (benchmark_hours) await saveMonthBenchmark(orgId, user, account_id, period, src.benchmark);
   await prisma.auditLog.create({
     data: { org_id: orgId, actor_id: user.id, action: existing ? 'client_invoice_refresh' : 'client_invoice_generate', entity_type: 'client_invoice', entity_id: invoice.id, reason: `Invoice ${number} for ${src.project.name} ${period_month}/${period_year}${range ? ` (${range.from} to ${range.to})` : ''}`, snapshot: { amount: src.details.amount, currency: src.details.currency, source: src.source, ...(range ? { billable_from: range.from, billable_to: range.to } : {}), ...(extra.arrears.length ? { arrears: arrearsSummary(extra.arrears) } : {}) } },
   });
@@ -515,7 +542,7 @@ function serializeClientInvoice(row) {
 // only); `amount` overrides the calculated figure and is recorded in
 // line_items.manual_override. A sent / paid invoice can still be corrected, but
 // only with a `reason`, and every edit is audited with before / after.
-async function updateClientInvoice(orgId, user, invoiceId, { invoice_number, invoice_date, notes, currency, amount, reason, bill_to, save_to_account, line_notes }) {
+async function updateClientInvoice(orgId, user, invoiceId, { invoice_number, invoice_date, notes, currency, amount, reason, bill_to, save_to_account, line_notes, benchmark_hours }) {
   const invoice = await prisma.clientInvoice.findFirst({ where: { id: invoiceId, org_id: orgId } });
   if (!invoice) return { error: 'not_found' };
   const frozen = await financialLock.assertOpen(orgId, invoice.period_month, invoice.period_year);
@@ -548,6 +575,7 @@ async function updateClientInvoice(orgId, user, invoiceId, { invoice_number, inv
       currency,
       bill_to,
       save_to_account,
+      benchmark_hours,
     });
     if (regenerated.error || amount === undefined) return regenerated;
     return updateClientInvoice(orgId, user, invoiceId, { amount, reason: why });
@@ -562,9 +590,28 @@ async function updateClientInvoice(orgId, user, invoiceId, { invoice_number, inv
     ...(invoice_date ? { invoice_date: new Date(invoice_date) } : {}),
     ...(notes !== undefined ? { notes: notes || null } : {}),
   };
-  const items = invoice.line_items && !Array.isArray(invoice.line_items) ? invoice.line_items : {};
-  if (amount !== undefined && Number(amount) !== Number(invoice.amount)) {
-    const original = items.manual_override?.original_amount ?? Number(invoice.amount);
+  let items = invoice.line_items && !Array.isArray(invoice.line_items) ? invoice.line_items : {};
+  // other benchmark hours: the invoice is worked out again for the same days (a typed amount below still wins)
+  let recalculated = null;
+  if (benchmark_hours && benchmark_hours !== items.details?.benchmark_hours) {
+    if (items.consolidated || fixedBid.isFixedBid(account)) return { error: 'benchmark_not_applicable' };
+    const period = { period_month: invoice.period_month, period_year: invoice.period_year };
+    const range = invoice.billable_from || invoice.billable_to ? rangeFor(invoice, period) : null;
+    const src = await clientInvoiceSource(orgId, invoice.client_account_id, period, invoice.currency, { range, benchmark: benchmark_hours });
+    if (src.error) return src;
+    if (!src.benchmark) return { error: 'benchmark_not_applicable' };
+    const extra = await arrearsSources(orgId, invoice.client_account_id, period, invoice.currency, invoiceStatus.arrearsOf(invoice), invoice.id);
+    if (extra.error) return extra;
+    const full = await withArrears(orgId, invoice.client_account_id, src, extra.arrears);
+    items = { ...items, details: full.details, lines: src.lines, ...(extra.arrears.length ? { arrears: extra.arrears } : {}) };
+    delete items.manual_override;
+    recalculated = { amount: full.details.amount, benchmark: src.benchmark, period };
+    data.amount = full.details.amount;
+    data.line_items = items;
+  }
+  const before = recalculated ? recalculated.amount : Number(invoice.amount);
+  if (amount !== undefined && Number(amount) !== before) {
+    const original = items.manual_override?.original_amount ?? before;
     data.amount = amount;
     data.line_items = {
       ...items,
@@ -583,6 +630,7 @@ async function updateClientInvoice(orgId, user, invoiceId, { invoice_number, inv
     data.line_items = { ...(data.line_items || items), line_notes: cleaned };
   }
   const updated = await prisma.clientInvoice.update({ where: { id: invoice.id }, data, include: { client_account: CLIENT_INVOICE_ACCOUNT } });
+  if (recalculated) await saveMonthBenchmark(orgId, user, invoice.client_account_id, recalculated.period, recalculated.benchmark);
   await prisma.auditLog.create({
     data: {
       org_id: orgId,

@@ -63,7 +63,7 @@ export function billingCalculationLines(d) {
     lines.push(`Billable (approved) hours: ${d.billable_hours}h${d.period_from ? ` (${dateText(d.period_from)} – ${dateText(d.period_to)})` : ''}`);
     lines.push(`Base: ${amountText(d.rate, c)} × ${d.billable_hours}h = ${amountText(d.base_amount, c)}`);
   }
-  if (d.overtime_billed) lines.push(`Overtime: ${d.overtime_hours}h at ${d.overtime_multiplier}× = ${amountText(d.overtime_amount, c)}`);
+  if (d.overtime_billed) lines.push(`Overtime: ${d.overtime_hours}h at ${d.overtime_multiplier}×${d.billing_type === 'monthly' && d.benchmark_hours ? ` (benchmark ${d.benchmark_hours}h)` : ''} = ${amountText(d.overtime_amount, c)}`);
   lines.push(`Invoice amount: ${amountText(d.amount, c)}`);
   return lines;
 }
