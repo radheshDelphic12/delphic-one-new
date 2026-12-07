@@ -227,7 +227,7 @@ This is the only path that drops the database, and it is a deliberate, manual re
 
 ## `.env` quoting and failed deploys (2026-10-22)
 
-- `start-delphic.sh` loads `/opt/delphic/.env` with **bash** (`set -a; source .env`, under `set -e`), while `docker compose` reads the same file with its own parser. A value containing spaces or `< > & ; ( ) $` must be in **double quotes**, e.g. `NOTIFICATIONS_EMAIL_FROM="Delphic One <noreply.secure@delphic.in>"`. Never leave placeholder text in a value (`<your secret>`). One unquoted line made the Deploy workflow fail at the "Deploy to EC2" step in about 22 seconds while the running containers (read by compose) looked healthy.
+- `start-delphic.sh` loads `/opt/delphic/.env` with **bash** (`set -a; source .env`, under `set -e`), while `docker compose` reads the same file with its own parser. A value containing spaces or `< > & ; ( ) $` must be in **double quotes**, e.g. `NOTIFICATIONS_EMAIL_FROM="Delphic One <one@delphic.in>"`. Never leave placeholder text in a value (`<your secret>`). One unquoted line made the Deploy workflow fail at the "Deploy to EC2" step in about 22 seconds while the running containers (read by compose) looked healthy.
 - Check before a deploy: `bash -c 'set -a; source /opt/delphic/.env; set +a; echo env ok'`.
 - A change to `.env` reaches a container only when it is recreated: `docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d server`.
 - To retry a failed Deploy, open it in GitHub Actions and use **Re-run failed jobs**; it deploys the same commit CI tested. The failing step's last lines (Actions log) give the exact cause.
