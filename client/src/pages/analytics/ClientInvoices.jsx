@@ -136,8 +136,8 @@ export function ClientInvoiceDrawer({ open, initial, onClose, onGenerated }) {
       billable_to: editing?.billable_to || initial?.billable_to || '',
       // days of earlier months on this invoice (null = not touched: an existing draft keeps its own)
       arrears: null,
-      // benchmark hours of the billing month ('' = leave as the month has it)
-      benchmark: '',
+      // benchmark hours of the billing month: null = as the month has it; '' = the box was cleared and is being typed in
+      benchmark: null,
       notes: editing?.notes || '',
       lineNotes: { ...(editing?.line_notes || {}) },
       currency: editing?.currency || '',
@@ -250,7 +250,7 @@ export function ClientInvoiceDrawer({ open, initial, onClose, onGenerated }) {
               <ul className="mt-1 space-y-0.5 rounded-xl border border-tertiary-100 bg-tertiary-50/60 px-3 py-2 text-sm font-normal text-tertiary-800">
                 {accountIds.map((id) => <li key={id}>{projectOptions.find((o) => o.value === id)?.label || 'Contract'}</li>)}
               </ul>
-            ) : <div className="mt-1"><SearchableSelect value={form.account_id} onChange={(v) => setForm((f) => ({ ...f, account_id: v, arrears: null, benchmark: '' }))} options={projectOptions} placeholder="Select project" searchPlaceholder="Search projects…" disabled={Boolean(editing)} /></div>}
+            ) : <div className="mt-1"><SearchableSelect value={form.account_id} onChange={(v) => setForm((f) => ({ ...f, account_id: v, arrears: null, benchmark: null }))} options={projectOptions} placeholder="Select project" searchPlaceholder="Search projects…" disabled={Boolean(editing)} /></div>}
           </label>
           <label className="block text-xs font-medium text-tertiary-600 sm:col-span-2">
             Invoice currency
@@ -260,7 +260,7 @@ export function ClientInvoiceDrawer({ open, initial, onClose, onGenerated }) {
             </select>
             <span className="mt-0.5 block font-normal text-tertiary-400">Another currency is converted with the exchange rates set in Finance.</span>
           </label>
-          <div className="sm:col-span-2"><PeriodPicker value={form.period} onChange={(p) => setForm((f) => ({ ...f, period: { period_month: p.period_month, period_year: p.period_year }, billable_from: '', billable_to: '', arrears: null, benchmark: '' }))} label="Billing month" /></div>
+          <div className="sm:col-span-2"><PeriodPicker value={form.period} onChange={(p) => setForm((f) => ({ ...f, period: { period_month: p.period_month, period_year: p.period_year }, billable_from: '', billable_to: '', arrears: null, benchmark: null }))} label="Billing month" /></div>
           {!consolidatedCreate && !fixed && !editing && (
             <fieldset className="space-y-2 rounded-xl border border-tertiary-100 p-3 sm:col-span-2" data-testid="billable-days">
               <legend className="px-1 text-xs font-semibold text-tertiary-700">Billable days <span className="font-normal text-tertiary-400">(optional: leave empty to bill the whole month)</span></legend>
@@ -290,11 +290,12 @@ export function ClientInvoiceDrawer({ open, initial, onClose, onGenerated }) {
             <fieldset className="space-y-2 rounded-xl border border-tertiary-100 p-3 sm:col-span-2" data-testid="benchmark-hours">
               <legend className="px-1 text-xs font-semibold text-tertiary-700">Benchmark hours <span className="font-normal text-tertiary-400">(overtime rate = monthly rate / these hours)</span></legend>
               <div className="flex flex-wrap items-center gap-2">
-                <input type="number" min="1" max="744" step="1" aria-label="Benchmark hours" value={form.benchmark === '' ? editing?.details?.benchmark_hours ?? preview.benchmark.hours : form.benchmark} onChange={(e) => set('benchmark', e.target.value)} disabled={preview.benchmark.locked} className="w-28 rounded-xl border px-3 py-2 text-sm disabled:bg-tertiary-50" />
-                {!preview.benchmark.locked && <button type="button" className="btn-ghost text-xs" onClick={() => set('benchmark', String(preview.benchmark.suggested_hours))}>This month: {preview.benchmark.working_days} days × {preview.benchmark.day_hours}h = {preview.benchmark.suggested_hours}</button>}
-                {!preview.benchmark.locked && <button type="button" className="btn-ghost text-xs" onClick={() => set('benchmark', String(preview.benchmark.project_hours))}>Project default: {preview.benchmark.project_hours}</button>}
+                <input type="number" min="1" max="744" step="1" aria-label="Benchmark hours" value={form.benchmark ?? editing?.details?.benchmark_hours ?? preview.benchmark.hours} placeholder={String(preview.benchmark.project_hours)} onChange={(e) => set('benchmark', e.target.value)} disabled={preview.benchmark.locked} className="w-28 rounded-xl border px-3 py-2 text-sm disabled:bg-tertiary-50" />
+                {!preview.benchmark.locked && <button type="button" className="btn-secondary text-xs" onClick={() => set('benchmark', String(preview.benchmark.suggested_hours))}>This month: {preview.benchmark.working_days} days × {preview.benchmark.day_hours}h = {preview.benchmark.suggested_hours}</button>}
+                {!preview.benchmark.locked && <button type="button" className="btn-secondary text-xs" onClick={() => set('benchmark', String(preview.benchmark.project_hours))}>Project default: {preview.benchmark.project_hours}</button>}
               </div>
               <p className="text-xs text-tertiary-500">{preview.benchmark.locked ? "This month's billing is locked; unlock it to change the benchmark." : editing ? `Changing it recalculates this invoice${benchmarkValue ? ` to ${amountText(preview.amount, preview.currency)}` : ''} on save, and keeps the value for this project and month.` : 'Saved for this project and month when the invoice is generated, so Billing & sales shows the same amount.'}</p>
+              {conflict && !preview.benchmark.locked && <p className="text-xs font-medium text-danger-600">These days are already invoiced. To change the benchmark, use Edit on that invoice.</p>}
             </fieldset>
           )}
           {!consolidatedCreate && !fixed && !editing && earlierOptions.length > 0 && (
