@@ -235,7 +235,14 @@ async function compose(orgId, input, { serial } = {}) {
     office: office ? { id: office.id, name: office.name, city: office.city, country: office.country, address: office.address } : null,
     offices: offices.map((o) => ({ id: o.id, name: o.name, city: o.city, country: o.country, address: o.address })),
   };
-  return { office, letterhead, template, recipient: resolved.recipient, issuedOn, values, subject: subject.text, body: body.text, missing, needs, manual: needs.filter((k) => !(k in resolved.values) && !['company_name', 'date', 'joining_date', 'serial_number', 'recipient_name', 'recipient_email', 'recipient_address'].includes(k)), record_joining_date: resolved.joined_at || null };
+  // HR is asked for every field the company and the person's record cannot fill, including a record field that is empty
+  // (no designation on file, say). The joining date has its own date box; typing a value does not remove the box.
+  const filled = {
+    ...resolved.values, company_name: legalName, company_address: office?.address, office_name: office?.name, office_address: office?.address, date: issuedOn,
+    recipient_name: resolved.recipient.name, recipient_email: resolved.recipient.email, recipient_address: resolved.recipient.address,
+  };
+  const manual = needs.filter((k) => !['serial_number', 'joining_date'].includes(k) && !String(filled[k] ?? '').trim());
+  return { office, letterhead, template, recipient: resolved.recipient, issuedOn, values, subject: subject.text, body: body.text, missing, needs, manual, record_joining_date: resolved.joined_at || null };
 }
 
 async function preview(orgId, input) {
@@ -244,7 +251,9 @@ async function preview(orgId, input) {
   const { build } = render.serialParts(c.template.serial_format, { prefix: c.office?.letter_prefix || c.template.serial_prefix, issuedOn: toDate(c.issuedOn), office: c.office?.name });
   // what HR is asked to type, with the labels and hints the template gave its own fields
   const defined = new Map((Array.isArray(c.template.custom_fields) ? c.template.custom_fields : []).map((f) => [f.key, f]));
-  const field_info = c.manual.map((key) => ({ key, label: defined.get(key)?.label || key.replace(/_/g, ' '), hint: defined.get(key)?.hint || null, custom: defined.has(key) }));
+  // an empty record field (Designation, say) is asked for under its own name
+  const standard = new Map([...render.COMMON_FIELDS, ...render.EMPLOYEE_FIELDS, ...render.RECIPIENT_FIELDS]);
+  const field_info = c.manual.map((key) => ({ key, label: defined.get(key)?.label || standard.get(key) || key.replace(/_/g, ' '), hint: defined.get(key)?.hint || null, custom: defined.has(key) }));
   return { preview: { subject: c.subject, body: c.body, missing: c.missing, fields_needed: c.needs, uses_joining_date: c.needs.includes('joining_date'), record_joining_date: c.record_joining_date, fields_to_type: c.manual, field_info, example_serial: build(1), office: c.office ? { id: c.office.id, name: c.office.name, legal_name: c.office.legal_name || null } : null, recipient: c.recipient, issued_on: c.issuedOn } };
 }
 
@@ -295,11 +304,18 @@ async function list(orgId, q = {}) {
   });
   // "Sign & send": letters still waiting for the signatory, and who that is
   const ids = rows.map((l) => l.id);
-  const waiting = ids.length ? await prisma.signatureRequest.findMany({ where: { org_id: orgId, letter_id: { in: ids }, status: 'pending' }, select: { letter_id: true, signer_user_id: true, created_at: true } }) : [];
+  const requests = ids.length ? await prisma.signatureRequest.findMany({ where: { org_id: orgId, letter_id: { in: ids }, status: { in: ['pending', 'signed'] } }, select: { letter_id: true, status: true, signer_user_id: true, created_at: true, signed_at: true, recipient_token_hash: true, recipient_signed_at: true, recipient_signed_name: true } }) : [];
+  const waiting = requests.filter((q) => q.status === 'pending');
+  // the person's own signature: done once is done; else a link still waiting for them
+  const recipientState = new Map();
+  for (const q of requests) {
+    if (q.recipient_signed_at) recipientState.set(q.letter_id, { state: 'signed', at: q.recipient_signed_at, name: q.recipient_signed_name });
+    else if (q.recipient_token_hash && recipientState.get(q.letter_id)?.state !== 'signed') recipientState.set(q.letter_id, { state: 'waiting', at: q.signed_at });
+  }
   const signerIds = [...new Set(waiting.map((w) => w.signer_user_id))];
   const names = signerIds.length ? new Map((await prisma.user.findMany({ where: { id: { in: signerIds } }, select: { id: true, name: true } })).map((u) => [u.id, u.name])) : new Map();
   const byLetter = new Map(waiting.map((w) => [w.letter_id, { signer: names.get(w.signer_user_id) || null, since: w.created_at }]));
-  return rows.map((l) => ({ ...viewLetter(l), waiting_signature: byLetter.get(l.id) || null }));
+  return rows.map((l) => ({ ...viewLetter(l), waiting_signature: byLetter.get(l.id) || null, recipient_signature: recipientState.get(l.id) || null }));
 }
 
 async function get(orgId, id) {

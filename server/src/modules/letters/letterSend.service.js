@@ -14,12 +14,21 @@ const { letterPdf, logoFor } = require('./letters.pdf');
 //  - when the signatory presses "Sign & send", the letter PDF is made again with their saved signature (and the company stamp)
 //    under "Yours sincerely,", emailed to the person it is for (their company email by default), and saved in their documents.
 // When the person sending it is the signatory, it is signed and sent at once. Nothing is downloaded or uploaded by hand.
+// When the letter names its signatory and that person has a login, only they can sign it.
+// With "recipient signs too" the order is: HR sends -> the signatory signs -> the person gets a private link and signs ->
+// the copy signed by both is emailed to them, saved on file and shown as "Signed by both parties".
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const signingDir = () => path.join(path.resolve(env.uploadDir), 'signing');
 const uploadRoot = () => path.resolve(env.uploadDir);
 const fileName = (l) => `${l.serial_number.replace(/[^A-Za-z0-9._-]+/g, '-')}.pdf`;
 const KIND_WORD = (k) => String(k || 'letter').replace(/_/g, ' ');
+const LINK_DAYS = 30;
+// these are normally accepted by the person, so the dialog starts with "they sign it too" ticked
+const ACCEPTED_KINDS = ['offer', 'appointment', 'appraisal'];
+const hashToken = (t) => crypto.createHash('sha256').update(String(t)).digest('hex');
+const signLink = (token) => `${env.corsOrigin.replace(/\/$/, '')}/letter-sign/${token}`;
+const personName = (s) => String(s || '').trim().toLowerCase().replace(/^(mr|mrs|ms|dr)\.?\s+/, '').replace(/\s+/g, ' ');
 
 const sendSchema = z.object({
   signer_user_id: z.string().uuid(),
@@ -29,6 +38,12 @@ const sendSchema = z.object({
   message: z.string().trim().max(2000).optional(),
   salutation: z.string().max(200).optional(), // the greeting: absent = "Dear <name>,", '' = none, text = that greeting
   stamp: z.boolean().optional(),
+  recipient_sign: z.boolean().optional(), // the person the letter is for signs it after the company
+});
+const recipientSignSchema = z.object({
+  name: z.string().trim().min(2, 'Type your full name').max(120),
+  signature: z.string().min(1, 'Add your signature').max(900000),
+  agree: z.literal(true, { errorMap: () => ({ message: 'Tick that you have read and accept the letter' }) }),
 });
 
 async function orgOf(orgId) {
@@ -56,9 +71,21 @@ async function hasStamp(orgId) {
   return Boolean(row && fs.existsSync(row.image_path));
 }
 
+/** The people of this company who are the signatory named on the letter (empty = the letter names nobody who has a login). */
+async function namedSignatoryIds(orgId, letter) {
+  const wanted = personName(letter.signatory_name);
+  if (!wanted) return [];
+  const members = await prisma.orgMembership.findMany({ where: { org_id: orgId }, select: { person: { select: { id: true, name: true, active: true } } } });
+  return members.filter((m) => m.person && m.person.active !== false && personName(m.person.name) === wanted).map((m) => m.person.id);
+}
+
+const signedByBoth = (orgId, letterId) => prisma.signatureRequest.findFirst({ where: { org_id: orgId, letter_id: letterId, recipient_signed_at: { not: null } }, orderBy: { recipient_signed_at: 'desc' } });
+
 const viewRequest = (r, names = new Map()) => (r ? {
   id: r.id, status: r.status, signer: { id: r.signer_user_id, name: names.get(r.signer_user_id) || null }, requested_at: r.created_at,
   signed_at: r.signed_at, sent_at: r.sent_at, to: r.auto_send?.to || [], decline_reason: r.decline_reason || null,
+  recipient_sign: Boolean(r.auto_send?.recipient_sign), recipient_signed_at: r.recipient_signed_at || null,
+  waiting_recipient: Boolean(r.recipient_token_hash && !r.recipient_signed_at && r.status === 'signed'),
 } : null);
 
 async function latestRequest(orgId, letterId) {
@@ -73,12 +100,16 @@ async function preview(orgId, user, letterId) {
   const l = await prisma.letter.findFirst({ where: { id: letterId, org_id: orgId } });
   if (!l) return { error: 'not_found' };
   const [list, stamp, to, org, me] = await Promise.all([signers(orgId), hasStamp(orgId), recipientEmail(orgId, l), orgOf(orgId), prisma.user.findUnique({ where: { id: user.id }, select: { email: true } })]);
-  // the signatory named on the letter, when they have a saved signature; else the first who has one
-  const named = list.find((s) => l.signatory_name && s.name.toLowerCase() === l.signatory_name.toLowerCase());
+  // the signatory named on the letter is the only choice when they have a login; else anyone with a saved signature
+  const namedIds = await namedSignatoryIds(orgId, l);
+  const choices = namedIds.length ? list.filter((s) => namedIds.includes(s.id)) : list;
   const company = org?.name || '';
   return {
     letter: { id: l.id, serial_number: l.serial_number, template_name: l.template_name, kind: l.kind, recipient_name: l.recipient_name, status: l.status, signatory_name: l.signatory_name, sent_at: l.sent_at, sent_to: l.sent_to },
-    signers: list, default_signer_id: named?.id || list[0]?.id || null, has_stamp: stamp,
+    signers: choices, default_signer_id: choices[0]?.id || null, has_stamp: stamp,
+    named_signatory: namedIds.length ? l.signatory_name : null,
+    recipient_sign_default: ACCEPTED_KINDS.includes(l.kind),
+    signed_by_both: Boolean(await signedByBoth(orgId, l.id)),
     to: to ? [to] : [], cc: me?.email ? [me.email] : [],
     subject: `${l.template_name} - ${l.recipient_name}${company ? ` | ${company}` : ''}`,
     message: `Please find attached your ${KIND_WORD(l.template_name).toLowerCase()} (ref. ${l.serial_number}), signed by the company.`,
@@ -101,11 +132,16 @@ async function send(orgId, user, letterId, input) {
   if (bad) return bad;
   const pending = await prisma.signatureRequest.findFirst({ where: { org_id: orgId, letter_id: l.id, status: 'pending' } });
   if (pending) return { error: 'already_waiting' };
+  if (await signedByBoth(orgId, l.id)) return { error: 'signed_by_both' };
   const signer = await prisma.orgMembership.findFirst({ where: { person_id: input.signer_user_id, org_id: orgId }, select: { id: true } });
   if (!signer) return { error: 'signer_not_found' };
   const sig = await prisma.userSignature.findUnique({ where: { org_id_user_id: { org_id: orgId, user_id: input.signer_user_id } } });
   if (!sig || !fs.existsSync(sig.image_path)) return { error: 'signer_has_no_signature' };
+  const namedIds = await namedSignatoryIds(orgId, l);
+  if (namedIds.length && !namedIds.includes(input.signer_user_id)) return { error: 'not_named_signatory', name: l.signatory_name };
   if (input.stamp && !(await hasStamp(orgId))) return { error: 'no_stamp' };
+  // a link sent for an earlier copy stops working: only the copy now being signed counts
+  await prisma.signatureRequest.updateMany({ where: { org_id: orgId, letter_id: l.id, recipient_signed_at: null }, data: { recipient_token_hash: null } });
 
   // the unsigned letter is the request's original (the signatory can look at it before signing)
   const org = await orgOf(orgId);
@@ -120,7 +156,7 @@ async function send(orgId, user, letterId, input) {
       doc_type: l.template_name, note: `Letter ${l.serial_number}. Once signed it is emailed to ${input.to.join(', ')}.`,
       original_path: original, original_name: fileName(l), original_size: pdf.length,
       signer_user_id: input.signer_user_id, requested_by: user.id,
-      letter_id: l.id, auto_send: { to: input.to, cc: input.cc || [], subject: input.subject, message: input.message || '', ...(input.salutation !== undefined ? { salutation: input.salutation } : {}), stamp: Boolean(input.stamp) },
+      letter_id: l.id, auto_send: { to: input.to, cc: input.cc || [], subject: input.subject, message: input.message || '', ...(input.salutation !== undefined ? { salutation: input.salutation } : {}), stamp: Boolean(input.stamp), recipient_sign: Boolean(input.recipient_sign) },
     },
   });
   await audit(orgId, user.id, 'letter_sent_for_signature', l.id, `${l.serial_number} sent to be signed`, { request_id: req.id, signer_user_id: input.signer_user_id, to: input.to });
@@ -131,7 +167,7 @@ async function send(orgId, user, letterId, input) {
     await enqueue(prisma, {
       orgId, kind: 'document_signing', to: { email: signerUser.email, name: signerUser.name },
       subject: `Please sign: ${l.template_name} - ${l.recipient_name}`,
-      text: `Hi ${signerUser.name || ''},\n\n${me?.name || 'HR'} asked you to sign the ${l.template_name} for ${l.recipient_name} (ref. ${l.serial_number}).\nWhen you press "Sign & send", it is signed with your saved signature and emailed to ${input.to.join(', ')}.\n\nOpen it: ${env.corsOrigin.replace(/\/$/, '')}/people?section=documents&doc=sign`,
+      text: `Hi ${signerUser.name || ''},\n\n${me?.name || 'HR'} asked you to sign the ${l.template_name} for ${l.recipient_name} (ref. ${l.serial_number}).\nWhen you press "Sign & send", it is signed with your saved signature and emailed to ${input.to.join(', ')}${input.recipient_sign ? ' for them to sign' : ''}.\n\nOpen it: ${env.corsOrigin.replace(/\/$/, '')}/people?section=documents&doc=sign`,
     });
   }
   return { status: 'waiting', request: await latestRequest(orgId, l.id) };
@@ -172,24 +208,149 @@ async function signAndSend(orgId, user, requestId) {
   }
 
   const to = Array.isArray(send.to) ? send.to : [];
-  const greeting = `Dear ${l.recipient_name},`;
-  const text = applySalutation([greeting, '', send.message || `Please find attached your ${l.template_name}.`, '', 'Regards,', signerUser?.name || '', org?.name || ''].join('\n'), send.salutation);
-  const mail = to.length ? await enqueue(prisma, { orgId, kind: 'letter_signed', to: to.map((email) => ({ email })), cc: (send.cc || []).map((email) => ({ email })), subject: send.subject || l.template_name, text, attachment: { path: signedPath, name: fileName(l) } }) : null;
+  const lines = [`Dear ${l.recipient_name},`, '', send.message || `Please find attached your ${l.template_name}.`];
+  const signOff = ['', 'Regards,', signerUser?.name || '', org?.name || ''];
+  const body = (extra = []) => applySalutation([...lines, ...extra, ...signOff].join('\n'), send.salutation);
+  const attachment = { path: signedPath, name: fileName(l) };
+  const cc = (send.cc || []).map((email) => ({ email }));
+  const subject = send.subject || l.template_name;
+
+  // when the person signs too, their private link goes only to them (never to the CC), and the signature used here is kept
+  // so the final copy is the same even if the signatory changes their saved signature later
+  let recipientData = {};
+  let token = null;
+  if (send.recipient_sign) {
+    token = crypto.randomBytes(32).toString('base64url');
+    const keep = (from, tag) => {
+      const kept = path.join(signingDir(), `${crypto.randomUUID()}-${tag}`);
+      fs.copyFileSync(from, kept);
+      return kept;
+    };
+    recipientData = {
+      recipient_token_hash: hashToken(token),
+      recipient_expires_at: new Date(signedOn.getTime() + LINK_DAYS * 86400000),
+      auto_send: { ...send, company_signing: { signature: keep(sig.image_path, 'company-signature'), stamp: stampRow && fs.existsSync(stampRow.image_path) ? keep(stampRow.image_path, 'company-stamp') : null, signedBy: signerUser?.name || '', signedOn: signedOn.toISOString() } },
+    };
+  }
+  let mail = null;
+  if (to.length && token) {
+    mail = await enqueue(prisma, { orgId, kind: 'letter_signed', to: to.map((email) => ({ email })), subject, text: body(['', 'Please read it and add your signature here:', signLink(token), `The link works for ${LINK_DAYS} days. It is for you only: please do not forward it.`]), attachment });
+    if (cc.length) await enqueue(prisma, { orgId, kind: 'letter_signed', to: cc, subject: `Copy: ${subject}`, text: `For your information: the ${l.template_name} for ${l.recipient_name} (ref. ${l.serial_number}) was signed by ${signerUser?.name || 'the company'} and sent to ${to.join(', ')} for their signature.`, attachment });
+  } else if (to.length) {
+    mail = await enqueue(prisma, { orgId, kind: 'letter_signed', to: to.map((email) => ({ email })), cc, subject, text: body(), attachment });
+  }
   const now = new Date();
-  await prisma.signatureRequest.update({ where: { id: r.id }, data: { status: 'signed', signed_path: signedPath, signed_size: pdf.length, signed_at: signedOn, attached_document_id: attachedId, sent_at: mail ? now : null } });
+  await prisma.signatureRequest.update({ where: { id: r.id }, data: { status: 'signed', signed_path: signedPath, signed_size: pdf.length, signed_at: signedOn, attached_document_id: attachedId, sent_at: mail ? now : null, ...recipientData } });
   if (mail) await prisma.letter.update({ where: { id: l.id }, data: { sent_at: now, sent_to: to.join(', ') } });
   await audit(orgId, user.id, 'letter_signed_and_sent', l.id, `${l.serial_number} signed by ${signerUser?.name || 'the signatory'}${mail ? ` and emailed to ${to.join(', ')}` : ''}`, { request_id: r.id, to, cc: send.cc || [], stamp: Boolean(stampRow), document_id: attachedId });
 
   // tell HR (who sent it) that it went out
   if (r.requested_by !== user.id) {
     const hr = await prisma.user.findUnique({ where: { id: r.requested_by }, select: { email: true, name: true } });
-    if (hr?.email) await enqueue(prisma, { orgId, kind: 'document_signing', to: { email: hr.email, name: hr.name }, subject: `Signed and sent: ${l.template_name} - ${l.recipient_name}`, text: `Hi ${hr.name || ''},\n\n${signerUser?.name || 'The signatory'} signed the ${l.template_name} for ${l.recipient_name} (ref. ${l.serial_number})${mail ? ` and it was emailed to ${to.join(', ')}` : ''}. A signed copy is saved in their documents.` });
+    if (hr?.email) await enqueue(prisma, { orgId, kind: 'document_signing', to: { email: hr.email, name: hr.name }, subject: `${token ? 'Signed, waiting for their signature' : 'Signed and sent'}: ${l.template_name} - ${l.recipient_name}`, text: `Hi ${hr.name || ''},\n\n${signerUser?.name || 'The signatory'} signed the ${l.template_name} for ${l.recipient_name} (ref. ${l.serial_number})${mail ? ` and it was emailed to ${to.join(', ')}` : ''}. A signed copy is saved in their documents.${token ? ' You are told again when they sign.' : ''}` });
   }
-  return { status: mail ? 'sent' : 'signed', request: await latestRequest(orgId, l.id), sent_to: mail ? to : [] };
+  return { status: mail ? 'sent' : 'signed', request: await latestRequest(orgId, l.id), sent_to: mail ? to : [], recipient_sign: Boolean(token) };
+}
+
+/** HR: the person lost the email or the link ran out. A new link to the same copy; the old one stops working. */
+async function resendLink(orgId, user, letterId) {
+  const l = await prisma.letter.findFirst({ where: { id: letterId, org_id: orgId } });
+  if (!l) return { error: 'not_found' };
+  if (l.status !== 'issued') return { error: 'letter_cancelled' };
+  const r = await prisma.signatureRequest.findFirst({ where: { org_id: orgId, letter_id: l.id, status: 'signed', recipient_token_hash: { not: null }, recipient_signed_at: null }, orderBy: { created_at: 'desc' } });
+  if (!r || !r.signed_path || !fs.existsSync(r.signed_path)) return { error: 'nothing_to_resend' };
+  const to = r.auto_send?.to || [];
+  const token = crypto.randomBytes(32).toString('base64url');
+  await prisma.signatureRequest.update({ where: { id: r.id }, data: { recipient_token_hash: hashToken(token), recipient_expires_at: new Date(Date.now() + LINK_DAYS * 86400000) } });
+  const org = await orgOf(orgId);
+  const text = applySalutation([`Dear ${l.recipient_name},`, '', `Your ${l.template_name} (ref. ${l.serial_number}) is waiting for your signature:`, signLink(token), `The link works for ${LINK_DAYS} days. Earlier links no longer work.`, '', 'Regards,', org?.name || ''].join('\n'), r.auto_send?.salutation);
+  await enqueue(prisma, { orgId, kind: 'letter_signed', to: to.map((email) => ({ email })), subject: `Please sign: ${l.template_name} - ${l.recipient_name}`, text, attachment: { path: r.signed_path, name: fileName(l) } });
+  await audit(orgId, user.id, 'letter_sign_link_resent', l.id, `${l.serial_number}: signing link sent again to ${to.join(', ')}`, { request_id: r.id, to });
+  return { status: 'sent', sent_to: to, request: await latestRequest(orgId, l.id) };
+}
+
+// ---- the person the letter is for (no login: the private link is the key) ----------------------------------------------------
+
+async function byToken(token) {
+  const r = await prisma.signatureRequest.findFirst({ where: { recipient_token_hash: hashToken(token), status: 'signed' } });
+  if (!r || !r.letter_id) return { error: 'link_invalid' };
+  const l = await prisma.letter.findFirst({ where: { id: r.letter_id, org_id: r.org_id } });
+  if (!l) return { error: 'link_invalid' };
+  if (l.status !== 'issued') return { error: 'link_cancelled' };
+  if (!r.recipient_signed_at && r.recipient_expires_at && r.recipient_expires_at < new Date()) return { error: 'link_expired' };
+  return { r, l };
+}
+
+async function publicView(token) {
+  const found = await byToken(token);
+  if (found.error) return found;
+  const { r, l } = found;
+  const org = await orgOf(r.org_id);
+  return {
+    view: {
+      company: l.letterhead?.legal_name || org?.name || '', title: l.template_name, serial_number: l.serial_number, recipient_name: l.recipient_name,
+      company_signed_by: r.auto_send?.company_signing?.signedBy || l.signatory_name || null, company_signed_at: r.signed_at,
+      signed_at: r.recipient_signed_at || null,
+    },
+  };
+}
+
+async function publicFile(token) {
+  const found = await byToken(token);
+  if (found.error) return found;
+  const { r, l } = found;
+  if (!r.signed_path || !fs.existsSync(r.signed_path)) return { error: 'link_invalid' };
+  return { path: r.signed_path, name: fileName(l) };
+}
+
+async function recipientSign(token, input, { ip } = {}) {
+  const found = await byToken(token);
+  if (found.error) return found;
+  const { r, l } = found;
+  if (r.recipient_signed_at) return { error: 'already_signed' };
+  const img = require('../documentCentre/documentCentre.service').decodeImage(input.signature);
+  if (img.error) return { error: img.error };
+  const company = r.auto_send?.company_signing;
+  if (!company || !fs.existsSync(company.signature)) return { error: 'link_invalid' };
+
+  const org = await orgOf(r.org_id);
+  const signedOn = new Date();
+  const pdf = await letterPdf(l, {
+    companyName: org?.name || '', logo: logoFor(org),
+    signing: { signature: fs.readFileSync(company.signature), stamp: company.stamp && fs.existsSync(company.stamp) ? fs.readFileSync(company.stamp) : null, signedBy: company.signedBy, signedOn: new Date(company.signedOn) },
+    accepted: { signature: img.buf, name: input.name, signedOn },
+  });
+  fs.mkdirSync(signingDir(), { recursive: true });
+  const finalPath = path.join(signingDir(), `${crypto.randomUUID()}-signed-by-both.pdf`);
+  fs.writeFileSync(finalPath, pdf);
+  // only the first of two quick submits counts
+  const claimed = await prisma.signatureRequest.updateMany({ where: { id: r.id, recipient_signed_at: null, recipient_token_hash: hashToken(token) }, data: { recipient_signed_at: signedOn, recipient_signed_name: input.name, signed_path: finalPath, signed_size: pdf.length } });
+  if (!claimed.count) {
+    fs.unlinkSync(finalPath);
+    return { error: 'already_signed' };
+  }
+
+  // the copy on the employee's file becomes the one signed by both
+  if (r.attached_document_id) {
+    const stored = `${Date.now()}-${Math.round(Math.random() * 1e9)}.pdf`;
+    fs.mkdirSync(uploadRoot(), { recursive: true });
+    fs.copyFileSync(finalPath, path.join(uploadRoot(), stored));
+    await prisma.document.updateMany({ where: { id: r.attached_document_id, org_id: r.org_id }, data: { label: `${l.template_name} ${l.serial_number} (signed by both parties)`, file_url: `/uploads/${stored}`, file_size_bytes: pdf.length } });
+  }
+
+  const attachment = { path: finalPath, name: fileName(l) };
+  const to = r.auto_send?.to || [];
+  if (to.length) await enqueue(prisma, { orgId: r.org_id, kind: 'letter_signed', to: to.map((email) => ({ email })), subject: `Signed copy: ${l.template_name} - ${l.recipient_name}`, text: `Dear ${l.recipient_name},\n\nThank you. Your ${l.template_name} (ref. ${l.serial_number}) is now signed by both parties; your copy is attached.\n\nRegards,\n${org?.name || ''}`, attachment });
+  const staff = await prisma.user.findMany({ where: { id: { in: [...new Set([r.requested_by, r.signer_user_id])] } }, select: { email: true, name: true } });
+  for (const u of staff) {
+    if (u.email) await enqueue(prisma, { orgId: r.org_id, kind: 'document_signing', to: { email: u.email, name: u.name }, subject: `Signed by both parties: ${l.template_name} - ${l.recipient_name}`, text: `Hi ${u.name || ''},\n\n${input.name} signed the ${l.template_name} (ref. ${l.serial_number}). The copy signed by both parties is attached.`, attachment });
+  }
+  await audit(r.org_id, r.requested_by, 'letter_signed_by_recipient', l.id, `${l.serial_number} signed by ${input.name} through the private link`, { request_id: r.id, signed_name: input.name, ip: ip || null });
+  return { signed: true, signed_at: signedOn };
 }
 
 async function audit(orgId, actorId, action, letterId, reason, snapshot) {
   await prisma.auditLog.create({ data: { org_id: orgId, actor_id: actorId, action, entity_type: 'letter', entity_id: letterId, reason, snapshot } }).catch((err) => logger.error('letter_send_audit_failed', { err }));
 }
 
-module.exports = { sendSchema, preview, send, signAndSend };
+module.exports = { sendSchema, recipientSignSchema, preview, send, signAndSend, resendLink, publicView, publicFile, recipientSign, signedByBoth };

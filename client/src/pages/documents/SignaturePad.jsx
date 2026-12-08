@@ -4,7 +4,7 @@ const W = 560;
 const H = 200;
 
 /** Draw a signature with the mouse, a finger or a pen, or upload a picture of one. onSave(dataUrl) gets a PNG (a transparent background when drawn). */
-export default function SignaturePad({ onSave, busy = false }) {
+export default function SignaturePad({ onSave, busy = false, saveLabel = 'Save signature' }) {
   const canvasRef = useRef(null);
   const drawing = useRef(false);
   const last = useRef(null);
@@ -106,7 +106,7 @@ export default function SignaturePad({ onSave, busy = false }) {
       </div>
       {error && <p className="text-xs text-danger-600">{error}</p>}
       <div className="flex flex-wrap items-center gap-2">
-        <button type="button" className="btn-primary" disabled={busy || empty} onClick={saveDrawn} data-testid="save-signature">{busy ? 'Saving…' : 'Save signature'}</button>
+        <button type="button" className="btn-primary" disabled={busy || empty} onClick={saveDrawn} data-testid="save-signature">{busy ? 'Saving…' : saveLabel}</button>
         <button type="button" className="btn-secondary" disabled={empty} onClick={clear}>Clear</button>
         <label className="btn-secondary cursor-pointer">Upload a picture instead<input type="file" accept="image/png,image/jpeg" className="sr-only" onChange={fromFile} data-testid="signature-file" /></label>
       </div>

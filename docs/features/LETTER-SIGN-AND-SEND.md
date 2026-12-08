@@ -19,6 +19,28 @@ the signed PDF and email it by hand. Now it is one click.
 - A letter waiting for a signature cannot be sent again until it is signed; a cancelled letter cannot be sent; "Send again" sends a new
   signed copy after the first one.
 
+## The person signs too (2026-12-08)
+Order: HR sends -> the signatory signs -> the person signs -> **Signed by both parties**.
+
+- **Only the named signatory signs.** When the letter's "Signed by (name)" matches a person of the company, only they can be chosen. HR
+  can no longer sign it off under their own saved signature. If the name matches nobody, anyone with a saved signature can be chosen.
+- **"<person> signs it too"** in the dialog is ticked for offer, appointment and appraisal letters, unticked for the others.
+- After the signatory signs, the person gets the PDF and a private link (`/letter-sign/<token>`, no login, 30 days). The CC gets a copy
+  without the link. The person types their name, draws or uploads a signature, ticks that they accept, and signs.
+- The final PDF carries both signatures. It is emailed to the person, the signatory and HR, replaces the copy on the employee's file, and
+  is what **PDF** downloads. A letter signed by both cannot be sent again.
+- Lost or expired link: **Send again** on the letter > **Send the link again** (the old link stops working). Cancelling or deleting the
+  letter stops the link.
+- Letters sent before this change keep "Signed & sent"; **Send again** can ask for the person's signature.
+
+Data: migration `20261231350000_letter_recipient_signature` (additive, `signature_requests.recipient_*`; only a hash of the token is
+stored). Routes: `GET/POST /public/letter-sign/:token`, `GET .../pdf`, `POST /letters/:id/resend-sign-link`.
+
+## Fields HR is asked to fill
+New letter shows what the chosen template asks for before the person is picked, and says so when it asks for nothing. A record field that
+is empty (no designation on file, say) gets a box too. Details of its own (new CTC, effective date) come from the template:
+Templates > Edit > Your own fields.
+
 ## Code
 - `server/src/modules/letters/letterSend.service.js` (preview, send, signAndSend); routes `GET/POST /letters/:id/send`
   (letters.create) and `POST /document-centre/sign-requests/:id/sign-and-send` (documents.sign; route rule updated).

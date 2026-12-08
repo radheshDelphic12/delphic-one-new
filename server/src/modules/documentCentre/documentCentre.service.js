@@ -373,7 +373,7 @@ function viewRequest(r, names, { stale = false } = {}) {
     original_name: r.original_name, original_size: r.original_size, original_available: !r.original_deleted_at,
     status: r.status, signer: { id: r.signer_user_id, name: names.get(r.signer_user_id) || null }, requested_by: { id: r.requested_by, name: names.get(r.requested_by) || null },
     signed_at: r.signed_at, signed_size: r.signed_size, decline_reason: r.decline_reason, attached: Boolean(r.attached_document_id), created_at: r.created_at,
-    letter_id: r.letter_id || null, send_to: r.auto_send?.to || [], sent_at: r.sent_at || null,
+    letter_id: r.letter_id || null, send_to: r.auto_send?.to || [], sent_at: r.sent_at || null, recipient_sign: Boolean(r.auto_send?.recipient_sign),
     stale: r.status === 'pending' && stale,
   };
 }
@@ -673,4 +673,5 @@ module.exports = {
   mySignature, setMySignature, clearMySignature, listSigners,
   createRequest, listRequests, originalFile, currentFile, signedFile, sign, seen, decline, cancel, attach,
   storageInfo, cleanup,
+  decodeImage,
 };

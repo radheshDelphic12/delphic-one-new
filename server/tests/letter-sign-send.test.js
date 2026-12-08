@@ -104,3 +104,65 @@ test('someone without a saved signature cannot be chosen as the signatory', asyn
   expect(res.status).toBe(422);
   expect(res.body.message).toMatch(/signature/);
 });
+
+test('the named signatory is the only choice: HR with their own saved signature cannot send it under it', async () => {
+  expect((await authed(request(app).put(`${DC}/signatures/me`), hrToken).send({ image: PNG })).status).toBe(200);
+  const opened = (await authed(request(app).get(`${L}/${letter.id}/send`), hrToken)).body.data;
+  expect(opened.signers.map((s) => s.name)).toEqual(['Paras Director']);
+  expect(opened).toMatchObject({ named_signatory: 'Paras Director', default_signer_id: director.id, recipient_sign_default: true });
+  const res = await authed(request(app).post(`${L}/${letter.id}/send`), hrToken).send({ signer_user_id: hr.id, to: [employee.email], subject: 'x' });
+  expect(res.status).toBe(422);
+  expect(res.body.message).toMatch(/only Paras Director can sign/);
+  expect(await prisma.emailOutbox.count({ where: { kind: 'letter_signed' } })).toBe(0);
+});
+
+test('in order: HR sends, the director signs, the person signs through the private link, and it shows as signed by both', async () => {
+  const P = '/api/v1/public/letter-sign';
+  const row = async () => (await authed(request(app).get(L), hrToken)).body.data.find((l) => l.id === letter.id);
+  const linkIn = (text) => /letter-sign\/([A-Za-z0-9_-]+)/.exec(text)?.[1];
+  await authed(request(app).post(`${L}/${letter.id}/send`), hrToken).send({ signer_user_id: director.id, to: [employee.email], cc: [hr.email], subject: 'Appointment', recipient_sign: true });
+  expect(await prisma.emailOutbox.count({ where: { kind: 'letter_signed' } })).toBe(0); // nothing to the person before the director signs
+  const toSign = (await authed(request(app).get(`${DC}/sign-requests`), directorToken).query({ scope: 'to_sign', status: 'pending' })).body.data;
+  expect((await authed(request(app).post(`${DC}/sign-requests/${toSign[0].id}/sign-and-send`), directorToken)).status).toBe(200);
+
+  const toPerson = await prisma.emailOutbox.findFirst({ where: { kind: 'letter_signed', to_email: employee.email } });
+  const token = linkIn(toPerson.body_text);
+  expect(token).toBeTruthy();
+  expect(toPerson.cc_email).toBeFalsy();
+  const copy = await prisma.emailOutbox.findFirst({ where: { kind: 'letter_signed', to_email: hr.email } });
+  expect(linkIn(copy.body_text)).toBeUndefined(); // the CC never gets the person's link
+  expect((await row()).recipient_signature).toMatchObject({ state: 'waiting' });
+
+  // a new link replaces the old one
+  expect((await authed(request(app).post(`${L}/${letter.id}/resend-sign-link`), hrToken)).status).toBe(200);
+  expect((await request(app).get(`${P}/${token}`)).status).toBe(404);
+  const mails = await prisma.emailOutbox.findMany({ where: { kind: 'letter_signed', to_email: employee.email }, orderBy: { created_at: 'desc' } });
+  const fresh = linkIn(mails[0].body_text);
+
+  const view = await request(app).get(`${P}/${fresh}`); // no login
+  expect(view.status).toBe(200);
+  expect(view.body.data).toMatchObject({ recipient_name: 'Deepak Jain', company_signed_by: 'Paras Director', signed_at: null });
+  expect((await request(app).get(`${P}/${fresh}/pdf`)).status).toBe(200);
+  expect((await request(app).post(`${P}/${fresh}`).send({ name: 'Deepak Jain', signature: PNG, agree: false })).status).toBe(422);
+  expect((await request(app).post(`${P}/${fresh}`).send({ name: 'Deepak Jain', signature: PNG, agree: true })).status).toBe(200);
+  expect((await request(app).post(`${P}/${fresh}`).send({ name: 'Deepak Jain', signature: PNG, agree: true })).status).toBe(409);
+
+  expect((await row()).recipient_signature).toMatchObject({ state: 'signed', name: 'Deepak Jain' });
+  const onFile = await prisma.document.findMany({ where: { entity_type: 'org_membership', entity_id: employee.id } });
+  expect(onFile).toHaveLength(1);
+  expect(onFile[0].label).toMatch(/signed by both parties/);
+  const told = await prisma.emailOutbox.findMany({ where: { subject: { startsWith: 'Signed by both parties' } } });
+  expect(told.map((m) => m.to_email).sort()).toEqual([director.email, hr.email].sort());
+  expect((await authed(request(app).get(`${L}/${letter.id}/pdf`), hrToken)).status).toBe(200);
+  expect((await authed(request(app).post(`${L}/${letter.id}/send`), hrToken).send({ signer_user_id: director.id, to: [employee.email], subject: 'x' })).status).toBe(409);
+});
+
+test('the link of a cancelled letter stops working, and a made-up link gives nothing', async () => {
+  const P = '/api/v1/public/letter-sign';
+  await authed(request(app).post(`${L}/${letter.id}/send`), directorToken).send({ signer_user_id: director.id, to: [employee.email], subject: 'Appointment', recipient_sign: true });
+  const mail = await prisma.emailOutbox.findFirst({ where: { kind: 'letter_signed' } });
+  const token = /letter-sign\/([A-Za-z0-9_-]+)/.exec(mail.body_text)[1];
+  await authed(request(app).post(`${L}/${letter.id}/cancel`), hrToken).send({ reason: 'Wrong CTC' });
+  expect((await request(app).post(`${P}/${token}`).send({ name: 'Deepak Jain', signature: PNG, agree: true })).status).toBe(410);
+  expect((await request(app).get(`${P}/not-a-real-token`)).status).toBe(404);
+});

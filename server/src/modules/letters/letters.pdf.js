@@ -139,7 +139,21 @@ function drawSignature(doc, signing) {
   doc.y = lineY + 13;
 }
 
-function letterPdf(letter, { companyName = '', logo = null, signing = null } = {}) {
+/** The signature of the person the letter is for. `accepted` = { signature: Buffer, name, signedOn: Date }. */
+function drawAcceptance(doc, accepted) {
+  doc.moveDown(1.6);
+  if (doc.y + 120 > doc.page.height - doc.page.margins.bottom) doc.addPage();
+  doc.font('Helvetica').fontSize(10.5).fillColor(INK).text('Accepted and signed,', MARGIN.left);
+  const top = doc.y + 6;
+  try { doc.image(accepted.signature, MARGIN.left, top, { fit: [150, 48], align: 'left', valign: 'bottom' }); } catch { /* an unreadable signature image leaves the space blank */ }
+  const lineY = top + 51;
+  doc.fillColor(GREY).font('Helvetica').fontSize(7).text(`Digitally signed by ${accepted.name} on ${longDate(accepted.signedOn || new Date())}`, MARGIN.left, lineY, { lineBreak: false });
+  doc.x = MARGIN.left;
+  doc.y = lineY + 13;
+  doc.font('Helvetica-Bold').fontSize(10.5).fillColor(INK).text(accepted.name, MARGIN.left);
+}
+
+function letterPdf(letter, { companyName = '', logo = null, signing = null, accepted = null } = {}) {
   return new Promise((resolve, reject) => {
     const head = letter.letterhead || null;
     const margins = { ...MARGIN, bottom: bottomMarginFor({ head, companyName }) };
@@ -202,6 +216,8 @@ function letterPdf(letter, { companyName = '', logo = null, signing = null } = {
       if (letter.signatory_title) doc.font('Helvetica').fillColor(GREY).text(letter.signatory_title, MARGIN.left);
       doc.font('Helvetica').fillColor(GREY).text(head?.legal_name || companyName, MARGIN.left);
     }
+
+    if (accepted) drawAcceptance(doc, accepted);
 
     decoratePages(doc, { logo, companyName, head, cancelled: letter.status === 'cancelled' });
     doc.end();

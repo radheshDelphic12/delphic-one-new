@@ -11072,6 +11072,11 @@ model SignatureRequest {
   letter_id            String?   @db.Uuid
   auto_send            Json?
   sent_at              DateTime?
+  // the person the letter is for signs it too, through a private link (only the hash of its token is kept)
+  recipient_token_hash  String?   @unique
+  recipient_expires_at  DateTime?
+  recipient_signed_at   DateTime?
+  recipient_signed_name String?
   created_at           DateTime  @default(now())
 
   @@index([org_id, status])

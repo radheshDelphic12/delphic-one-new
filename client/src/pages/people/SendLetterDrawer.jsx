@@ -17,6 +17,7 @@ const when = (v) => (v ? new Date(v).toLocaleString('en-IN', { day: 'numeric', m
  * People > Letters > "Sign & send": one step instead of download - sign - download - email. The letter goes to the signatory; when they
  * press "Sign & send" (Documents > Sign documents) it is signed with their saved signature (and the company stamp) and emailed to the
  * person's company email, and a signed copy is saved on their file. If you are the signatory, it is signed and sent straight away.
+ * With "they sign it too", the email carries a private link where the person signs; then it shows as signed by both parties.
  */
 export default function SendLetterDrawer({ letter, onClose, onDone }) {
   const { user } = useAuth();
@@ -35,7 +36,7 @@ export default function SendLetterDrawer({ letter, onClose, onDone }) {
         const d = res.data;
         setData(d);
         const standard = `Dear ${d.letter.recipient_name},`;
-        setV({ signer: d.default_signer_id || '', to: d.to.join(', '), cc: d.cc.join(', '), subject: d.subject, message: d.message, stamp: d.has_stamp, greeting: { on: true, text: standard, standard } });
+        setV({ signer: d.default_signer_id || '', to: d.to.join(', '), cc: d.cc.join(', '), subject: d.subject, message: d.message, stamp: d.has_stamp, recipientSign: d.recipient_sign_default, greeting: { on: true, text: standard, standard } });
       })
       .catch((err) => { if (live) { pushError(apiErrorMessage(err, 'Could not open'), 'Something went wrong'); onClose(); } });
     return () => { live = false; };
@@ -53,13 +54,27 @@ export default function SendLetterDrawer({ letter, onClose, onDone }) {
   async function send() {
     setBusy(true);
     try {
-      const { data: res } = await apiClient.post(`/letters/${letter.id}/send`, { signer_user_id: v.signer, to: toList, cc: ccList, subject: v.subject.trim(), message: v.message.trim() || undefined, ...salutationPayload(v.greeting), stamp: Boolean(v.stamp) });
-      if (res.data.status === 'sent') pushSuccess(`Signed and emailed to ${res.data.sent_to.join(', ')}`);
-      else pushSuccess(`Sent to ${signerName} to sign. It is emailed to ${toList.join(', ')} as soon as it is signed.`);
+      const { data: res } = await apiClient.post(`/letters/${letter.id}/send`, { signer_user_id: v.signer, to: toList, cc: ccList, subject: v.subject.trim(), message: v.message.trim() || undefined, ...salutationPayload(v.greeting), stamp: Boolean(v.stamp), recipient_sign: Boolean(v.recipientSign) });
+      if (res.data.status === 'sent') pushSuccess(`Signed and emailed to ${res.data.sent_to.join(', ')}${res.data.recipient_sign ? ' for their signature' : ''}`);
+      else pushSuccess(`Sent to ${signerName} to sign. It is emailed to ${toList.join(', ')} as soon as it is signed${v.recipientSign ? ', for their signature' : ''}.`);
       onDone?.();
       onClose();
     } catch (err) {
       pushError(apiErrorMessage(err, 'Could not send the letter'), 'Not sent');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function resend() {
+    setBusy(true);
+    try {
+      const { data: res } = await apiClient.post(`/letters/${letter.id}/resend-sign-link`);
+      pushSuccess(`A new signing link is emailed to ${res.data.sent_to.join(', ')}`);
+      onDone?.();
+      onClose();
+    } catch (err) {
+      pushError(apiErrorMessage(err, 'Could not send the link'), 'Not sent');
     } finally {
       setBusy(false);
     }
@@ -86,7 +101,8 @@ export default function SendLetterDrawer({ letter, onClose, onDone }) {
             {[
               [FileSignature, iSign ? 'You sign it' : `${signerName} signs it`, iSign ? 'now, with your saved signature' : 'with one click, from Documents > Sign documents'],
               [Stamp, 'Signature and stamp', 'are placed under "Yours sincerely"'],
-              [Mail, 'Emailed and saved', 'to the person, and a signed copy on their file'],
+              [Mail, 'Emailed and saved', v.recipientSign ? 'to the person with a private link to sign' : 'to the person, and a signed copy on their file'],
+              ...(v.recipientSign ? [[CheckCircle2, `${data.letter.recipient_name} signs it`, 'and it shows as signed by both parties']] : []),
             ].map(([Icon, t, s], i) => (
               <li key={t} className="flex items-center gap-3 px-3 py-2">
                 <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-primary-50 text-[11px] font-bold text-primary-700 ring-1 ring-inset ring-primary-100">{i + 1}</span>
@@ -99,12 +115,12 @@ export default function SendLetterDrawer({ letter, onClose, onDone }) {
           {data.request && (
             <div className={`flex items-start gap-2 rounded-xl px-3 py-2 text-xs ${waiting ? 'bg-amber-50 text-amber-800' : 'bg-emerald-50 text-emerald-800'}`}>
               {waiting ? <Clock className="mt-0.5 h-4 w-4 shrink-0" /> : <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />}
-              <span>{waiting ? `Waiting for ${data.request.signer.name || 'the signatory'} to sign (sent ${when(data.request.requested_at)}). It goes to ${data.request.to.join(', ')} as soon as it is signed.` : data.request.sent_at ? `Signed by ${data.request.signer.name} and emailed to ${data.request.to.join(', ')} on ${when(data.request.sent_at)}. You can send it again.` : `Last request: ${data.request.status}.`}</span>
+              <span>{waiting ? `Waiting for ${data.request.signer.name || 'the signatory'} to sign (sent ${when(data.request.requested_at)}). It goes to ${data.request.to.join(', ')} as soon as it is signed.` : data.request.waiting_recipient ? <>Signed by {data.request.signer.name} and emailed to {data.request.to.join(', ')}. Waiting for {data.letter.recipient_name} to sign. <button type="button" className="font-semibold underline" disabled={busy} onClick={resend} data-testid="letter-resend-link">Send the link again</button></> : data.request.sent_at ? `Signed by ${data.request.signer.name} and emailed to ${data.request.to.join(', ')} on ${when(data.request.sent_at)}. You can send it again.` : `Last request: ${data.request.status}.`}</span>
             </div>
           )}
 
           {data.signers.length === 0 ? (
-            <p className="rounded-xl bg-amber-50 px-3 py-2 text-amber-800">Nobody has saved a signature yet. The signatory adds it once in Documents &gt; Sign documents &gt; My signature.</p>
+            <p className="rounded-xl bg-amber-50 px-3 py-2 text-amber-800">{data.named_signatory ? `This letter is signed by ${data.named_signatory}, who has not saved a signature yet.` : 'Nobody has saved a signature yet.'} The signatory adds it once in Documents &gt; Sign documents &gt; My signature.</p>
           ) : (
             <label className={label}>Signed by
               <select className={input} value={v.signer} onChange={set('signer')} data-testid="letter-send-signer">
@@ -112,6 +128,11 @@ export default function SendLetterDrawer({ letter, onClose, onDone }) {
               </select>
             </label>
           )}
+          {data.named_signatory && data.signers.length > 0 && <p className="-mt-2 text-[11px] text-tertiary-500">The letter names {data.named_signatory} as the signatory, so only they can sign it.</p>}
+          <label className="flex items-center gap-2 text-sm text-tertiary-800">
+            <input type="checkbox" checked={Boolean(v.recipientSign)} onChange={set('recipientSign')} data-testid="letter-recipient-sign" />
+            {data.letter.recipient_name} signs it too
+          </label>
           <label className={`flex items-center gap-2 text-sm ${data.has_stamp ? 'text-tertiary-800' : 'text-tertiary-400'}`}>
             <input type="checkbox" checked={Boolean(v.stamp)} disabled={!data.has_stamp} onChange={set('stamp')} />
             Put the company stamp beside the signature {!data.has_stamp && <span className="text-xs">(no stamp uploaded yet)</span>}

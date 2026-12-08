@@ -1,3 +1,4 @@
+const fs = require('fs');
 const express = require('express');
 const { z } = require('zod');
 const { authenticate, requireOrgMembership } = require('../../middleware/auth');
@@ -31,10 +32,13 @@ const ERRORS = {
   signer_not_found: [404, 'That signatory is not part of this company'],
   signer_has_no_signature: [422, 'The signatory has not saved a signature yet (Documents > Sign documents > My signature)'],
   no_stamp: [422, 'No company stamp is uploaded yet (Documents > Sign documents)'],
+  signed_by_both: [409, 'This letter is already signed by both parties. Download it with PDF'],
+  nothing_to_resend: [409, 'No signing link is waiting for this letter'],
 };
 const problem = (res, r) => {
   if (r.error === 'missing_fields') return fail(res, 422, `Fill these first: ${r.missing.join(', ')}`, { missing: r.missing });
   if (r.error === 'bad_serial_format') return fail(res, 422, r.message);
+  if (r.error === 'not_named_signatory') return fail(res, 422, `This letter names ${r.name} as the signatory, so only ${r.name} can sign it`);
   if (r.error === 'bad_email') return fail(res, 422, `"${r.email}" is not a valid email address`);
   const [status, message] = ERRORS[r.error] || [400, 'Bad request'];
   return fail(res, status, message);
@@ -86,7 +90,9 @@ router.get('/:id/pdf', mayRead, asyncHandler(async (req, res) => {
   const r = await service.get(req.user.org_id, uuid.parse(req.params.id));
   if (!r) return problem(res, { error: 'not_found' });
   const org = await prisma.org.findUnique({ where: { id: req.user.org_id }, select: { name: true, logo_url: true, is_master_workspace: true } });
-  const pdf = await letterPdf(r.raw, { companyName: org?.name || '', logo: logoFor(org) });
+  // once both parties have signed, "PDF" is that signed copy (a cancelled letter shows its CANCELLED stamp instead)
+  const both = r.raw.status === 'issued' ? await letterSend.signedByBoth(req.user.org_id, r.raw.id) : null;
+  const pdf = both?.signed_path && fs.existsSync(both.signed_path) ? fs.readFileSync(both.signed_path) : await letterPdf(r.raw, { companyName: org?.name || '', logo: logoFor(org) });
   res.set({ 'Content-Type': 'application/pdf', 'Content-Disposition': `attachment; filename="${r.raw.serial_number.replace(/[^A-Za-z0-9._-]+/g, '-')}.pdf"`, 'Cache-Control': 'private, no-store' });
   return res.send(pdf);
 }));
@@ -97,6 +103,10 @@ router.get('/:id/send', mayIssue, asyncHandler(async (req, res) => {
 }));
 router.post('/:id/send', mayIssue, asyncHandler(async (req, res) => {
   const r = await letterSend.send(req.user.org_id, req.user, uuid.parse(req.params.id), letterSend.sendSchema.parse(req.body || {}));
+  return r.error ? problem(res, r) : ok(res, r);
+}));
+router.post('/:id/resend-sign-link', mayIssue, asyncHandler(async (req, res) => {
+  const r = await letterSend.resendLink(req.user.org_id, req.user, uuid.parse(req.params.id));
   return r.error ? problem(res, r) : ok(res, r);
 }));
 router.post('/:id/cancel', mayIssue, asyncHandler(async (req, res) => {

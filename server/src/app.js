@@ -107,6 +107,8 @@ app.use(cors({ origin: env.corsOrigin, credentials: true }));
 // Notebook pages, letter templates and policies are formatted text: pasted from Word or a web page they carry a lot of styling (stripped
 // before storing), so they need more than the 100 kB default. Registered first: the general parser below skips a body that is already read.
 app.use(['/api/v1/super-dashboard/group/notebook', '/api/v1/letters/templates', '/api/v1/policies', '/api/v1/document-centre/signatures', '/api/v1/document-centre/stamp'], express.json({ limit: '3mb' }));
+// the signature picture of a person signing a letter through their private link
+app.use('/api/v1/public/letter-sign', express.json({ limit: '1mb' }));
 app.use(express.json());
 app.use(requestLogger);
 // Stored files are never served statically — each download is authorized
@@ -253,6 +255,7 @@ app.use('/api/v1/public', publicAssessmentsRoutes);
 app.use('/api/v1/public', publicAiInterviewsRoutes);
 app.use('/api/v1/public', publicWhistleblowerRoutes);
 app.use('/api/v1/public', saasWebhookRoutes); // SaaS payment webhook stub (signature-checked, closed without SAAS_WEBHOOK_SECRET)
+app.use('/api/v1/public', require('./modules/letters/letterSign.public.routes')); // the person a letter is for signs it (private link)
 app.use('/api/v1/public', trialRequestRoutes); // website "Request a trial" -> a lead in Delphic One (closed until a platform admin opens it)
 // Public careers pages (HTML), e.g. /delphic/career/. Only reachable where the web server forwards /<org>/career to the API.
 app.use('/:orgSlug([a-z0-9-]+)/career', careerPagesRoutes);

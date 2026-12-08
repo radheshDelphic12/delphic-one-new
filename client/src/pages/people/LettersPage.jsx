@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Clock, Download, MailCheck, Pencil, Plus, Send, Trash2 } from 'lucide-react';
+import { CheckCheck, Clock, Download, MailCheck, Pencil, Plus, Send, Trash2 } from 'lucide-react';
 import apiClient from '../../lib/apiClient.js';
 import { downloadFile } from '../../lib/downloadFile.js';
 import { useAuth } from '../../lib/authContext.jsx';
@@ -40,7 +40,7 @@ function useApi(path, deps = [], params) {
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------
-function GenerateDrawer({ open, templates, onClose, onIssued }) {
+function GenerateDrawer({ open, templates, catalog, onClose, onIssued }) {
   const { pushError, pushSuccess } = useAlerts();
   const [templateId, setTemplateId] = useState('');
   const [type, setType] = useState('employee');
@@ -111,6 +111,9 @@ function GenerateDrawer({ open, templates, onClose, onIssued }) {
   }
 
   const template = templates.find((t) => t.id === templateId);
+  // what this template asks HR to type, shown as soon as it is chosen (before the person is picked)
+  const selfFilled = new Set([...(catalog?.common || []), ...(catalog?.employee || []), ...(catalog?.recipient || [])].map((f) => f.key));
+  const asks = catalog && template ? template.fields.filter((k) => !selfFilled.has(k)).map((k) => template.custom_fields.find((f) => f.key === k)?.label || k.replace(/_/g, ' ')) : [];
   const toType = preview?.field_info || (preview?.fields_to_type || []).map((k) => ({ key: k, label: k.replace(/_/g, ' '), hint: null }));
   return (
     <Drawer open={open} onClose={onClose} size="xl" tone="create" title="New letter" footer={
@@ -128,6 +131,9 @@ function GenerateDrawer({ open, templates, onClose, onIssued }) {
             </select>
           </label>
           {template && <p className="text-xs text-tertiary-500">For: {AUDIENCE_LABEL[template.audience]}. The serial number will look like <span className="font-mono">{template.example_serial}</span>.</p>}
+          {template && catalog && (asks.length > 0
+            ? !preview && <p className="rounded-xl border border-primary-100 bg-primary-50/40 px-3 py-2 text-xs text-tertiary-700" data-testid="letter-asks"><b>You will be asked to fill:</b> {asks.join(', ')}. The boxes open once you choose who the letter is for.</p>
+            : <p className="rounded-xl border border-warning-200 bg-warning-50 px-3 py-2 text-xs text-warning-800" data-testid="letter-asks-nothing">This template has no details of its own to fill, so its text is the same for everyone apart from record details. To be asked for something (for example the new CTC), add it in Templates &gt; Edit &gt; Your own fields.</p>)}
 
           <div>
             <p className={label}>Who is it for?</p>
@@ -207,7 +213,7 @@ function GenerateDrawer({ open, templates, onClose, onIssued }) {
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------
-function IssuedLetters({ templates, canIssue }) {
+function IssuedLetters({ templates, catalog, canIssue }) {
   const { pushError, pushSuccess } = useAlerts();
   const [filters, setFilters] = useState({ q: '', kind: '', status: '' });
   const params = useMemo(() => Object.fromEntries(Object.entries(filters).filter(([, v]) => v)), [filters]);
@@ -262,10 +268,12 @@ function IssuedLetters({ templates, canIssue }) {
                     <Pill tone={l.status === 'issued' ? 'green' : 'gray'}>{l.status === 'issued' ? 'Issued' : 'Cancelled'}</Pill>
                     {l.cancelled_reason && <span className="block text-[11px] text-tertiary-500">{l.cancelled_reason}</span>}
                     {l.status === 'issued' && l.waiting_signature && <span className="mt-1 flex items-center gap-1 text-[11px] font-medium text-amber-700" data-testid="letter-waiting"><Clock className="h-3 w-3" />Waiting for {l.waiting_signature.signer || 'signature'}</span>}
-                    {l.status === 'issued' && !l.waiting_signature && l.sent_at && <span className="mt-1 flex items-center gap-1 text-[11px] font-medium text-emerald-700" title={`Emailed to ${l.sent_to}`} data-testid="letter-sent"><MailCheck className="h-3 w-3" />Signed &amp; sent {new Date(l.sent_at).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}</span>}
+                    {l.status === 'issued' && l.recipient_signature?.state === 'signed' && <span className="mt-1 flex items-center gap-1 text-[11px] font-semibold text-emerald-700" title={`${l.recipient_signature.name} signed on ${new Date(l.recipient_signature.at).toLocaleDateString('en-IN')}`} data-testid="letter-signed-both"><CheckCheck className="h-3 w-3" />Signed by both parties</span>}
+                    {l.status === 'issued' && !l.waiting_signature && l.recipient_signature?.state === 'waiting' && <span className="mt-1 flex items-center gap-1 text-[11px] font-medium text-amber-700" data-testid="letter-waiting-recipient"><Clock className="h-3 w-3" />Company signed, waiting for {l.recipient_name}</span>}
+                    {l.status === 'issued' && !l.waiting_signature && !l.recipient_signature && l.sent_at && <span className="mt-1 flex items-center gap-1 text-[11px] font-medium text-emerald-700" title={`Emailed to ${l.sent_to}`} data-testid="letter-sent"><MailCheck className="h-3 w-3" />Signed &amp; sent {new Date(l.sent_at).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}</span>}
                   </td>
                   <td className={`${td} text-right`}>
-                    {canIssue && l.status === 'issued' && <button type="button" className="btn-primary mr-1 inline-flex items-center gap-1 px-2.5 py-1 text-xs" onClick={() => setSendFor(l)} data-testid="letter-sign-send"><Send className="h-3.5 w-3.5" />{l.sent_at ? 'Send again' : 'Sign & send'}</button>}
+                    {canIssue && l.status === 'issued' && l.recipient_signature?.state !== 'signed' && <button type="button" className="btn-primary mr-1 inline-flex items-center gap-1 px-2.5 py-1 text-xs" onClick={() => setSendFor(l)} data-testid="letter-sign-send"><Send className="h-3.5 w-3.5" />{l.sent_at ? 'Send again' : 'Sign & send'}</button>}
                     <button type="button" className="btn-ghost inline-flex items-center gap-1 text-xs" onClick={() => pdf(l)}><Download className="h-3.5 w-3.5" />PDF</button>
                     {canIssue && l.status === 'issued' && <button type="button" className="btn-ghost text-xs text-danger-600" onClick={() => { setCancelFor(l); setReason(''); }}>Cancel</button>}
                     {canIssue && <button type="button" className="btn-ghost inline-flex items-center gap-1 text-xs text-danger-600" onClick={() => { setDeleteFor(l); setDeleteReason(''); }} data-testid="letter-delete"><Trash2 className="h-3.5 w-3.5" />Delete</button>}
@@ -276,7 +284,7 @@ function IssuedLetters({ templates, canIssue }) {
           </table>
         </div>
       )}
-      <GenerateDrawer open={open} templates={templates.filter((t) => t.active)} onClose={() => setOpen(false)} onIssued={reload} />
+      <GenerateDrawer open={open} templates={templates.filter((t) => t.active)} catalog={catalog} onClose={() => setOpen(false)} onIssued={reload} />
       <SendLetterDrawer letter={sendFor} onClose={() => setSendFor(null)} onDone={reload} />
       <Drawer open={Boolean(cancelFor)} onClose={() => setCancelFor(null)} size="sm" tone="edit" title={cancelFor ? `Cancel ${cancelFor.serial_number}` : ''}>
         <div className="space-y-3 text-sm">
@@ -504,7 +512,7 @@ export default function LettersPage() {
           <button key={k} type="button" role="tab" aria-selected={view === k} data-testid={`letters-view-${k}`} onClick={() => setView(k)} className={`rounded-xl px-4 py-2 text-sm font-medium ${view === k ? 'bg-primary-600 text-white' : 'border bg-white text-tertiary-700 hover:bg-primary-50'}`}>{l}</button>
         ))}
       </div>
-      {view === 'issued' ? <IssuedLetters templates={list()} canIssue={canIssue} /> : <Templates canManage={canManage} catalog={catalog} />}
+      {view === 'issued' ? <IssuedLetters templates={list()} catalog={catalog} canIssue={canIssue} /> : <Templates canManage={canManage} catalog={catalog} />}
     </div>
   );
 }
