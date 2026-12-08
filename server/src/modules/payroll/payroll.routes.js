@@ -127,6 +127,13 @@ router.get(
   asyncHandler(async (req, res) => ok(res, await service.attendanceSalary(req.user.org_id, attendanceSalaryQuerySchema.parse(req.query))))
 );
 
+// People appointed in the last 7 working days of a month: highlighted while its payroll is run.
+router.get(
+  '/late-appointments',
+  canMethod('financials', 'admin'),
+  asyncHandler(async (req, res) => ok(res, await require('./lateAppointments.service').lateAppointments(req.user.org_id, attendanceSalaryQuerySchema.parse(req.query))))
+);
+
 // What each person would be paid under each basis (timesheet vs attendance) for a month - check before switching.
 router.get(
   '/pay-basis',

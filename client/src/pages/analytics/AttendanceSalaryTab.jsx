@@ -7,6 +7,7 @@ import DataTable from '../../components/ui/DataTable.jsx';
 import KpiCard from '../../components/ui/KpiCard.jsx';
 import SearchableSelect from '../../components/ui/SearchableSelect.jsx';
 import PeriodPicker, { currentPeriod, periodLabel } from '../../components/finance/PeriodPicker.jsx';
+import { LATE_ROW, LateBadge, LateNotice, useLateAppointments } from '../payroll/lateAppointments.jsx';
 import { inr } from '../../components/finance/CalculationLockBar.jsx';
 import RecordLockButton from '../../components/finance/RecordLockButton.jsx';
 import useSavedState from '../../lib/useSavedState.js';
@@ -49,7 +50,7 @@ export default function AttendanceSalaryTab({ showLock = true, people: externalP
   const { data, loading, refresh } = useLiveData(() => apiClient.get(endpoint, { params }).then((r) => r.data.data), { deps: [JSON.stringify(params)], intervalMs: 60000 });
 
   const cols = [
-    { key: 'name', header: 'Employee', render: (r) => <span><span className="font-medium text-tertiary-900">{r.name}</span><span className="block text-xs text-tertiary-500">{[r.employee_code, r.department, r.team].filter(Boolean).join(' · ')}</span></span> },
+    { key: 'name', header: 'Employee', render: (r) => <span><span className="font-medium text-tertiary-900">{r.name}</span><span className="block text-xs text-tertiary-500">{[r.employee_code, r.department, r.team].filter(Boolean).join(' · ')}</span><LateBadge person={late.get(r.org_membership_id)} /></span> },
     { key: 'calendar', header: 'Calendar', render: (r) => <span className="text-xs">{r.calendar || '—'}</span> },
     { key: 'wd', header: 'Working days', render: (r) => `${r.breakdown.working_days} × ${r.breakdown.shift_hours ?? 9}h` },
     { key: 'present', header: 'Present', render: (r) => Math.max(0, (r.breakdown.present_days || 0) - (r.breakdown.half_days || 0)) || '—' },
@@ -67,6 +68,9 @@ export default function AttendanceSalaryTab({ showLock = true, people: externalP
     ...(showLock ? [{ key: 'lock', header: 'Lock', render: (r) => <RecordLockButton kind="salary_employee" scopeKey={r.org_membership_id} period={period} lock={r.lock} label={`${r.name} salary`} onChanged={() => refresh?.()} /> }] : []),
   ];
 
+  // Payroll only: people appointed in the last 7 working days of the month are highlighted
+  const late = useLateAppointments(endpoint.startsWith('/payroll') ? period.period_month : null, period.period_year);
+
   const t = data?.totals;
   return (
     <div className="space-y-4">
@@ -82,7 +86,8 @@ export default function AttendanceSalaryTab({ showLock = true, people: externalP
         <KpiCard label="Loss of pay" value={inr(t?.deductions)} hint="Absent, unmarked, or unpaid leave" icon={TrendingDown} theme="red" />
         <KpiCard label="Employees" value={t?.employees ?? '…'} hint={data?.skipped?.length ? `${data.skipped.length} skipped (no structure / contractor)` : undefined} icon={Users} theme="cyan" />
       </div>
-      <DataTable columns={cols} rows={(data?.lines || []).map((l) => ({ ...l, id: l.org_membership_id }))} loading={loading} emptyLabel="No employees with a salary structure match these filters" />
+      <LateNotice people={[...late.values()]} />
+      <DataTable columns={cols} rows={(data?.lines || []).map((l) => ({ ...l, id: l.org_membership_id }))} loading={loading} emptyLabel="No employees with a salary structure match these filters" rowClassName={(r) => (late.has(r.org_membership_id) ? LATE_ROW : '')} />
       <p className="text-xs text-tertiary-500">In-house salary comes from attendance, approved leave, approved overtime, and salary adjustments. A present or paid leave day pays a full day, a half day pays half, and unpaid leave or an absence pays nothing. Project hours are for billing and team visibility. Contractor and vendor pay comes from their project timesheet, not this payroll.</p>
     </div>
   );

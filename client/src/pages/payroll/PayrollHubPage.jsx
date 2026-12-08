@@ -9,6 +9,7 @@ import SalaryPaymentsTab from './SalaryPaymentsTab.jsx';
 import PfTab from './PfTab.jsx';
 import OtDashboardTab from './OtDashboardTab.jsx';
 import RefreshRunModal from './RefreshRunModal.jsx';
+import { LATE_ROW, LateBadge, LateNotice, lateDay, loadLateAppointments, useLateAppointments } from './lateAppointments.jsx';
 import { FnfTab, IncrementRemindersTab, PreviousDuesModal } from './PeopleExitTabs.jsx';
 import apiClient from '../../lib/apiClient.js';
 import { useAuth } from '../../lib/authContext.jsx';
@@ -667,6 +668,7 @@ function RunPayslipsDrawer({ open, run, filters, onClose, onOpenPayslip }) {
   const [rows, setRows] = useState([]);
   const [loading, setLoading] = useState(true);
   const params = cleanParams(filters || {});
+  const late = useLateAppointments(open ? run?.period_month : null, run?.period_year);
 
   useEffect(() => {
     if (!open || !run) return;
@@ -675,7 +677,7 @@ function RunPayslipsDrawer({ open, run, filters, onClose, onOpenPayslip }) {
   }, [open, run, pushError, JSON.stringify(params)]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const columns = [
-    { key: 'person', header: 'Employee', render: (row) => <MemberCell membership={row.org_membership} /> },
+    { key: 'person', header: 'Employee', render: (row) => <><MemberCell membership={row.org_membership} /><LateBadge person={late.get(row.org_membership?.id)} /></> },
     { key: 'gross', header: 'Gross', render: (row) => money(row.gross) },
     { key: 'deductions', header: 'Deductions', render: (row) => money(row.deductions) },
     { key: 'net', header: 'Net', render: (row) => <span className="font-semibold text-primary-700">{money(row.net)}</span> },
@@ -688,7 +690,7 @@ function RunPayslipsDrawer({ open, run, filters, onClose, onOpenPayslip }) {
           {run.skipped.length} employee(s) skipped — no salary structure effective for this period.
         </div>
       )}
-      <DataTable columns={columns} rows={rows} loading={loading} emptyLabel="No payslips generated." onRowClick={onOpenPayslip} />
+      <DataTable columns={columns} rows={rows} loading={loading} emptyLabel="No payslips generated." onRowClick={onOpenPayslip} rowClassName={(row) => (late.has(row.org_membership?.id) ? LATE_ROW : '')} />
     </Drawer>
   );
 }
@@ -703,6 +705,15 @@ function PayrollRunsTab({ filters }) {
   const [refreshingRun, setRefreshingRun] = useState(null);
   const [duesRun, setDuesRun] = useState(null);
   const [selectedPayslip, setSelectedPayslip] = useState(null);
+
+  // who was appointed late in each draft run's month
+  const [lateByRun, setLateByRun] = useState({});
+  useEffect(() => {
+    let alive = true;
+    Promise.all(rows.filter((r) => r.status === 'draft').map((r) => loadLateAppointments(r.period_month, r.period_year).then((people) => [r.id, people])))
+      .then((pairs) => { if (alive) setLateByRun(Object.fromEntries(pairs)); });
+    return () => { alive = false; };
+  }, [rows]);
 
   function load() {
     setLoading(true);
@@ -722,7 +733,9 @@ function PayrollRunsTab({ filters }) {
   }
 
   async function process(row) {
-    if (!await confirmAction(`Process payroll for ${periodLabel(row.period_month, row.period_year)}? This generates payslips for every eligible employee. It can't be re-run, but later salary changes can be applied with "Update payroll".`)) return;
+    const late = await loadLateAppointments(row.period_month, row.period_year);
+    const warning = late.length ? `\n\nAppointed in the last 7 working days of the month, check their pay:\n${late.map((p) => `• ${p.name} (${lateDay(p.appointment_date)})`).join('\n')}` : '';
+    if (!await confirmAction(`Process payroll for ${periodLabel(row.period_month, row.period_year)}? This generates payslips for every eligible employee. It can't be re-run, but later salary changes can be applied with "Update payroll".${warning}`)) return;
     setProcessingId(row.id);
     try {
       const { data } = await apiClient.post(`/payroll/runs/${row.id}/process`);
@@ -781,6 +794,12 @@ function PayrollRunsTab({ filters }) {
       ) : (
         <DataTable columns={columns} rows={rows} loading={loading} emptyLabel="No payroll runs." />
       )}
+      {rows.filter((r) => r.status === 'draft' && lateByRun[r.id]?.length).map((r) => (
+        <div key={r.id}>
+          <p className="mb-1 text-xs font-semibold text-tertiary-600">{periodLabel(r.period_month, r.period_year)} (not processed)</p>
+          <LateNotice people={lateByRun[r.id]} />
+        </div>
+      ))}
       <NewRunDrawer open={drawerOpen} onClose={() => setDrawerOpen(false)} onSubmit={create} />
       <RunPayslipsDrawer open={Boolean(viewingRun)} run={viewingRun} filters={filters} onClose={() => setViewingRun(null)} onOpenPayslip={openPayslip} />
       <PayslipDrawer open={Boolean(selectedPayslip)} payslip={selectedPayslip} onClose={() => setSelectedPayslip(null)} />
