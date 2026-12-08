@@ -15,6 +15,7 @@ import InvoiceCollectionDrawer from '../../components/payments/InvoiceCollection
 import { confirmAction } from '../../lib/confirmAction.js';
 import DateShortcuts from '../../components/ui/DateShortcuts.jsx';
 import EmailComposeModal from '../../components/EmailComposeModal.jsx';
+import EmailInvoicesModal from '../../components/EmailInvoicesModal.jsx';
 
 const inputCls = 'mt-1 w-full rounded-xl border border-tertiary-200 px-3 py-2 text-sm focus:border-primary-500 focus:outline-none focus:ring-2 focus:ring-primary-100';
 const labelCls = 'block text-xs font-medium text-tertiary-600';
@@ -325,6 +326,7 @@ export default function GroupInvoicesView({ options, onWalletsChanged, entityId 
   const [newOpen, setNewOpen] = useState(false);
   const [openId, setOpenId] = useState(null);
   const [picked, setPicked] = useState([]);
+  const [emailMany, setEmailMany] = useState(null); // the ids going in one email
   const { pushError: pushPdfError } = useAlerts();
   const params = Object.fromEntries(Object.entries(f).filter(([, x]) => x));
   const list = useLiveData(() => api('/invoices', params), { deps: [f.legal_entity_id, f.status, f.from, f.to, f.search] });
@@ -347,6 +349,7 @@ export default function GroupInvoicesView({ options, onWalletsChanged, entityId 
         <label className={labelCls}>To<input type="date" className={inputCls} value={f.to} onChange={set('to')} /></label>
         <label className={labelCls}>Search<input className={inputCls} placeholder="Number or buyer" value={f.search} onChange={set('search')} /></label>
         {picked.length > 0 && <button type="button" className="btn-secondary ml-auto inline-flex items-center gap-2" onClick={downloadPicked}><Download className="h-4 w-4" />Download {picked.length} as one PDF</button>}
+        {picked.length > 0 && <button type="button" className="btn-secondary inline-flex items-center gap-2" data-testid="email-many" onClick={() => setEmailMany((d?.rows || []).filter((r) => picked.includes(r.id)).map((r) => r.id))}><Mail className="h-4 w-4" />Email {picked.length} in one mail</button>}
         <button type="button" className={`btn-primary ${picked.length > 0 ? '' : 'ml-auto'} inline-flex items-center gap-2`} onClick={() => setNewOpen(true)}><Plus className="h-4 w-4" />New invoice</button>
       </div>
       {!d ? <Skeleton className="h-40" /> : (
@@ -381,6 +384,7 @@ export default function GroupInvoicesView({ options, onWalletsChanged, entityId 
         </>
       )}
       <NewInvoiceDrawer open={newOpen} options={options} entities={entities.data || []} defaultEntityId={entityId} onClose={() => setNewOpen(false)} onSaved={(inv) => { changed(); setOpenId(inv.id); }} />
+      <EmailInvoicesModal ids={emailMany} base="/group-cash" onClose={() => setEmailMany(null)} onSent={() => setPicked([])} />
       <InvoiceDrawer id={openId} onClose={() => setOpenId(null)} onChanged={changed} />
     </div>
   );

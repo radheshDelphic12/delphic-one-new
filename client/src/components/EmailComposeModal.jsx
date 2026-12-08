@@ -23,7 +23,8 @@ const DELIVERY = {
  *   blockers(data)      plain-words reasons the mail cannot go (it stays disabled and says why)
  *   renderOptions(data, extra, setExtra)  extra choices (for an invoice: also mark it sent)
  *   extraPayload(extra) fields added to the POST body
- *   attachment(data, extra)  { url, name } of the file that goes with the mail, so it can be looked at before sending
+ *   attachment(data, extra)  { url, name, body? } of the file that goes with the mail, or a list of them, so they can be looked at before
+ *                       sending (`body` = the file is asked for with a POST)
  */
 export default function EmailComposeModal({ open, onClose, title, previewUrl, sendUrl, sendLabel = 'Send email', renderTop, blockers, renderOptions, extraPayload, initialExtra, onSent, attachment }) {
   const { pushInfo, pushError } = useAlerts();
@@ -72,7 +73,7 @@ export default function EmailComposeModal({ open, onClose, title, previewUrl, se
 
   const to = useMemo(() => [...new Set([...toPicked, ...added.filter((a) => a.as === 'to').map((a) => a.email)])], [toPicked, added]);
   const cc = useMemo(() => [...new Set([...ccPicked, ...ccInternal, ...added.filter((a) => a.as === 'cc').map((a) => a.email)])].filter((e) => !to.includes(e)), [ccPicked, ccInternal, added, to]);
-  const problems = data && blockers ? blockers(data) : [];
+  const problems = data && blockers ? blockers(data, extra) : [];
   // the text as it will read: the typed opening line replaces the default one
   const text = useMemo(() => {
     if (!data) return '';
@@ -216,7 +217,7 @@ export default function EmailComposeModal({ open, onClose, title, previewUrl, se
 
           {renderOptions && <div className="space-y-1.5">{renderOptions(data, extra, setExtra)}</div>}
 
-          {attachment && attachment(data, extra) && <AttachmentPreview {...attachment(data, extra)} />}
+          {attachment && [].concat(attachment(data, extra) || []).map((a) => <AttachmentPreview key={`${a.url}:${a.name}`} {...a} />)}
 
           {data.history?.length > 0 && (
             <div>
@@ -244,7 +245,7 @@ export default function EmailComposeModal({ open, onClose, title, previewUrl, se
  * The file that goes with the mail. "Preview" loads it (with the person's login) and shows a PDF right here; a Word file cannot be
  * shown in a browser, so it is downloaded to be opened instead. Choosing another file (e.g. a client CV) resets the preview.
  */
-function AttachmentPreview({ url, name }) {
+function AttachmentPreview({ url, name, body }) {
   const { pushError } = useAlerts();
   const [view, setView] = useState(null); // { src, pdf }
   const [loading, setLoading] = useState(false);
@@ -257,7 +258,7 @@ function AttachmentPreview({ url, name }) {
     if (view) { setView(null); return; }
     setLoading(true);
     try {
-      const { data: blob } = await apiClient.get(url, { responseType: 'blob' });
+      const { data: blob } = body ? await apiClient.post(url, body, { responseType: 'blob' }) : await apiClient.get(url, { responseType: 'blob' });
       const src = URL.createObjectURL(blob);
       if (isPdf || blob.type === 'application/pdf') { setView({ src, pdf: true }); return; }
       const link = document.createElement('a');

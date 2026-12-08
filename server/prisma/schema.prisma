@@ -3608,6 +3608,8 @@ model EmailOutbox {
   // One file sent with the mail (kept on the server disk until it is sent): the FnF documents package, for example.
   attachment_path String?
   attachment_name String?
+  // Several files with one mail (several invoices): [{ path, name }].
+  attachments     Json?
   status          EmailStatus @default(queued)
   attempts        Int         @default(0)
   last_error      String?

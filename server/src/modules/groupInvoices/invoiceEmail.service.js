@@ -9,6 +9,7 @@ const { applySalutation } = require('../../lib/email/salutation');
 const { accountContacts, cleanRecipients, greetingName, internalCc, isEmail } = require('../../lib/email/accountContacts');
 const invoices = require('./invoices.service');
 const invoicePdf = require('./invoices.pdf');
+const batch = require('../../lib/email/invoiceBatch');
 
 // "Email invoice" on Book Keeping > Invoices (group dashboard): the same mail as Finance > Invoicing, for an invoice a legal entity issued.
 // The buyer is typed text on these invoices, so the contacts come from the group's accounts of that name (or the project's client). The
@@ -150,4 +151,97 @@ async function send(groupIds, user, id, { to, cc, subject, message, signature, s
   return { queued: 1, ...emails, default_saved: defaultSaved };
 }
 
-module.exports = { preview, send };
+// ---- several invoices of one buyer in one email -----------------------------------------------------------------------------
+
+/** The chosen invoices: one buyer and one issuing company (a mail must never carry another buyer's invoice), none cancelled. */
+async function loadMany(groupIds, ids) {
+  const unique = [...new Set(ids)];
+  if (!unique.length) return { error: 'not_found' };
+  if (unique.length > batch.MAX_INVOICES) return { error: 'too_many_invoices' };
+  const list = [];
+  for (const id of unique) {
+    const inv = await invoices.get(groupIds, id);
+    if (!inv) return { error: 'not_found' };
+    if (inv.status === 'cancelled') return { error: 'invoice_cancelled' };
+    const first = list[0];
+    if (first && (label(inv.buyer_name).toLowerCase() !== label(first.buyer_name).toLowerCase() || inv.legal_entity_id !== first.legal_entity_id)) return { error: 'different_customers' };
+    list.push(inv);
+  }
+  return { list, accounts: await buyerAccounts(groupIds, list[0]) };
+}
+
+const rowOf = (inv) => ({ number: inv.number, date: inv.invoice_date, due_date: inv.due_date, currency: inv.currency, amount: inv.total, about: '' });
+const filesFor = (list, formats) => batch.buildFiles(batch.fileNames(list.map(rowOf)), (i) => invoicePdf.invoicePdf(list[i]), () => invoicePdf.invoicesPdf(list), formats);
+
+async function previewMany(groupIds, user, ids) {
+  const got = await loadMany(groupIds, ids);
+  if (got.error) return got;
+  const { list, accounts } = got;
+  const customer = accounts[0] || null;
+  const contacts = contactsOf(accounts);
+  const rows = list.map(rowOf);
+  const names = batch.fileNames(rows);
+  const fromName = list[0].seller?.name || '';
+  const text = (recipientName) => batch.composeText({ rows, recipientName, sender: user, fromName });
+  return {
+    invoices: rows.map((r, i) => ({ ...r, id: list[i].id, pdf_name: names[i] })),
+    customer: customer ? { id: customer.id, name: customer.name } : { id: null, name: list[0].buyer_name },
+    contacts,
+    default_to: defaultList(customer).map((d) => d.email),
+    can_save_default: Boolean(customer),
+    cc_suggestions: await internalCc(prisma, user, [{ id: customer?.owner_id, role: 'Account owner' }]),
+    subject: batch.subjectFor(rows, fromName),
+    message_default: text('').split('\n')[2],
+    body_text: text(contacts[0]?.name || ''),
+    signature_default: await signatureFor(list[0].workspace_id || user.org_id, user, fromName),
+    bytes: (await filesFor(list)).bytes,
+    max_bytes: batch.MAX_TOTAL_BYTES,
+    history: [],
+  };
+}
+
+async function sendMany(groupIds, user, { ids, format = 'separate', to, cc, subject, message, signature, salutation, save_default }) {
+  const got = await loadMany(groupIds, ids);
+  if (got.error) return got;
+  const { list, accounts } = got;
+  const customer = accounts[0] || null;
+  const nameOf = new Map([...contactsOf(accounts), ...(await internalCc(prisma, user, [{ id: customer?.owner_id, role: 'Account owner' }]))].map((c) => [c.email, c.name]));
+  const toClean = cleanRecipients(to, nameOf);
+  if (toClean.error) return toClean;
+  const recipients = toClean.people;
+  if (!recipients.length) return { error: 'no_recipients' };
+  if (recipients.length > MAX_RECIPIENTS) return { error: 'too_many_recipients' };
+  const ccClean = cleanRecipients(cc || [], nameOf);
+  if (ccClean.error) return ccClean;
+  const ccPeople = ccClean.people.filter((p) => !recipients.some((r) => r.email === p.email));
+  if (ccPeople.length > MAX_CC) return { error: 'too_many_cc' };
+
+  const files = await filesFor(list, [format]);
+  if (files.bytes[format] > batch.MAX_TOTAL_BYTES) return { error: 'attachments_too_large' };
+  const rows = list.map(rowOf);
+  const fromName = list[0].seller?.name || '';
+  const mailSubject = label(subject) || batch.subjectFor(rows, fromName);
+  const written = batch.writeFiles(files[format]);
+  const row = await enqueue(prisma, {
+    orgId: list[0].workspace_id || user.org_id || null,
+    kind: 'invoice_email',
+    to: recipients,
+    cc: ccPeople,
+    subject: mailSubject,
+    text: applySignature(applySalutation(batch.composeText({ rows, recipientName: greetingName(recipients), message, sender: user, fromName }), salutation), signature),
+    attachments: written,
+  });
+  if (!row) { batch.removeFiles(written); return { error: 'not_queued' }; }
+
+  const emails = { to: recipients.map((r) => r.email), cc: ccPeople.map((r) => r.email) };
+  try {
+    if (save_default && customer) await prisma.account.update({ where: { id: customer.id }, data: { invoice_email_defaults: recipients.map((r) => ({ email: r.email, name: r.name || null })) } });
+    const { org_group_id: groupId } = await prisma.groupInvoice.findUnique({ where: { id: list[0].id }, select: { org_group_id: true } });
+    await prisma.walletAudit.createMany({ data: list.map((inv) => ({ org_group_id: groupId, entity_type: 'invoice', entity_id: inv.id, action: 'emailed', after: { ...emails, subject: mailSubject, format, outbox_id: row.id }, actor_id: user.id })) });
+  } catch (err) {
+    logger.error('group_invoice_email_log_failed', { invoice_id: list[0].id, err });
+  }
+  return { queued: 1, invoices: list.length, ...emails };
+}
+
+module.exports = { preview, send, previewMany, sendMany };

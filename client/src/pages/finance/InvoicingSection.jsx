@@ -17,6 +17,7 @@ import SearchableSelect from '../../components/ui/SearchableSelect.jsx';
 import InvoiceCollectionDrawer from '../../components/payments/InvoiceCollectionDrawer.jsx';
 import UndoReasonModal from '../../components/payments/UndoReasonModal.jsx';
 import EmailComposeModal from '../../components/EmailComposeModal.jsx';
+import EmailInvoicesModal from '../../components/EmailInvoicesModal.jsx';
 import { cancelledInvoiceColumns } from '../analytics/ClientInvoices.jsx';
 
 // The customer an invoice is for: the one printed on a combined invoice, else the project's client.
@@ -231,6 +232,7 @@ export default function InvoicingSection() {
   const followupDueCount = useMemo(() => rows.filter((r) => r.followup_due).length, [rows]);
 
   const [selected, setSelected] = useState([]);
+  const [emailMany, setEmailMany] = useState(null); // the ids going in one email
   function downloadSelected() {
     const ids = shown.filter((r) => selected.includes(r.id)).map((r) => r.id);
     if (!ids.length) return;
@@ -270,6 +272,7 @@ export default function InvoicingSection() {
   return (
     <div className="space-y-3">
       {paymentDialog.dialog}
+      <EmailInvoicesModal ids={emailMany} base="/billing" onClose={() => setEmailMany(null)} onSent={() => { setSelected([]); load(); }} />
       <EmailComposeModal
         open={Boolean(emailFor)}
         onClose={() => setEmailFor(null)}
@@ -370,7 +373,7 @@ export default function InvoicingSection() {
       ) : !loading && rows.length === 0 ? (
         <EmptyState title="No invoices yet" description="Compute revenue for a period, then generate an invoice for a project." />
       ) : (
-        <DataTable columns={columns} rows={shown} loading={loading} emptyLabel={anyFilter ? 'No invoices match these filters.' : 'No invoices.'} selectable selectedIds={selected} onSelectionChange={setSelected} actions={[{ key: 'pdf', label: `Download ${selected.length} as one PDF`, onClick: downloadSelected }]} />
+        <DataTable columns={columns} rows={shown} loading={loading} emptyLabel={anyFilter ? 'No invoices match these filters.' : 'No invoices.'} selectable selectedIds={selected} onSelectionChange={setSelected} actions={[{ key: 'pdf', label: `Download ${selected.length} as one PDF`, onClick: downloadSelected }, { key: 'email', label: `Email ${selected.length} in one mail`, onClick: () => setEmailMany(shown.filter((r) => selected.includes(r.id)).map((r) => r.id)) }]} />
       )}
       <InvoiceCollectionDrawer invoice={chaseFor} title={chaseFor ? `Follow-up: ${chaseFor.invoice_number || 'invoice'}` : ''} basePath={chaseFor ? `/billing/invoices/${chaseFor.id}` : ''} onClose={() => setChaseFor(null)} onChanged={load} />
       <GenerateInvoiceDrawer open={generateOpen} onClose={() => setGenerateOpen(false)} onSubmit={generate} />

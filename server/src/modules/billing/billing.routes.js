@@ -97,6 +97,9 @@ const ERRORS = {
   reminder_not_due: [409, 'A payment reminder is for an invoice that has been sent and is not fully paid yet'],
   pdf_too_large: [422, 'The invoice PDF is too large to email (over 3 MB)'],
   not_queued: [500, 'The email could not be queued. Try again'],
+  too_many_invoices: [422, 'Email 10 invoices at most in one mail'],
+  different_customers: [422, 'Pick invoices of one customer only: one email must not carry another customer\'s invoice'],
+  attachments_too_large: [422, 'These invoices are over 3 MB together. Send fewer in one email'],
   already_cancelled: [409, 'This credit note is already cancelled'],
   mixed_currencies: [422, 'This vendor has invoices in more than one currency for that month; pay it from Live Analytics > Vendor payments'],
   nothing_to_pay: [422, 'There is nothing to pay for this vendor and month'],
@@ -808,6 +811,30 @@ router.post(
   canMethod('financials', 'admin'),
   asyncHandler(async (req, res) => {
     const result = await invoiceEmail.send(req.user.org_id, req.user, req.params.id, emailInvoiceSchema.parse(req.body || {}));
+    if (result.error) return failFor(res, result.error, result);
+    return ok(res, result);
+  })
+);
+
+// Several invoices of one customer in one email: separate PDFs or one combined PDF.
+const batchIds = z.array(z.string().uuid()).min(1).max(10);
+const emailManySchema = emailInvoiceSchema.omit({ mode: true, next_followup_date: true, cc_me: true }).extend({ ids: batchIds, format: z.enum(['separate', 'single']).default('separate') });
+router.get(
+  '/invoices-email',
+  requireOrgMembership,
+  canMethod('financials', 'admin'),
+  asyncHandler(async (req, res) => {
+    const result = await invoiceEmail.previewMany(req.user.org_id, req.user, batchIds.parse(String(req.query.ids || '').split(',').filter(Boolean)));
+    if (result.error) return failFor(res, result.error, result);
+    return ok(res, result);
+  })
+);
+router.post(
+  '/invoices-email',
+  requireOrgMembership,
+  canMethod('financials', 'admin'),
+  asyncHandler(async (req, res) => {
+    const result = await invoiceEmail.sendMany(req.user.org_id, req.user, emailManySchema.parse(req.body || {}));
     if (result.error) return failFor(res, result.error, result);
     return ok(res, result);
   })

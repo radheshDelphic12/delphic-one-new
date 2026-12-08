@@ -45,7 +45,7 @@ function defaultHtml({ subject, text, kind }) {
 // one mail thread; an address in To is not repeated in Cc.
 const people = (v) => (Array.isArray(v) ? v : v ? [v] : []).filter((p) => p?.email);
 
-async function enqueue(client, { orgId = null, kind, to, cc, subject, text, html, ics, attachment }) {
+async function enqueue(client, { orgId = null, kind, to, cc, subject, text, html, ics, attachment, attachments }) {
   try {
     const toList = people(to);
     if (!toList.length) return null;
@@ -64,6 +64,7 @@ async function enqueue(client, { orgId = null, kind, to, cc, subject, text, html
         ics: ics || null,
         attachment_path: attachment?.path || null,
         attachment_name: attachment?.name || null,
+        ...(attachments?.length ? { attachments: attachments.map((a) => ({ path: a.path, name: a.name })) } : {}),
       },
     });
   } catch (err) {
@@ -95,6 +96,7 @@ async function processQueue({ limit = 25, transport = getTransport() } = {}) {
       result.skipped += 1;
       continue;
     }
+    const files = [...(row.attachment_path ? [{ path: row.attachment_path, name: row.attachment_name }] : []), ...(Array.isArray(row.attachments) ? row.attachments : [])];
     try {
       await transport.sendMail({
         from: env.notifications.email.from || 'Delphic One <no-reply@delphic.local>',
@@ -104,10 +106,10 @@ async function processQueue({ limit = 25, transport = getTransport() } = {}) {
         text: row.body_text,
         html: row.body_html || undefined,
         icalEvent: row.ics ? { method: methodOf(row.ics), content: row.ics } : undefined,
-        attachments: row.attachment_path ? [{ filename: row.attachment_name || 'attachment', content: fs.readFileSync(row.attachment_path), contentType: mimeOf(row.attachment_name) }] : undefined,
+        attachments: files.length ? files.map((f) => ({ filename: f.name || 'attachment', content: fs.readFileSync(f.path), contentType: mimeOf(f.name) })) : undefined,
       });
-      // the file only had to live until it was sent
-      if (row.attachment_path) fs.promises.unlink(row.attachment_path).catch(() => {});
+      // the files only had to live until it was sent
+      for (const f of files) fs.promises.unlink(f.path).catch(() => {});
       await prisma.emailOutbox.update({
         where: { id: row.id },
         data: { status: 'sent', sent_at: new Date(), attempts: { increment: 1 }, last_error: null },

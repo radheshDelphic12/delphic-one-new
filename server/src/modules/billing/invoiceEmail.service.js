@@ -11,6 +11,7 @@ const invoices = require('./invoices.service');
 const invoicePdf = require('./invoices.pdf');
 const billing = require('./billing.service');
 const followups = require('./invoiceFollowups.service');
+const batch = require('../../lib/email/invoiceBatch');
 
 // "Email invoice" and "Send payment reminder" (Finance > Invoicing): the invoice PDF goes to the customer's contacts in ONE email (everyone
 // is in the same mail thread, a reply-all reaches all) with our own people kept in CC. Sending a draft can mark it sent in the same
@@ -244,4 +245,129 @@ async function send(orgId, user, invoiceId, { mode = 'invoice', to, cc, subject,
   return { queued: 1, to: recipients.map((r) => r.email), cc: ccPeople.map((r) => r.email), marked_sent: markedSent, mark_error: markError, followup_logged: followupLogged, default_saved: defaultSaved };
 }
 
-module.exports = { preview, send, history, MAX_RECIPIENTS, MAX_CC };
+// ---- several invoices of one customer in one email --------------------------------------------------------------------------
+
+/** The chosen invoices, all of ONE customer (a mail must never carry another customer's invoice) and none cancelled. */
+async function loadMany(orgId, ids) {
+  const unique = [...new Set(ids)];
+  if (!unique.length) return { error: 'not_found' };
+  if (unique.length > batch.MAX_INVOICES) return { error: 'too_many_invoices' };
+  const list = [];
+  let customer = null;
+  for (const id of unique) {
+    const got = await load(orgId, id, 'invoice');
+    if (got.error) return got;
+    const of = await customerOf(orgId, got.invoice);
+    if (list.length && of?.id !== customer?.id) return { error: 'different_customers' };
+    customer = of;
+    list.push(got.invoice);
+  }
+  if (!customer && list.length > 1) return { error: 'different_customers' };
+  return { list, customer };
+}
+
+const rowOf = (inv) => {
+  const project = inv.project?.name || inv.line_items?.project?.name || '';
+  const period = inv.period_month && inv.period_year ? `${MONTHS[inv.period_month - 1]} ${inv.period_year}` : '';
+  return { number: label(inv.invoice_number), date: inv.invoice_date || null, due_date: inv.due_date || null, currency: inv.currency, amount: inv.total_amount ?? inv.amount, about: [project, period].filter(Boolean).join(', ') };
+};
+
+const filesFor = (orgId, list, formats) => batch.buildFiles(batch.fileNames(list.map(rowOf)), (i) => invoicePdf.clientInvoicePdf(orgId, list[i]), () => invoicePdf.clientInvoicesPdf(orgId, list), formats);
+
+async function previewMany(orgId, user, ids) {
+  const got = await loadMany(orgId, ids);
+  if (got.error) return got;
+  const { list, customer } = got;
+  const rows = list.map(rowOf);
+  const defaults = defaultList(customer);
+  const contacts = accountContacts(customer);
+  for (const d of defaults) if (!contacts.some((c) => c.email === d.email)) contacts.push({ email: d.email, name: d.name, role: 'Default list' });
+  const orgName = await orgNameOf(orgId);
+  const files = await filesFor(orgId, list);
+  const text = (recipientName) => batch.composeText({ rows, recipientName, sender: user, fromName: orgName });
+  const names = batch.fileNames(rows);
+  return {
+    invoices: rows.map((r, i) => ({ ...r, id: list[i].id, pdf_name: names[i] })),
+    customer: customer ? { id: customer.id, name: customer.name } : null,
+    contacts,
+    default_to: defaults.map((d) => d.email),
+    can_save_default: Boolean(customer),
+    cc_suggestions: await internalPeople(user, customer),
+    subject: batch.subjectFor(rows, orgName),
+    message_default: text('').split('\n')[2],
+    body_text: text(contacts[0]?.name || ''),
+    signature_default: await signatureFor(orgId, user, orgName),
+    bytes: files.bytes,
+    max_bytes: batch.MAX_TOTAL_BYTES,
+    mark_sent_offered: list.some((i) => i.status === 'draft'),
+    history: [],
+  };
+}
+
+async function sendMany(orgId, user, { ids, format = 'separate', to, cc, subject, message, signature, salutation, mark_sent, save_default }) {
+  const got = await loadMany(orgId, ids);
+  if (got.error) return got;
+  const { list, customer } = got;
+  const internal = await internalPeople(user, customer);
+  const nameOf = new Map([...defaultList(customer), ...accountContacts(customer), ...internal].map((c) => [c.email, c.name]));
+  const toClean = cleanRecipients(to, nameOf);
+  if (toClean.error) return toClean;
+  const recipients = toClean.people;
+  if (!recipients.length) return { error: 'no_recipients' };
+  if (recipients.length > MAX_RECIPIENTS) return { error: 'too_many_recipients', max: MAX_RECIPIENTS };
+  const ccClean = cleanRecipients(cc || [], nameOf);
+  if (ccClean.error) return ccClean;
+  const ccPeople = ccClean.people.filter((p) => !recipients.some((r) => r.email === p.email));
+  if (ccPeople.length > MAX_CC) return { error: 'too_many_cc', max: MAX_CC };
+
+  const drafts = mark_sent !== false ? list.filter((i) => i.status === 'draft') : [];
+  for (const d of drafts) {
+    const frozen = await require('../calculations/financialLock').assertOpen(orgId, d.period_month, d.period_year);
+    if (frozen) return frozen;
+  }
+
+  const files = await filesFor(orgId, list, [format]);
+  if (files.bytes[format] > batch.MAX_TOTAL_BYTES) return { error: 'attachments_too_large' };
+  const rows = list.map(rowOf);
+  const orgName = await orgNameOf(orgId);
+  const mailSubject = label(subject) || batch.subjectFor(rows, orgName);
+  const written = batch.writeFiles(files[format]);
+  const row = await enqueue(prisma, {
+    orgId,
+    kind: 'invoice_email',
+    to: recipients,
+    cc: ccPeople,
+    subject: mailSubject,
+    text: applySignature(applySalutation(batch.composeText({ rows, recipientName: greetingName(recipients), message, sender: user, fromName: orgName }), salutation), signature),
+    attachments: written,
+  });
+  if (!row) { batch.removeFiles(written); return { error: 'not_queued' }; }
+
+  // the mail is queued: nothing from here on may turn the send into an error (it would be sent twice)
+  const notMarked = [];
+  for (const d of drafts) {
+    try {
+      const t = await billing.transitionInvoice(orgId, d.id, 'sent', { user });
+      if (t.error) notMarked.push(d.invoice_number || d.id);
+    } catch (err) {
+      notMarked.push(d.invoice_number || d.id);
+      logger.error('invoice_email_mark_sent_failed', { invoice_id: d.id, err });
+    }
+  }
+  const emails = { to: recipients.map((r) => r.email), cc: ccPeople.map((r) => r.email) };
+  try {
+    if (save_default && customer) await prisma.account.update({ where: { id: customer.id }, data: { invoice_email_defaults: recipients.map((r) => ({ email: r.email, name: r.name || null })) } });
+    await prisma.auditLog.createMany({
+      data: list.map((inv) => ({
+        org_id: orgId, actor_id: user.id, action: ACTIONS.invoice, entity_type: 'client_invoice', entity_id: inv.id,
+        reason: `Invoice ${inv.invoice_number || ''} emailed with ${list.length - 1} other(s) to ${emails.to.join(', ')}`.replace(/\s+/g, ' '),
+        snapshot: { mode: 'invoice', format, to: emails.to, cc: emails.cc, subject: mailSubject, invoice_ids: list.map((i) => i.id), outbox_ids: [row.id], marked_sent: drafts.some((d) => d.id === inv.id) },
+      })),
+    });
+  } catch (err) {
+    logger.error('invoice_email_audit_failed', { err });
+  }
+  return { queued: 1, invoices: list.length, ...emails, mark_error: notMarked.length ? notMarked.join(', ') : null };
+}
+
+module.exports = { preview, send, previewMany, sendMany, history, MAX_RECIPIENTS, MAX_CC };

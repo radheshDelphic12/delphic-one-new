@@ -330,3 +330,22 @@ describe('group cash: email an invoice', () => {
     expect((await get(`/invoices/${inv.id}/email`)).status).toBe(409);
   });
 });
+
+describe('group cash: several invoices in one email', () => {
+  test('one buyer\'s invoices go together; another buyer\'s is refused', async () => {
+    await prisma.emailOutbox.deleteMany({ where: { kind: 'invoice_email' } });
+    const first = d(await invoice()).invoice;
+    const second = d(await invoice()).invoice;
+    const foreign = d(await invoice({ buyer_name: 'Another Buyer' })).invoice;
+    const preview = d(await get(`/invoices-email?ids=${first.id},${second.id}`));
+    expect(preview.invoices).toHaveLength(2);
+    expect(preview.body_text).toContain('Total: INR 23,600.00');
+    expect((await post('/invoices-email', { ids: [first.id, foreign.id], to: ['a@acme.example'] })).status).toBe(422);
+    expect((await post('/invoices-email', { ids: [first.id, second.id], to: ['a@acme.example'] }, adminToken)).status).toBe(403);
+    expect((await post('/invoices-email', { ids: [first.id, second.id], to: ['a@acme.example'] })).status).toBe(200);
+    const mails = await prisma.emailOutbox.findMany({ where: { kind: 'invoice_email' } });
+    expect(mails).toHaveLength(1);
+    expect(mails[0].attachments).toHaveLength(2);
+    for (const i of [first, second]) expect(d(await get(`/invoices/${i.id}/email`)).history).toHaveLength(1);
+  });
+});

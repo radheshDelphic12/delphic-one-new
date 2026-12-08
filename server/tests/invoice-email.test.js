@@ -221,3 +221,53 @@ describe('Email invoice to the customer', () => {
     expect(await prisma.auditLog.count({ where: { action: 'invoice_emailed' } })).toBe(0);
   });
 });
+
+describe('Several invoices in one email', () => {
+  const many = (ids, token = ctx.adminToken) => authed(request(app).get(`/api/v1/billing/invoices-email?ids=${ids.join(',')}`), token);
+  const sendMany = (body, token = ctx.adminToken) => authed(request(app).post('/api/v1/billing/invoices-email'), token).send(body);
+
+  async function secondInvoice() {
+    const copy = await prisma.clientInvoice.findUnique({ where: { id: invoice.id } });
+    const { id, created_at, updated_at, ...rest } = copy;
+    return prisma.clientInvoice.create({ data: { ...rest, period_month: 7, invoice_number: 'MII/2026/07', line_items: rest.line_items ?? undefined } });
+  }
+
+  test('one mail lists them all and carries a PDF for each, or one combined PDF; every invoice records it', async () => {
+    const second = await secondInvoice();
+    const ids = [invoice.id, second.id];
+    const preview = (await many(ids)).body.data;
+    expect(preview.invoices.map((i) => i.pdf_name)).toEqual(['MII-2026-08.pdf', 'MII-2026-07.pdf']);
+    expect(preview.subject).toBe('Invoices MII/2026/08, MII/2026/07 from Delphic');
+    expect(preview.body_text).toContain('Please find attached 2 invoices.');
+    expect(preview.body_text).toContain('Total: INR 1,00,000.00');
+    expect(preview.bytes.separate).toBeGreaterThan(0);
+    expect(preview.bytes.single).toBeLessThan(preview.max_bytes);
+
+    const res = await sendMany({ ids, to: ['meera@miicare.test'] });
+    expect(res.status).toBe(200);
+    const [row] = await prisma.emailOutbox.findMany({ where: { kind: 'invoice_email' } });
+    expect(row.attachments.map((a) => a.name)).toEqual(['MII-2026-08.pdf', 'MII-2026-07.pdf']);
+    const mails = [];
+    await outbox.processQueue({ transport: { sendMail: async (m) => mails.push(m) } });
+    expect(mails).toHaveLength(1);
+    expect(mails[0].attachments).toHaveLength(2);
+    expect(mails[0].attachments.every((a) => a.content.slice(0, 4).toString() === '%PDF')).toBe(true);
+    expect((await prisma.clientInvoice.findMany({ where: { id: { in: ids } } })).map((i) => i.status)).toEqual(['sent', 'sent']);
+    for (const id of ids) expect((await authed(request(app).get(`/api/v1/billing/invoices/${id}/email`), ctx.adminToken)).body.data.history).toHaveLength(1);
+
+    expect((await sendMany({ ids, to: ['meera@miicare.test'], format: 'single' })).status).toBe(200);
+    const single = await prisma.emailOutbox.findFirst({ where: { kind: 'invoice_email', status: 'queued' } });
+    expect(single.attachments.map((a) => a.name)).toEqual(['invoices.pdf']);
+  });
+
+  test('another customer\'s invoice can never go in the same mail, and only finance may send', async () => {
+    const other = await prisma.account.create({ data: { type: 'client', name: 'Someone Else', stage: 'active', owner_id: ctx.adminUser.id, org_id: ctx.org.id, industry: 'IT' } });
+    const foreign = await secondInvoice();
+    await prisma.clientInvoice.update({ where: { id: foreign.id }, data: { client_account_id: other.id } });
+    const ids = [invoice.id, foreign.id];
+    expect((await many(ids)).status).toBe(422);
+    expect((await sendMany({ ids, to: ['meera@miicare.test'] })).status).toBe(422);
+    expect((await sendMany({ ids: [invoice.id], to: ['meera@miicare.test'] }, ctx.empToken)).status).toBe(403);
+    expect(await prisma.emailOutbox.count({ where: { kind: 'invoice_email' } })).toBe(0);
+  });
+});

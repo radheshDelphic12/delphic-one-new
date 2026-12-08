@@ -190,10 +190,13 @@ group.get('/invoices/:id/pdf', A(async (req, res) => {
   return res.send(await invoicePdf.invoicePdf(inv));
 }));
 // Email the invoice PDF to the buyer. GET: their contacts, who is kept in CC, the exact text and earlier emails; POST: send one email.
-const EMAIL_ERRORS = { not_found: [404, 'Invoice not found'], invoice_cancelled: [409, 'A cancelled invoice cannot be emailed'], bad_email: [422, 'One of the email addresses is not valid'], no_recipients: [422, 'Add who the email goes to'], too_many_recipients: [422, 'Send to 6 people at most'], too_many_cc: [422, 'Keep 10 people in CC at most'], pdf_too_large: [422, 'The invoice PDF is too large to email'], not_queued: [500, 'The email could not be queued'] };
+const EMAIL_ERRORS = { not_found: [404, 'Invoice not found'], invoice_cancelled: [409, 'A cancelled invoice cannot be emailed'], bad_email: [422, 'One of the email addresses is not valid'], no_recipients: [422, 'Add who the email goes to'], too_many_recipients: [422, 'Send to 6 people at most'], too_many_cc: [422, 'Keep 10 people in CC at most'], pdf_too_large: [422, 'The invoice PDF is too large to email'], not_queued: [500, 'The email could not be queued'], too_many_invoices: [422, 'Email 10 invoices at most in one mail'], different_customers: [422, 'Pick invoices of one buyer from one company only: one email must not carry another buyer\'s invoice'], attachments_too_large: [422, 'These invoices are over 3 MB together. Send fewer in one email'] };
 const emailed = (res, r) => (r.error ? fail(res, ...(EMAIL_ERRORS[r.error] || [400, 'Bad request'])) : ok(res, r));
 const emailAddresses = z.array(z.string().trim().max(200));
 const emailBody = z.object({ to: emailAddresses.min(1).max(10), cc: emailAddresses.max(15).optional(), subject: z.string().trim().max(200).optional(), message: z.string().trim().max(2000).optional(), signature: z.string().max(800).optional(), salutation: z.string().max(200).optional(), save_default: z.boolean().optional() });
+const batchIds = z.array(z.string().uuid()).min(1).max(10);
+group.get('/invoices-email', A(async (req, res) => emailed(res, await invoiceEmail.previewMany(gids(req), req.user, batchIds.parse(String(req.query.ids || '').split(',').filter(Boolean))))));
+group.post('/invoices-email', A(async (req, res) => emailed(res, await invoiceEmail.sendMany(gids(req), req.user, emailBody.extend({ ids: batchIds, format: z.enum(['separate', 'single']).default('separate') }).parse(req.body || {})))));
 group.get('/invoices/:id/email', A(async (req, res) => emailed(res, await invoiceEmail.preview(gids(req), req.user, req.params.id))));
 group.post('/invoices/:id/email', A(async (req, res) => emailed(res, await invoiceEmail.send(gids(req), req.user, req.params.id, emailBody.parse(req.body || {})))));
 group.post('/invoices/pdf', A(async (req, res) => {
