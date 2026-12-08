@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Ban, Download, FileText, Pencil, Plus, Trash2 } from 'lucide-react';
+import { Ban, Download, FileText, Mail, Pencil, Plus, Trash2 } from 'lucide-react';
 import apiClient from '../../lib/apiClient.js';
 import { downloadFile, downloadFilePost } from '../../lib/downloadFile.js';
 import useLiveData from '../../lib/useLiveData.js';
@@ -14,6 +14,7 @@ import Skeleton from '../../components/ui/Skeleton.jsx';
 import InvoiceCollectionDrawer from '../../components/payments/InvoiceCollectionDrawer.jsx';
 import { confirmAction } from '../../lib/confirmAction.js';
 import DateShortcuts from '../../components/ui/DateShortcuts.jsx';
+import EmailComposeModal from '../../components/EmailComposeModal.jsx';
 
 const inputCls = 'mt-1 w-full rounded-xl border border-tertiary-200 px-3 py-2 text-sm focus:border-primary-500 focus:outline-none focus:ring-2 focus:ring-primary-100';
 const labelCls = 'block text-xs font-medium text-tertiary-600';
@@ -224,6 +225,7 @@ function InvoiceDrawer({ id, onClose, onChanged }) {
   const [editOpen, setEditOpen] = useState(false);
   const [editPay, setEditPay] = useState(null);
   const [chaseOpen, setChaseOpen] = useState(false);
+  const [emailOpen, setEmailOpen] = useState(false);
   const meta = useLiveData(() => api('/options'), { deps: [] });
   const entityList = useLiveData(() => api('/entities'), { deps: [] });
   useEffect(() => { if (inv) setPay((c) => ({ ...c, amount: inv.balance })); }, [inv?.balance]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -242,6 +244,7 @@ function InvoiceDrawer({ id, onClose, onChanged }) {
             {inv.payment_status !== 'cancelled' && inv.payment_status !== 'paid' && <button type="button" className="btn-secondary ml-auto inline-flex items-center gap-1" data-testid="group-invoice-followup" onClick={() => setChaseOpen(true)}>Follow-up{inv.followup_count ? ` (${inv.followup_count})` : ''}</button>}
             {inv.payment_status !== 'cancelled' && <button type="button" className={`btn-secondary ${inv.payment_status === 'paid' ? 'ml-auto ' : ''}inline-flex items-center gap-1`} onClick={() => setEditOpen(true)}><Pencil className="h-4 w-4" />Edit</button>}
             <button type="button" className="btn-secondary inline-flex items-center gap-1" onClick={() => downloadFile(`/group-cash/invoices/${id}/pdf`, undefined, `${inv.number.replace(/[^A-Za-z0-9._-]+/g, '-')}.pdf`).catch((e) => pushError(apiErrorMessage(e, 'Could not download'), 'Download failed'))}><Download className="h-4 w-4" />PDF</button>
+            {inv.payment_status !== 'cancelled' && <button type="button" className="btn-secondary inline-flex items-center gap-1" data-testid="group-invoice-email" onClick={() => setEmailOpen(true)}><Mail className="h-4 w-4" />Email invoice</button>}
           </div>
           <div className="overflow-x-auto rounded-xl border border-tertiary-100">
             <table className="min-w-full text-sm">
@@ -285,6 +288,20 @@ function InvoiceDrawer({ id, onClose, onChanged }) {
           {inv.cancelled_reason && <p className="text-xs text-tertiary-500">Cancelled: {inv.cancelled_reason}</p>}
         </div>
       )}
+      <EmailComposeModal
+        open={emailOpen}
+        onClose={() => setEmailOpen(false)}
+        title={`Email invoice${inv ? ` ${inv.number}` : ''}`}
+        previewUrl={`/group-cash/invoices/${id}/email`}
+        sendUrl={`/group-cash/invoices/${id}/email`}
+        renderTop={(d) => (
+          <div className="rounded-lg border border-tertiary-100 bg-tertiary-50/60 px-3 py-2 text-xs text-tertiary-700">
+            <p className="font-semibold text-tertiary-900">{d.invoice.number} · {d.customer.name}</p>
+            <p className="mt-0.5">{formatMoney(d.invoice.total_amount, d.invoice.currency)}{d.invoice.due_date ? ` · due ${d.invoice.due_date}` : ''} · the PDF <b>{d.pdf_name}</b> is attached</p>
+          </div>
+        )}
+        attachment={(d) => ({ url: `/group-cash/invoices/${id}/pdf`, name: d.pdf_name })}
+      />
       <InvoiceCollectionDrawer invoice={chaseOpen ? inv : null} title={inv ? `Follow-up: ${inv.number}` : ''} basePath={`/group-cash/invoices/${id}`} canSetDueDate={false} onClose={() => setChaseOpen(false)} onChanged={() => { data.refresh(); onChanged(); }} />
       <NewInvoiceDrawer open={editOpen} invoice={inv} options={meta.data} entities={entityList.data || []} onClose={() => setEditOpen(false)} onSaved={() => { data.refresh(); onChanged(); }} />
       <Drawer open={Boolean(editPay)} onClose={() => setEditPay(null)} size="sm" tone="edit" title="Edit payment">

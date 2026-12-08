@@ -302,3 +302,31 @@ describe('group cash: invoices', () => {
   });
 });
 
+
+describe('group cash: email an invoice', () => {
+  test('the buyer\'s contacts are offered, one mail goes with the PDF, it is in the history; only the group superadmin; a cancelled one is refused', async () => {
+    await prisma.emailOutbox.deleteMany({ where: { kind: 'invoice_email' } });
+    const user = await prisma.user.findFirst({ where: { is_group_superadmin: true } });
+    const account = await prisma.account.create({ data: { org_id: org.id, type: 'client', name: 'Acme Pvt Ltd', stage: 'active', owner_id: user.id, origin_owner_id: user.id, poc_name: 'Priya', poc_email: 'priya@acme.example' } });
+    const inv = d(await invoice()).invoice;
+    const preview = d(await get(`/invoices/${inv.id}/email`));
+    expect(preview.contacts.map((c) => c.email)).toEqual(['priya@acme.example']);
+    expect(preview.subject).toBe(`Invoice ${inv.number} from Delphic Global`);
+    expect(preview.body_text).toMatch(/^Dear Priya,/);
+    expect(preview.history).toEqual([]);
+
+    expect((await post(`/invoices/${inv.id}/email`, { to: ['not-an-address'] })).status).toBe(422);
+    expect((await post(`/invoices/${inv.id}/email`, { to: ['priya@acme.example'] }, adminToken)).status).toBe(403);
+    const sent = await post(`/invoices/${inv.id}/email`, { to: ['priya@acme.example'], cc: ['accounts@delphic.example'], save_default: true });
+    expect(sent.status).toBe(200);
+    const mails = await prisma.emailOutbox.findMany({ where: { kind: 'invoice_email' } });
+    expect(mails).toHaveLength(1);
+    expect(mails[0]).toMatchObject({ to_email: 'priya@acme.example', cc_email: 'accounts@delphic.example' });
+    expect(mails[0].attachment_name).toMatch(/\.pdf$/);
+    expect(d(await get(`/invoices/${inv.id}/email`)).history).toHaveLength(1);
+    expect((await prisma.account.findUnique({ where: { id: account.id } })).invoice_email_defaults).toEqual([{ email: 'priya@acme.example', name: 'Priya' }]);
+
+    await post(`/invoices/${inv.id}/cancel`, { reason: 'Wrong amount' });
+    expect((await get(`/invoices/${inv.id}/email`)).status).toBe(409);
+  });
+});

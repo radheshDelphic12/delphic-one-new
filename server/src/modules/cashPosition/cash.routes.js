@@ -16,6 +16,7 @@ const hooks = require('./cash.hooks');
 const invoices = require('../groupInvoices/invoices.service');
 const invoicePdf = require('../groupInvoices/invoices.pdf');
 const iv = require('../groupInvoices/invoices.validation');
+const invoiceEmail = require('../groupInvoices/invoiceEmail.service');
 
 // Group cash API. Everything that changes or shows a whole bank account is for the group superadmin only
 // (/api/v1/group-cash); a workspace admin gets a read-only view of the wallets their own workspace owns (/api/v1/wallets).
@@ -188,6 +189,13 @@ group.get('/invoices/:id/pdf', A(async (req, res) => {
   res.set({ 'Content-Type': 'application/pdf', 'Content-Disposition': `attachment; filename="${inv.number.replace(/[^A-Za-z0-9._-]+/g, '-')}.pdf"`, 'Cache-Control': 'private, no-store' });
   return res.send(await invoicePdf.invoicePdf(inv));
 }));
+// Email the invoice PDF to the buyer. GET: their contacts, who is kept in CC, the exact text and earlier emails; POST: send one email.
+const EMAIL_ERRORS = { not_found: [404, 'Invoice not found'], invoice_cancelled: [409, 'A cancelled invoice cannot be emailed'], bad_email: [422, 'One of the email addresses is not valid'], no_recipients: [422, 'Add who the email goes to'], too_many_recipients: [422, 'Send to 6 people at most'], too_many_cc: [422, 'Keep 10 people in CC at most'], pdf_too_large: [422, 'The invoice PDF is too large to email'], not_queued: [500, 'The email could not be queued'] };
+const emailed = (res, r) => (r.error ? fail(res, ...(EMAIL_ERRORS[r.error] || [400, 'Bad request'])) : ok(res, r));
+const emailAddresses = z.array(z.string().trim().max(200));
+const emailBody = z.object({ to: emailAddresses.min(1).max(10), cc: emailAddresses.max(15).optional(), subject: z.string().trim().max(200).optional(), message: z.string().trim().max(2000).optional(), signature: z.string().max(800).optional(), salutation: z.string().max(200).optional(), save_default: z.boolean().optional() });
+group.get('/invoices/:id/email', A(async (req, res) => emailed(res, await invoiceEmail.preview(gids(req), req.user, req.params.id))));
+group.post('/invoices/:id/email', A(async (req, res) => emailed(res, await invoiceEmail.send(gids(req), req.user, req.params.id, emailBody.parse(req.body || {})))));
 group.post('/invoices/pdf', A(async (req, res) => {
   const ids = z.object({ ids: z.array(z.string().uuid()).min(1).max(100) }).parse(req.body).ids;
   const found = [];
