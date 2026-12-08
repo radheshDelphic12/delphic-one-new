@@ -28,3 +28,9 @@ Rules: a view-only person cannot sign and a signer cannot press "seen" (clear me
 ## Open
 - A view step cannot be skipped by the sender once the turn is on it (cancel and resend, or the person presses Seen / Send back). A "skip this person" button can be added if HR needs it.
 - No reminder emails for a request that waits long (the list marks it "waiting for more than 2 weeks").
+
+## Who can act on a document (2026-12-08)
+
+- Anyone it is sent to can open it, sign it or confirm it, and keep their own signature, even without access to People > Documents. They see only their own requests, under **Sign documents** in the menu (`/sign-documents`; the email links there).
+- The company stamp stays with people who have Documents access.
+- Signature and stamp pictures up to 600 KB can be saved (they were refused above about 75 KB).

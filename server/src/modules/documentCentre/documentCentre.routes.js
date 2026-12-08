@@ -19,6 +19,10 @@ const mayView = canAny(['documents.view', 'documents.sign'], 'admin');
 const mayUpload = can('documents.upload', 'admin');
 const maySign = can('documents.sign', 'admin');
 const mayManage = can('documents.manage', 'admin');
+// The person a document was sent to may open it and do their step, whatever their role: the service lets only the people of a request read
+// it, only the person whose turn it is sign / confirm / decline, and lists only their own. Their signature is theirs alone.
+const named = (req, res, next) => next();
+const seesStamp = (user) => ['documents.view', 'documents.sign'].some((k) => { const d = decide(user, k); return d === null || d === undefined ? user.role === 'admin' : d; });
 
 const ERRORS = {
   not_found: [404, 'Not found'],
@@ -39,6 +43,7 @@ const ERRORS = {
   signer_has_no_signature: [422, 'Save your signature first (My signature, above)'],
   file_removed: [410, 'The original file was cleaned up to save space'],
   no_signature: [409, 'Add your signature first (Documents > Sign > My signature)'],
+  stamp_not_allowed: [403, 'Only people with access to Documents can place the company stamp'],
   no_stamp: [409, 'The company stamp is not set up yet (Documents > Sign documents > Company stamp)'],
   bad_page: [422, 'A signature is placed on a page that does not exist'],
   not_signed: [409, 'This document is not signed yet'],
@@ -69,13 +74,13 @@ router.delete('/requirements/:id', mayManage, asyncHandler(async (req, res) => {
 }));
 
 // ---- signatures ----------------------------------------------------------------------------------------------------------
-router.get('/signatures/me', maySign, asyncHandler(async (req, res) => ok(res, await service.mySignature(req.user.org_id, req.user.id))));
-router.put('/signatures/me', maySign, asyncHandler(async (req, res) => {
+router.get('/signatures/me', named, asyncHandler(async (req, res) => ok(res, await service.mySignature(req.user.org_id, req.user.id))));
+router.put('/signatures/me', named, asyncHandler(async (req, res) => {
   const { image } = z.object({ image: z.string().max(900000) }).parse(req.body || {});
   const r = await service.setMySignature(req.user.org_id, req.user.id, image);
   return r.error ? problem(res, r) : ok(res, r);
 }));
-router.delete('/signatures/me', maySign, asyncHandler(async (req, res) => ok(res, await service.clearMySignature(req.user.org_id, req.user.id))));
+router.delete('/signatures/me', named, asyncHandler(async (req, res) => ok(res, await service.clearMySignature(req.user.org_id, req.user.id))));
 router.get('/signers', mayView, asyncHandler(async (req, res) => ok(res, await service.listSigners(req.user.org_id, { all: req.query.all === '1' }))));
 
 // ---- signing requests ----------------------------------------------------------------------------------------------------
@@ -90,7 +95,7 @@ const upload = multer({
 });
 const removeUploaded = (file) => { if (file?.path) { try { fs.unlinkSync(file.path); } catch { /* already gone */ } } };
 
-router.get('/sign-requests', mayView, asyncHandler(async (req, res) => {
+router.get('/sign-requests', named, asyncHandler(async (req, res) => {
   const q = z.object({ status: z.enum(['pending', 'signed', 'declined', 'cancelled']).optional(), scope: z.enum(['to_sign', 'mine', 'all']).default('mine') }).parse(req.query);
   return ok(res, await service.listRequests(req.user.org_id, req.user, { ...q, decide }));
 }));
@@ -104,26 +109,26 @@ router.post('/sign-requests', mayUpload, (req, res, next) => upload.single('file
   if (r.error) { removeUploaded(req.file); return req.file || r.error !== 'file_required' ? problem(res, r) : fail(res, 422, 'Choose a PDF file (only PDF can be signed)'); }
   return created(res, r.request);
 }));
-router.get('/sign-requests/:id/original', mayView, asyncHandler(async (req, res) => {
+router.get('/sign-requests/:id/original', named, asyncHandler(async (req, res) => {
   const r = await service.originalFile(req.user.org_id, req.user, z.string().uuid().parse(req.params.id), decide);
   if (r.error) return problem(res, r);
   res.set({ 'Cache-Control': 'private, no-store' });
   return res.download(r.path, r.name);
 }));
-router.get('/sign-requests/:id/current', mayView, asyncHandler(async (req, res) => {
+router.get('/sign-requests/:id/current', named, asyncHandler(async (req, res) => {
   const r = await service.currentFile(req.user.org_id, req.user, z.string().uuid().parse(req.params.id), decide);
   if (r.error) return problem(res, r);
   res.set({ 'Cache-Control': 'private, no-store' });
   return res.download(r.path, r.name);
 }));
-router.get('/sign-requests/:id/signed', mayView, asyncHandler(async (req, res) => {
+router.get('/sign-requests/:id/signed', named, asyncHandler(async (req, res) => {
   const r = await service.signedFile(req.user.org_id, req.user, z.string().uuid().parse(req.params.id), decide);
   if (r.error) return problem(res, r);
   res.set({ 'Cache-Control': 'private, no-store' });
   return res.download(r.path, r.name);
 }));
-router.post('/sign-requests/:id/sign', maySign, asyncHandler(async (req, res) => {
-  const r = await service.sign(req.user.org_id, req.user, z.string().uuid().parse(req.params.id), service.signBody.parse(req.body || {}));
+router.post('/sign-requests/:id/sign', named, asyncHandler(async (req, res) => {
+  const r = await service.sign(req.user.org_id, req.user, z.string().uuid().parse(req.params.id), service.signBody.parse(req.body || {}), { mayStamp: seesStamp(req.user) });
   return r.error ? problem(res, r) : ok(res, r.request);
 }));
 // a letter sent from People > Letters: signed in its signature block and emailed, in one click
@@ -131,11 +136,11 @@ router.post('/sign-requests/:id/sign-and-send', maySign, asyncHandler(async (req
   const r = await require('../letters/letterSend.service').signAndSend(req.user.org_id, req.user, z.string().uuid().parse(req.params.id));
   return r.error ? problem(res, r) : ok(res, r);
 }));
-router.post('/sign-requests/:id/seen', maySign, asyncHandler(async (req, res) => {
+router.post('/sign-requests/:id/seen', named, asyncHandler(async (req, res) => {
   const r = await service.seen(req.user.org_id, req.user, z.string().uuid().parse(req.params.id));
   return r.error ? problem(res, r) : ok(res, r.request);
 }));
-router.post('/sign-requests/:id/decline', maySign, asyncHandler(async (req, res) => {
+router.post('/sign-requests/:id/decline', named, asyncHandler(async (req, res) => {
   const { reason } = z.object({ reason: z.string().trim().min(3, 'Say why').max(500) }).parse(req.body || {});
   const r = await service.decline(req.user.org_id, req.user, z.string().uuid().parse(req.params.id), reason);
   return r.error ? problem(res, r) : ok(res, r.request);

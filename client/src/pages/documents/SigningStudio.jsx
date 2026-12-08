@@ -21,7 +21,7 @@ async function loadPdfjs() {
  * The signing page: the PDF page by page, with the signer's own signature in a tray. Drag it onto the page (or press "Add to this page"),
  * move it where it belongs, make it bigger or smaller, then "Sign and finish". Nothing is changed in the original: a signed copy is made.
  */
-export default function SigningStudio({ request, signature, stamp = null, onClose, onDone }) {
+export default function SigningStudio({ request, signature, stamp = null, canStamp = true, onClose, onDone }) {
   const { pushError, pushSuccess } = useAlerts();
   const [pdf, setPdf] = useState(null);
   const [pageNo, setPageNo] = useState(1);
@@ -243,7 +243,7 @@ export default function SigningStudio({ request, signature, stamp = null, onClos
               </div>
               <button type="button" className="btn-secondary mt-2 w-full" disabled={signed || !pdf} data-testid="add-stamp" onClick={() => add(pageNo, 0.45, 0.85, 'stamp')}>Stamp this page</button>
             </div>
-          ) : <p className="rounded-xl border border-tertiary-100 bg-white p-3 text-[11px] text-tertiary-500">No company stamp is set up. A document admin adds it under Sign documents &gt; Company stamp.</p>}
+          ) : canStamp ? <p className="rounded-xl border border-tertiary-100 bg-white p-3 text-[11px] text-tertiary-500">No company stamp is set up. A document admin adds it under Sign documents &gt; Company stamp.</p> : null}
           {current && (
             <div className="rounded-xl border border-tertiary-100 bg-white p-3" data-testid="placement-controls">
               <p className="text-xs font-semibold text-tertiary-700">Selected {current.kind === 'stamp' ? 'stamp' : 'signature'} (page {current.page})</p>

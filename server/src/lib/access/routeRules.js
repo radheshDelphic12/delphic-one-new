@@ -142,8 +142,11 @@ const RULES = [
 
   // Document Centre: what is on file for clients, vendors and employees, signing, and storage. Signing is by the signer only (the service checks who).
   [/^\/document-centre\/stamp$/, { GET: ['documents.view', 'documents.sign'], '*': 'documents.manage' }],
-  [/^\/document-centre\/signatures\/me(\/|$)/, 'documents.sign'],
-  [/^\/document-centre\/sign-requests\/[^/]+\/(sign|sign-and-send|decline)$/, 'documents.sign'],
+  // a document sent to someone is theirs to open and act on; the service keeps each request to its own people
+  [/^\/document-centre\/signatures\/me(\/|$)/, 'open'],
+  [/^\/document-centre\/sign-requests\/[^/]+\/(sign|seen|decline|original|current|signed)$/, 'open'],
+  [/^\/document-centre\/sign-requests\/[^/]+\/sign-and-send$/, 'documents.sign'],
+  [/^\/document-centre\/sign-requests$/, { GET: 'open', '*': 'documents.upload' }],
   [/^\/document-centre\/sign-requests(\/|$)/, { GET: ['documents.view', 'documents.sign'], '*': 'documents.upload' }],
   [/^\/document-centre\/signers$/, ['documents.view', 'documents.upload', 'documents.sign']],
   [/^\/document-centre\/(requirements|cleanup)(\/|$)/, { GET: 'documents.view', '*': 'documents.manage' }],

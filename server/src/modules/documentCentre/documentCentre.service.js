@@ -400,7 +400,7 @@ async function resolveEntity(orgId, entityType, entityId) {
 /** `file` is what multer saved (path, originalname, size). The caller removes it when this returns an error. */
 // ---- emails: the signer is told a document waits for them; the person who sent it is told it was signed, declined or cancelled.
 // Queued through the email outbox (never fails the action); a person without an email address simply gets none.
-const appLink = () => `${env.corsOrigin.replace(/\/$/, '')}/people?section=documents&doc=sign`;
+const appLink = () => `${env.corsOrigin.replace(/\/$/, '')}/sign-documents`;
 async function mailSigning(orgId, toUserId, subject, lines) {
   try {
     if (!toUserId) return;
@@ -414,8 +414,8 @@ async function mailSigning(orgId, toUserId, subject, lines) {
 async function mailTurn(orgId, r, step, fromName, entityName) {
   const about = `"${r.title}"${entityName || r.entity_name ? ` (${entityName || r.entity_name})` : ''}`;
   const note = r.note ? [`Note: ${r.note}`] : [];
-  if (step.role === 'view') return mailSigning(orgId, step.user_id, `Please review: ${r.title}`, [`${fromName || 'A colleague'} sent ${about} for you to read and confirm.`, ...note, 'Open Documents > Sign documents, read it and press "I have seen it" so the next person can go ahead.']);
-  return mailSigning(orgId, step.user_id, `Please sign: ${r.title}`, [`${fromName || 'A colleague'} asked you to sign ${about}.`, ...note, 'Open Documents > Sign documents, place your signature and finish.']);
+  if (step.role === 'view') return mailSigning(orgId, step.user_id, `Please review: ${r.title}`, [`${fromName || 'A colleague'} sent ${about} for you to read and confirm.`, ...note, 'Open Sign documents, read it and press "I have seen it" so the next person can go ahead.']);
+  return mailSigning(orgId, step.user_id, `Please sign: ${r.title}`, [`${fromName || 'A colleague'} asked you to sign ${about}.`, ...note, 'Open Sign documents, place your signature and finish.']);
 }
 
 async function createRequest(orgId, user, meta, file) {
@@ -496,7 +496,8 @@ async function signedFile(orgId, user, id, decide) {
 }
 
 /** Put the signer's signature on the PDF at the places they chose (fractions of the page, from the top-left), with a small line saying who and when. */
-async function sign(orgId, user, id, body) {
+async function sign(orgId, user, id, body, { mayStamp = true } = {}) {
+  if (!mayStamp && body.placements.some((p) => p.kind === 'stamp')) return { error: 'stamp_not_allowed' };
   const r = await loadRequest(orgId, id);
   if (!r) return { error: 'not_found' };
   if (r.signer_user_id !== user.id) return { error: 'not_the_signer' };

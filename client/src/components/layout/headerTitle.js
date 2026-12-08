@@ -154,6 +154,7 @@ export function headerTitleForPath(pathname, user) {
   if (pathname.startsWith('/projects')) return 'Self Projects';
   if (/^\/people\/[^/]+$/.test(pathname)) return 'Employee profile';
   if (pathname.startsWith('/people')) return 'People';
+  if (pathname.startsWith('/sign-documents')) return 'Sign documents';
   if (pathname.startsWith('/attendance')) return 'Time & Attendance';
   return user?.active_org?.name || 'Workspace';
 }
@@ -198,6 +199,7 @@ export function headerSubtitleForPath(pathname, user) {
   if (/^\/projects\/[^/]+$/.test(pathname)) return 'Finance, legal and site documents, and contracts for this project.';
   if (pathname.startsWith('/projects')) return 'Self projects: finance, legal and site documents, and contracts.';
   if (/^\/people\/[^/]+$/.test(pathname)) return 'Employee directory, organization details, and reporting context.';
+  if (pathname.startsWith('/sign-documents')) return 'Documents sent to you to sign or read.';
   if (pathname.startsWith('/people')) {
     return 'Directory, org chart, users, and HR settings in one place.';
   }

@@ -391,6 +391,48 @@ describe('signing', () => {
     expect((await prisma.signatureRequest.findUnique({ where: { id: half.id } })).signed_path).toBeNull();
   });
 
+  test('a photo of a signature or stamp bigger than 100 KB can be saved', async () => {
+    const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(300 * 1024, 7)]);
+    const image = `data:image/png;base64,${png.toString('base64')}`;
+    expect((await authed(request(app).put(`${D}/signatures/me`), signerToken).send({ image })).status).toBe(200);
+    expect((await authed(request(app).put(`${D}/stamp`), adminToken).send({ image })).status).toBe(200);
+    const tooBig = `data:image/png;base64,${Buffer.concat([png, Buffer.alloc(400 * 1024, 7)]).toString('base64')}`;
+    expect((await authed(request(app).put(`${D}/signatures/me`), signerToken).send({ image: tooBig })).status).toBe(422);
+  });
+
+  test('someone without Documents access opens, confirms and signs what was sent to them, and nothing else', async () => {
+    const person = async (name) => {
+      const u = await createUser({ role: 'employee', name, withOrg: false });
+      await createOrgMembership(u.id, org.id, { role: 'employee' });
+      return { ...u, token: (await loginAs(u)).access_token };
+    };
+    const reader = await person('Reader');
+    const writer = await person('Writer');
+    const outsider = await person('Outsider');
+    await authed(request(app).put(`${D}/stamp`), adminToken).send({ image: PNG });
+    const made = await authed(request(app).post(`${D}/sign-requests`), adminToken).field('title', 'For staff')
+      .field('steps', JSON.stringify([{ user_id: reader.id, role: 'view' }, { user_id: writer.id, role: 'sign' }])).attach('file', await pdfBytes(1), 'staff.pdf');
+    expect(made.status).toBe(201);
+    const id = made.body.data.id;
+    const place = { placements: [{ page: 1, x: 0.1, y: 0.8, width: 0.2 }] };
+
+    expect((await get('/sign-requests', { scope: 'to_sign' }, reader.token)).body.data.map((r) => r.id)).toEqual([id]);
+    expect((await get(`/sign-requests/${id}/current`, {}, reader.token)).status).toBe(200);
+    expect((await post(`/sign-requests/${id}/seen`, {}, reader.token)).status).toBe(200);
+    expect((await authed(request(app).put(`${D}/signatures/me`), writer.token).send({ image: PNG })).status).toBe(200);
+    const stamped = { placements: [...place.placements, { page: 1, x: 0.5, y: 0.8, width: 0.15, kind: 'stamp' }] };
+    expect((await post(`/sign-requests/${id}/sign`, stamped, writer.token)).status).toBe(403); // the company stamp is not theirs to place
+    expect((await post(`/sign-requests/${id}/sign`, place, writer.token)).body.data.status).toBe('signed');
+    expect((await get(`/sign-requests/${id}/signed`, {}, writer.token)).status).toBe(200);
+
+    expect((await get('/sign-requests', { scope: 'all' }, outsider.token)).body.data).toHaveLength(0);
+    for (const file of ['original', 'current', 'signed']) expect((await get(`/sign-requests/${id}/${file}`, {}, outsider.token)).status).toBe(403);
+    expect((await post(`/sign-requests/${id}/decline`, { reason: 'not mine' }, outsider.token)).status).toBe(403);
+    expect((await get('/stamp', {}, writer.token)).status).toBe(403);
+    expect((await get('/signers', {}, writer.token)).status).toBe(403);
+    expect((await post(`/sign-requests/${id}/attach`, {}, writer.token)).status).toBe(403);
+  });
+
   test('a person with no documents permission cannot open it', async () => {
     const emp = await createUser({ role: 'employee', name: 'Plain Employee', withOrg: false });
     await createOrgMembership(emp.id, org.id, { role: 'employee' });

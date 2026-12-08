@@ -230,7 +230,8 @@ export default function SignTab() {
   const { user } = useAuth();
   const { pushError, pushSuccess } = useAlerts();
   const admin = isAdminUser(user);
-  const canSign = allowed(user, 'documents.sign', admin);
+  const canSign = true; // whoever a document is sent to signs it, so everyone here keeps their own signature
+  const seesStamp = allowed(user, 'documents.view', admin) || allowed(user, 'documents.sign', admin);
   const canUpload = allowed(user, 'documents.upload', admin);
   const canManage = allowed(user, 'documents.manage', admin);
   const [signature, setSignature] = useState(null);
@@ -244,11 +245,11 @@ export default function SignTab() {
 
   const load = useCallback(() => {
     if (canSign) apiClient.get('/document-centre/signatures/me').then(({ data }) => setSignature(data.data)).catch(() => setSignature({ has_signature: false }));
-    apiClient.get('/document-centre/stamp').then(({ data }) => setStamp(data.data)).catch(() => setStamp({ has_stamp: false }));
-    apiClient.get('/document-centre/signers', { params: { all: 1 } }).then(({ data }) => setSigners(data.data || [])).catch(() => setSigners([]));
+    if (seesStamp) apiClient.get('/document-centre/stamp').then(({ data }) => setStamp(data.data)).catch(() => setStamp({ has_stamp: false }));
+    if (canUpload) apiClient.get('/document-centre/signers', { params: { all: 1 } }).then(({ data }) => setSigners(data.data || [])).catch(() => setSigners([]));
     apiClient.get('/document-centre/sign-requests', { params: { scope: 'to_sign', status: 'pending' } }).then(({ data }) => setToSign(data.data || [])).catch(() => setToSign([]));
     apiClient.get('/document-centre/sign-requests', { params: { scope: 'mine', ...(status ? { status } : {}) } }).then(({ data }) => setMine(data.data || [])).catch(() => setMine([]));
-  }, [canSign, status]);
+  }, [canSign, seesStamp, canUpload, status]);
   useEffect(() => { load(); }, [load]);
 
   const dl = (path, name) => downloadAuthenticatedFile(`${API}${path}`, name).catch((e) => pushError(apiErrorMessage(e, 'Could not download'), 'Download failed'));
@@ -272,7 +273,7 @@ export default function SignTab() {
   if (studio) {
     return (
       <Suspense fallback={<p className="py-10 text-center text-sm text-tertiary-500">Opening the signing page…</p>}>
-        <SigningStudio request={studio} signature={signature?.image} stamp={stamp?.has_stamp ? stamp.image : null} onClose={() => { setStudio(null); load(); }} onDone={load} />
+        <SigningStudio request={studio} signature={signature?.image} stamp={stamp?.has_stamp ? stamp.image : null} canStamp={seesStamp} onClose={() => { setStudio(null); load(); }} onDone={load} />
       </Suspense>
     );
   }
@@ -281,7 +282,7 @@ export default function SignTab() {
   return (
     <div className="space-y-4" data-testid="sign-tab">
       <SignatureCard signature={signature} reload={load} canSign={canSign} />
-      <StampCard stamp={stamp} reload={load} canManage={canManage} />
+      {seesStamp && <StampCard stamp={stamp} reload={load} canManage={canManage} />}
 
       {toSign && toSign.length > 0 && (
         <section className="rounded-2xl border border-amber-200 bg-amber-50/50 p-4" data-testid="to-sign">
@@ -306,7 +307,7 @@ export default function SignTab() {
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h3 className="font-heading text-sm font-semibold text-tertiary-900">Documents I sent or am signing</h3>
-            <p className="text-xs text-tertiary-500">Upload a PDF, choose who signs it and tag it to a client, vendor or employee. When it is signed, download it or attach it to the record.</p>
+            <p className="text-xs text-tertiary-500">{canUpload ? 'Upload a PDF, choose who signs it and tag it to a client, vendor or employee. When it is signed, download it or attach it to the record.' : 'Each one with its status; download the signed copy once everyone has signed.'}</p>
           </div>
           <div className="flex items-center gap-2">
             <select className="rounded-xl border border-tertiary-200 px-3 py-1.5 text-sm" aria-label="Status" value={status} onChange={(e) => setStatus(e.target.value)}>

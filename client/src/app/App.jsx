@@ -10,6 +10,7 @@ import HomePreloaderGate from '../components/HomePreloaderGate.jsx';
 import LoginPage from '../pages/auth/LoginPage.jsx';
 import DashboardPage from '../pages/dashboard/DashboardPage.jsx';
 const ContractorPortalPage = lazyPage(() => import('../pages/contractor/ContractorPortalPage.jsx'));
+const SignDocumentsPage = lazyPage(() => import('../pages/documents/SignTab.jsx'));
 const AccountsListPage = lazyPage(() => import('../pages/accounts/AccountsListPage.jsx'));
 const AiClientSuggestionsPage = lazyPage(() => import('../pages/accounts/AiClientSuggestionsPage.jsx'));
 const AccountDetailPage = lazyPage(() => import('../pages/accounts/AccountDetailPage.jsx'));
@@ -594,6 +595,7 @@ export default function App() {
           element={<Navigate to="/settings?tab=notifications" replace />}
         />
         <Route path="settings" element={<SettingsPage />} />
+        <Route path="sign-documents" element={<SignDocumentsPage />} />
         <Route path="hiring" element={<HiringPage />} />
         <Route path="people" element={<RequireAccess need={['basic.people_directory', 'basic.org_chart', 'basic.policies', 'people.view', 'users.view', 'allocations.view', 'assets.view', 'hr_settings.view']}><PeopleHubPage /></RequireAccess>} />
         <Route path="offices" element={<RequireGroupSuperadmin><OfficesPage /></RequireGroupSuperadmin>} />

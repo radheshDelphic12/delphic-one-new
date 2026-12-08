@@ -53,6 +53,8 @@ export const NAV_ITEMS = [
   { to: '/rejected-candidates', label: 'Rejected', icon: UserX, capability: 'viewPipeline', need: 'rejected.view', masterOnly: true },
   // Sales, HR and Management departments only (see lib/departments.js).
   { to: '/calendar', label: 'Calendar', icon: CalendarDays, meetingsCalendar: true, need: 'basic.calendar' },
+  // only for people without People > Documents who have a document sent to them (see AppLayout)
+  { to: '/sign-documents', label: 'Sign documents', icon: FileSignature, signDocuments: true },
   { to: '/offices', label: 'Offices', icon: MapPin, capability: 'viewPeople', groupSuperadminOnly: true },
   { to: '/internal-jobs', label: 'Internal Jobs', icon: UserPlus, masterOnly: true, need: 'basic.internal_jobs' },
   // Speak Up - Confidential Reporting: shown only while an admin has it switched on (or to the people who set it up).
@@ -90,7 +92,7 @@ export const DB_SNAPSHOTS_NAV_ITEM = { to: '/dbviewer/', label: 'Database snapsh
 const NAV_SECTION_BY_PATH = {
   '/accounts': 'Recruitment', '/pipeline': 'Recruitment', '/requirements': 'Recruitment', '/hiring-setup': 'Recruitment',
   '/profiles': 'Recruitment', '/submissions': 'Recruitment', '/rejected-candidates': 'Recruitment',
-  '/calendar': 'Workspace', '/offices': 'Workspace', '/internal-jobs': 'Workspace', '/speak-up': 'Workspace',
+  '/calendar': 'Workspace', '/sign-documents': 'Workspace', '/offices': 'Workspace', '/internal-jobs': 'Workspace', '/speak-up': 'Workspace',
   '/interview-feedback': 'Workspace', '/employee-feedback': 'Workspace',
   '/people': 'People & Finance', '/attendance': 'People & Finance', '/finance': 'People & Finance', '/payroll': 'People & Finance',
   '/analytics': 'People & Finance', '/financials': 'People & Finance',

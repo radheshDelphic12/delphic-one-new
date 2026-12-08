@@ -9,7 +9,8 @@ import SidebarCompanies from './SidebarCompanies.jsx';
 import { orgLogo } from '../../lib/orgLogo.js';
 import { useNotifications } from '../../lib/notifications/notificationsContext.jsx';
 import { usePermissions } from '../../lib/permissions.js';
-import { hasNeed, isAdminUser, isPermissionMode } from '../../lib/access.js';
+import { allowed, hasNeed, isAdminUser, isPermissionMode } from '../../lib/access.js';
+import useSignDocuments from '../../pages/documents/useSignDocuments.js';
 import { usePlatformAccess, useLockedMenu } from '../../lib/platform/usePlatformAccess.js';
 import Avatar from '../ui/Avatar.jsx';
 import NotificationBell from '../notifications/NotificationBell.jsx';
@@ -132,6 +133,8 @@ export default function AppLayout() {
   const { interviewUnread } = useNotifications();
   const isContractor = user?.worker_type === 'contractor';
   const speakUp = useSpeakUpSummary(isProductWorkspace(user) && !isContractor, user?.active_org?.id);
+  const hasDocuments = allowed(user, 'documents.view', isAdminUser(user)) || allowed(user, 'documents.sign', isAdminUser(user));
+  const signDocuments = useSignDocuments(Boolean(user) && !isContractor && !hasDocuments, user?.active_org?.id);
   const isZephyr = isZephyrOrg(user);
   const { me: zxMe } = useZephyr();
   const isGulati = isGulatiOrg(user);
@@ -192,6 +195,7 @@ export default function AppLayout() {
         // masterStrict: Delphic's own (our website), never a customer's
         if (item.masterOnly && !isProductWorkspace(user, item.masterStrict)) return false;
         if (item.speakUp && !(speakUp && (speakUp.enabled || speakUp.can_manage))) return false;
+        if (item.signDocuments && !signDocuments) return false;
         if (item.module && !user?.active_org?.enabled_modules?.includes(item.module)) return false;
         // A company on permissions: a menu item shows only when the person holds View on that module (no empty pages).
         if (isPermissionMode(user) && item.need) return hasNeed(user, item.need);
@@ -199,7 +203,7 @@ export default function AppLayout() {
       });
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps -- can is derived from user.role
-    [user?.role, user?.access, speakUp, user?.department?.name, user?.active_org?.enabled_modules, user?.active_org?.is_master_workspace, user?.active_org?.is_customer_workspace, isGroupSuperadmin, isContractor, isZephyr, zxMe, isGulati, gxMe, isAcconcy, axMe, isFoundation, fxMe, isZklyrera, zkMe, isValterra, vtMe, isNovarex, nxMe, isDelphicOne, doxMe]
+    [user?.role, user?.access, speakUp, signDocuments, user?.department?.name, user?.active_org?.enabled_modules, user?.active_org?.is_master_workspace, user?.active_org?.is_customer_workspace, isGroupSuperadmin, isContractor, isZephyr, zxMe, isGulati, gxMe, isAcconcy, axMe, isFoundation, fxMe, isZklyrera, zkMe, isValterra, vtMe, isNovarex, nxMe, isDelphicOne, doxMe]
   );
 
   // The group superadmin always has the Group Dashboard pinned at the top, inside every company workspace.
