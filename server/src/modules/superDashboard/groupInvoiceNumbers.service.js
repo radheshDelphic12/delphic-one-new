@@ -28,7 +28,9 @@ const financeRow = (i) => ({
   series: null,
   number: i.invoice_number || i.cancelled_number,
   invoice_date: day(i.invoice_date),
-  party: i.client_account?.name || null,
+  // a Finance invoice hangs on the PROJECT; the client is the project's client account (the same name the invoice prints)
+  party: i.client_account?.client_account?.name || i.client_account?.client_name || i.client_account?.name || null,
+  project: i.client_account?.project_name || i.client_account?.name || null,
   amount: num(i.amount),
   currency: i.currency,
   cancelled: Boolean(i.cancelled_at),
@@ -54,7 +56,7 @@ async function financeInvoices(orgId) {
     prisma.clientInvoice.count({ where }),
     prisma.clientInvoice.findMany({
       where,
-      include: { client_account: { select: { name: true } } },
+      include: { client_account: { select: { name: true, project_name: true, client_name: true, client_account: { select: { name: true } } } } },
       orderBy: [{ invoice_date: { sort: 'desc', nulls: 'last' } }, { created_at: 'desc' }],
       take: RECENT,
     }),

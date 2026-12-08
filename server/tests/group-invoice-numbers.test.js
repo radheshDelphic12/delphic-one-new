@@ -24,7 +24,10 @@ beforeEach(async () => {
   const admin = await createUser({ role: 'admin', withOrg: false });
   await createOrgMembership(admin.id, alpha.id, { role: 'admin' });
   ({ access_token: adminToken } = await loginAs(admin));
-  client = await prisma.account.create({ data: { org_id: alpha.id, type: 'client', name: 'Ginnar Tech', stage: 'active', owner_id: superUser.id, origin_owner_id: superUser.id } });
+  const account = { org_id: alpha.id, type: 'client', stage: 'active', owner_id: superUser.id, origin_owner_id: superUser.id };
+  const customer = await prisma.account.create({ data: { ...account, name: 'Ginnar Tech' } });
+  // an invoice hangs on the project; the page must name its client, not the project
+  client = await prisma.account.create({ data: { ...account, name: 'Ginnar Portal', project_name: 'Ginnar Portal', client_account_id: customer.id } });
 });
 
 afterAll(async () => { await prisma.$disconnect(); });
@@ -65,7 +68,7 @@ describe('group invoice numbers', () => {
     expect(companies.map((c) => c.name)).toEqual(['Holding LLP', 'Alpha Global', 'Beta Infra']);
     const [holding, a, b] = companies;
     expect(holding).toMatchObject({ org_id: null, count: 1, latest: { number: 'HL-1', source: 'book_keeping', invoice_date: '2026-11-05' } });
-    expect(a).toMatchObject({ org_id: alpha.id, count: 6, latest: { number: 'INV-11', cancelled: true, source: 'finance', party: 'Ginnar Tech' } });
+    expect(a).toMatchObject({ org_id: alpha.id, count: 6, latest: { number: 'INV-11', cancelled: true, source: 'finance', party: 'Ginnar Tech', project: 'Ginnar Portal' } });
     expect(a.recent.map((r) => r.number)).toEqual(['INV-11', 'INV-9', 'INV-10', 'GI-2', 'GI-1', 'EXP-1']);
     expect(a.series.map((r) => [r.source, r.number, r.count])).toEqual([['finance', 'INV-11', 3], ['book_keeping', 'GI-2', 2], ['book_keeping', 'EXP-1', 1]]);
     expect(b).toMatchObject({ count: 0, latest: null, series: [], recent: [] });

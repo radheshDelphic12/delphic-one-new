@@ -13,6 +13,16 @@ const dateText = (d) => (d ? new Date(`${d}T00:00:00`).toLocaleDateString(undefi
 const money = (r) => `${r.currency} ${Number(r.amount || 0).toLocaleString(undefined, { maximumFractionDigits: 2 })}`;
 const sourceText = (r) => (r.source === 'finance' ? 'Finance' : `Book Keeping · ${r.series}${r.entity ? ` · ${r.entity}` : ''}`);
 
+// who was billed, with the project underneath when it is a different name
+function Party({ r }) {
+  return (
+    <>
+      {r.party || '—'}
+      {r.project && r.project !== r.party && <span className="block text-[11px] text-tertiary-400">{r.project}</span>}
+    </>
+  );
+}
+
 function Cancelled() {
   return <span className="ml-2 rounded-full bg-danger-50 px-2 py-0.5 text-xs font-medium text-danger-600">Cancelled</span>;
 }
@@ -39,7 +49,7 @@ function Rows({ title, rows, showCount }) {
                 <td className="whitespace-nowrap px-3 py-2 font-medium text-tertiary-900">{r.number}{r.cancelled && <Cancelled />}</td>
                 <td className="whitespace-nowrap px-3 py-2">{dateText(r.invoice_date)}</td>
                 <td className="px-3 py-2 text-tertiary-600">{sourceText(r)}</td>
-                <td className="px-3 py-2 text-tertiary-600">{r.party || '—'}</td>
+                <td className="px-3 py-2 text-tertiary-600"><Party r={r} /></td>
                 <td className="whitespace-nowrap px-3 py-2 text-right tabular-nums">{money(r)}</td>
                 {showCount && <td className="px-3 py-2 text-right tabular-nums">{r.count}</td>}
               </tr>
@@ -96,7 +106,7 @@ export default function GroupInvoiceNumbersTab() {
                     <>
                       <td className="whitespace-nowrap px-3 py-2.5 font-semibold text-tertiary-900">{c.latest.number}{c.latest.cancelled && <Cancelled />}</td>
                       <td className="whitespace-nowrap px-3 py-2.5">{dateText(c.latest.invoice_date)}</td>
-                      <td className="px-3 py-2.5 text-tertiary-600">{c.latest.party || '—'}</td>
+                      <td className="px-3 py-2.5 text-tertiary-600"><Party r={c.latest} /></td>
                       <td className="whitespace-nowrap px-3 py-2.5 text-right tabular-nums">{money(c.latest)}</td>
                       <td className="px-3 py-2.5 text-right tabular-nums">{c.count}</td>
                     </>

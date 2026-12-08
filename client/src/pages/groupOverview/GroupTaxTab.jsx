@@ -71,6 +71,33 @@ function RecordDrawer({ open, title, onClose, onSave, busy, children, saveLabel 
   );
 }
 
+// Which records a challan already pays and which are left. A record carries `challan` only when a challan can pay it (rupee amounts).
+const PENDING_ROW = 'bg-amber-50/70';
+const isLeft = (r, key = 'challan') => r[key] === null;
+const challanName = (c) => c.number || `paid ${c.paid_on}`;
+
+function ChallanMark({ challan }) {
+  if (challan === undefined) return <span className="text-tertiary-300">—</span>;
+  if (!challan) return <span data-testid="challan-left"><Pill tone="amber">Not in a challan</Pill></span>;
+  return <span data-testid="challan-done" title={`Challan ${challanName(challan)}, paid on ${challan.paid_on}`}><Pill tone="green">In challan {challanName(challan)}</Pill></span>;
+}
+
+/** All / left / done switch with the amounts, above a list. */
+function ChallanFilter({ rows, amountOf, value, onChange, label, markKey = 'challan' }) {
+  const marked = rows.filter((r) => r[markKey] !== undefined);
+  const left = marked.filter((r) => !r[markKey]);
+  const done = marked.filter((r) => r[markKey]);
+  const sum = (list) => money(list.reduce((s, r) => s + amountOf(r), 0));
+  return (
+    <div className="flex flex-wrap gap-1.5" role="tablist" aria-label={label}>
+      {[['all', `All (${rows.length})`], ['left', `Not in a challan (${left.length}) · ${sum(left)}`], ['done', `In a challan (${done.length}) · ${sum(done)}`]].map(([k, l]) => (
+        <button key={k} type="button" role="tab" aria-selected={value === k} data-testid={`challan-filter-${k}`} onClick={() => onChange(k)} className={`rounded-lg border px-3 py-1.5 text-xs font-medium ${value === k ? 'border-yellow-300 bg-yellow-100 text-yellow-900' : k === 'left' && left.length ? 'border-amber-200 bg-amber-50 text-amber-800' : 'border-tertiary-100 bg-canvas-muted text-tertiary-600 hover:bg-tertiary-50'}`}>{l}</button>
+      ))}
+    </div>
+  );
+}
+const byChallan = (rows, filter, markKey = 'challan') => (filter === 'all' ? rows : rows.filter((r) => (filter === 'left' ? isLeft(r, markKey) : Boolean(r[markKey]))));
+
 const monthLabel = (ym) => `${MONTHS[Number(ym.slice(5, 7)) - 1]} ${ym.slice(0, 4)}`;
 
 /** All taxes of the chosen months added up; each line opens the view that lists it. */
@@ -101,8 +128,10 @@ function TaxSummary({ params, from, to, view, onOpen }) {
 function InvoicesView({ params, onOpenTds }) {
   const { data, loading } = useTax('/invoices', params);
   const [open, setOpen] = useState(null);
+  const [challanFilter, setChallanFilter] = useState('all');
   if (loading && !data) return <Skeleton className="h-48 w-full" />;
   if (!data) return <p className="text-sm text-tertiary-500">Could not load the invoices.</p>;
+  const shown = byChallan(data.rows, challanFilter, 'gst_challan');
   const inr = data.totals.find((t) => t.currency === 'INR');
   const others = data.totals.filter((t) => t.currency !== 'INR');
   return (
@@ -131,12 +160,13 @@ function InvoicesView({ params, onOpenTds }) {
         </div>
       )}
 
+      <ChallanFilter rows={data.rows} markKey="gst_challan" amountOf={(r) => r.gst} value={challanFilter} onChange={setChallanFilter} label="GST challan status of invoices" />
       <div className="overflow-x-auto rounded-xl border border-tertiary-100 bg-white shadow-card">
         <table className="min-w-full text-sm">
-          <thead className="bg-canvas-muted"><tr><th className={th}>Invoice / company</th><th className={th}>Client</th><th className={th}>Date</th><th className={thr}>Base</th><th className={thr}>GST</th><th className={thr}>TDS</th><th className={thr}>Payable</th><th className={th}>Tax / status</th></tr></thead>
+          <thead className="bg-canvas-muted"><tr><th className={th}>Invoice / company</th><th className={th}>Client</th><th className={th}>Date</th><th className={thr}>Base</th><th className={thr}>GST</th><th className={thr}>TDS</th><th className={thr}>Payable</th><th className={th}>Tax / status</th><th className={th}>GST challan</th></tr></thead>
           <tbody>
-            {data.rows.map((r) => (
-              <tr key={r.key} className="cursor-pointer border-t border-tertiary-100 hover:bg-primary-50/40" onClick={() => setOpen(r)} data-testid="tax-invoice-row">
+            {shown.map((r) => (
+              <tr key={r.key} className={`cursor-pointer border-t border-tertiary-100 hover:bg-primary-50/40 ${isLeft(r, 'gst_challan') ? PENDING_ROW : ''}`} onClick={() => setOpen(r)} data-testid="tax-invoice-row">
                 <td className={td}><span className="whitespace-nowrap font-medium text-tertiary-900">{r.number || '—'}</span>{r.kind === 'group_invoice' && <span className="ml-1 whitespace-nowrap text-[10px] font-normal text-tertiary-500">Book Keeping</span>}<span className="block text-[11px] text-tertiary-500" data-testid="tax-row-company">{r.company}</span></td>
                 <td className={`${td} min-w-[8rem]`}>{r.client || '—'}{r.project && r.project !== r.client && <span className="block text-[11px] text-tertiary-500">{r.project}</span>}</td>
                 <td className={`${td} whitespace-nowrap`}>{r.invoice_date}{r.billing_month && (r.billing_month !== r.period_month || r.billing_year !== r.period_year) && <span className="block text-[11px] text-tertiary-500" data-testid="billing-period">For {String(r.billing_month).padStart(2, '0')}/{r.billing_year}</span>}</td>
@@ -145,9 +175,10 @@ function InvoicesView({ params, onOpenTds }) {
                 <td className={tdr}>{r.tds ? money(-r.tds, r.currency) : '—'}</td>
                 <td className={`${tdr} font-medium`}>{money(r.total, r.currency)}{r.pending > 0 && r.pending < r.total && <span className="block text-[11px] font-normal text-amber-700" data-testid="tax-row-unpaid">{money(r.pending, r.currency)} unpaid</span>}</td>
                 <td className={tdn}><span className="flex flex-wrap gap-1"><Pill tone={TAX_BADGE[r.tax_mode][0]}>{TAX_BADGE[r.tax_mode][1]}</Pill><Pill tone={(INV_STATUS[r.status] || INV_STATUS.sent)[0]}>{(INV_STATUS[r.status] || INV_STATUS.sent)[1]}</Pill></span></td>
+                <td className={tdn}><ChallanMark challan={r.gst_challan} /></td>
               </tr>
             ))}
-            {!data.rows.length && <tr><td colSpan={8} className="px-3 py-8 text-center text-sm text-tertiary-500">No invoices in these months.</td></tr>}
+            {!shown.length && <tr><td colSpan={9} className="px-3 py-8 text-center text-sm text-tertiary-500">{data.rows.length ? 'No invoice matches this challan filter.' : 'No invoices in these months.'}</td></tr>}
           </tbody>
         </table>
       </div>
@@ -521,10 +552,14 @@ function GstView({ params, companies }) {
   const { data, loading, reload } = useTax('/gst', { ...params, by }, by);
   const [open, setOpen] = useState(null); // a period row opened for its invoices and payments
   const [draft, setDraft] = useState(null);
+  const [challanFilter, setChallanFilter] = useState('all');
   const actions = useChallanActions(reload);
   if (loading && !data) return <Skeleton className="h-48 w-full" />;
   if (!data) return <p className="text-sm text-tertiary-500">Could not load the GST figures.</p>;
   const t = data.totals;
+  const sales = data.periods.flatMap((p) => p.invoices);
+  const salesLeft = sales.filter((r) => isLeft(r));
+  const vendorRows = byChallan(data.vendor_gst.rows, challanFilter);
 
   const openPay = (p) => {
     const m = by === 'quarter' ? Number(p.key.endsWith('Q1') ? 6 : p.key.endsWith('Q2') ? 9 : p.key.endsWith('Q3') ? 12 : 3) : Number(p.key.slice(5, 7));
@@ -541,6 +576,7 @@ function GstView({ params, companies }) {
         <KpiTile label="GST still to pay" value={money(t.balance)} icon={Wallet} theme="orange" hint="all months up to the last one shown" />
         <KpiTile label="GST on vendor invoices" value={money(t.vendor_gst)} icon={Percent} theme="blue" hint="charged by vendors in these months (input credit)" />
       </Tiles>
+      {salesLeft.length > 0 && <p className="rounded-xl bg-amber-50 px-3 py-2 text-xs text-amber-800" data-testid="gst-sales-left">{salesLeft.length} of {sales.length} sales invoices ({money(salesLeft.reduce((s, r) => s + r.gst, 0))} GST) are not in any challan. Open a month to see them highlighted.</p>}
       <div className="flex items-center justify-between">
         <div className="inline-flex rounded-xl border border-tertiary-100 bg-white p-0.5 text-xs" role="tablist" aria-label="GST period">
           {[['month', 'Month-wise'], ['quarter', 'Quarter-wise']].map(([k, l]) => <button key={k} type="button" role="tab" aria-selected={by === k} data-testid={`gst-by-${k}`} onClick={() => setBy(k)} className={`rounded-[10px] px-3 py-1.5 font-medium ${by === k ? 'bg-primary-600 text-white' : 'text-tertiary-600 hover:bg-tertiary-50'}`}>{l}</button>)}
@@ -559,14 +595,15 @@ function GstView({ params, companies }) {
         </table>
       </div>
       <SectionHeading title="GST on vendor invoices" hint="GST the vendors charged the group in these months. Tick these on a GST challan to set them off; record a separate credit only for what is not ticked on a challan." />
+      <ChallanFilter rows={data.vendor_gst.rows} amountOf={(r) => r.gst} value={challanFilter} onChange={setChallanFilter} label="GST challan status of vendor invoices" />
       <div className="overflow-x-auto rounded-xl border border-tertiary-100 bg-white shadow-card">
         <table className="min-w-full text-sm">
-          <thead className="bg-canvas-muted"><tr><th className={th}>Company</th><th className={th}>Vendor</th><th className={th}>Invoice</th><th className={th}>Invoice date</th><th className={th}>Billing month</th><th className={thr}>Base</th><th className={thr}>GST</th></tr></thead>
+          <thead className="bg-canvas-muted"><tr><th className={th}>Company</th><th className={th}>Vendor</th><th className={th}>Invoice</th><th className={th}>Invoice date</th><th className={th}>Billing month</th><th className={thr}>Base</th><th className={thr}>GST</th><th className={th}>Challan</th></tr></thead>
           <tbody>
-            {data.vendor_gst.rows.map((r) => <tr key={r.id} className="border-t border-tertiary-100" data-testid="vendor-gst-row"><td className={`${td} min-w-[9rem]`}>{r.company}</td><td className={`${td} font-medium`}>{r.vendor}{r.project && <span className="block text-[11px] font-normal text-tertiary-500">{r.project}</span>}</td><td className={td}>{r.number || '—'}</td><td className={td}>{r.invoice_date}</td><td className={td}>{r.period}</td><td className={tdr}>{money(r.base)}</td><td className={`${tdr} font-medium`}>{money(r.gst)}</td></tr>)}
-            {!data.vendor_gst.rows.length && <tr><td colSpan={7} className="px-3 py-6 text-center text-sm text-tertiary-500">No vendor invoice with GST in these months.</td></tr>}
+            {vendorRows.map((r) => <tr key={r.id} className={`border-t border-tertiary-100 ${isLeft(r) ? PENDING_ROW : ''}`} data-testid="vendor-gst-row"><td className={`${td} min-w-[9rem]`}>{r.company}</td><td className={`${td} font-medium`}>{r.vendor}{r.project && <span className="block text-[11px] font-normal text-tertiary-500">{r.project}</span>}</td><td className={td}>{r.number || '—'}</td><td className={td}>{r.invoice_date}</td><td className={td}>{r.period}</td><td className={tdr}>{money(r.base)}</td><td className={`${tdr} font-medium`}>{money(r.gst)}</td><td className={tdn}><ChallanMark challan={r.challan} /></td></tr>)}
+            {!vendorRows.length && <tr><td colSpan={8} className="px-3 py-6 text-center text-sm text-tertiary-500">{data.vendor_gst.rows.length ? 'No vendor invoice matches this challan filter.' : 'No vendor invoice with GST in these months.'}</td></tr>}
           </tbody>
-          {data.vendor_gst.rows.length > 0 && <tfoot className="bg-canvas-muted"><tr><td className={`${td} font-semibold`} colSpan={6}>Total</td><td className={`${tdr} font-semibold`}>{money(data.vendor_gst.total)}</td></tr></tfoot>}
+          {data.vendor_gst.rows.length > 0 && <tfoot className="bg-canvas-muted"><tr><td className={`${td} font-semibold`} colSpan={6}>Total</td><td className={`${tdr} font-semibold`}>{money(data.vendor_gst.total)}</td><td /></tr></tfoot>}
         </table>
       </div>
       <ChallanDrawer draft={draft} companies={companies} onClose={() => setDraft(null)} onSaved={reload} />
@@ -590,7 +627,7 @@ function GstPeriodRows({ p, open, onToggle, onPay, onRemove, onFile }) {
         <tr className="bg-canvas-muted/60" data-testid="gst-detail">
           <td colSpan={7} className="px-4 py-3">
             <p className="text-xs font-semibold text-tertiary-600">Invoices ({p.invoices.length})</p>
-            <ul className="mb-2 mt-1 space-y-0.5 text-xs">{p.invoices.map((i) => <li key={i.key} className="flex justify-between"><span>{i.number || '—'} · {i.client} · {i.company} · {i.invoice_date} · base {money(i.base)}</span><b className="tabular-nums">{money(i.gst)}</b></li>)}</ul>
+            <ul className="mb-2 mt-1 space-y-0.5 text-xs">{p.invoices.map((i) => <li key={i.key} className={`flex items-center justify-between gap-3 rounded px-1.5 py-0.5 ${isLeft(i) ? 'bg-amber-100/70' : ''}`}><span>{i.number || '—'} · {i.client} · {i.company} · {i.invoice_date} · base {money(i.base)}</span><span className="flex items-center gap-2 whitespace-nowrap"><ChallanMark challan={i.challan} /><b className="tabular-nums">{money(i.gst)}</b></span></li>)}</ul>
             {p.payments.length > 0 && <p className="text-xs font-semibold text-tertiary-600">Challans and credits</p>}
             <ul className="mt-1 space-y-0.5 text-xs">{p.payments.map((x) => <li key={x.id} className="flex items-center justify-between"><span>{x.kind === 'credit' ? 'Credit' : 'Paid'} on {x.paid_on}{x.challan_number ? ` · challan ${x.challan_number}` : ''}{x.note ? ` · ${x.note}` : ''}{x.covers_months === 3 ? ' · quarter' : ''}{x.input_credit > 0 ? ` · vendor GST ${money(x.input_credit)} set off` : ''}{x.interest_amount > 0 ? ` · interest ${money(x.interest_amount)}` : ''}{x.fee_amount > 0 ? ` · late fee ${money(x.fee_amount)}` : ''}</span><span className="flex items-center gap-2"><b className="tabular-nums">{money(x.amount)}</b>{x.has_file && <button type="button" className="text-primary-700 hover:underline" onClick={() => onFile(x)}>Challan</button>}<button type="button" aria-label="Remove this entry" className="text-danger-600" onClick={() => onRemove(x)}><Trash2 className="h-3.5 w-3.5" /></button></span></li>)}</ul>
           </td>
@@ -604,9 +641,13 @@ function GstPeriodRows({ p, open, onToggle, onPay, onRemove, onFile }) {
 function TdsPayableView({ params, companies }) {
   const { data, loading, reload } = useTax('/tds-payable', params);
   const [draft, setDraft] = useState(null);
+  const [employeeFilter, setEmployeeFilter] = useState('all');
+  const [vendorFilter, setVendorFilter] = useState('all');
   const actions = useChallanActions(reload);
   if (loading && !data) return <Skeleton className="h-48 w-full" />;
   if (!data) return <p className="text-sm text-tertiary-500">Could not load the TDS withheld.</p>;
+  const employeeRows = byChallan(data.employee_rows, employeeFilter);
+  const vendorRows = byChallan(data.rows, vendorFilter);
   const record = (kind, owed) => setDraft({ kind, amount: Math.max(owed, 0) || '' });
 
   return (
@@ -623,23 +664,25 @@ function TdsPayableView({ params, companies }) {
       </div>
 
       <SectionHeading title="Employees" hint="TDS taken from the salary (Payroll > Salary adjustments > TDS)" />
+      <ChallanFilter rows={data.employee_rows} amountOf={(r) => r.tds} value={employeeFilter} onChange={setEmployeeFilter} label="TDS challan status of salaries" />
       <div className="overflow-x-auto rounded-xl border border-tertiary-100 bg-white shadow-card">
         <table className="min-w-full text-sm">
-          <thead className="bg-canvas-muted"><tr><th className={th}>Company</th><th className={th}>Employee</th><th className={th}>Month</th><th className={thr}>TDS withheld</th><th className={th}>Note</th></tr></thead>
+          <thead className="bg-canvas-muted"><tr><th className={th}>Company</th><th className={th}>Employee</th><th className={th}>Month</th><th className={thr}>TDS withheld</th><th className={th}>Note</th><th className={th}>Challan</th></tr></thead>
           <tbody>
-            {data.employee_rows.map((r) => <tr key={r.id} className="border-t border-tertiary-100" data-testid="employee-tds-row"><td className={`${td} min-w-[9rem]`}>{r.company}</td><td className={`${td} font-medium`}>{r.employee}{r.employee_code && <span className="ml-1 text-[11px] font-normal text-tertiary-500">{r.employee_code}</span>}</td><td className={td}>{r.period}</td><td className={tdr}>{money(r.tds)}</td><td className={`${td} text-xs text-tertiary-500`}>{r.note || ''}</td></tr>)}
-            {!data.employee_rows.length && <tr><td colSpan={5} className="px-3 py-6 text-center text-sm text-tertiary-500">No salary TDS in these months.</td></tr>}
+            {employeeRows.map((r) => <tr key={r.id} className={`border-t border-tertiary-100 ${isLeft(r) ? PENDING_ROW : ''}`} data-testid="employee-tds-row"><td className={`${td} min-w-[9rem]`}>{r.company}</td><td className={`${td} font-medium`}>{r.employee}{r.employee_code && <span className="ml-1 text-[11px] font-normal text-tertiary-500">{r.employee_code}</span>}</td><td className={td}>{r.period}</td><td className={tdr}>{money(r.tds)}</td><td className={`${td} text-xs text-tertiary-500`}>{r.note || ''}</td><td className={tdn}><ChallanMark challan={r.challan} /></td></tr>)}
+            {!employeeRows.length && <tr><td colSpan={6} className="px-3 py-6 text-center text-sm text-tertiary-500">{data.employee_rows.length ? 'No salary TDS matches this challan filter.' : 'No salary TDS in these months.'}</td></tr>}
           </tbody>
         </table>
       </div>
 
       <SectionHeading title="Vendors" hint="A payment to a vendor is base + GST - TDS (months counted by the option chosen above)" />
+      <ChallanFilter rows={data.rows} amountOf={(r) => (r.currency === 'INR' ? r.tds : 0)} value={vendorFilter} onChange={setVendorFilter} label="TDS challan status of vendor invoices" />
       <div className="overflow-x-auto rounded-xl border border-tertiary-100 bg-white shadow-card">
         <table className="min-w-full text-sm">
-          <thead className="bg-canvas-muted"><tr><th className={th}>Company</th><th className={th}>Vendor</th><th className={th}>Invoice</th><th className={th}>Invoice date</th><th className={th}>Period</th><th className={thr}>Base</th><th className={thr}>GST</th><th className={thr}>TDS withheld</th><th className={thr}>Adjustment</th><th className={thr}>Net payable</th></tr></thead>
+          <thead className="bg-canvas-muted"><tr><th className={th}>Company</th><th className={th}>Vendor</th><th className={th}>Invoice</th><th className={th}>Invoice date</th><th className={th}>Period</th><th className={thr}>Base</th><th className={thr}>GST</th><th className={thr}>TDS withheld</th><th className={thr}>Adjustment</th><th className={thr}>Net payable</th><th className={th}>Challan</th></tr></thead>
           <tbody>
-            {data.rows.map((r) => <tr key={r.id} className="border-t border-tertiary-100" data-testid="vendor-tds-row"><td className={`${td} min-w-[9rem]`}>{r.company}</td><td className={`${td} font-medium`}>{r.vendor}{r.project && <span className="block text-[11px] font-normal text-tertiary-500">{r.project}</span>}</td><td className={td}>{r.number || '—'}</td><td className={`${td} whitespace-nowrap`}>{r.invoice_date || '—'}</td><td className={td}>{r.period}</td><td className={tdr}>{money(r.base, r.currency)}</td><td className={tdr}>{r.gst ? money(r.gst, r.currency) : '—'}</td><td className={tdr}>{money(r.tds, r.currency)}</td><td className={tdr}>{r.adjustment ? money(r.adjustment, r.currency) : '—'}</td><td className={`${tdr} font-medium`}>{money(r.net_payable, r.currency)}</td></tr>)}
-            {!data.rows.length && <tr><td colSpan={10} className="px-3 py-6 text-center text-sm text-tertiary-500">No vendor invoice with TDS in these months.</td></tr>}
+            {vendorRows.map((r) => <tr key={r.id} className={`border-t border-tertiary-100 ${isLeft(r) ? PENDING_ROW : ''}`} data-testid="vendor-tds-row"><td className={`${td} min-w-[9rem]`}>{r.company}</td><td className={`${td} font-medium`}>{r.vendor}{r.project && <span className="block text-[11px] font-normal text-tertiary-500">{r.project}</span>}</td><td className={td}>{r.number || '—'}</td><td className={`${td} whitespace-nowrap`}>{r.invoice_date || '—'}</td><td className={td}>{r.period}</td><td className={tdr}>{money(r.base, r.currency)}</td><td className={tdr}>{r.gst ? money(r.gst, r.currency) : '—'}</td><td className={tdr}>{money(r.tds, r.currency)}</td><td className={tdr}>{r.adjustment ? money(r.adjustment, r.currency) : '—'}</td><td className={`${tdr} font-medium`}>{money(r.net_payable, r.currency)}</td><td className={tdn}><ChallanMark challan={r.challan} /></td></tr>)}
+            {!vendorRows.length && <tr><td colSpan={11} className="px-3 py-6 text-center text-sm text-tertiary-500">{data.rows.length ? 'No vendor invoice matches this challan filter.' : 'No vendor invoice with TDS in these months.'}</td></tr>}
           </tbody>
         </table>
       </div>

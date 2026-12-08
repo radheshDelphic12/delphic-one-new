@@ -111,3 +111,34 @@ describe('challan wallet and mapping', () => {
     expect(payable.inr).toMatchObject({ withheld: 5000, deposited: 5000, to_deposit: 0 });
   });
 });
+
+describe('which records a challan already pays', () => {
+  test('GST and TDS lists mark each record, and mark it again as left when the challan is removed', async () => {
+    const range = { from: '2026-09', to: '2026-09' };
+    const marks = async () => {
+      const gst = (await get('/gst', range)).body.data;
+      const tds = (await get('/tds-payable', range)).body.data;
+      const list = (await get('/invoices', range)).body.data;
+      return { sale: gst.periods[0].invoices[0].challan, listed: list.rows[0].gst_challan, billGst: gst.vendor_gst.rows[0].challan, billTds: tds.rows[0].challan, salary: tds.employee_rows[0].challan };
+    };
+    expect(await marks()).toEqual({ sale: null, listed: null, billGst: null, billTds: null, salary: null });
+
+    const paid = await add({ kind: 'gst', amount: 9000, challan_number: 'CPIN-9', mappings: [{ source: 'client_invoice', id: sale.id }, { source: 'vendor_purchase', id: bill.id }] });
+    expect(paid.status).toBe(201);
+    let now = await marks();
+    const mark = { id: paid.body.data.id, number: 'CPIN-9', paid_on: '2026-10-18' };
+    // the GST of the bill is paid; its TDS is a separate deposit and stays open
+    expect(now).toEqual({ sale: mark, listed: mark, billGst: mark, billTds: null, salary: null });
+
+    expect((await add({ kind: 'tds_salary', amount: 2500, mappings: [{ source: 'salary_tds', id: salary.id }] })).status).toBe(201);
+    expect((await add({ kind: 'tds_vendor', amount: 5000, mappings: [{ source: 'vendor_purchase', id: bill.id }] })).status).toBe(201);
+    now = await marks();
+    expect(now.billTds).toMatchObject({ number: null, paid_on: '2026-10-18' });
+    expect(now.salary).toMatchObject({ paid_on: '2026-10-18' });
+
+    expect((await authed(request(app).delete(`${base}/challans/${paid.body.data.id}`), token).send({})).status).toBe(200);
+    now = await marks();
+    expect(now).toMatchObject({ sale: null, listed: null, billGst: null });
+    expect(now.billTds).not.toBeNull();
+  });
+});
