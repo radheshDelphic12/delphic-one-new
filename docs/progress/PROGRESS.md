@@ -2,6 +2,18 @@
 
 Reverse-chronological log of what's been done. Newest entry on top. See [TODO.md](TODO.md) for what's next and [AGENTS.md](../AGENTS.md) for project context.
 
+## 2026-12-08 - Letters: two-party signing and fields to fill
+
+- Letters now go HR -> the named signatory signs -> the person signs through a private link -> "Signed by both parties". New letter shows what the template asks for, including empty record fields. Migration `20261231350000` (additive). See [LETTER-SIGN-AND-SEND.md](../features/LETTER-SIGN-AND-SEND.md).
+- Open: why earlier letters went out at once with the director's signature is not confirmed (check whose login holds that signature picture).
+
+## 2026-12-07 - OT, tax, invoicing batch and pasted-text fix (on `main`, `staging`, `super_admin_branch` as 19b2c2f; CI + Deploy passed)
+
+- **"request entity too large" on letter templates** (reported by Diksha): `express.json()` allows 100 kB and text pasted from Word carries far more styling than that. Letter templates, policies and notebook pages now take 3 MB (`app.js`), the styling is removed before the stored-size limit is checked, and the error message is readable (7250f97). Pasted pictures are still not saved. Test added in `server/tests/hr-letters.test.js`.
+- Shipped the same day: Payroll > OT & Hours, vendor invoice date filter, Group Dashboard > Invoice numbers, challan wallet + mapping ([CHALLAN-WALLET-AND-MAPPING.md](../features/CHALLAN-WALLET-AND-MAPPING.md), [OT-HOURS-AND-INVOICE-NUMBERS.md](../features/OT-HOURS-AND-INVOICE-NUMBERS.md)), invoice tracker, earlier months' days and benchmark hours on invoices ([INVOICE-TRACKER-AND-EARLIER-DAYS.md](../features/INVOICE-TRACKER-AND-EARLIER-DAYS.md)), Projects Without Resources, saved Live Analytics filters, total tax of the chosen months.
+- CI: `group-cash-invoices` failed by chance (its "unknown wallet" id could equal the real one); now a fixed id (19b2c2f).
+- Open: ticket 138 (filter saved on refresh) names no screen, only Live Analytics was changed; ticket 133 (invoice date filter) covers vendor invoices only; most of these screens are not browser-checked. `changeCapture.js` logs `Unknown argument person_id_org_id` for compound-key writes on soft-delete models, so the "before" values of those change-log rows are probably missing (not fixed).
+
 ## 2026-10-23 — Time & Attendance crash for permission-mode users
 
 - Fixed the hub crash caused by a tab without a permission key reaching `hasNeed()` and calling `startsWith` on `undefined`. Missing/invalid permission needs now fail closed; the IT Log time tab explicitly requires `basic.timesheet`.
