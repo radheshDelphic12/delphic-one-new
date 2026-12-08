@@ -795,7 +795,7 @@ async function pendingApprovals(orgId, actor) {
 async function myProjects(orgId, orgMembershipId) {
   const since = new Date(todayIst().getTime() - 45 * 86400000);
   const rows = await prisma.projectMemberAssignment.findMany({
-    where: { org_id: orgId, org_membership_id: orgMembershipId, OR: [{ end_date: null }, { end_date: { gte: since } }] },
+    where: { org_id: orgId, org_membership_id: orgMembershipId, account: { deleted_at: null }, OR: [{ end_date: null }, { end_date: { gte: since } }] },
     include: { account: { select: { id: true, name: true, project_name: true } } },
     orderBy: [{ start_date: 'asc' }, { created_at: 'asc' }],
   });
@@ -833,6 +833,7 @@ async function listTeamProjects(orgId, user, { year, month }) {
     where: {
       org_id: orgId,
       org_membership_id: user.org_membership_id,
+      account: { deleted_at: null },
       AND: [{ OR: [{ start_date: null }, { start_date: { lte: to } }] }, { OR: [{ end_date: null }, { end_date: { gte: from } }] }],
     },
     select: { account: { select: SELECT } },

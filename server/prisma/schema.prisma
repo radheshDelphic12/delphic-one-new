@@ -1785,6 +1785,22 @@ model ContractCharge {
 }
 
 // The benchmark hours of one project month, when it differs from the project's own (overtime on a monthly rate = rate / benchmark).
+// A public holiday marked on one project (adds to its calendar's holidays; the calendar itself is not changed).
+model ProjectHoliday {
+  id         String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  org_id     String   @db.Uuid
+  account_id String   @db.Uuid
+  account    Account  @relation(fields: [account_id], references: [id], onDelete: Cascade)
+  date       DateTime @db.Date
+  label      String
+  created_by String   @db.Uuid
+  created_at DateTime @default(now())
+
+  @@unique([account_id, date])
+  @@index([org_id])
+  @@map("project_holidays")
+}
+
 model ProjectMonthBenchmark {
   id           String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   org_id       String   @db.Uuid
@@ -2906,6 +2922,9 @@ model Account {
   billing_leave_rules     Json?
   billing_adjustments     BillingAdjustment[]
   month_benchmarks        ProjectMonthBenchmark[]
+  project_holidays        ProjectHoliday[]
+  // Public holidays on this project: true = billed to the client, false = deducted, null = just not working days (billing.engine).
+  public_holidays_billable Boolean?
   contract_charges        ContractCharge[]
   vendor_charges          VendorCharge[]
   overtime_tickets        OvertimeTicket[]

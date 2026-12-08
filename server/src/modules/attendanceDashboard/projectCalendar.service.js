@@ -43,6 +43,7 @@ async function calendar(orgId, user, accountId, { year, month }) {
     : [];
 
   const holidayByDay = new Map(holidays.map((h) => [ymd(h.date), h]));
+  for (const [date, label] of await require('../calendars/projectHolidays.service').marked(orgId, accountId, from, to)) holidayByDay.set(date, { label, is_working_day: false });
   const entriesByDay = new Map();
   for (const e of entries) {
     const key = ymd(e.date);

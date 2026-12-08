@@ -465,6 +465,7 @@ function serializeProfile(account, rates, calendar, { editable = Boolean(account
     work_start_time: account.work_start_time || null,
     work_end_time: account.work_end_time || null,
     overtime_billable: account.overtime_billable,
+    public_holidays_billable: account.public_holidays_billable ?? null,
     exclude_from_capacity: Boolean(account.exclude_from_capacity),
     overtime_multiplier: Number(account.overtime_multiplier ?? 1),
     estimated_monthly_hours: account.estimated_monthly_hours !== null && account.estimated_monthly_hours !== undefined ? Number(account.estimated_monthly_hours) : null,
@@ -494,6 +495,7 @@ const PROFILE_SELECT = {
   face_resource: true,
   hsn_sac: true,
   overtime_billable: true,
+  public_holidays_billable: true,
   exclude_from_capacity: true,
   overtime_multiplier: true,
   estimated_monthly_hours: true,
@@ -624,6 +626,7 @@ async function updateProjectProfile(orgId, actorUserId, accountId, patch) {
   if (patch.work_start_time !== undefined) data.work_start_time = patch.work_start_time;
   if (patch.work_end_time !== undefined) data.work_end_time = patch.work_end_time;
   if (patch.overtime_billable !== undefined) data.overtime_billable = patch.overtime_billable;
+  if (patch.public_holidays_billable !== undefined) data.public_holidays_billable = patch.public_holidays_billable;
   if (patch.exclude_from_capacity !== undefined) data.exclude_from_capacity = patch.exclude_from_capacity;
   if (patch.overtime_multiplier !== undefined) data.overtime_multiplier = patch.overtime_multiplier;
   if (patch.estimated_monthly_hours !== undefined) data.estimated_monthly_hours = patch.estimated_monthly_hours;

@@ -2,6 +2,8 @@
 module.exports = {
   locked_attendance: [409, 'This employee has locked attendance months. Reopen them first, then delete.'],
   locked_payroll: [409, 'This employee is on a processed payroll. Reopen that payroll first, then delete.'],
+  project_has_invoices: [409, 'This project has invoices. Cancel them first, or set its contract status to Completed instead of deleting it.'],
+  project_locked_months: [409, 'This project has locked billing months. Unlock them first, or set its contract status to Completed instead of deleting it.'],
   locked_invoice_paid: [409, 'A paid invoice cannot be deleted. Reopen it first.'],
   locked_claim_reimbursed: [409, 'A reimbursed expense claim cannot be deleted.'],
   not_a_project: [409, 'This record is not a project.'],

@@ -165,7 +165,7 @@ async function teamProjects(orgId, orgMembershipId, today, since, exclude = new 
   const mateIds = [...new Set([...periods.map((p) => p.org_membership_id), ...members.map((m) => m.id)])].filter((id) => id !== orgMembershipId);
   if (!mateIds.length) return [];
   const rows = await prisma.projectMemberAssignment.findMany({
-    where: { org_id: orgId, org_membership_id: { in: mateIds }, OR: [{ end_date: null }, { end_date: { gte: since } }] },
+    where: { org_id: orgId, org_membership_id: { in: mateIds }, account: { deleted_at: null }, OR: [{ end_date: null }, { end_date: { gte: since } }] },
     include: { account: { select: { id: true, name: true, project_name: true } } },
   });
   const seen = new Map();

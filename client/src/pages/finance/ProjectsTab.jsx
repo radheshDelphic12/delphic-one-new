@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { FolderPlus, Search } from 'lucide-react';
 import apiClient from '../../lib/apiClient.js';
+import { useAuth } from '../../lib/authContext.jsx';
+import DeleteRecordButton from '../../components/DeleteRecordButton.jsx';
 import { useAlerts } from '../../lib/alerts/alertContext.jsx';
 import { apiErrorMessage } from '../../lib/alerts/apiErrorMessage.js';
 import { PROJECT_CATEGORIES, categoryLabel } from '../../lib/projectCategories.js';
@@ -123,6 +125,7 @@ function emptyForm(profile) {
     work_start_time: profile.work_start_time || '',
     work_end_time: profile.work_end_time || '',
     overtime_billable: Boolean(profile.overtime_billable),
+    public_holidays_billable: profile.public_holidays_billable === true ? 'yes' : profile.public_holidays_billable === false ? 'no' : '',
     exclude_from_capacity: Boolean(profile.exclude_from_capacity),
     overtime_multiplier: profile.overtime_multiplier ?? 1,
     estimated_monthly_hours: profile.estimated_monthly_hours ?? '',
@@ -175,6 +178,7 @@ function RequirementSelect({ value, onChange, clientAccountId, current, disabled
  */
 function ProjectProfileDrawer({ project, rates = [], onClose, onSaved }) {
   const { pushError, pushInfo } = useAlerts();
+  const { isSuperadmin } = useAuth();
   const [form, setForm] = useState(null);
   const [saving, setSaving] = useState(false);
 
@@ -200,6 +204,7 @@ function ProjectProfileDrawer({ project, rates = [], onClose, onSaved }) {
       work_start_time: form.work_start_time || null,
       work_end_time: form.work_end_time || null,
       overtime_billable: form.overtime_billable,
+      public_holidays_billable: form.public_holidays_billable === 'yes' ? true : form.public_holidays_billable === 'no' ? false : null,
       exclude_from_capacity: form.exclude_from_capacity,
       overtime_multiplier: Number(form.overtime_multiplier) || 1,
       client_billing_basis: form.client_billing_basis,
@@ -243,6 +248,12 @@ function ProjectProfileDrawer({ project, rates = [], onClose, onSaved }) {
       tone="edit"
       footer={
         <>
+          {/* soft delete: hidden everywhere, restorable from Settings > Deleted records */}
+          {isSuperadmin && project.is_project && (
+            <span className="mr-auto" data-testid="project-delete">
+              <DeleteRecordButton entityType="project" entityId={project.id} entityLabel={project.project_name || project.name} label="Delete project" onDeleted={() => { onClose(); onSaved(); }} />
+            </span>
+          )}
           <button type="button" className="btn-secondary" onClick={onClose} disabled={saving}>Cancel</button>
           {project.editable && <button type="submit" form="project-profile-form" className="btn-primary" disabled={saving || !form.project_name.trim()}>{saving ? 'Saving…' : 'Save project'}</button>}
         </>
@@ -419,6 +430,22 @@ function ProjectProfileDrawer({ project, rates = [], onClose, onSaved }) {
               <input type="checkbox" checked={form.exclude_from_capacity} onChange={(e) => set('exclude_from_capacity', e.target.checked)} className="mt-0.5 h-4 w-4 rounded border-tertiary-300" />
               <span>Not counted in capacity
                 <span className="block font-normal text-tertiary-500">Leave this project out of the allocation counts on People &gt; Capacity &amp; Allocation &gt; Team Capacity (for example an internal or support project). Its people stay on it; billing is not affected.</span>
+              </span>
+            </label>
+            <label className="mt-3 block rounded-xl border border-tertiary-100 bg-tertiary-50/50 p-3 text-xs font-medium text-tertiary-700" data-testid="project-holiday-billing">
+              Public holidays
+              <select aria-label="Public holidays billing" value={form.public_holidays_billable} onChange={(e) => set('public_holidays_billable', e.target.value)} className="mt-1 block w-full rounded-xl border bg-white px-3 py-2 text-sm sm:w-80">
+                <option value="">Not set (not a working day)</option>
+                <option value="yes">Billable to the client</option>
+                <option value="no">Not billable to the client</option>
+              </select>
+              <span className="mt-1 block font-normal text-tertiary-500">
+                {form.public_holidays_billable === 'yes'
+                  ? (hourly ? "Each person on the project is billed a day's hours for a holiday they logged nothing on." : 'A holiday counts as a billed day of the month, with or without a timesheet.')
+                  : form.public_holidays_billable === 'no'
+                    ? (hourly ? 'Only logged hours are billed; a holiday adds nothing.' : "A holiday is taken off the month's rate (rate ÷ working days including holidays).")
+                    : (hourly ? 'Only logged hours are billed.' : 'A monthly rate is spread over the working days, so a holiday does not change the month.')}
+                {' '}Mark a project&apos;s own holidays under Time &amp; Attendance &gt; Project Timesheets.
               </span>
             </label>
             <div className="mt-3 grid gap-3 rounded-xl border border-tertiary-100 bg-tertiary-50/50 p-3 sm:grid-cols-3">

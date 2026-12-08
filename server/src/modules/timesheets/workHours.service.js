@@ -170,7 +170,8 @@ async function loggedOvertime(orgId, membershipIds, from, to) {
 async function clientFlagsFor(orgId, accountIds, from, to) {
   if (!accountIds.length) return new Map();
   const mappings = await prisma.projectCalendar.findMany({ where: { org_id: orgId, account_id: { in: accountIds } }, select: { account_id: true, calendar_id: true } });
-  if (!mappings.length) return new Map();
+  const marked = await prisma.projectHoliday.findMany({ where: { org_id: orgId, account_id: { in: accountIds }, date: { gte: from, lte: to } }, select: { account_id: true, date: true, label: true } });
+  if (!mappings.length && !marked.length) return new Map();
   const rows = await prisma.calendarHoliday.findMany({
     where: { calendar_id: { in: [...new Set(mappings.map((m) => m.calendar_id))] }, date: { gte: from, lte: to } },
     select: { calendar_id: true, date: true, label: true, is_working_day: true },
@@ -185,6 +186,10 @@ async function clientFlagsFor(orgId, accountIds, from, to) {
     const days = new Map();
     for (const r of byCalendar.get(m.calendar_id) || []) days.set(ymd(r.date), { type: r.is_working_day ? 'client_working' : 'client_holiday', label: r.label });
     out.set(m.account_id, days);
+  }
+  for (const h of marked) {
+    if (!out.has(h.account_id)) out.set(h.account_id, new Map());
+    out.get(h.account_id).set(ymd(h.date), { type: 'client_holiday', label: h.label });
   }
   return out;
 }

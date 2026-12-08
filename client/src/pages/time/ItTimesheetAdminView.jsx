@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import ProjectHolidays from '../../components/finance/ProjectHolidays.jsx';
 import { ClipboardList, FileUp, Plus, Users } from 'lucide-react';
 import apiClient from '../../lib/apiClient.js';
 import { useAlerts } from '../../lib/alerts/alertContext.jsx';
@@ -301,6 +302,8 @@ export default function ItTimesheetAdminView({ scope = 'it' }) {
       <AffectedCalculationsBanner refreshKey={changesKey} />
 
       <ProjectTimesheetDownload month={period.month} year={period.year} members={members} />
+
+      <ProjectHolidays month={period.month} year={period.year} />
 
       {overview && (
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">

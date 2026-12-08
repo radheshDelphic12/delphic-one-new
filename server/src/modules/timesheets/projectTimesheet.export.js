@@ -75,7 +75,8 @@ async function loadMonth({ orgId, membershipId, projectId, month, year, statuses
   }
   const otherDays = new Set(otherEntries.map((e) => ymd(e.date)));
   const summaryByDay = new Map(summary.days.map((d) => [d.date, d]));
-  return { from, to, byDay, otherDays, summaryByDay };
+  const projectDays = await require('../calendars/projectHolidays.service').marked(orgId, projectId, from, to);
+  return { from, to, byDay, otherDays, summaryByDay, projectDays };
 }
 
 // One item per calendar day to show: joining date and today bound the month.
@@ -95,6 +96,7 @@ function buildDays({ year, month, joinedAt, data, today }) {
       const halfLeave = (info?.leaves || []).some((l) => l.is_half_day);
       days.push({ date, key, kind: 'work', entries: logged, note: halfLeave ? 'Half-day leave approved on this day' : '' });
     } else if (info?.day_type === 'company_holiday') days.push({ date, key, kind: 'company_holiday', label: info.label });
+    else if (data.projectDays?.has(key)) days.push({ date, key, kind: 'company_holiday', label: data.projectDays.get(key) });
     else if (info?.day_type === 'weekend') days.push({ date, key, kind: 'weekend' });
     else if ((info?.leaves || []).length) days.push({ date, key, kind: (info.leaves.every((l) => l.is_half_day) ? 'half_leave' : 'leave') });
     else if (data.otherDays.has(key)) days.push({ date, key, kind: 'other' });

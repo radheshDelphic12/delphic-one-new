@@ -28,7 +28,7 @@ function normalizeBench(membership, data) {
 async function allocatedIds(orgId, ids, today) {
   if (!ids.length) return new Set();
   const rows = await prisma.projectMemberAssignment.findMany({
-    where: { org_id: orgId, org_membership_id: { in: ids }, AND: [{ OR: [{ start_date: null }, { start_date: { lte: today } }] }, { OR: [{ end_date: null }, { end_date: { gte: today } }] }] },
+    where: { org_id: orgId, org_membership_id: { in: ids }, account: { deleted_at: null }, AND: [{ OR: [{ start_date: null }, { start_date: { lte: today } }] }, { OR: [{ end_date: null }, { end_date: { gte: today } }] }] },
     select: { org_membership_id: true },
   });
   return new Set(rows.map((r) => r.org_membership_id));

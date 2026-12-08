@@ -17,6 +17,10 @@
 //     rate; a month the agreement starts or ends in bills
 //     rate × contract working days / working days. Weekends and calendar
 //     holidays earn nothing as base billing.
+//   public holidays: the project's calendar plus the ones marked on the project. Account.public_holidays_billable says what a
+//     holiday on a Mon-Fri is worth. Not set = it is not a working day (above). true / false = it is one of the month's
+//     contract days: billed in full without a timesheet (true), or deducted (false). On an hourly rate, true bills each
+//     person assigned that day the billable day's hours when they logged nothing; false bills logged hours only.
 //   hourly rate:  day = approved regular hours × rate.
 //   overtime:     approved `overtime_hours` (plus, on a monthly contract,
 //     hours worked on a weekend / holiday) × the hourly-equivalent rate
@@ -34,6 +38,8 @@ const { round2, ymd, monthBounds, monthDates, isWeekend, todayIst } = require('.
 const { projectListWhere } = require('../../../lib/projectScope');
 const holdPeriods = require('../../../lib/holdPeriods');
 const resourceBilling = require('./resourceBilling');
+const projectHolidays = require('../../calendars/projectHolidays.service');
+const { activeOn } = require('../../../lib/allocations');
 
 const DEFAULT_BENCHMARK_HOURS = 160;
 
@@ -60,6 +66,7 @@ const PROJECT_SELECT = {
   vendor_payout_basis: true,
   billable_day_hours: true,
   billing_leave_rules: true,
+  public_holidays_billable: true,
 };
 
 function engineFor(serviceCategory) {
@@ -112,6 +119,10 @@ async function projectCalendar(orgId, accountId, month, year) {
   const holidayLabels = new Map(holidays.filter((h) => !h.is_working_day).map((h) => [ymd(h.date), h.label]));
   // Client working-day exceptions (e.g. a working Sunday) count as working days.
   const workingDates = new Set(holidays.filter((h) => h.is_working_day).map((h) => ymd(h.date)));
+  for (const [date, label] of await projectHolidays.marked(orgId, accountId, start, end)) {
+    holidayLabels.set(date, label);
+    workingDates.delete(date);
+  }
   const working_days = calendarsService.countWorkingDays(year, month, new Set(holidayLabels.keys()), workingDates);
   return { calendar: calendar ? { id: calendar.id, name: calendar.name } : null, holidayLabels, workingDates, working_days };
 }
@@ -292,10 +303,25 @@ async function computeProjectMonth(orgId, accountOrId, { period_month, period_ye
     byDate.get(key).push(e);
   }
 
+  // Public holidays on a Mon-Fri, where the project says whether they are billed (see the note at the top).
+  const holidayRule = account.public_holidays_billable ?? null;
+  const publicHolidays = holidayRule === null ? new Set() : new Set(monthDates(period_month, period_year).filter((d) => !isWeekend(d) && cal.holidayLabels.has(ymd(d))).map(ymd));
+  // what a monthly rate is divided by: the working days, plus those holidays
+  const contractDays = cal.working_days + publicHolidays.size;
+  // hourly billable holidays: who is on the project, to bill them the day
+  const holidayTeam = holidayRule && publicHolidays.size
+    ? await prisma.projectMemberAssignment.findMany({
+      where: { org_id: orgId, account_id: account.id, AND: [{ OR: [{ start_date: null }, { start_date: { lte: end } }] }, { OR: [{ end_date: null }, { end_date: { gte: start } }] }] },
+      select: { org_membership_id: true, start_date: true, end_date: true, billable_hours_per_day: true, org_membership: { select: { worker_type: true, person: { select: { name: true } } } } },
+    })
+    : [];
+
   const days = [];
   for (const date of monthDates(period_month, period_year)) {
     const key = ymd(date);
     const holiday = cal.holidayLabels.get(key) || null;
+    const isPublicHoliday = publicHolidays.has(key);
+    const billedHoliday = isPublicHoliday && holidayRule === true;
     const isWorkingDay = cal.workingDates.has(key) || (!isWeekend(date) && !holiday);
     const dayEntries = byDate.get(key) || [];
     const rate = rateOn(rates, date);
@@ -341,9 +367,25 @@ async function computeProjectMonth(orgId, accountOrId, { period_month, period_ye
     // A resource with its own monthly rate is billed for the day by its client billing status even with no timesheet entry.
     for (const id of ownMembers) {
       const own = resourceBilling.resourceRateOn(rbData.rates, id, date);
-      if (own?.rate_type === 'monthly' && inContract && isWorkingDay && !perResource.has(id)) {
+      if (own?.rate_type === 'monthly' && inContract && (isWorkingDay || billedHoliday) && !perResource.has(id)) {
         const who = rbData.names.get(id) || { name: 'Unknown', worker_type: null };
         perResource.set(id, { org_membership_id: id, name: who.name, worker_type: who.worker_type, regular_hours: 0, overtime_hours: 0, pending_hours: 0, rejected_hours: 0, base_amount: 0, overtime_amount: 0 });
+      }
+    }
+    // A billable public holiday on an hourly rate: the day's hours for everyone assigned who logged nothing on it.
+    if (billedHoliday && inContract && !holdPeriods.isHeld(heldPeriods, date)) {
+      for (const a of holidayTeam.filter((x) => activeOn(x, date))) {
+        const id = a.org_membership_id;
+        const own = resourceBilling.resourceRateOn(rbData.rates, id, date);
+        if ((own?.rate_type || rate?.rate_type) !== 'hourly') continue;
+        let r = perResource.get(id);
+        if (!r) {
+          r = { org_membership_id: id, name: a.org_membership?.person?.name || 'Unknown', worker_type: a.org_membership?.worker_type || null, regular_hours: 0, overtime_hours: 0, pending_hours: 0, rejected_hours: 0, base_amount: 0, overtime_amount: 0 };
+          perResource.set(id, r);
+        }
+        if (r.regular_hours > 0 || r.holiday_hours) continue;
+        r.holiday_hours = Number(a.billable_hours_per_day) > 0 ? Number(a.billable_hours_per_day) : dayHours;
+        r.regular_hours += r.holiday_hours;
       }
     }
     const resources = [...perResource.values()];
@@ -368,8 +410,9 @@ async function computeProjectMonth(orgId, accountOrId, { period_month, period_ye
       } else {
         // Contract share of the day; settled to the cent after the loop. On the
         // approved_hours basis the day counts for the approved hours logged on it.
-        payable = billingBasis === 'approved_hours' ? Math.min(1, regular / dayHours) : 1;
-        base = isWorkingDay && cal.working_days > 0 ? (Number(rate.rate) / cal.working_days) * payable : 0;
+        payable = billingBasis === 'approved_hours' && !billedHoliday ? Math.min(1, regular / dayHours) : 1;
+        if (isPublicHoliday && !billedHoliday) payable = 0;
+        base = (isWorkingDay || billedHoliday) && contractDays > 0 ? (Number(rate.rate) / contractDays) * payable : 0;
         otRate = (Number(rate.rate) / benchmark) * multiplier;
       }
     }
@@ -389,10 +432,10 @@ async function computeProjectMonth(orgId, accountOrId, { period_month, period_ye
         } else {
           // Monthly: the resource's rate / working days x the fraction its client billing status earns.
           const status = isWorkingDay ? resourceBilling.statusFor({ membershipId: r.org_membership_id, date, data: rbData, approvedHours: r.regular_hours, overtimeHours: r.overtime_hours, dayHours }) : null;
-          const fraction = status ? resourceBilling.fractionOf(rbRules, status, r.regular_hours) : 0;
+          const fraction = billedHoliday ? 1 : status ? resourceBilling.fractionOf(rbRules, status, r.regular_hours) : 0;
           r.billing_status = status;
           r.fraction = fraction;
-          r.base_amount_exact = isWorkingDay && cal.working_days > 0 ? (rateNum / cal.working_days) * fraction : 0;
+          r.base_amount_exact = (isWorkingDay || billedHoliday) && contractDays > 0 ? (rateNum / contractDays) * fraction : 0;
           r.base_amount = round2(r.base_amount_exact);
           r.overtime_amount = overtimeEnabled ? round2(r.overtime_hours * (rateNum / benchmark) * multiplier) : 0;
         }
@@ -407,6 +450,8 @@ async function computeProjectMonth(orgId, accountOrId, { period_month, period_ye
       date: key,
       is_working_day: isWorkingDay,
       holiday,
+      holiday_billable: isPublicHoliday ? billedHoliday : null,
+      holiday_hours: round2(resources.reduce((s, r) => s + (r.holiday_hours || 0), 0)),
       in_contract: inContract,
       rate_type: rate?.rate_type || null,
       payable_fraction: supported && inContract && rate?.rate_type === 'monthly' && isWorkingDay ? round2(payable) : null,
@@ -484,6 +529,7 @@ async function computeProjectMonth(orgId, accountOrId, { period_month, period_ye
     benchmark_hours: benchmark,
     project_benchmark_hours: projectBenchmark,
     working_days: cal.working_days,
+    public_holidays: { billable: holidayRule, days: publicHolidays.size, billed_hours: round2(days.reduce((s, d) => s + (d.holiday_hours || 0), 0)) },
     calendar: cal.calendar,
     agreement_start_date: agreementStart ? ymd(agreementStart) : null,
     agreement_end_date: agreementEnd ? ymd(agreementEnd) : null,
@@ -540,6 +586,8 @@ function viewOf(raw, { org_membership_id, include_overtime = true, status = 'all
       date: day.date,
       is_working_day: day.is_working_day,
       holiday: day.holiday,
+      holiday_billable: day.holiday_billable ?? null,
+      holiday_hours: day.holiday_hours || 0,
       in_contract: day.in_contract,
       status: rowStatus,
       matches_status: matches,

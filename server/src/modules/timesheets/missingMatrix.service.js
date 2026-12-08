@@ -42,7 +42,7 @@ async function missingMatrix(orgId, user, { year, month, project_id, only_gaps }
   const byId = new Map(members.map((m) => [m.id, m]));
   const assignments = await prisma.projectMemberAssignment.findMany({
     where: {
-      org_id: orgId, org_membership_id: { in: members.map((m) => m.id) }, ...(project_id ? { account_id: project_id } : {}),
+      org_id: orgId, org_membership_id: { in: members.map((m) => m.id) }, account: { deleted_at: null }, ...(project_id ? { account_id: project_id } : {}),
       OR: [{ start_date: null }, { start_date: { lte: to } }],
       AND: [{ OR: [{ end_date: null }, { end_date: { gte: from } }] }],
     },

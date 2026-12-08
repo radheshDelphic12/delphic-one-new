@@ -1,6 +1,7 @@
 const prisma = require('../../config/db');
 const { todayIst } = require('../../lib/istDate');
 const { projectListWhere } = require('../../lib/projectScope');
+const projectHolidays = require('./projectHolidays.service');
 
 // Allocations are effective-dated; calendar views show the ones still in
 // force today or starting later (an ended allocation is history only).
@@ -269,7 +270,7 @@ async function myCalendars(orgId, orgMembershipId, year) {
     select: { worker_type: true, person: { select: PER_PROJECT_PERSON_SELECT } },
   });
   const spans = await prisma.projectMemberAssignment.findMany({
-    where: { org_id: orgId, org_membership_id: orgMembershipId, ...CURRENT_ALLOCATION() },
+    where: { org_id: orgId, org_membership_id: orgMembershipId, account: { deleted_at: null }, ...CURRENT_ALLOCATION() },
     orderBy: { created_at: 'asc' },
     select: {
       account: { select: { id: true, name: true, project_name: true, client_name: true, service_category: true, agreement_start_date: true } },
@@ -316,6 +317,8 @@ async function myCalendars(orgId, orgMembershipId, year) {
 // The holiday (if any) that blocks work on `date` under the calendar that
 // governs this employee for this project.
 async function holidayFor(orgId, orgMembershipId, accountId, date) {
+  const own = (await projectHolidays.marked(orgId, accountId, date, date)).values().next().value;
+  if (own) return { label: own, calendar_name: 'Project holiday' };
   const calendar = await resolveCalendar(orgId, orgMembershipId, accountId);
   if (!calendar) return null;
   const holiday = await prisma.calendarHoliday.findUnique({
@@ -416,7 +419,7 @@ async function listCalendarEmployees(orgId, calendarId) {
       },
     }),
     prisma.projectMemberAssignment.findMany({
-      where: { org_id: orgId, ...CURRENT_ALLOCATION() },
+      where: { org_id: orgId, account: { deleted_at: null }, ...CURRENT_ALLOCATION() },
       distinct: ['org_membership_id', 'account_id'],
       select: { org_membership_id: true, account: { select: { id: true, name: true, project_name: true } } },
     }),
@@ -725,6 +728,9 @@ async function projectWorkingDays(orgId, accountId, year, month) {
     holidayDates = new Set(rows.filter((h) => !h.is_working_day).map((h) => h.date.toISOString().slice(0, 10)));
     workingDates = new Set(rows.filter((h) => h.is_working_day).map((h) => h.date.toISOString().slice(0, 10)));
   }
+  // holidays marked on the project itself
+  const own = await projectHolidays.marked(orgId, accountId, new Date(Date.UTC(year, month - 1, 1)), new Date(Date.UTC(year, month, 0)));
+  for (const date of own.keys()) { holidayDates.add(date); workingDates.delete(date); }
   return { working_days: countWorkingDays(year, month, holidayDates, workingDates), holiday_dates: holidayDates, working_dates: workingDates };
 }
 

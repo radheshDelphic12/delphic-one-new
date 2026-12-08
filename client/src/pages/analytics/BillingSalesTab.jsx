@@ -67,7 +67,7 @@ function ProjectMonthDrawer({ row, filters, onClose, onChanged, onInvoice }) {
   useEffect(() => { setData(null); load(); }, [row?.id, JSON.stringify(filters)]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const columns = [
-    { key: 'date', header: 'Date', render: (d) => <span className={d.is_working_day ? '' : 'text-tertiary-400'}>{dayLabel(d.date)}{d.holiday ? <span className="block text-[11px] text-tertiary-500">{d.holiday}</span> : null}{d.uninvoiced ? <span className="block text-[11px] font-medium text-amber-700" data-testid="day-not-invoiced">Not invoiced</span> : null}</span> },
+    { key: 'date', header: 'Date', render: (d) => <span className={d.is_working_day ? '' : 'text-tertiary-400'}>{dayLabel(d.date)}{d.holiday ? <span className="block text-[11px] text-tertiary-500">{d.holiday}{d.holiday_billable === true ? ` · billed${d.holiday_hours ? ` (${d.holiday_hours}h)` : ''}` : d.holiday_billable === false ? ' · not billed' : ''}</span> : null}{d.uninvoiced ? <span className="block text-[11px] font-medium text-amber-700" data-testid="day-not-invoiced">Not invoiced</span> : null}</span> },
     { key: 'status', header: 'Status', render: (d) => <StatusBadge status={d.status} size="xs" /> },
     {
       key: 'entries',

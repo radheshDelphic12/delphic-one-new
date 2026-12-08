@@ -163,6 +163,7 @@ async function assignedProjects(orgId, orgMembershipId, date) {
     where: {
       org_id: orgId,
       org_membership_id: orgMembershipId,
+      account: { deleted_at: null },
       AND: [{ OR: [{ start_date: null }, { start_date: { lte: new Date(day) } }] }, { OR: [{ end_date: null }, { end_date: { gte: new Date(day) } }] }],
     },
     include: { account: { select: { id: true, name: true, project_name: true, project_code: true } } },

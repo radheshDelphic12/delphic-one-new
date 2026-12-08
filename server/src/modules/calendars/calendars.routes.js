@@ -1,4 +1,6 @@
 const express = require('express');
+const { z } = require('zod');
+const projectHolidays = require('./projectHolidays.service');
 const { authenticate, authorize, requireOrgMembership } = require('../../middleware/auth');
 const { ok, created, fail } = require('../../utils/response');
 const asyncHandler = require('../../utils/asyncHandler');
@@ -66,6 +68,33 @@ router.get(
   '/projects/client-options',
   authorize('admin'),
   asyncHandler(async (req, res) => ok(res, await service.listLeadClientOptions(req.user.org_id)))
+);
+
+// Public holidays of one project: the calendar's, plus the ones marked on the project.
+const holidayMonthSchema = z.object({ year: z.coerce.number().int().min(2000).max(2100), month: z.coerce.number().int().min(1).max(12) });
+const projectHolidaySchema = z.object({ date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use YYYY-MM-DD'), label: z.string().trim().min(1).max(80).default('Public holiday') });
+router.get(
+  '/projects/:accountId/holidays',
+  asyncHandler(async (req, res) => {
+    const result = await projectHolidays.list(req.user.org_id, z.string().uuid().parse(req.params.accountId), holidayMonthSchema.parse(req.query));
+    return result.error ? fail(res, 404, 'Project not found') : ok(res, result);
+  })
+);
+router.post(
+  '/projects/:accountId/holidays',
+  authorize('admin'),
+  asyncHandler(async (req, res) => {
+    const result = await projectHolidays.add(req.user.org_id, req.user, z.string().uuid().parse(req.params.accountId), projectHolidaySchema.parse(req.body));
+    return result.error ? fail(res, 404, 'Project not found') : created(res, result.holiday);
+  })
+);
+router.delete(
+  '/projects/:accountId/holidays/:holidayId',
+  authorize('admin'),
+  asyncHandler(async (req, res) => {
+    const result = await projectHolidays.remove(req.user.org_id, req.user, z.string().uuid().parse(req.params.accountId), z.string().uuid().parse(req.params.holidayId));
+    return result.error ? fail(res, 404, 'Holiday not found') : ok(res, result);
+  })
 );
 
 router.post(

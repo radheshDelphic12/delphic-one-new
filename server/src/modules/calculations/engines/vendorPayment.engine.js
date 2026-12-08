@@ -48,6 +48,7 @@ async function computeVendorPayments(orgId, { period_month, period_year, vendor_
       vendor_account: { select: { id: true, name: true } },
       person: { select: { name: true } },
       project_cost_rates: {
+        where: { account: { deleted_at: null } },
         select: {
           account_id: true,
           allocation_percent: true,

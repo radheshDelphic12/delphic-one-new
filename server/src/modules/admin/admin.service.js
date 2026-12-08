@@ -101,6 +101,11 @@ async function lockedBlock(entityType, live) {
     if (await prisma.timesheetMonthLock.count({ where: { org_membership_id: live.id } })) return 'locked_attendance';
     if (await prisma.payslip.count({ where: { org_membership_id: live.id, payroll_run: { status: 'processed' } } })) return 'locked_payroll';
   }
+  // a project with money on it is finished (contract status Completed), not deleted: its history would leave Live Analytics
+  if (entityType === 'project') {
+    if (await prisma.clientInvoice.count({ where: { client_account_id: live.id } })) return 'project_has_invoices';
+    if (await prisma.financialCalculation.count({ where: { org_id: live.org_id, kind: 'billing', scope_key: live.id, status: { in: ['locked', 'change_detected'] } } })) return 'project_locked_months';
+  }
   if (entityType === 'invoice' && live.status === 'paid') return 'locked_invoice_paid';
   if (entityType === 'expense_claim' && live.status === 'reimbursed') return 'locked_claim_reimbursed';
   return null;

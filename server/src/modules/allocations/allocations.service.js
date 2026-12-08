@@ -446,7 +446,7 @@ async function teamCapacity(orgId, { date, team_id, team_ids, department_ids: de
     getSettings(orgId),
     loadPeopleAndTeams(orgId),
     prisma.projectMemberAssignment.findMany({
-      where: { org_id: orgId, OR: [{ end_date: null }, { end_date: { gte: day } }] },
+      where: { org_id: orgId, account: { deleted_at: null }, OR: [{ end_date: null }, { end_date: { gte: day } }] },
       select: { org_membership_id: true, account_id: true, allocation_percent: true, start_date: true, account: { select: { ...ACCOUNT_SELECT, billing_rates: { select: { rate: true, effective_from: true } } } } },
     }),
   ]);
@@ -723,7 +723,7 @@ async function resourceAllocations(orgId, { team_id, org_membership_id, account_
         org_id: orgId,
         ...(org_membership_id ? { org_membership_id } : {}),
         ...(account_id ? { account_id } : {}),
-        ...(client_account_id ? { account: { client_account_id } } : {}),
+        account: { deleted_at: null, ...(client_account_id ? { client_account_id } : {}) },
         ...(!f && !t ? { OR: [{ end_date: null }, { end_date: { gte: today } }] } : {}),
       },
       include: { account: { select: ACCOUNT_SELECT } },
@@ -773,7 +773,7 @@ async function employeeProjects(orgId, { date, team_id, team_ids, department_ids
   const [fullCtx, spans] = await Promise.all([
     loadPeopleAndTeams(orgId),
     prisma.projectMemberAssignment.findMany({
-      where: { org_id: orgId, OR: [{ end_date: null }, { end_date: { gte: day } }] },
+      where: { org_id: orgId, account: { deleted_at: null }, OR: [{ end_date: null }, { end_date: { gte: day } }] },
       select: { org_membership_id: true, allocation_percent: true, start_date: true, end_date: true, account: { select: ACCOUNT_SELECT } },
     }),
   ]);
@@ -920,6 +920,7 @@ async function periodProjects(orgId, { date, period = 'month', team_id, team_ids
     prisma.projectMemberAssignment.findMany({
       where: {
         org_id: orgId,
+        account: { deleted_at: null },
         AND: [{ OR: [{ start_date: null }, { start_date: { lte: to } }] }, { OR: [{ end_date: null }, { end_date: { gte: from } }] }],
       },
       select: { org_membership_id: true, allocation_percent: true, start_date: true, end_date: true, account: { select: ACCOUNT_SELECT } },

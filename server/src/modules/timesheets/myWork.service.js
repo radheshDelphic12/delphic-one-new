@@ -46,7 +46,7 @@ async function myWork(user, { period, date }) {
   const p = periodOf(period, date ? D(date) : D(ymd(new Date())));
   const [assignments, entries] = await Promise.all([
     prisma.projectMemberAssignment.findMany({
-      where: { org_membership_id: membershipId, OR: [{ start_date: null }, { start_date: { lte: p.to } }], AND: [{ OR: [{ end_date: null }, { end_date: { gte: p.from } }] }] },
+      where: { org_membership_id: membershipId, account: { deleted_at: null }, OR: [{ start_date: null }, { start_date: { lte: p.to } }], AND: [{ OR: [{ end_date: null }, { end_date: { gte: p.from } }] }] },
       select: { account_id: true, start_date: true, end_date: true, allocation_percent: true, billable_hours_per_day: true, account: { select: { id: true, name: true, project_name: true, client_name: true } } },
     }),
     prisma.timesheetEntry.findMany({

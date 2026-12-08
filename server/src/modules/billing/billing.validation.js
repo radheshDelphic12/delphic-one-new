@@ -445,6 +445,8 @@ const updateProjectProfileSchema = z
     // Whether this client pays overtime, and at what multiple of the
     // hourly-equivalent rate. Admin-only (the route is).
     overtime_billable: z.boolean().optional(),
+    // Public holidays on this project: billed (true), deducted (false), or null = just not working days.
+    public_holidays_billable: z.boolean().nullable().optional(),
     overtime_multiplier: z.coerce.number().min(1).max(5).optional(),
     // Tag: not counted in Team Capacity (People > Capacity & Allocation)
     exclude_from_capacity: z.boolean().optional(),

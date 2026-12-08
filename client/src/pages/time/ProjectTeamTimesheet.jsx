@@ -4,6 +4,7 @@ import apiClient from '../../lib/apiClient.js';
 import { useAlerts } from '../../lib/alerts/alertContext.jsx';
 import { apiErrorMessage } from '../../lib/alerts/apiErrorMessage.js';
 import EmptyState from '../../components/ui/EmptyState.jsx';
+import ProjectHolidays from '../../components/finance/ProjectHolidays.jsx';
 
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 const WEEKDAY_LETTER = ['S', 'M', 'T', 'W', 'T', 'F', 'S'];
@@ -177,6 +178,8 @@ export default function ProjectTeamTimesheet() {
               </div>
             )}
           </section>
+
+          <ProjectHolidays accountId={accountId} month={month} year={year} />
 
           {team && team.dates.length > 0 && (
             <section className="rounded-xl border border-tertiary-100 bg-white p-5 shadow-card">
