@@ -110,7 +110,7 @@ describe('Phase 3 — logging hours, multi-project allocation', () => {
     expect(mine.body.data).toHaveLength(2);
   });
 
-  test('total hours logged for one day cannot exceed 24', async () => {
+  test('the hours of one day are not capped; a single entry is still at most 24', async () => {
     const { org, admin } = await seedOrgAdmin();
     const { access_token, membership } = await seedOrgEmployee(org);
     const { account } = await seedAccountAndRequirement(org.id, admin.id, admin.id);
@@ -126,7 +126,9 @@ describe('Phase 3 — logging hours, multi-project allocation', () => {
       account_id: account.id,
       hours: 5,
     });
-    expect(overflow.status).toBe(422);
+    expect(overflow.status).toBe(201);
+    const one = await authed(request(app).post('/api/v1/timesheets/entries'), access_token).send({ date: '2026-09-10', account_id: account.id, hours: 25 });
+    expect(one.status).toBe(422);
   });
 
   test('a requirement must belong to the given account', async () => {

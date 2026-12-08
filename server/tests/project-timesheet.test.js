@@ -47,8 +47,7 @@ describe('Project timesheet - no hour cap', () => {
     expect((await log(a, projectA, 8)).status).toBe(201);
     expect((await log(a, projectA, 2)).status).toBe(201); // already past the 8h allocation - no cap
     expect((await log(a, projectB, 8)).status).toBe(201); // past the 4h allocation
-    // Only the 24h-a-day rule remains: 10 + 8 = 18, another 7 would pass 24.
-    expect((await log(a, projectB, 7)).status).toBe(422);
+    expect((await log(a, projectB, 7)).status).toBe(201); // 25h on the day - the day total is not capped either
   });
 
   test('an own edit upward is not capped either; the day view is informational (who logged what, no limit)', async () => {

@@ -57,29 +57,27 @@ async function assign(ctx, ...accounts) {
 }
 
 describe('multi-project timesheet allocation', () => {
-  test('4h on Project A + 4h on Project B in one day is accepted; the 24h/day cap spans projects', async () => {
+  test('4h on Project A + 4h on Project B in one day is accepted; the day total is not capped', async () => {
     const ctx = await seed();
     const { empToken, usClient, inClient } = ctx;
     await assign(ctx, usClient, inClient);
     expect((await logHours(empToken, { date: '2026-09-01', account_id: usClient.id, hours: 4 })).status).toBe(201);
     expect((await logHours(empToken, { date: '2026-09-01', account_id: inClient.id, hours: 4 })).status).toBe(201);
     const over = await logHours(empToken, { date: '2026-09-01', account_id: inClient.id, hours: 16.5 });
-    expect(over.status).toBe(422);
+    expect(over.status).toBe(201);
   });
 
-  test('editing an entry cannot push the day past 24h (no bypass via PATCH)', async () => {
+  test('an edit may take the day past 24h', async () => {
     const ctx = await seed();
     const { empToken, usClient, inClient } = ctx;
     await assign(ctx, usClient, inClient);
     await logHours(empToken, { date: '2026-09-01', account_id: usClient.id, hours: 20 });
     const small = await logHours(empToken, { date: '2026-09-01', account_id: inClient.id, hours: 2 });
     const patch = await authed(request(app).patch(`/api/v1/timesheets/entries/${small.body.data.id}`), empToken).send({ hours: 6 });
-    expect(patch.status).toBe(422);
-    const ok = await authed(request(app).patch(`/api/v1/timesheets/entries/${small.body.data.id}`), empToken).send({ hours: 4 });
-    expect(ok.status).toBe(200);
+    expect(patch.status).toBe(200);
   });
 
-  test('a regularization ticket cannot push the day past 24h either', async () => {
+  test('an approved regularization ticket may take the day past 24h', async () => {
     const ctx = await seed();
     const { adminToken, empToken, usClient, inClient } = ctx;
     await assign(ctx, usClient, inClient);
@@ -91,9 +89,9 @@ describe('multi-project timesheet allocation', () => {
     expect(ticket.status).toBe(201);
     const decide = await authed(request(app).post(`/api/v1/timesheets/regularization-tickets/${ticket.body.data.id}/decision`), adminToken)
       .send({ status: 'approved' });
-    expect(decide.status).toBe(422);
+    expect(decide.status).toBe(200);
     const entry = await prisma.timesheetEntry.findUnique({ where: { id: small.body.data.id } });
-    expect(Number(entry.hours)).toBe(2);
+    expect(Number(entry.hours)).toBe(8);
   });
 });
 

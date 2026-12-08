@@ -65,7 +65,6 @@ const ENTRY_ERRORS = {
   duplicate_pending: [409, 'You already have a pending regularisation request for that date and project'],
   account_not_found: [404, 'Account not found'],
   requirement_not_found: [404, 'Requirement not found for that account'],
-  exceeds_day_hours: [422, 'Total hours logged for that day would exceed 24'],
   not_found: [404, 'Timesheet entry not found'],
   manager_approval_disabled: [403, 'Manager approval is switched off for this company - an admin decides timesheets and overtime'],
   awaiting_admin: [409, 'Already approved by the manager - it now waits for the admin, who gives the final approval'],
@@ -352,7 +351,6 @@ router.post(
     const result = await service.decideTicket(req.user.org_id, req.params.id, req.user, body);
     if (result.error === 'not_found') return fail(res, 404, 'Ticket not found');
     if (result.error === 'already_decided') return fail(res, 409, 'Ticket has already been decided');
-    if (result.error === 'exceeds_day_hours') return fail(res, 422, 'Approving would push that day over 24 total hours across projects');
     if (result.error) return failFor(res, result.error, result);
     return ok(res, result.ticket, result.awaiting_admin ? { awaiting_admin: true } : undefined);
   })

@@ -63,23 +63,6 @@ function canDecideFor(actor, targetMembership) {
   return isApprover(actor) || targetMembership?.manager_id === actor.org_membership_id;
 }
 
-// Total hours the employee has on a date across every project, ignoring
-// rejected entries and (when editing) the entry being changed — the single
-// place the 24h/day rule is computed so create, edit, and ticket-approval
-// can't drift apart.
-async function otherHoursOnDay(orgMembershipId, date, excludeEntryId) {
-  const rows = await prisma.timesheetEntry.findMany({
-    where: {
-      org_membership_id: orgMembershipId,
-      date,
-      status: { not: 'rejected' },
-      ...(excludeEntryId ? { id: { not: excludeEntryId } } : {}),
-    },
-    select: { hours: true, overtime_hours: true },
-  });
-  return rows.reduce((sum, e) => sum + Number(e.hours) + Number(e.overtime_hours || 0), 0);
-}
-
 // Revenue is derived from approved billable hours, so approving an entry (or
 // changing an approved one) refreshes that day's DailyProjectRevenue at once
 // instead of waiting for the nightly job. Best-effort: a billing hiccup must
@@ -151,11 +134,7 @@ async function createEntry(orgId, orgMembershipId, { date, account_id, requireme
   // it's allowed and flagged as overtime/holiday work for that entry only.
   const holiday = await calendarsService.holidayFor(orgId, orgMembershipId, account_id || null, date);
 
-  // Multi-project allocation (4h Project A + 4h Project B in one day) is
-  // fine; the total for the day still can't exceed 24h.
-  const dayTotal = (await otherHoursOnDay(orgMembershipId, date)) + hours + overtime_hours;
-  if (dayTotal > 24) return { error: 'exceeds_day_hours' };
-  // No project-level hour cap: people log the hours they actually worked on their allocated projects.
+  // No cap on the hours of a day, per project or in total: people log what they actually worked on each project.
 
   const alreadyPendingToday = await prisma.timesheetEntry.count({ where: { org_membership_id: orgMembershipId, date, status: 'submitted' } });
 
@@ -316,13 +295,6 @@ async function updateEntry(orgId, orgMembershipId, entryId, patch) {
   if (blocked) return { error: blocked };
   if (patch.overtime_hours > 0 && (await overtimeTickets.usesTickets(orgMembershipId))) return { error: 'overtime_requires_ticket' };
 
-  if (patch.hours !== undefined || patch.overtime_hours !== undefined) {
-    const hours = patch.hours !== undefined ? Number(patch.hours) : Number(existing.hours);
-    const overtime = patch.overtime_hours !== undefined ? Number(patch.overtime_hours) : Number(existing.overtime_hours || 0);
-    const dayTotal = (await otherHoursOnDay(orgMembershipId, existing.date, entryId)) + hours + overtime;
-    if (dayTotal > 24) return { error: 'exceeds_day_hours' };
-  }
-
   const data = { ...patch };
   if (!(await isItMember(orgMembershipId))) data.billable = false;
   const entry = await prisma.timesheetEntry.update({ where: { id: entryId }, data });
@@ -363,12 +335,6 @@ async function adminUpdateEntry(orgId, adminUserId, entryId, { reason, ...patch 
   if (patch.account_id) {
     const account = await prisma.account.findFirst({ where: { id: patch.account_id, org_id: orgId }, select: { id: true } });
     if (!account) return { error: 'account_not_found' };
-  }
-  if (patch.hours !== undefined || patch.overtime_hours !== undefined) {
-    const hours = patch.hours !== undefined ? Number(patch.hours) : Number(existing.hours);
-    const overtime = patch.overtime_hours !== undefined ? Number(patch.overtime_hours) : Number(existing.overtime_hours || 0);
-    const dayTotal = (await otherHoursOnDay(existing.org_membership_id, existing.date, entryId)) + hours + overtime;
-    if (dayTotal > 24) return { error: 'exceeds_day_hours' };
   }
   const data = { ...patch };
   if (data.account_id === null) { data.billable = false; data.overtime_hours = 0; }
@@ -669,14 +635,6 @@ async function decideTicket(orgId, ticketId, actor, { status, decision_reason })
   const isNewStyle = Boolean(ticket.date) && ticket.target_hours !== null;
   const targetDate = isNewStyle ? ticket.date : ticket.timesheet_entry.date;
   const targetMembershipId = owner.id;
-
-  if (status === 'approved') {
-    const requestedHours = isNewStyle ? Number(ticket.target_hours) : ticket.requested_change?.hours;
-    if (requestedHours !== undefined) {
-      const others = await otherHoursOnDay(targetMembershipId, targetDate, ticket.timesheet_entry_id || undefined);
-      if (others + Number(requestedHours) > 24) return { error: 'exceeds_day_hours' };
-    }
-  }
 
   const updated = await prisma.$transaction(async (tx) => {
     const decided = await tx.timesheetRegularizationTicket.update({
@@ -1023,8 +981,6 @@ async function adminCreateEntry(orgId, adminUserId, { org_membership_id, reason,
     const account = await prisma.account.findFirst({ where: { id: body.account_id, org_id: orgId }, select: { id: true } });
     if (!account) return { error: 'account_not_found' };
   }
-  const dayTotal = (await otherHoursOnDay(org_membership_id, body.date)) + body.hours + (body.overtime_hours || 0);
-  if (dayTotal > 24) return { error: 'exceeds_day_hours' };
   const entry = await prisma.timesheetEntry.create({
     data: {
       org_id: orgId,
@@ -1081,7 +1037,6 @@ async function importEntries(orgId, adminUserId, { rows, reason, dry_run }) {
   const today = todayIst();
   const errors = [];
   const valid = [];
-  const dayTotals = new Map();
   let skipped = 0;
   for (const [index, row] of rows.entries()) {
     const line = index + 2; // Row 1 of the sheet is the header.
@@ -1102,10 +1057,6 @@ async function importEntries(orgId, adminUserId, { rows, reason, dry_run }) {
       project = projectByKey.get(row.project.toLowerCase());
       if (!project) { fail(`Project "${row.project}" not found — use its project code or name`); continue; }
     }
-    const key = `${member.id}|${row.date}`;
-    if (!dayTotals.has(key)) dayTotals.set(key, await otherHoursOnDay(member.id, date));
-    dayTotals.set(key, dayTotals.get(key) + hours + (project ? overtime : 0));
-    if (dayTotals.get(key) > 24) { fail('More than 24 hours logged for this employee on this date'); continue; }
     const askedBillable = row.billable === '' ? Boolean(project) : /^(y|yes|true|1)$/i.test(row.billable);
     const onClientTimesheet = member.worker_type === 'contractor' || member.person?.department?.name?.toLowerCase() === 'it';
     valid.push({

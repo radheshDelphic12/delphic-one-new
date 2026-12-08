@@ -77,7 +77,7 @@ describe('IT timesheet — multi-project daily log (Date / Project / Hours / Des
     expect(log.body.data[0].entries[0]).not.toHaveProperty('module_name');
   });
 
-  test('the 24h/day cap still applies across projects the same way it does for ordinary timesheet entries', async () => {
+  test('the day total is not capped, the same way as for ordinary timesheet entries', async () => {
     const org = await createOrg();
     const { token, membership } = await seedItUser(org);
     const project = await createActiveClientAccount(membership.person_id);
@@ -88,7 +88,7 @@ describe('IT timesheet — multi-project daily log (Date / Project / Hours / Des
     const first = await authed(request(app).post('/api/v1/timesheets/entries'), token).send({ date, account_id: project.id, hours: 20 });
     expect(first.status).toBe(201);
     const second = await authed(request(app).post('/api/v1/timesheets/entries'), token).send({ date, account_id: project.id, hours: 5 });
-    expect(second.status).toBe(422);
+    expect(second.status).toBe(201);
   });
 
   test('a long task description (up to 5000 characters) is saved in full; more than that is refused', async () => {
