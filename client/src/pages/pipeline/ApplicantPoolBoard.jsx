@@ -117,14 +117,14 @@ async function downloadCv(a) {
   URL.revokeObjectURL(url);
 }
 
-const dash = (v) => (v == null || v === '' ? '�' : v);
+const dash = (v) => (v == null || v === '' ? '—' : v);
 
 /** A read-only look at everything the candidate told us, so a recruiter can judge the application before creating a Profile. */
 function ApplicantDetailsDrawer({ applicant: a, onClose }) {
   const rows = a ? [
     ['Email', a.email], ['Phone', a.phone], ['Experience', a.experience_years != null ? `${a.experience_years} yrs` : null],
-    ['Applied for', [a.job_code, a.requirement_title, a.client].filter(Boolean).join(' � ')],
-    ['Applied', `${ago(a.applied_at)} � ${a.channel || a.source || ''}`],
+    ['Applied for', [a.job_code, a.requirement_title, a.client].filter(Boolean).join(' · ')],
+    ['Applied', `${ago(a.applied_at)} · ${a.channel || a.source || ''}`],
     ['Joiner status', a.joiner_status ? JOINER_LABEL[a.joiner_status] : null],
     ['Notice period', a.notice_period_days == null ? null : a.notice_period_days === 0 ? 'No notice' : `${a.notice_period_days} days`],
     ['Last working day', a.last_working_day ? String(a.last_working_day).slice(0, 10) : null],

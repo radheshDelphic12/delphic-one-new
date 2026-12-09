@@ -111,18 +111,18 @@ export default function RaiseComplaintForm({ meta, onMine }) {
       </label>
 
       <div className="grid gap-3 sm:grid-cols-3">
-        <label className={LABEL}>Date of the incident
+        <label className={`${LABEL} max-sm:col-span-2`}>Date of the incident
           <input type="date" max={todayIso()} className={FIELD} value={values.incident_date} onChange={set('incident_date')} />
         </label>
         <label className={LABEL}>Location (office)
           <select className={FIELD} value={values.location_id} onChange={set('location_id')}>
-            <option value="">Not sure / not applicable</option>
+            <option value="">Not sure</option>
             {meta.offices.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
           </select>
         </label>
         <label className={LABEL}>Department
           <select className={FIELD} value={values.department_id} onChange={set('department_id')}>
-            <option value="">Not sure / not applicable</option>
+            <option value="">Not sure</option>
             {meta.departments.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
           </select>
         </label>
@@ -132,7 +132,7 @@ export default function RaiseComplaintForm({ meta, onMine }) {
         <p className={LABEL}>Individuals involved, if known</p>
         <div className="mt-1 grid gap-2 sm:grid-cols-2">
           <SearchableSelect value="" onChange={(id) => { const person = members.find((m) => m.value === id); if (person && !involved.some((p) => p.value === id)) setInvolved((list) => [...list, person]); }} options={members} placeholder="Pick a colleague…" />
-          <input maxLength={500} className="w-full rounded-xl border border-tertiary-200 px-3 py-2 text-sm" value={values.people_involved} onChange={set('people_involved')} placeholder="Or write names / roles (also people outside the company)" />
+          <input maxLength={500} className="w-full rounded-xl border border-tertiary-200 px-3 py-2 text-sm" value={values.people_involved} onChange={set('people_involved')} placeholder="Or type names or roles" />
         </div>
         {involved.length > 0 && (
           <ul className="mt-2 flex flex-wrap gap-2">
@@ -144,7 +144,7 @@ export default function RaiseComplaintForm({ meta, onMine }) {
             ))}
           </ul>
         )}
-        <p className="mt-1 text-xs text-tertiary-500">People you pick here never see or receive this complaint.</p>
+        <p className="mt-1 text-xs text-tertiary-500">People you pick here never see or receive this complaint. You can also type the names of people outside the company.</p>
       </div>
 
       <EvidencePicker files={files} onChange={setFiles} />
@@ -164,7 +164,7 @@ export default function RaiseComplaintForm({ meta, onMine }) {
       </fieldset>
 
       <div className="flex justify-end">
-        <button type="submit" className="btn-primary" disabled={busy}>{busy ? 'Sending…' : 'Submit complaint'}</button>
+        <button type="submit" className="btn-primary max-sm:w-full" disabled={busy}>{busy ? 'Sending…' : 'Submit complaint'}</button>
       </div>
     </form>
   );

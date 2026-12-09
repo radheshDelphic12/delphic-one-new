@@ -7,6 +7,7 @@ import { useAuth } from '../../lib/authContext.jsx';
 import { useAlerts } from '../../lib/alerts/alertContext.jsx';
 import SidebarCompanies from './SidebarCompanies.jsx';
 import { orgLogo } from '../../lib/orgLogo.js';
+import { watchScrollFades } from '../../lib/scrollFades.js';
 import { useNotifications } from '../../lib/notifications/notificationsContext.jsx';
 import { usePermissions } from '../../lib/permissions.js';
 import { allowed, hasNeed, isAdminUser, isPermissionMode } from '../../lib/access.js';
@@ -223,6 +224,9 @@ export default function AppLayout() {
 
   const showNavSections = !isGroupPath && new Set(navItems.map((item) => navSectionOf(item.to)).filter(Boolean)).size > 1;
 
+  // Tab strips that scroll sideways on a phone show a soft fade where there is more.
+  useEffect(() => watchScrollFades(), []);
+
   // Re-skin the whole app (drawers and modals included) with the Zephyr palette.
   useEffect(() => {
     if (!isZephyr || isGroupPath) return undefined;
@@ -322,7 +326,7 @@ export default function AppLayout() {
   // The phone drawer is always the full menu (labels shown); only the desktop sidebar can be folded to icons.
   const renderNav = (collapsed, inDrawer = false) => (
     <>
-      <div className="px-2 py-3">
+      <div className={inDrawer ? "mb-1 border-b border-tertiary-100 bg-gradient-to-b from-white/70 to-transparent px-3 pb-3 pt-4 pr-12" : "px-2 py-3"}>
         <WorkspaceSwitcher collapsed={collapsed} onCreate={() => setOrgCreateOpen(true)} />
       </div>
       {isZephyr && !isGroupPath && !collapsed && (
@@ -430,12 +434,12 @@ export default function AppLayout() {
           <div className="h-0.5 bg-[rgb(var(--gx-copper))]" />
         </Link>
       )}
-      <nav className={`space-y-1 overflow-y-auto px-2 ${isGroupSuperadmin && isGroupPath && !collapsed && memberships?.length > 0 ? 'pb-2' : 'flex-1'}`}>
+      <nav className={`space-y-1 overflow-y-auto px-2 ${inDrawer ? 'px-3 pb-3' : ''} ${isGroupSuperadmin && isGroupPath && !collapsed && memberships?.length > 0 ? 'pb-2' : 'flex-1'}`}>
         {navItems.map((item, navIndex) => {
           const section = showNavSections ? navSectionOf(item.to) : null;
           const showHeading = Boolean(section) && section !== navSectionOf(navItems[navIndex - 1]?.to);
           const sectionFolded = !collapsed && Boolean(section) && foldedSections.includes(section) && !navItems.some((x) => navSectionOf(x.to) === section && (x.to !== "/" && (pathname === x.to || pathname.startsWith(x.to + "/"))));
-          const heading = showHeading ? (collapsed ? <div key={`h-${item.to}`} className="mx-3 my-2 border-t border-tertiary-100" aria-hidden /> : <button key={`h-${item.to}`} type="button" onClick={() => toggleSection(section)} aria-expanded={!sectionFolded} className="flex w-full items-center justify-between rounded-md px-3 pb-1 pt-4 text-[11px] font-semibold uppercase tracking-wider text-tertiary-400 transition-colors hover:text-tertiary-700">{section}<ChevronDown className={`h-3.5 w-3.5 transition-transform ${sectionFolded ? "-rotate-90" : ""}`} aria-hidden /></button>) : null;
+          const heading = showHeading ? (collapsed ? <div key={`h-${item.to}`} className="mx-3 my-2 border-t border-tertiary-100" aria-hidden /> : <button key={`h-${item.to}`} type="button" onClick={() => toggleSection(section)} aria-expanded={!sectionFolded} className={`flex w-full items-center justify-between rounded-md px-3 pb-1 pt-4 text-[11px] font-semibold uppercase tracking-wider text-tertiary-400 transition-colors hover:text-tertiary-700 ${inDrawer ? "!pt-3 tracking-[0.14em]" : ""}`}>{section}<ChevronDown className={`h-3.5 w-3.5 transition-transform ${sectionFolded ? "-rotate-90" : ""}`} aria-hidden /></button>) : null;
           const renderItem = () => {
           const Icon = item.icon;
           const showInterviewDot = item.to === '/calendar' && interviewUnread > 0;
@@ -466,10 +470,11 @@ export default function AppLayout() {
                   isActive
                     ? 'bg-primary-600 text-white shadow-sm'
                     : 'text-tertiary-600 hover:bg-tertiary-50 hover:text-tertiary-900'
-                } ${collapsed ? 'justify-center px-2' : ''}`
+                } ${collapsed ? 'justify-center px-2' : ''} ${inDrawer ? 'rounded-xl !py-1.5 text-[15px] active:scale-[0.99]' : ''}`
               }
             >
-              <span className="relative shrink-0">
+              {({ isActive }) => (<>
+              <span className={`relative shrink-0 ${inDrawer ? `flex h-8 w-8 items-center justify-center rounded-lg ${isActive ? 'bg-white/20' : 'bg-white text-primary-700 shadow-soft ring-1 ring-tertiary-100'}` : ''}`}>
                 <Icon className="h-4 w-4" />
                 {showInterviewDot && collapsed && (
                   <span className="absolute -right-1 -top-1 h-2 w-2 rounded-full bg-danger-600 ring-2 ring-canvas-sidebar" />
@@ -485,6 +490,7 @@ export default function AppLayout() {
                   )}
                 </span>
               )}
+              </>)}
             </NavLink>
           );
           };
@@ -505,7 +511,7 @@ export default function AppLayout() {
           }}
         />
       )}
-      <div className="mt-auto space-y-2 border-t border-tertiary-100 p-2">
+      <div className={`mt-auto space-y-2 border-t border-tertiary-100 p-2 ${inDrawer ? "p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]" : ""}`}>
         {!inDrawer && (
         <button
           type="button"
@@ -527,7 +533,7 @@ export default function AppLayout() {
               </div>
               <button
                 type="button"
-                className="rounded-lg p-1 text-tertiary-400 transition-colors hover:bg-tertiary-50 hover:text-tertiary-700"
+                className={`rounded-lg p-1 text-tertiary-400 transition-colors hover:bg-tertiary-50 hover:text-tertiary-700 ${inDrawer ? 'hidden' : ''}`}
                 aria-label="Account options"
                 aria-expanded={sidebarMenuOpen}
                 aria-haspopup="menu"
@@ -536,8 +542,14 @@ export default function AppLayout() {
                 <MoreVertical className="h-4 w-4" />
               </button>
             </div>
+            {inDrawer && (
+              (() => { const hasSettings = navItems.some((x) => x.to === '/settings'); return (<div className={`mt-2 grid gap-2 ${hasSettings ? '' : 'grid-cols-2'}`}>
+                {!hasSettings && <Link to="/settings" onClick={() => setMobileOpen(false)} className="flex items-center justify-center gap-2 rounded-xl border border-tertiary-200 bg-white py-2.5 text-sm font-medium text-tertiary-700 shadow-soft active:bg-tertiary-50"><Settings className="h-4 w-4" aria-hidden="true" />Settings</Link>}
+                <button type="button" onClick={() => { setMobileOpen(false); logout(); }} className="flex items-center justify-center gap-2 rounded-xl border border-red-100 bg-red-50/60 py-2.5 text-sm font-medium text-red-700 active:bg-red-50"><LogOut className="h-4 w-4" aria-hidden="true" />Log out</button>
+              </div>); })()
+            )}
             <AnimatePresence>
-              {sidebarMenuOpen && (
+              {sidebarMenuOpen && !inDrawer && (
                 <motion.div
                   role="menu"
                   className="absolute bottom-full left-0 right-0 z-20 mb-1 overflow-hidden rounded-xl border border-tertiary-200 bg-white py-1 shadow-card"
@@ -594,7 +606,7 @@ export default function AppLayout() {
           <div className="fixed inset-0 z-40 md:hidden">
             <motion.button
               type="button"
-              className="absolute inset-0 bg-black/40"
+              className="absolute inset-0 bg-black/40 backdrop-blur-[2px]"
               aria-label="Close menu"
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
@@ -602,7 +614,7 @@ export default function AppLayout() {
               onClick={() => setMobileOpen(false)}
             />
             <motion.aside
-              className="relative z-10 flex h-full w-72 max-w-[85vw] flex-col border-r border-tertiary-100 bg-canvas-sidebar shadow-drawer"
+              className="relative z-10 flex h-full w-[300px] max-w-[88vw] flex-col rounded-r-3xl border-r border-tertiary-100 bg-canvas-sidebar pt-[env(safe-area-inset-top)] shadow-drawer"
               initial={{ x: '-100%' }}
               animate={{ x: 0 }}
               exit={{ x: '-100%' }}
@@ -610,7 +622,7 @@ export default function AppLayout() {
             >
               <button
                 type="button"
-                className="absolute right-2 top-3 rounded-lg p-1.5 text-tertiary-400 hover:bg-tertiary-100"
+                className="absolute right-3 top-4 z-10 flex h-8 w-8 items-center justify-center rounded-full border border-tertiary-200 bg-white text-tertiary-500 shadow-soft hover:bg-tertiary-50"
                 aria-label="Close"
                 onClick={() => setMobileOpen(false)}
               >
@@ -640,7 +652,7 @@ export default function AppLayout() {
                     {headerTitle}
                   </h1>
                   {headerSubtitle && (
-                    <p className="mt-0.5 text-sm text-tertiary-500">{headerSubtitle}</p>
+                    <p className="mt-0.5 text-sm text-tertiary-500 max-md:truncate">{headerSubtitle}</p>
                   )}
                 </div>
               </div>
@@ -650,7 +662,7 @@ export default function AppLayout() {
             </div>
           </header>
 
-          <div className="px-4 pb-6 pt-0 md:px-6">
+          <div className="px-4 pb-6 pt-2 md:px-6 md:pt-0">
             {isGroupSuperadmin && !isGroupPath && user?.active_org && (
               <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-primary-200 bg-primary-50 px-4 py-2 text-sm text-primary-900">
                 <span>

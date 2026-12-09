@@ -506,3 +506,52 @@ main tbody tr { transition: background-color 0.15s ease; }
 /* Table rows shown as cards on a phone: a row of action buttons wraps instead of running over its neighbours. */
 [data-testid='data-cards'] .contents > .flex,
 [data-testid='data-cards'] dd > .flex { flex-wrap: wrap; }
+
+/* Phones: a horizontally scrollable white box (a wide table) shows a soft shadow on the side that has more to scroll to. */
+@media (max-width: 767px) {
+  main .overflow-x-auto.bg-white {
+    background-image:
+      linear-gradient(to right, #fff 30%, rgba(255, 255, 255, 0)),
+      linear-gradient(to left, #fff 30%, rgba(255, 255, 255, 0)),
+      radial-gradient(farthest-side at 0 50%, rgba(15, 23, 42, 0.16), rgba(15, 23, 42, 0)),
+      radial-gradient(farthest-side at 100% 50%, rgba(15, 23, 42, 0.16), rgba(15, 23, 42, 0));
+    background-position: left center, right center, left center, right center;
+    background-repeat: no-repeat;
+    background-size: 36px 100%, 36px 100%, 12px 100%, 12px 100%;
+    background-attachment: local, local, scroll, scroll;
+  }
+}
+
+/* Phones: filter fields that are plain selects sit two to a row instead of one tall column. */
+@media (max-width: 639px) {
+  main .grid:has(> label > select),
+  main .grid:has(> div > label > select) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  /* a wide field that is meant to span two columns (a row of period selects, a search box) takes the whole row */
+  main .grid:has(> label > select) > [class*='col-span-2'],
+  main .grid:has(> div > label > select) > [class*='col-span-2'] {
+    grid-column: 1 / -1;
+  }
+}
+
+/* Phones: a strip of tabs that scrolls sideways fades out on the side that has more (marked by lib/scrollFades.js). */
+@media (max-width: 767px) {
+  [role='tablist'][data-fade-right]:not([data-fade-left]) {
+    -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 40px), transparent);
+    mask-image: linear-gradient(to right, #000 calc(100% - 40px), transparent);
+  }
+  [role='tablist'][data-fade-left]:not([data-fade-right]) {
+    -webkit-mask-image: linear-gradient(to left, #000 calc(100% - 40px), transparent);
+    mask-image: linear-gradient(to left, #000 calc(100% - 40px), transparent);
+  }
+  [role='tablist'][data-fade-left][data-fade-right] {
+    -webkit-mask-image: linear-gradient(to right, transparent, #000 40px, #000 calc(100% - 40px), transparent);
+    mask-image: linear-gradient(to right, transparent, #000 40px, #000 calc(100% - 40px), transparent);
+  }
+}
+
+/* Phone: the floating section pill of a hub page sits over the bottom edge, so keep the page clear of it. */
+@media (max-width: 639px) {
+  body.has-hub-dock main { padding-bottom: 4.5rem; }
+}

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { ChevronDown } from 'lucide-react';
+import { AnimatePresence, motion } from 'framer-motion';
+import { Check, ChevronDown, ChevronRight, ChevronUp, LayoutGrid, X } from 'lucide-react';
 
 /** True on a device with no hover (phone / tablet): there a tap opens the sub-menu instead of going straight to the tab. */
 const noHover = () => typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(hover: none)').matches;
@@ -30,7 +31,28 @@ export default function HubTabs({ tabs, value, onSelect, onSelectChild, activeCh
   const [topPill, setTopPill] = useState({ left: 0, top: 0, width: 0, height: 0, on: false });
   const moveTop = (el) => setTopPill({ left: el.offsetLeft, top: el.offsetTop, width: el.offsetWidth, height: el.offsetHeight, on: true });
   const closeTimer = useRef(null);
+  // phone: the section menu (all tabs as a grid) is open
+  const [sheet, setSheet] = useState(false);
+  // phone: the floating section pill needs room under the page, so the page gets extra bottom padding (global.css)
+  useEffect(() => {
+    if (tabs.length < 2) return undefined;
+    document.body.classList.add('has-hub-dock');
+    return () => document.body.classList.remove('has-hub-dock');
+  }, [tabs.length]);
   const listRef = useRef(null);
+  // On a phone the strip scrolls sideways: a soft fade at an edge says there are more tabs that way.
+  const [edge, setEdge] = useState({ left: false, right: false });
+  const syncEdge = () => {
+    const el = listRef.current;
+    if (!el) return;
+    const next = { left: el.scrollLeft > 4, right: el.scrollLeft + el.clientWidth < el.scrollWidth - 4 };
+    setEdge((e) => (e.left === next.left && e.right === next.right ? e : next));
+  };
+  useEffect(() => {
+    syncEdge();
+    window.addEventListener('resize', syncEdge);
+    return () => window.removeEventListener('resize', syncEdge);
+  }, [tabs.length, value]);
 
   const movePill = (el) => setPill({ left: el.offsetLeft, width: el.offsetWidth, on: true });
   // Left / Right / Home / End move between the sub-pages; Down from the tab itself enters the row
@@ -77,10 +99,89 @@ export default function HubTabs({ tabs, value, onSelect, onSelectChild, activeCh
 
   // a single tab (an employee's Finance or Payroll) needs no tab bar in the refreshed look
   if (modern && tabs.length < 2) return <div aria-hidden="true" className="h-2" />;
+  const fade = modern ? 'from-white via-white/90' : 'from-canvas via-canvas/90';
+  const pick = (fn) => { setSheet(false); fn(); };
+  const isGroup = (t) => Array.isArray(t.children) && t.children.length > 1 && typeof onSelectChild === 'function';
   return (
+    <>
+    {/* Phone: no sideways scrolling. One line says where you are; a tap opens every section as a grid. */}
+    <div className="contents sm:hidden" data-testid="hub-tabs-phone">
+      <button
+        type="button"
+        aria-haspopup="true"
+        aria-expanded={sheet}
+        aria-label="Quick jump to another section"
+        onClick={() => setSheet((v) => !v)}
+        className="fixed bottom-[max(1rem,env(safe-area-inset-bottom))] left-1/2 z-30 flex max-w-[calc(100vw-2rem)] -translate-x-1/2 items-center gap-2.5 rounded-full bg-tertiary-900 py-2 pl-2 pr-3 text-white shadow-[0_10px_30px_-8px_rgba(15,23,42,0.55)] ring-1 ring-white/10 transition active:scale-95"
+      >
+        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-white/15"><LayoutGrid className="h-4 w-4" aria-hidden /></span>
+        <span className="text-sm font-semibold tracking-wide">Quick jump</span>
+        <ChevronUp className="mr-1 h-4 w-4 shrink-0 text-white/60" aria-hidden />
+      </button>
+      <AnimatePresence>
+        {sheet && (
+          <div className="fixed inset-0 z-[60]">
+            <motion.button
+              type="button"
+              aria-label="Close quick jump"
+              className="absolute inset-0 cursor-default bg-black/40 backdrop-blur-[2px]"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              onClick={() => setSheet(false)}
+            />
+            <motion.div
+              role="menu"
+              aria-label="Quick jump"
+              className="absolute inset-x-0 bottom-0 flex max-h-[82vh] flex-col rounded-t-3xl bg-white shadow-drawer"
+              initial={{ y: '100%' }}
+              animate={{ y: 0 }}
+              exit={{ y: '100%' }}
+              transition={{ type: 'tween', duration: 0.25, ease: [0.22, 1, 0.36, 1] }}
+            >
+              <div className="shrink-0 px-5 pb-2 pt-3">
+                <span className="mx-auto block h-1 w-10 rounded-full bg-tertiary-200" aria-hidden />
+                <div className="mt-3 flex items-center justify-between">
+                  <div><h2 className="font-heading text-base font-semibold text-tertiary-900">Quick jump</h2><p className="text-xs text-tertiary-500">Move to another section</p></div>
+                  <button type="button" aria-label="Close" className="flex h-8 w-8 items-center justify-center rounded-full bg-tertiary-50 text-tertiary-500" onClick={() => setSheet(false)}><X className="h-4 w-4" aria-hidden /></button>
+                </div>
+              </div>
+              <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 pb-[max(1rem,env(safe-area-inset-bottom))]">
+                {[
+                  { key: '_plain', label: null, rows: tabs.filter((t) => !isGroup(t)).map((t) => ({ id: t.key, label: t.label, icon: t.icon, on: value === t.key, go: () => onSelect(t.key) })) },
+                  ...tabs.filter(isGroup).map((t) => ({ key: t.key, label: t.label, rows: t.children.map((c) => ({ id: c.key, label: c.label, icon: c.icon, badge: c.badge, on: value === t.key && activeChild === c.key, go: () => onSelectChild(t.key, c.key) })) })),
+                ].filter((g) => g.rows.length > 0).map((g) => (
+                  <div key={g.key} className="mb-2">
+                    {g.label && <p className="px-3 pb-1 pt-3 text-[11px] font-semibold uppercase tracking-wider text-tertiary-400">{g.label}</p>}
+                    <ul className="divide-y divide-tertiary-100 overflow-hidden rounded-2xl border border-tertiary-100">
+                      {g.rows.map((r) => {
+                        const RowIcon = r.icon;
+                        return (
+                          <li key={r.id}>
+                            <button type="button" role="menuitem" aria-current={r.on ? 'page' : undefined} onClick={() => pick(r.go)} className={`flex min-h-[52px] w-full items-center gap-3 px-3.5 py-2 text-left transition-colors ${r.on ? 'bg-primary-50' : 'bg-white active:bg-tertiary-50'}`}>
+                              <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${r.on ? 'bg-white text-primary-700 shadow-soft ring-1 ring-primary-100' : 'bg-tertiary-50 text-tertiary-500'}`}>{RowIcon ? <RowIcon className="h-[18px] w-[18px]" aria-hidden /> : null}</span>
+                              <span className={`min-w-0 flex-1 text-[15px] ${r.on ? 'font-semibold text-primary-800' : 'font-medium text-tertiary-800'}`}>{r.label}</span>
+                              {r.badge ? <span className="rounded-full bg-primary-100 px-2 py-0.5 text-xs font-semibold text-primary-700">{r.badge}</span> : null}
+                              {r.on && <Check className="h-4 w-4 shrink-0 text-primary-600" aria-hidden />}
+                            </button>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  </div>
+                ))}
+              </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+    </div>
+    <div className="relative min-w-0 max-sm:hidden">
     <div
+      onScroll={syncEdge}
       className={modern ? 'relative flex flex-wrap gap-1 max-sm:w-0 max-sm:min-w-full max-sm:flex-nowrap max-sm:overflow-x-auto max-sm:[scrollbar-width:none] rounded-2xl border border-tertiary-100 bg-white p-1.5 shadow-card' : 'relative flex flex-wrap gap-1 max-sm:w-0 max-sm:min-w-full max-sm:flex-nowrap max-sm:overflow-x-auto max-sm:[scrollbar-width:none] border-b border-tertiary-200 pb-2'}
       role="tablist"
+      data-own-fade
       ref={listRef}
       onMouseLeave={() => setTopPill((p) => ({ ...p, on: false }))}
     >
@@ -174,5 +275,13 @@ export default function HubTabs({ tabs, value, onSelect, onSelectChild, activeCh
         );
       })}
     </div>
+    {edge.left && <span aria-hidden className={`pointer-events-none absolute inset-y-0 left-0 z-20 w-9 rounded-l-2xl bg-gradient-to-r ${fade} to-transparent sm:hidden`} />}
+    {edge.right && (
+      <span aria-hidden className={`pointer-events-none absolute inset-y-0 right-0 z-20 flex w-12 items-center justify-end rounded-r-2xl bg-gradient-to-l ${fade} to-transparent pr-1.5 sm:hidden`}>
+        <ChevronRight className="h-4 w-4 text-tertiary-400" />
+      </span>
+    )}
+    </div>
+    </>
   );
 }

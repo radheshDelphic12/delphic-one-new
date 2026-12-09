@@ -978,7 +978,7 @@ export default function ReportsPage() {
             ariaLabel="Report type"
             value={active}
             onChange={(v) => { setActive(v); setPayload(null); setDrawerRow(null); setDrill(null); }}
-            searchPlaceholder="Search reports�"
+            searchPlaceholder="Search reports…"
             options={available.map((r) => ({ value: r.key, label: r.label }))}
           />
         </div>

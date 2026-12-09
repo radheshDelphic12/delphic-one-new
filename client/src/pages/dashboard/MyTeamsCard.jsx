@@ -9,9 +9,9 @@ function TeamItem({ t }) {
   // You first, then the rest. Folded: a stack of avatars; open: every member by name (click one to email them).
   const ordered = [...t.members].sort((a, b) => Number(b.is_me) - Number(a.is_me));
   return (
-    <li className="px-5 py-4" data-testid="my-team">
-      <div className="flex gap-4">
-        <span className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-sm font-bold ${toneFor(t.name)}`} aria-hidden="true">{initialsOf(t.name)}</span>
+    <li className="px-4 py-4 sm:px-5" data-testid="my-team">
+      <div className="flex gap-3 sm:gap-4">
+        <span className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-sm font-bold sm:h-11 sm:w-11 ${toneFor(t.name)}`} aria-hidden="true">{initialsOf(t.name)}</span>
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
             <span className="font-semibold text-tertiary-900">{t.name}</span>
@@ -85,19 +85,19 @@ export default function MyTeamsCard({ className = '' }) {
   }, [view, mine, all, q]);
   if (!all || all.length === 0) return null;
   const tab = (key, label, count) => (
-    <button type="button" aria-pressed={view === key} onClick={() => setView(key)} className={`rounded-md px-2.5 py-1 text-xs font-medium ${view === key ? 'bg-primary-600 text-white' : 'text-tertiary-600 hover:bg-tertiary-50'}`}>{label} ({count})</button>
+    <button type="button" aria-pressed={view === key} onClick={() => setView(key)} className={`rounded-md px-2.5 py-1 text-xs font-medium max-sm:py-1.5 ${view === key ? 'bg-primary-600 text-white' : 'text-tertiary-600 hover:bg-tertiary-50'}`}>{label} ({count})</button>
   );
   return (
     <DashCard testId="my-teams-card" className={className}>
       <DashCardHeader icon={UsersRound} title="Cross-functional teams" hint="Whom to reach for what">
         <div className="flex flex-wrap items-center gap-2">
-          <div className="inline-flex rounded-lg border border-tertiary-200 p-0.5" role="group" aria-label="Which teams">
+          <div className="inline-flex rounded-lg border border-tertiary-200 p-0.5 max-sm:w-full [&>button]:max-sm:flex-1" role="group" aria-label="Which teams">
             {tab('mine', 'My teams', mine.length)}
             {tab('all', 'All teams', all.length)}
           </div>
-          <label className="relative">
+          <label className="relative max-sm:w-full">
             <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-tertiary-400" />
-            <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Find a team (e.g. laptop)" aria-label="Find a team" className="w-44 rounded-lg border border-tertiary-200 py-1 pl-7 pr-2 text-xs" />
+            <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Find a team (e.g. laptop)" aria-label="Find a team" className="w-44 rounded-lg border border-tertiary-200 py-1 pl-7 pr-2 text-xs max-sm:w-full max-sm:py-2" />
           </label>
         </div>
       </DashCardHeader>

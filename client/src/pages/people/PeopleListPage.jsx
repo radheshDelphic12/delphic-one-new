@@ -266,19 +266,20 @@ export default function PeopleListPage() {
         </div>
       ),
     },
-    { key: 'code', header: 'Employee code', render: (row) => row.employee_code || <span className="text-tertiary-400">-</span> },
+    { key: 'code', header: 'Employee code', hideOnCard: (row) => !row.employee_code, render: (row) => row.employee_code || <span className="text-tertiary-400">-</span> },
     { key: 'role', header: 'Role', render: (row) => <RoleCell row={row} /> },
     { key: 'department', header: 'Department', render: (row) => row.department?.name || <span className="text-tertiary-400">Not assigned</span> },
     { key: 'userType', header: 'User type', render: (row) => <span className="whitespace-nowrap">{workerTypeLabel(row.worker_type)}</span> },
     ...(contractorsShown ? [{
       key: 'vendorCost',
       header: 'Vendor cost / month',
+      hideOnCard: (row) => row.worker_type !== 'contractor',
       render: (row) => (row.worker_type === 'contractor'
         ? (row.vendor_rate === null || row.vendor_rate === undefined ? <span className="text-warning-700">Not set</span> : <span className="whitespace-nowrap tabular-nums">{money(row.vendor_rate, row.vendor_rate_currency)}</span>)
-        : <span className="text-tertiary-400">�</span>),
+        : <span className="text-tertiary-400">—</span>),
     }] : []),
     { key: 'location', header: 'Location', render: (row) => (row.location?.name ? <span className="whitespace-nowrap">{row.location.name}</span> : <span className="text-tertiary-400">Not assigned</span>) },
-    { key: 'client_site', header: 'Client site', render: (row) => (row.client_site ? <span className="text-xs" data-testid="client-site-cell" title={`${row.client_site.code} ${row.client_site.title}${row.client_site.until ? ` until ${row.client_site.until}` : ''}`}><span className="rounded-full bg-amber-50 px-2 py-0.5 font-medium text-amber-800">At {row.client_site.client_name}</span>{row.client_site.location ? <span className="block text-tertiary-500">{row.client_site.location}</span> : null}</span> : <span className="text-tertiary-400">-</span>) },
+    { key: 'client_site', header: 'Client site', hideOnCard: (row) => !row.client_site, render: (row) => (row.client_site ? <span className="text-xs" data-testid="client-site-cell" title={`${row.client_site.code} ${row.client_site.title}${row.client_site.until ? ` until ${row.client_site.until}` : ''}`}><span className="rounded-full bg-amber-50 px-2 py-0.5 font-medium text-amber-800">At {row.client_site.client_name}</span>{row.client_site.location ? <span className="block text-tertiary-500">{row.client_site.location}</span> : null}</span> : <span className="text-tertiary-400">-</span>) },
     {
       key: 'status',
       header: 'Status',
@@ -384,9 +385,9 @@ export default function PeopleListPage() {
             </p>
             <p className="text-[11px] text-tertiary-500">
               {vendorCost.count} contractor{vendorCost.count === 1 ? '' : 's'} in this list
-              {vendorCost.withoutRate > 0 && <span className="text-warning-700"> � {vendorCost.withoutRate} with no vendor rate set</span>}
+              {vendorCost.withoutRate > 0 && <span className="text-warning-700"> · {vendorCost.withoutRate} with no vendor rate set</span>}
               {Object.keys(vendorCost.byCurrency).some((c) => c !== 'INR') && (
-                <span> � {Object.entries(vendorCost.byCurrency).map(([c, a]) => money(a, c)).join(' + ')}</span>
+                <span> · {Object.entries(vendorCost.byCurrency).map(([c, a]) => money(a, c)).join(' + ')}</span>
               )}
             </p>
           </div>

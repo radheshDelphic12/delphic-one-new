@@ -81,41 +81,41 @@ export default function HeroBanner({ orgName, firstName, todayLabel, todayTone, 
         <MoodIcon className={`pointer-events-none absolute -bottom-10 right-[22%] hidden h-44 w-44 opacity-[0.12] lg:block ${mood.iconCls}`} strokeWidth={1.25} aria-hidden="true" />
         {moodOf(now.getHours()) === 'evening' && STARS.map((s, i) => <span key={i} className="pointer-events-none absolute h-1 w-1 rounded-full bg-white/70 motion-safe:animate-pulse" style={s} aria-hidden="true" />)}
 
-        <div className="relative flex flex-col gap-6 px-6 py-6 md:px-8 lg:flex-row lg:items-center lg:justify-between">
+        <div className="relative flex flex-col gap-4 px-5 py-5 sm:gap-6 sm:px-6 sm:py-6 md:px-8 lg:flex-row lg:items-center lg:justify-between">
           <div className="min-w-0">
             <span className="inline-flex items-center gap-2 rounded-full bg-white/15 px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.12em] text-white/90 ring-1 ring-inset ring-white/20">
               <MoodIcon className={`h-3.5 w-3.5 ${mood.iconCls}`} aria-hidden="true" />{orgName}
             </span>
-            <h1 className="mt-3 font-heading text-3xl font-semibold tracking-tight md:text-[34px]">{mood.hello}{firstName ? `, ${firstName}` : ''}</h1>
+            <h1 className="mt-3 font-heading text-2xl font-semibold tracking-tight sm:text-3xl md:text-[34px]">{mood.hello}{firstName ? `, ${firstName}` : ''}</h1>
             <p className="mt-1.5 text-sm text-white/75">{mood.line}</p>
-            <div className="mt-5 flex flex-wrap items-center gap-3">
-              <span className="inline-flex items-center gap-2 rounded-full bg-white/10 px-3.5 py-2 text-sm ring-1 ring-inset ring-white/20">
-                <CalendarClock className="h-4 w-4 text-white/70" aria-hidden="true" />
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-x-3 gap-y-2 sm:mt-5 sm:justify-start sm:gap-5">
+              <span className="inline-flex items-center gap-2 rounded-full bg-white/10 px-3.5 py-2 text-sm ring-1 ring-inset ring-white/20 max-[400px]:px-3">
+                <CalendarClock className="h-4 w-4 text-white/70 max-[400px]:hidden" aria-hidden="true" />
                 <span className="text-white/80">Today</span>
-                <span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${todayTone || 'bg-white/90 text-tertiary-800'}`}>{todayLabel}</span>
+                <span className={`whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-semibold ${todayTone || 'bg-white/90 text-tertiary-800'}`}>{todayLabel}</span>
               </span>
-              <Link to="/attendance" className="inline-flex items-center gap-1.5 rounded-full bg-white px-4 py-2 text-sm font-semibold text-primary-800 shadow-sm transition hover:bg-primary-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-white">
-                View my attendance <ArrowRight className="h-4 w-4" aria-hidden="true" />
+              <Link to="/attendance" className="inline-flex shrink-0 items-center gap-1 rounded text-sm font-medium text-white/85 underline-offset-4 transition hover:text-white hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-white">
+                <span className="sm:hidden">Attendance</span><span className="max-sm:hidden">View my attendance</span> <ArrowRight className="h-4 w-4" aria-hidden="true" />
               </Link>
             </div>
           </div>
 
-          <div className="shrink-0 rounded-2xl bg-white/10 px-6 py-4 text-center ring-1 ring-inset ring-white/20 backdrop-blur-sm lg:min-w-[220px]">
-            <p className="font-heading text-4xl font-semibold tabular-nums tracking-tight">{time}</p>
-            <p className="mt-1 text-xs font-medium text-white/75">{dateLabel}</p>
+          <div className="shrink-0 rounded-2xl bg-white/10 px-6 py-3 sm:max-lg:flex sm:max-lg:flex-wrap sm:max-lg:items-baseline sm:max-lg:justify-start sm:max-lg:gap-x-4 sm:max-lg:py-3 text-center ring-1 ring-inset ring-white/20 backdrop-blur-sm sm:py-4 lg:min-w-[220px]">
+            <p className="font-heading text-3xl font-semibold sm:text-4xl tabular-nums tracking-tight">{time}</p>
+            <p className="mt-1 text-xs font-medium text-white/75 sm:max-lg:mt-0 sm:max-lg:text-sm">{dateLabel}</p>
           </div>
         </div>
       </section>
 
-      <nav aria-label="Quick links" className="grid grid-cols-1 gap-4 sm:grid-cols-2 2xl:grid-cols-4">
+      <nav aria-label="Quick links" className="grid grid-cols-2 gap-3 sm:gap-4 2xl:grid-cols-4">
         {links.map(({ to, label, description, icon: Icon, tint, bar }) => (
-          <Link key={to} to={to} className="group relative flex items-center gap-4 overflow-hidden rounded-2xl border border-tertiary-100 bg-white p-4 shadow-card transition hover:-translate-y-0.5 hover:shadow-cardHover focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-400">
-            <span className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl ${tint} transition group-hover:scale-105`}><Icon className="h-6 w-6" aria-hidden="true" /></span>
+          <Link key={to} to={to} className="group relative flex items-center gap-4 overflow-hidden rounded-2xl border border-tertiary-100 bg-white p-4 shadow-card max-sm:flex-col max-sm:items-start max-sm:gap-2.5 max-sm:p-3.5 transition hover:-translate-y-0.5 hover:shadow-cardHover focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-400">
+            <span className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl max-sm:h-10 max-sm:w-10 max-sm:rounded-xl ${tint} transition group-hover:scale-105`}><Icon className="h-6 w-6 max-sm:h-5 max-sm:w-5" aria-hidden="true" /></span>
             <span className="min-w-0 flex-1">
               <span className="block text-[15px] font-semibold text-tertiary-900">{label}</span>
-              <span className="mt-0.5 block text-xs leading-relaxed text-tertiary-500">{description}</span>
+              <span className="mt-0.5 block text-xs leading-relaxed text-tertiary-500 max-sm:text-[11.5px] max-sm:leading-snug">{description}</span>
             </span>
-            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-tertiary-50 text-tertiary-400 transition group-hover:bg-primary-600 group-hover:text-white" aria-hidden="true"><ArrowRight className="h-4 w-4" /></span>
+            <span className="flex h-8 w-8 shrink-0 max-sm:hidden items-center justify-center rounded-full bg-tertiary-50 text-tertiary-400 transition group-hover:bg-primary-600 group-hover:text-white" aria-hidden="true"><ArrowRight className="h-4 w-4" /></span>
             <span className={`absolute inset-x-0 bottom-0 h-1 origin-left scale-x-0 transition-transform duration-300 group-hover:scale-x-100 ${bar}`} aria-hidden="true" />
           </Link>
         ))}

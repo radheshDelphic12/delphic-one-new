@@ -67,6 +67,8 @@ export default function DataTable({
   const hasHeader = (col) => col.header !== undefined && col.header !== null && col.header !== '';
   const [titleCol, ...restCols] = columns;
   const fieldCols = restCols.filter(hasHeader);
+  // A column may carry hideOnCard(row): on a phone card it is left out for rows where it would only say "-".
+  const cardFields = (row) => fieldCols.filter((col) => !(typeof col.hideOnCard === 'function' && col.hideOnCard(row)));
   const actionCols = restCols.filter((col) => !hasHeader(col));
   const cell = (col, row) => (col.render ? col.render(row) : row[col.key]);
   const frame = embedded ? '' : 'rounded-2xl border border-tertiary-100 shadow-card';
@@ -168,9 +170,9 @@ export default function DataTable({
           <p className={`bg-white px-4 py-8 text-center text-sm text-tertiary-400 ${frame}`}>{emptyLabel}</p>
         )}
         {!loading && rows.length > 0 && (
-          <ul className={`divide-y divide-tertiary-100 overflow-hidden bg-white ${frame}`}>
+          <ul className={embedded ? `divide-y divide-tertiary-100 overflow-hidden bg-white ${frame}` : 'space-y-3'}>
             {selectable && (
-              <li className="flex items-center gap-2 bg-canvas-muted px-4 py-2 text-xs font-medium text-tertiary-600">
+              <li className={`flex items-center gap-2 bg-canvas-muted px-4 py-2 text-xs font-medium text-tertiary-600 ${embedded ? '' : 'rounded-xl'}`}>
                 <input type="checkbox" checked={allSelected} onChange={toggleAll} aria-label="Select all rows" className="h-4 w-4 rounded border-tertiary-300 text-primary-600" />
                 Select all
               </li>
@@ -178,7 +180,7 @@ export default function DataTable({
             {rows.map((row, rowIndex) => (
               <li
                 key={row.id}
-                className={`space-y-3 px-4 py-4 ${onRowClick ? 'cursor-pointer active:bg-tertiary-50' : ''} ${
+                className={`space-y-3 px-4 py-4 ${embedded ? '' : 'rounded-2xl border border-tertiary-100 shadow-card'} ${onRowClick ? 'cursor-pointer active:bg-tertiary-50' : ''} ${
                   selected.has(row.id) ? 'bg-primary-50/40' : striped && rowIndex % 2 === 1 ? 'bg-canvas-muted/60' : 'bg-white'
                 }`}
                 onClick={() => onRowClick?.(row)}
@@ -195,11 +197,11 @@ export default function DataTable({
                       className="mt-1 h-4 w-4 shrink-0 rounded border-tertiary-300 text-primary-600"
                     />
                   )}
-                  <div className="min-w-0 flex-1 break-words text-sm font-medium text-tertiary-900">{titleCol ? cell(titleCol, row) : null}</div>
+                  <div className="min-w-0 flex-1 break-words text-[15px] font-semibold leading-snug text-tertiary-900">{titleCol ? cell(titleCol, row) : null}</div>
                 </div>
-                {fieldCols.length > 0 && (
-                  <dl className="grid grid-cols-2 gap-x-4 gap-y-2.5 text-sm">
-                    {fieldCols.map((col) => (
+                {cardFields(row).length > 0 && (
+                  <dl className="grid grid-cols-2 gap-x-4 gap-y-2 text-sm">
+                    {cardFields(row).map((col) => (
                       <div key={col.key} className="min-w-0">
                         <dt className="text-[11px] font-semibold uppercase tracking-wide text-tertiary-500">{col.header}</dt>
                         <dd className="mt-0.5 break-words text-tertiary-800">{cell(col, row) ?? '—'}</dd>
@@ -208,7 +210,7 @@ export default function DataTable({
                   </dl>
                 )}
                 {actionCols.length > 0 && (
-                  <div className="flex flex-wrap items-center gap-2 border-t border-tertiary-100 pt-3" onClick={(e) => e.stopPropagation()}>
+                  <div className="flex flex-wrap items-center justify-end gap-2 border-t border-tertiary-100 pt-3" onClick={(e) => e.stopPropagation()}>
                     {actionCols.map((col) => <span key={col.key} className="contents">{cell(col, row)}</span>)}
                   </div>
                 )}
