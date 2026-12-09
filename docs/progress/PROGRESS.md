@@ -2,6 +2,15 @@
 
 Reverse-chronological log of what's been done. Newest entry on top. See [TODO.md](TODO.md) for what's next and [AGENTS.md](../AGENTS.md) for project context.
 
+## 2026-12-08 - Signing fix, invoice emails, 24-hour check removed, challan marks, project holidays (on `main`, `staging`, `super_admin_branch`; CI + Deploy passed)
+
+- **Document signing** (69fbae8): signature/stamp pictures over about 75 kB got 413 (`app.js` now allows 3 MB on those two routes); a person chosen as signer or viewer who has no Documents access got 403 everywhere (now open to the named person only; stamp stays restricted). New menu "Sign documents" (`/sign-documents`) for them. See [DOCUMENT-SIGNING-ORDER.md](../features/DOCUMENT-SIGNING-ORDER.md).
+- **Group invoice email** (7359b7c): Book Keeping > Invoices > Email invoice sends the PDF to the buyer; history in wallet audit (`emailed`). See [GROUP-INVOICE-EMAIL.md](../features/GROUP-INVOICE-EMAIL.md).
+- **Several invoices in one email** (bd37006): one customer only, max 10 invoices and 3 MB, separate PDFs or one combined PDF; Finance > Invoicing and Book Keeping > Invoices. Migration `20261231340000_email_outbox_attachments` (additive, `email_outbox.attachments`).
+- **24-hour day check removed** (deb7079): the total of all entries on one day is no longer limited (create, edit, admin edit, import, regularisation approval); one entry is still at most 24 hours. Old tests changed to the new rule. Duplicate entries are now possible and bill on hourly projects.
+- Earlier the same day (live as fc12746): challan marks, client name on invoice numbers, public holidays per project, delete a project, late-appointment payroll highlight.
+- Open: the user gave no error text for the signing complaint, so their exact case is not confirmed; the signing and email screens were checked in a browser locally, not on production.
+
 ## 2026-12-08 - Letters: two-party signing and fields to fill
 
 - Letters now go HR -> the named signatory signs -> the person signs through a private link -> "Signed by both parties". New letter shows what the template asks for, including empty record fields. Migration `20261231350000` (additive). See [LETTER-SIGN-AND-SEND.md](../features/LETTER-SIGN-AND-SEND.md).
