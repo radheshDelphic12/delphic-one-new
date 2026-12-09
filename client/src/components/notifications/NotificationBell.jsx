@@ -57,7 +57,7 @@ export default function NotificationBell() {
         {open && (
           <motion.div
             role="menu"
-            className="absolute right-0 z-30 mt-2 flex max-h-[70vh] w-[min(100vw,22rem)] flex-col overflow-hidden rounded-2xl border border-tertiary-200 bg-white shadow-card max-sm:fixed max-sm:inset-x-2 max-sm:right-2 max-sm:w-auto"
+            className="absolute right-0 z-[45] mt-2 flex max-h-[70vh] w-[min(100vw,22rem)] flex-col overflow-hidden rounded-2xl border border-tertiary-200 bg-white shadow-card max-sm:fixed max-sm:inset-x-2 max-sm:right-2 max-sm:w-auto"
             initial={{ opacity: 0, y: 4 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: 4 }}
