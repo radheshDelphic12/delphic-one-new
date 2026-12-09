@@ -10,6 +10,8 @@ const SIZE_CLASS = {
   lg: 'w-[min(100vw,30rem)]',
   // Two-column forms — wide enough to halve the vertical scroll.
   xl: 'w-[min(100vw,46rem)]',
+  // A document shown to be read (a letter PDF): wide enough for a full A4 page.
+  '2xl': 'w-[min(100vw,66rem)]',
 };
 
 const TONE_HEADER = {
@@ -44,7 +46,7 @@ export const DrawerActionsContext = createContext(null);
  *   onClose: Backdrop / Esc / ✕ — also the "cancel" action for forms inside.
  *   children: Scrollable body.
  *   footer: Optional sticky footer actions.
- *   size: sm | md | lg | xl (never full-page).
+ *   size: sm | md | lg | xl | 2xl (never full-page).
  *   tone: default | create | edit | danger | info — header/accent color.
  */
 export default function Drawer({

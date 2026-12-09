@@ -73,9 +73,9 @@ function CheckinPopover({ onClose, children }) {
     return () => { clearTimeout(t); document.removeEventListener('keydown', onKey); document.removeEventListener('mousedown', onDown); };
   }, [onClose]);
   return (
-    <div ref={ref} role="dialog" aria-modal="false" className="absolute bottom-full right-0 z-40 mb-3 w-[min(22rem,calc(100vw-2rem))] rounded-2xl border border-tertiary-200 bg-white p-4 shadow-[0_18px_50px_-12px_rgba(15,23,42,0.35)]" data-testid="checkin-popover">
+    <div ref={ref} role="dialog" aria-modal="false" className="absolute bottom-full right-0 z-40 mb-3 w-[min(22rem,calc(100vw-2rem))] max-sm:fixed max-sm:inset-x-4 max-sm:bottom-24 max-sm:mb-0 max-sm:w-auto rounded-2xl border border-tertiary-200 bg-white p-4 shadow-[0_18px_50px_-12px_rgba(15,23,42,0.35)]" data-testid="checkin-popover">
       {children}
-      <span className="absolute -bottom-1.5 right-8 h-3 w-3 rotate-45 border-b border-r border-tertiary-200 bg-white" aria-hidden="true" />
+      <span className="absolute -bottom-1.5 right-8 h-3 w-3 rotate-45 max-sm:hidden border-b border-r border-tertiary-200 bg-white" aria-hidden="true" />
     </div>
   );
 }

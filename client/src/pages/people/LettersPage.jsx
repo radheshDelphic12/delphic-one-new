@@ -186,6 +186,13 @@ function GenerateDrawer({ open, templates, catalog, onClose, onIssued }) {
             </label>
           )}
 
+          {preview?.fields_needed?.includes('office_name') && (
+            <label className={label}>Work location <span className="font-normal text-tertiary-400">(optional)</span>
+              <input className={input} aria-label="Work location" data-testid="type-field-office_name" placeholder={preview.office?.name || 'e.g. Pune'} value={typed.office_name || ''} onChange={(e) => setTyped((t) => ({ ...t, office_name: e.target.value }))} />
+              <span className="mt-0.5 block text-[11px] text-tertiary-500">The letter says the work location is the issuing office{preview.office?.name ? " (" + preview.office.name + ")" : ""}. Type another place here, for example Pune, to use it in this letter only.</span>
+            </label>
+          )}
+
           {toType.length > 0 && (
             <div className="space-y-2 rounded-xl border border-primary-100 bg-primary-50/30 p-3">
               <p className="text-xs font-semibold text-tertiary-700">Fill these in <span className="font-normal text-tertiary-500">(typed by you; they go into the letter and the PDF)</span></p>
@@ -297,10 +304,10 @@ function IssuedLetters({ templates, catalog, canIssue }) {
         </div>
       )}
       <GenerateDrawer open={open} templates={templates.filter((t) => t.active)} catalog={catalog} onClose={() => setOpen(false)} onIssued={reload} />
-      <Drawer open={Boolean(preview)} onClose={closePreview} size="xl" title={preview ? preview.letter.serial_number : ''}>
+      <Drawer open={Boolean(preview)} onClose={closePreview} size="2xl" title={preview ? preview.letter.serial_number : ''}>
         {preview && (
           <div className="space-y-2">
-            <iframe src={preview.url} title={`Letter ${preview.letter.serial_number}`} className="h-[78vh] w-full rounded-xl border border-tertiary-200 bg-white" data-testid="letter-preview" />
+            <iframe src={preview.url} title={`Letter ${preview.letter.serial_number}`} className="h-[calc(100dvh-11rem)] w-full rounded-xl border border-tertiary-200 bg-white" data-testid="letter-preview" />
             <div className="flex justify-end"><button type="button" className="btn-secondary inline-flex items-center gap-1 text-xs" onClick={() => pdf(preview.letter)}><Download className="h-3.5 w-3.5" />Download PDF</button></div>
           </div>
         )}

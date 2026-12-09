@@ -263,8 +263,8 @@ export default function MeetingRoomsPage() {
           <div ref={scroller} className="overflow-x-auto" data-testid="rooms-scroller">
           <div style={{ width: `max(100%, ${NAME_COL + hours.length * HOUR_PX + 16}px)` }}>
             {/* hour scale */}
-            <div className="grid grid-cols-[14rem_1fr] border-b border-tertiary-100 bg-tertiary-50/40">
-              <div className="sticky left-0 z-20 bg-[#f9fafb] px-4 py-2 text-[11px] font-semibold uppercase tracking-wide text-tertiary-400">Rooms</div>
+            <div className="grid grid-cols-[6.75rem_1fr] sm:grid-cols-[14rem_1fr] border-b border-tertiary-100 bg-tertiary-50/40">
+              <div className="sticky left-0 z-20 bg-[#f9fafb] px-3 py-2 sm:px-4 text-[11px] font-semibold uppercase tracking-wide text-tertiary-400">Rooms</div>
               <div className="relative mr-4 h-8">
                 {hours.map((h, i) => (
                   <span key={h} className="absolute bottom-1.5 pl-1.5 text-[11px] font-medium tabular-nums text-tertiary-400" style={{ left: `${(i / hours.length) * 100}%` }}>{pad(h)}:00</span>
@@ -277,12 +277,12 @@ export default function MeetingRoomsPage() {
             {data.rooms.map((room) => {
               const list = byRoom.get(room.id) || [];
               return (
-                <div key={room.id} className={`grid grid-cols-[14rem_1fr] border-b border-tertiary-100 last:border-b-0 ${room.active ? '' : 'opacity-60'}`} data-testid="room-row">
-                  <div className="sticky left-0 z-20 flex items-center justify-between gap-2 border-r border-tertiary-100 bg-white px-4 py-3">
+                <div key={room.id} className={`grid grid-cols-[6.75rem_1fr] sm:grid-cols-[14rem_1fr] border-b border-tertiary-100 last:border-b-0 ${room.active ? '' : 'opacity-60'}`} data-testid="room-row">
+                  <div className="sticky left-0 z-20 flex items-center justify-between gap-2 border-r border-tertiary-100 bg-white px-2.5 py-3 sm:px-4">
                     <div className="flex min-w-0 items-center gap-3">
-                      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-primary-50 text-primary-600 ring-1 ring-inset ring-primary-100"><DoorOpen className="h-4 w-4" aria-hidden="true" /></span>
+                      <span className="flex h-9 w-9 shrink-0 max-sm:hidden items-center justify-center rounded-xl bg-primary-50 text-primary-600 ring-1 ring-inset ring-primary-100"><DoorOpen className="h-4 w-4" aria-hidden="true" /></span>
                       <div className="min-w-0">
-                        <p className="truncate text-sm font-semibold text-tertiary-900">{room.name}</p>
+                        <p className="truncate text-[13px] font-semibold text-tertiary-900 sm:text-sm">{room.name}</p>
                         <p className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-tertiary-500">
                           <span className="inline-flex items-center gap-0.5" title={`Seats ${room.capacity}`}><Users className="h-3 w-3" aria-hidden="true" />{room.capacity}</span>
                           {room.floor && <span>Floor {room.floor}</span>}
@@ -290,7 +290,7 @@ export default function MeetingRoomsPage() {
                             : room.busy_now ? <span className="inline-flex items-center gap-1 font-medium text-amber-700"><span className="h-1.5 w-1.5 rounded-full bg-amber-500" />In use now</span>
                               : <span className="inline-flex items-center gap-1 font-medium text-emerald-700"><span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />Free now</span>}
                         </p>
-                        {room.amenities?.length > 0 && <p className="mt-0.5 truncate text-[10px] text-tertiary-400" title={room.amenities.join(', ')}>{room.amenities.join(' · ')}</p>}
+                        {room.amenities?.length > 0 && <p className="mt-0.5 truncate text-[10px] text-tertiary-400 max-sm:hidden" title={room.amenities.join(', ')}>{room.amenities.join(' · ')}</p>}
                       </div>
                     </div>
                     {data.can_manage && <button type="button" className="shrink-0 rounded-lg p-1.5 text-tertiary-400 hover:bg-tertiary-50 hover:text-primary-700" aria-label={`Edit ${room.name}`} onClick={() => setRoomForm({ id: room.id, name: room.name, capacity: room.capacity, floor: room.floor || '', amenities: (room.amenities || []).join(', '), active: room.active })}><Pencil className="h-3.5 w-3.5" /></button>}
