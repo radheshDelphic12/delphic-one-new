@@ -1,4 +1,5 @@
 const { z } = require('zod');
+const { normaliseList } = require('../../lib/skills');
 
 // A trimmed text field of the vendor's bank details: empty clears it (null); when a pattern is given the normalised value must match it.
 const bankText = (max, pattern, message, normalise = (v) => v) => z.preprocess(
@@ -44,7 +45,8 @@ const baseFields = {
   // Vendor type: assets or bgv; empty clears it.
   vendor_type: z.preprocess((v) => (v === '' ? null : v), z.enum(['assets', 'bgv']).nullable().optional()),
 
-  vendor_specializations: z.array(z.string()).optional(),
+  // Saved in the standard names ("python" / "PYTHON" -> Python, "Dot net" -> .NET / ASP.NET), so every vendor's tech stack reads the same.
+  vendor_specializations: z.array(z.string()).transform((list) => normaliseList(list).labels).optional(),
   vendor_rate_range: z.object({ min: z.number(), max: z.number(), currency: z.string() }).optional(),
   vendor_payment_terms: z.string().optional(),
   vendor_agreement_url: z.string().optional(),

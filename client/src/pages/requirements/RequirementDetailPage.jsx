@@ -19,6 +19,7 @@ import UnlockButton from '../../components/UnlockButton.jsx';
 import DeleteRecordButton from '../../components/DeleteRecordButton.jsx';
 import { userCan } from '../../lib/permissions.js';
 import RequirementFormPage from './RequirementFormPage.jsx';
+import MatchSuggestions from './MatchSuggestions.jsx';
 import AssignRecruiterDrawer from './AssignRecruiterDrawer.jsx';
 import { canAssignRecruiters } from '../profiles/profileUtils.js';
 import {
@@ -521,6 +522,8 @@ export default function RequirementDetailPage() {
           onMove={applyStatusOverride}
         />
       )}
+
+      <MatchSuggestions requirementId={requirement.id} />
 
       {/* Info panels */}
       <div className="grid gap-4 lg:grid-cols-2">

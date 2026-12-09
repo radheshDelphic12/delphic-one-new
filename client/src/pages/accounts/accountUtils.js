@@ -83,7 +83,7 @@ export const EMPTY_FORM = {
   source: '',
   is_premium: false,
   vendor_type: '',
-  vendor_specializations: '',
+  vendor_specializations: [],
   vendor_rate_min: '',
   vendor_rate_max: '',
   vendor_rate_currency: 'INR',
@@ -137,7 +137,7 @@ export function formFromAccount(account) {
     additional_contacts: contacts.length
       ? contacts.map((contact) => ({ ...EMPTY_CONTACT, ...sanitizeContact(contact) }))
       : [{ ...EMPTY_CONTACT }],
-    vendor_specializations: (account.vendor_specializations || []).join(', '),
+    vendor_specializations: Array.isArray(account.vendor_specializations) ? account.vendor_specializations : [],
     invoice_email_defaults: Array.isArray(account.invoice_email_defaults) ? account.invoice_email_defaults.map((p) => ({ email: String(p.email || '').toLowerCase(), name: p.name || '' })) : [],
     // the account number arrives masked: keep it only as a hint, so the masked text is never saved back
     vendor_bank_account_masked: account.vendor_bank_account_number || '',
@@ -189,7 +189,7 @@ export function buildAccountBody(form, isEditing, canEditType, canEditOriginOwne
 
   if (form.type === 'vendor') {
     body.vendor_type = form.vendor_type || null;
-    body.vendor_specializations = str(form.vendor_specializations).split(',').map((value) => value.trim()).filter(Boolean);
+    body.vendor_specializations = (Array.isArray(form.vendor_specializations) ? form.vendor_specializations : []).filter(Boolean);
     body.vendor_payment_terms = str(form.vendor_payment_terms);
     body.vendor_agreement_url = str(form.vendor_agreement_url);
     for (const key of ['vendor_bank_holder', 'vendor_bank_name', 'vendor_bank_branch', 'vendor_bank_ifsc', 'vendor_bank_swift', 'vendor_upi_id']) body[key] = str(form[key]);

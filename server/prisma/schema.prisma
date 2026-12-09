@@ -10666,6 +10666,26 @@ model VendorRequirementShare {
   @@map("vendor_requirement_shares")
 }
 
+// Requirement page > Suggestions: a recruiter's call on one suggested profile or vendor for one requirement, so it stops showing up
+// there ("unmapping"). kind: profile | vendor; status: checked (looked at, used or not) | skipped (not now) | ignored (not a fit).
+// One mark per requirement + suggestion; the team shares it, and it can be taken back.
+model RequirementMatchMark {
+  id             String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  org_id         String   @db.Uuid
+  requirement_id String   @db.Uuid
+  kind           String
+  target_id      String   @db.Uuid
+  status         String
+  note           String?
+  marked_by      String   @db.Uuid
+  created_at     DateTime @default(now())
+  updated_at     DateTime @default(now()) @updatedAt
+
+  @@unique([requirement_id, kind, target_id])
+  @@index([org_id, requirement_id])
+  @@map("requirement_match_marks")
+}
+
 // A candidate a vendor put forward through the portal. status: pending_review | approved | rejected | withdrawn.
 model VendorSubmission {
   id                        String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid

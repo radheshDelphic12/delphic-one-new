@@ -1,13 +1,16 @@
 import { useMemo, useState } from 'react';
 import { X } from 'lucide-react';
-import { CATEGORY_ICON, CATEGORY_LABEL, SKILLS_CATALOG } from '../../lib/skillsCatalog.js';
+import { CATEGORY_ICON, CATEGORY_LABEL } from '../../lib/skillsCatalog.js';
+import { canonicalSkill, skillKey, useSkillCatalog } from '../../lib/skillNames.js';
 
 const MAX_SUGGESTIONS = 8;
 
 /**
  * Searchable, chip-based multi-select for skills/tech stack. Suggests from
- * the curated SKILLS_CATALOG (with a category icon) but always allows
- * adding free text, since the backend stores a plain string array.
+ * the standard list (served by the backend, with a category icon) and finds a
+ * name by its other spellings too ("dotnet", "ror", "genai"). What is typed is
+ * always saved under its standard name, so "python" and "PYTHON" can never
+ * become two entries; a name not on the list can still be added, tidied.
  *
  * Args:
  *   value: string[] currently selected skills.
@@ -17,23 +20,27 @@ export default function SkillPicker({ value = [], onChange, placeholder = 'Searc
   const [query, setQuery] = useState('');
   const [open, setOpen] = useState(false);
 
-  const selectedLower = useMemo(() => new Set(value.map((v) => v.toLowerCase())), [value]);
+  const catalog = useSkillCatalog();
+  const selectedKeys = useMemo(() => new Set(value.map(skillKey)), [value]);
 
   const suggestions = useMemo(() => {
-    const q = query.trim().toLowerCase();
+    const q = skillKey(query);
     if (!q) return [];
-    return SKILLS_CATALOG.filter(
-      (skill) => skill.label.toLowerCase().includes(q) && !selectedLower.has(skill.label.toLowerCase())
-    ).slice(0, MAX_SUGGESTIONS);
-  }, [query, selectedLower]);
+    const rank = (skill) => (skillKey(skill.label).startsWith(q) ? 0 : (skill.aliases || []).some((a) => skillKey(a).startsWith(q)) ? 1 : 2);
+    return catalog
+      .filter((skill) => !selectedKeys.has(skillKey(skill.label)) && (skillKey(skill.label).includes(q) || (skill.aliases || []).some((a) => skillKey(a).includes(q))))
+      .sort((a, b) => rank(a) - rank(b))
+      .slice(0, MAX_SUGGESTIONS);
+  }, [query, selectedKeys, catalog]);
 
-  const exactCatalogMatch = SKILLS_CATALOG.some((skill) => skill.label.toLowerCase() === query.trim().toLowerCase());
-  const showCustomOption = query.trim().length > 0 && !exactCatalogMatch && !selectedLower.has(query.trim().toLowerCase());
+  const typed = canonicalSkill(query, catalog);
+  // typed text that is one of the standard names (by any spelling) is offered as that name, not as a new one
+  const showCustomOption = query.trim().length > 0 && !typed.known && !selectedKeys.has(skillKey(typed.label));
 
   function addSkill(label) {
-    const trimmed = label.trim();
-    if (!trimmed || selectedLower.has(trimmed.toLowerCase())) return;
-    onChange([...value, trimmed]);
+    const { label: standard } = canonicalSkill(label, catalog);
+    if (!standard || selectedKeys.has(skillKey(standard))) { setQuery(''); return; }
+    onChange([...value, standard]);
     setQuery('');
   }
 
@@ -56,7 +63,7 @@ export default function SkillPicker({ value = [], onChange, placeholder = 'Searc
       {value.length > 0 && (
         <div className="mb-2 flex flex-wrap gap-1.5">
           {value.map((skill) => {
-            const catalogEntry = SKILLS_CATALOG.find((s) => s.label.toLowerCase() === skill.toLowerCase());
+            const catalogEntry = catalog.find((s) => skillKey(s.label) === skillKey(skill));
             const Icon = CATEGORY_ICON[catalogEntry?.category] || CATEGORY_ICON.other;
             return (
               <span
@@ -92,7 +99,7 @@ export default function SkillPicker({ value = [], onChange, placeholder = 'Searc
           {suggestions.map((skill) => {
             const Icon = CATEGORY_ICON[skill.category] || CATEGORY_ICON.other;
             return (
-              <li key={skill.id}>
+              <li key={skill.label}>
                 <button
                   type="button"
                   onMouseDown={(e) => e.preventDefault()}
@@ -114,7 +121,7 @@ export default function SkillPicker({ value = [], onChange, placeholder = 'Searc
                 onClick={() => addSkill(query)}
                 className="flex w-full items-center gap-2 border-t px-3 py-1.5 text-left text-sm text-tertiary-600 hover:bg-primary-50"
               >
-                Add custom: <span className="font-medium text-tertiary-900">&ldquo;{query.trim()}&rdquo;</span>
+                Add as a new tech stack: <span className="font-medium text-tertiary-900">&ldquo;{typed.label}&rdquo;</span>
               </button>
             </li>
           )}

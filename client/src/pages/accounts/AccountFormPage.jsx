@@ -18,6 +18,7 @@ import {
   formFromAccount,
 } from './accountUtils.js';
 import SearchableSelect from '../../components/ui/SearchableSelect.jsx';
+import SkillPicker from '../../components/ui/SkillPicker.jsx';
 import FormActionsBar from '../../components/ui/FormActionsBar.jsx';
 import { FIELD_INPUT } from '../../components/ui/formLayout.jsx';
 
@@ -494,11 +495,11 @@ export default function AccountFormPage({ asPanel = false, onDone, onCancel, acc
                 </select>
               </Field>
               <div className="sm:col-span-2">
-                <Field label="Specializations (comma separated)">
-                  <input
+                <Field label="Tech stack">
+                  <SkillPicker
                     value={form.vendor_specializations}
-                    onChange={(event) => updateField('vendor_specializations', event.target.value)}
-                    className={INPUT_CLASS}
+                    onChange={(list) => updateField('vendor_specializations', list)}
+                    placeholder="Search a tech stack, e.g. Python, Java, .NET"
                   />
                 </Field>
               </div>

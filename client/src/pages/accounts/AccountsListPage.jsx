@@ -1,7 +1,7 @@
 import FilterPill from '../../components/ui/FilterPill.jsx';
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { ChevronDown, MoreVertical, Plus, Search, SlidersHorizontal, Sparkles, X } from 'lucide-react';
+import { ChevronDown, MoreVertical, Plus, Search, SlidersHorizontal, Sparkles, Wand2, X } from 'lucide-react';
 import apiClient from '../../lib/apiClient.js';
 import { useAuth } from '../../lib/authContext.jsx';
 import { useAlerts } from '../../lib/alerts/alertContext.jsx';
@@ -12,6 +12,7 @@ import Drawer from '../../components/ui/Drawer.jsx';
 import { PeekActions, PeekField } from '../../components/ui/PeekFields.jsx';
 import { accountAccent } from '../../lib/accountAccent.js';
 import AccountFormPage from './AccountFormPage.jsx';
+import StandardiseTechDrawer from './StandardiseTechDrawer.jsx';
 import AccountStageMoveDrawer from './AccountStageMoveDrawer.jsx';
 import AccountStageOverrideDrawer from './AccountStageOverrideDrawer.jsx';
 import {
@@ -145,6 +146,7 @@ export default function AccountsListPage() {
   const [pagination, setPagination] = useState({ page: 1, total: 0, totalPages: 1 });
   const [createOpen, setCreateOpen] = useState(searchParams.get('create') === '1');
   const [peek, setPeek] = useState(null);
+  const [techOpen, setTechOpen] = useState(false);
   const [stageTarget, setStageTarget] = useState(null);
   const [overrideTarget, setOverrideTarget] = useState(null);
   const [movingStage, setMovingStage] = useState(false);
@@ -426,6 +428,11 @@ export default function AccountsListPage() {
           <button type="button" className="btn-secondary inline-flex shrink-0 items-center gap-1.5" data-testid="ai-suggestions-link" onClick={() => navigate('/accounts/suggestions')}>
             <Sparkles className="h-4 w-4" /> AI suggestions
           </button>
+          {user?.role === 'admin' && (
+            <button type="button" className="btn-secondary inline-flex shrink-0 items-center gap-1.5" onClick={() => setTechOpen(true)}>
+              <Wand2 className="h-4 w-4" /> Standardise tech stacks
+            </button>
+          )}
           {canCreateAccount(user) && (
             <button type="button" className="btn-primary shrink-0" onClick={() => setCreateOpen(true)}>
               <Plus className="h-4 w-4" /> Create client / vendor account
@@ -626,6 +633,8 @@ export default function AccountsListPage() {
         onClose={() => setOverrideTarget(null)}
         onMove={moveStageOverride}
       />
+
+      <StandardiseTechDrawer open={techOpen} onClose={() => setTechOpen(false)} onApplied={reload} />
 
       <Drawer open={createOpen} title="Create client or vendor" onClose={closeCreate} size="xl" tone="create">
         {createOpen && (
