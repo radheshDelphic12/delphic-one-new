@@ -439,7 +439,7 @@ export default function AppLayout() {
           const section = showNavSections ? navSectionOf(item.to) : null;
           const showHeading = Boolean(section) && section !== navSectionOf(navItems[navIndex - 1]?.to);
           const sectionFolded = !collapsed && Boolean(section) && foldedSections.includes(section) && !navItems.some((x) => navSectionOf(x.to) === section && (x.to !== "/" && (pathname === x.to || pathname.startsWith(x.to + "/"))));
-          const heading = showHeading ? (collapsed ? <div key={`h-${item.to}`} className="mx-3 my-2 border-t border-tertiary-100" aria-hidden /> : <button key={`h-${item.to}`} type="button" onClick={() => toggleSection(section)} aria-expanded={!sectionFolded} className={`flex w-full items-center justify-between rounded-md px-3 pb-1 pt-4 text-[11px] font-semibold uppercase tracking-wider text-tertiary-400 transition-colors hover:text-tertiary-700 ${inDrawer ? "!pt-3 tracking-[0.14em]" : ""}`}>{section}<ChevronDown className={`h-3.5 w-3.5 transition-transform ${sectionFolded ? "-rotate-90" : ""}`} aria-hidden /></button>) : null;
+          const heading = showHeading ? (collapsed ? <div key={`h-${item.to}`} className="mx-3 my-2 border-t border-tertiary-100" aria-hidden /> : <button key={`h-${item.to}`} type="button" onClick={() => toggleSection(section)} aria-expanded={!sectionFolded} className={`flex w-full items-center justify-between rounded-md px-3 pb-1.5 pt-5 text-[10.5px] font-bold uppercase tracking-[0.14em] text-tertiary-400 transition-colors hover:text-primary-700 ${inDrawer ? "!pt-3 tracking-[0.14em]" : ""}`}>{section}<ChevronDown className={`h-3.5 w-3.5 transition-transform ${sectionFolded ? "-rotate-90" : ""}`} aria-hidden /></button>) : null;
           const renderItem = () => {
           const Icon = item.icon;
           const showInterviewDot = item.to === '/calendar' && interviewUnread > 0;
@@ -466,15 +466,16 @@ export default function AppLayout() {
               title={collapsed ? item.label : undefined}
               onClick={() => setMobileOpen(false)}
               className={({ isActive }) =>
-                `flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors ${
+                `group relative flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition-all duration-150 ${
                   isActive
-                    ? 'bg-primary-600 text-white shadow-sm'
-                    : 'text-tertiary-600 hover:bg-tertiary-50 hover:text-tertiary-900'
+                    ? 'bg-gradient-to-r from-primary-600 to-primary-700 text-white shadow-md shadow-primary-700/25'
+                    : 'text-tertiary-600 hover:bg-white hover:text-tertiary-900 hover:shadow-soft'
                 } ${collapsed ? 'justify-center px-2' : ''} ${inDrawer ? 'rounded-xl !py-1.5 text-[15px] active:scale-[0.99]' : ''}`
               }
             >
               {({ isActive }) => (<>
-              <span className={`relative shrink-0 ${inDrawer ? `flex h-8 w-8 items-center justify-center rounded-lg ${isActive ? 'bg-white/20' : 'bg-white text-primary-700 shadow-soft ring-1 ring-tertiary-100'}` : ''}`}>
+              {isActive && !inDrawer && <span className="absolute -left-2 top-1/2 h-5 w-1 -translate-y-1/2 rounded-r-full bg-primary-300" aria-hidden="true" />}
+              <span className={`relative shrink-0 ${inDrawer ? `flex h-8 w-8 items-center justify-center rounded-lg ${isActive ? 'bg-white/20' : 'bg-white text-primary-700 shadow-soft ring-1 ring-tertiary-100'}` : `flex h-7 w-7 items-center justify-center rounded-lg transition-colors ${isActive ? 'bg-white/15' : 'bg-tertiary-50 text-tertiary-500 group-hover:bg-primary-50 group-hover:text-primary-700'}`}`}>
                 <Icon className="h-4 w-4" />
                 {showInterviewDot && collapsed && (
                   <span className="absolute -right-1 -top-1 h-2 w-2 rounded-full bg-danger-600 ring-2 ring-canvas-sidebar" />
@@ -515,7 +516,7 @@ export default function AppLayout() {
         {!inDrawer && (
         <button
           type="button"
-          className="btn-ghost hidden w-full items-center justify-center gap-2 px-3 py-2 md:flex"
+          className="btn-ghost hidden w-full items-center justify-center gap-2 rounded-xl px-3 py-2 md:flex"
           onClick={toggleCollapsed}
           aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
         >
@@ -592,7 +593,7 @@ export default function AppLayout() {
     <div className="flex h-screen h-[100dvh] overflow-hidden bg-canvas">
       {/* Desktop sidebar */}
       <motion.aside
-        className="relative z-20 hidden shrink-0 flex-col border-r border-tertiary-100 bg-canvas-sidebar md:flex"
+        className="relative z-20 hidden shrink-0 flex-col border-r border-tertiary-100 bg-canvas-sidebar shadow-[1px_0_12px_rgba(15,23,42,0.04)] md:flex"
         animate={{ width: sidebarWidth }}
         transition={{ type: 'tween', duration: 0.25, ease: [0.22, 1, 0.36, 1] }}
         initial={false}
