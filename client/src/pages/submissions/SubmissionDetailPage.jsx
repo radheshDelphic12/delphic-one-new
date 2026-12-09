@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
+import { ArrowLeft } from 'lucide-react';
 import { ChevronRight } from 'lucide-react';
 import apiClient from '../../lib/apiClient.js';
 import { useAuth } from '../../lib/authContext.jsx';
@@ -316,13 +317,16 @@ export default function SubmissionDetailPage() {
     return (
       <div className="space-y-2">
         <p className="text-sm text-tertiary-600">Submission not found or could not be loaded.</p>
-        <Link to="/submissions" className="text-sm text-primary-600 hover:underline">
+        <Link to={listPath} className="text-sm text-primary-600 hover:underline">
           ← Back to submissions
         </Link>
       </div>
     );
   }
 
+  // Back goes to where the person came from (the same page and filters of the list); opened in a new tab, it goes to the list as it was left.
+  const listPath = (() => { try { const q = window.sessionStorage.getItem('submissions.lastList'); return q ? `/submissions?${q}` : '/submissions'; } catch { return '/submissions'; } })();
+  const goBack = () => (window.history.state?.idx > 0 ? navigate(-1) : navigate(listPath));
   const canMoveBackward = canMoveSubmissionBackward(user);
   const isBackwardTarget = (to) => isBackwardTransition(submission.stage, to);
   const isReactivateTarget = (to) =>
@@ -338,9 +342,14 @@ export default function SubmissionDetailPage() {
     <div className="space-y-6">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
+          <div className="mb-1 flex flex-wrap items-center gap-3">
+            <button type="button" className="btn-secondary inline-flex items-center gap-1 px-2.5 py-1 text-xs" data-testid="submission-back" onClick={goBack}>
+              <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />Back
+            </button>
+          </div>
           <Breadcrumbs
             items={[
-              { label: 'Submissions', to: '/submissions' },
+              { label: 'Submissions', to: listPath },
               { label: submission.profile?.name || 'Submission' },
             ]}
           />

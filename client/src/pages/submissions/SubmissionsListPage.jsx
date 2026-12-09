@@ -103,7 +103,8 @@ export default function SubmissionsListPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const [rows, setRows] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [page, setPage] = useState(1);
+  // The page and the search live in the URL too (like the filters), so Back from a submission returns to the same page of the same list.
+  const [page, setPage] = useState(() => Math.max(1, parseInt(searchParams.get('page'), 10) || 1));
   const [pagination, setPagination] = useState({ page: 1, total: 0, totalPages: 1 });
   const [stages, setStages] = useState(() => csvToList(searchParams.get('stage')));
   const [submittedBy, setSubmittedBy] = useState(() => searchParams.get('submitted_by') || '');
@@ -119,8 +120,8 @@ export default function SubmissionsListPage() {
   const [joining, setJoining] = useState(() => searchParams.get('joining') || '');
   const [sortBy, setSortBy] = useState(() => searchParams.get('sort_by') || 'created_at');
   const [sortOrder, setSortOrder] = useState(() => searchParams.get('sort_order') || 'desc');
-  const [search, setSearch] = useState('');
-  const [appliedSearch, setAppliedSearch] = useState('');
+  const [search, setSearch] = useState(() => searchParams.get('q') || '');
+  const [appliedSearch, setAppliedSearch] = useState(() => searchParams.get('q') || '');
   const [createOpen, setCreateOpen] = useState(searchParams.get('create') === '1');
   const [createProfileId, setCreateProfileId] = useState(searchParams.get('profile_id') || '');
   const [peek, setPeek] = useState(null);
@@ -151,9 +152,16 @@ export default function SubmissionsListPage() {
     sync('joining', joining);
     sync('sort_by', sortBy, 'created_at');
     sync('sort_order', sortOrder, 'desc');
+    sync('page', page > 1 ? String(page) : '');
+    sync('q', appliedSearch);
     if (next.toString() !== searchParams.toString()) setSearchParams(next, { replace: true });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [stageCsv, submittedBy, accountId, requirementId, salesOwnerId, joinedFrom, joinedTo, closedFrom, premium, vendorId, joining, sortBy, sortOrder]);
+  }, [stageCsv, submittedBy, accountId, requirementId, salesOwnerId, joinedFrom, joinedTo, closedFrom, premium, vendorId, joining, sortBy, sortOrder, page, appliedSearch]);
+
+  // Remember where this list was left (its page and filters) for the Back button on a submission.
+  useEffect(() => {
+    try { window.sessionStorage.setItem('submissions.lastList', searchParams.toString()); } catch { /* no storage */ }
+  }, [searchParams]);
 
   // Re-hydrate filter state FROM the URL (browser Back, shared link, new tab).
   useEffect(() => {
@@ -175,7 +183,12 @@ export default function SubmissionsListPage() {
     set(setJoining, g('joining'));
     set(setSortBy, g('sort_by', 'created_at'));
     set(setSortOrder, g('sort_order', 'desc'));
+    set(setPage, Math.max(1, parseInt(g('page'), 10) || 1));
+    set(setAppliedSearch, g('q'));
   }, [searchParams]);
+
+  // the box shows what is applied (also when it comes back from the URL)
+  useEffect(() => { setSearch(appliedSearch); }, [appliedSearch]);
 
   const hasActiveFilters = Boolean(
     stageCsv || submittedBy || accountId || requirementId || salesOwnerId || joinedFrom || joinedTo || closedFrom || premium || vendorId || joining ||

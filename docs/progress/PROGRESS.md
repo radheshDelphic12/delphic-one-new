@@ -6,6 +6,7 @@ Reverse-chronological log of what's been done. Newest entry on top. See [TODO.md
 
 - **Reports > Closure rate**: seats closed / seats of the requirements created in each month, shown by recruiter, sales POC or BDA POC, with filters for each and the requirements behind every number. See [CLOSURE-RATE-REPORT.md](../features/CLOSURE-RATE-REPORT.md). The rate counts the requirements created in the month (an alternative would count seats closed in the month; not chosen).
 - **People soft delete**: a Delete button in the People employee panel (server route existed, no button). Restore from Group Dashboard > Logs > Deleted records, which now shows the person's name.
+- **Submissions: Back** (asked by Hatim): the list keeps its page and search in the URL (`?page=2&q=...`, like its filters), so the browser Back button returns to the same page; the submission page has a Back button (goes back in history; opened in a new tab it goes to the list as it was left) and its "Submissions" breadcrumb returns to the same page. Other paged lists (Profiles, Requirements, Accounts) were not changed.
 - Checked in a browser locally (report with the local data, delete, listed in Deleted records, restore); the local data has no closed seats, so the non-zero rates are covered by the tests only.
 
 ## 2026-12-08 - Signing fix, invoice emails, 24-hour check removed, challan marks, project holidays (on `main`, `staging`, `super_admin_branch`; CI + Deploy passed)
