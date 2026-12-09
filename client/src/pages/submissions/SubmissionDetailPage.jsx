@@ -342,18 +342,23 @@ export default function SubmissionDetailPage() {
     <div className="space-y-6">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <div className="mb-1 flex flex-wrap items-center gap-3">
-            <button type="button" className="btn-secondary inline-flex items-center gap-1 px-2.5 py-1 text-xs" data-testid="submission-back" onClick={goBack}>
-              <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />Back
-            </button>
-          </div>
           <Breadcrumbs
             items={[
               { label: 'Submissions', to: listPath },
               { label: submission.profile?.name || 'Submission' },
             ]}
           />
-          <div className="mt-1 flex flex-wrap items-center gap-2">
+          <div className="mt-2 flex flex-wrap items-center gap-2.5">
+            <button
+              type="button"
+              onClick={goBack}
+              data-testid="submission-back"
+              title="Back to where you came from"
+              className="group mr-1 inline-flex h-9 items-center gap-1.5 rounded-full border border-tertiary-200 bg-white pl-2.5 pr-3.5 text-sm font-medium text-tertiary-700 shadow-sm transition hover:border-primary-300 hover:bg-primary-50 hover:text-primary-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-200 active:scale-[0.98]"
+            >
+              <ArrowLeft className="h-4 w-4 transition-transform group-hover:-translate-x-0.5" aria-hidden="true" />
+              Back
+            </button>
             <h1 className="font-heading text-xl font-semibold text-tertiary-900">
               {profileId ? (
                 <Link to={`/profiles/${profileId}`} className="hover:text-primary-700 hover:underline" title="Open the candidate's profile" data-testid="submission-profile-link">{submission.profile?.name || 'Candidate'}</Link>
