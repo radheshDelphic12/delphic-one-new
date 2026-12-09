@@ -146,7 +146,7 @@ describe('soft delete and restore', () => {
     expect((await authed(request(app).get('/api/v1/orgs/memberships'), adminAToken)).body.data.map((r) => r.id)).not.toContain(m.id);
 
     const deleted = (await authed(request(app).get('/api/v1/change-log/deleted'), superToken)).body.data;
-    expect(deleted.find((d) => d.entity_id === m.id)).toMatchObject({ entity_type: 'employee', company: 'Delphic Global' });
+    expect(deleted.find((d) => d.entity_id === m.id)).toMatchObject({ entity_type: 'employee', company: 'Delphic Global', name: 'Gone Soon' }); // the person's name, not just an id
     const back = await authed(request(app).post('/api/v1/change-log/restore'), superToken).send({ entity_type: 'employee', entity_id: m.id, reason: 'it was a mistake after all' });
     expect(back.status).toBe(200);
     expect(await prisma.orgMembership.findFirst({ where: { id: m.id } })).toBeTruthy();

@@ -2,6 +2,12 @@
 
 Reverse-chronological log of what's been done. Newest entry on top. See [TODO.md](TODO.md) for what's next and [AGENTS.md](../AGENTS.md) for project context.
 
+## 2026-12-09 - Closure rate report and People delete (local, not pushed)
+
+- **Reports > Closure rate**: seats closed / seats of the requirements created in each month, shown by recruiter, sales POC or BDA POC, with filters for each and the requirements behind every number. See [CLOSURE-RATE-REPORT.md](../features/CLOSURE-RATE-REPORT.md). The rate counts the requirements created in the month (an alternative would count seats closed in the month; not chosen).
+- **People soft delete**: a Delete button in the People employee panel (server route existed, no button). Restore from Group Dashboard > Logs > Deleted records, which now shows the person's name.
+- Checked in a browser locally (report with the local data, delete, listed in Deleted records, restore); the local data has no closed seats, so the non-zero rates are covered by the tests only.
+
 ## 2026-12-08 - Signing fix, invoice emails, 24-hour check removed, challan marks, project holidays (on `main`, `staging`, `super_admin_branch`; CI + Deploy passed)
 
 - **Document signing** (69fbae8): signature/stamp pictures over about 75 kB got 413 (`app.js` now allows 3 MB on those two routes); a person chosen as signer or viewer who has no Documents access got 403 everywhere (now open to the named person only; stamp stays restricted). New menu "Sign documents" (`/sign-documents`) for them. See [DOCUMENT-SIGNING-ORDER.md](../features/DOCUMENT-SIGNING-ORDER.md).

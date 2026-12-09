@@ -1,8 +1,11 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Search, SlidersHorizontal, X } from 'lucide-react';
+import { Search, SlidersHorizontal, Trash2, X } from 'lucide-react';
 import apiClient from '../../lib/apiClient.js';
 import { useAlerts } from '../../lib/alerts/alertContext.jsx';
+import { useAuth } from '../../lib/authContext.jsx';
+import { allowed, isAdminUser } from '../../lib/access.js';
+import { promptAction } from '../../lib/confirmAction.js';
 import { apiErrorMessage } from '../../lib/alerts/apiErrorMessage.js';
 import Badge from '../../components/ui/Badge.jsx';
 import { EMPLOYMENT_STATUS_OPTIONS, WORKER_TYPE_OPTIONS, WORK_MODE_OPTIONS, employmentStatusLabel, workerTypeLabel } from '../../lib/employeeOptions.js';
@@ -47,7 +50,29 @@ function vendorCostSummary(rows, rates) {
   return { count: contractors.length, withoutRate, byCurrency, inr, unconverted };
 }
 
-function EmployeePeek({ row, onClose }) {
+function EmployeePeek({ row, onClose, onDeleted }) {
+  const { user } = useAuth();
+  const { pushError, pushSuccess } = useAlerts();
+  const [deleting, setDeleting] = useState(false);
+  // Soft delete: the person is hidden everywhere and can be restored (Group Dashboard > Logs > Deleted records). Letting someone go is Terminate, not this.
+  const canDelete = allowed(user, 'people.delete', isAdminUser(user)) && row.id !== user?.org_membership_id;
+
+  async function remove() {
+    const reason = await promptAction(`Delete ${row.person.name}? They are hidden from every list and report, and a Super Admin can restore them. To let someone go, set their status to Terminated instead.
+Reason (required)`, '', { danger: true, confirmLabel: 'Delete' });
+    if (reason === null) return;
+    setDeleting(true);
+    try {
+      await apiClient.delete(`/orgs/memberships/${row.id}`, { data: { reason: reason.trim() } });
+      pushSuccess(`${row.person.name} deleted. A Super Admin can restore them from Group Dashboard > Logs > Deleted records.`, 'Employee deleted');
+      onDeleted(row);
+    } catch (err) {
+      pushError(apiErrorMessage(err, 'Could not delete this employee'), 'Not deleted');
+    } finally {
+      setDeleting(false);
+    }
+  }
+
   return (
     <div className="space-y-4">
       <div className="flex items-center gap-3 border-b border-tertiary-100 pb-4">
@@ -72,6 +97,11 @@ function EmployeePeek({ row, onClose }) {
       </dl>
       <PeekActions>
         <Link to={`/people/${row.id}`} className="btn-primary" onClick={onClose}>Open profile</Link>
+        {canDelete && (
+          <button type="button" className="btn-secondary mr-auto border-danger-300 text-danger-700 hover:bg-danger-50" data-testid="employee-delete" disabled={deleting} onClick={remove}>
+            <Trash2 className="mr-1 inline h-3.5 w-3.5" aria-hidden="true" />{deleting ? 'Deleting...' : 'Delete'}
+          </button>
+        )}
         <button type="button" className="btn-secondary" onClick={onClose}>Close</button>
       </PeekActions>
     </div>
@@ -372,7 +402,7 @@ export default function PeopleListPage() {
         onRowClick={setPeek}
       />
       <Drawer open={Boolean(peek)} title={peek?.person?.name || 'Employee'} onClose={() => setPeek(null)} size="md" tone="info">
-        {peek && <EmployeePeek row={peek} onClose={() => setPeek(null)} />}
+        {peek && <EmployeePeek row={peek} onClose={() => setPeek(null)} onDeleted={(gone) => { setRows((prev) => prev.filter((r) => r.id !== gone.id)); setPeek(null); }} />}
       </Drawer>
     </div>
   );

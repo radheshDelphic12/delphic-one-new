@@ -13,6 +13,7 @@ const peopleMovement = require('./peopleMovement.service');
 const hiringFunnelService = require('./hiringFunnel.service');
 const hiringPanelsService = require('./hiringPanels.service');
 const closureMatrixService = require('./closureMatrix.service');
+const closureRateService = require('./closureRate.service');
 const dayScheduleService = require('./daySchedule.service');
 const {
   drilldownSchema,
@@ -286,6 +287,19 @@ router.get(
   '/closure-matrix',
   authorize('admin', 'sales', 'bda'),
   asyncHandler(async (req, res) => ok(res, await closureMatrixService.closureMatrix(req.user.org_id, req.query)))
+);
+
+// Closure rate: seats closed / seats on the requirements created in each month; group by recruiter, sales POC or BDA POC. A recruiter sees their own.
+const closureRateQuery = (req) => (req.user.role === 'recruiter' ? { ...req.query, recruiter_id: req.user.id } : req.query);
+router.get(
+  '/closure-rate',
+  authorize('admin', 'sales', 'bda', 'recruiter'),
+  asyncHandler(async (req, res) => ok(res, await closureRateService.closureRate(req.user.org_id, closureRateQuery(req))))
+);
+router.get(
+  '/closure-rate/records',
+  authorize('admin', 'sales', 'bda', 'recruiter'),
+  asyncHandler(async (req, res) => ok(res, await closureRateService.closureRateRecords(req.user.org_id, closureRateQuery(req))))
 );
 
 // The records behind one number of the closure matrix (a cell, a row or column total, the grand total): the same filters plus ?account_id= and ?month=.

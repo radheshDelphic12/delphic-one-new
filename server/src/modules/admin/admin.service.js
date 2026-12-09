@@ -238,11 +238,15 @@ async function listDeleted(entityType) {
       orderBy: { deleted_at: 'desc' },
       take: 200,
     });
+    // an employee row has no name of its own: it is the person's
+    const people = t === 'employee' && rows.length
+      ? new Map((await prisma.user.findMany({ where: { id: { in: rows.map((r) => r.person_id) } }, select: { id: true, name: true } })).map((u) => [u.id, u.name]))
+      : null;
     for (const r of rows) {
       out.push({
         entity_type: t,
         entity_id: r.id,
-        name: r.name || r.title || null,
+        name: r.name || r.title || people?.get(r.person_id) || null,
         org_id: r.org_id || null,
         deleted_at: r.deleted_at,
         deleted_by: r.deleted_by,
