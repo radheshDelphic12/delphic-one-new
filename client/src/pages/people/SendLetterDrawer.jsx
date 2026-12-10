@@ -4,6 +4,7 @@ import apiClient from '../../lib/apiClient.js';
 import { useAuth } from '../../lib/authContext.jsx';
 import { useAlerts } from '../../lib/alerts/alertContext.jsx';
 import { apiErrorMessage } from '../../lib/alerts/apiErrorMessage.js';
+import { confirmAction } from '../../lib/confirmAction.js';
 import Drawer from '../../components/ui/Drawer.jsx';
 import SalutationField, { salutationPayload } from '../../components/SalutationField.jsx';
 
@@ -51,7 +52,17 @@ export default function SendLetterDrawer({ letter, onClose, onDone }) {
   const signerName = data?.signers.find((s) => s.id === v?.signer)?.name || 'the signatory';
   const canSend = Boolean(v) && !busy && !waiting && v.signer && toList.length > 0 && !badEmail && v.subject.trim();
 
+  // the address looks wrong: not the one on the person's record, or the signatory's own
+  const onRecord = data?.to?.[0]?.toLowerCase();
+  const signerEmail = data?.signers.find((s) => s.id === v?.signer)?.email?.toLowerCase();
+  const wrongTo = !v || !toList.length ? '' : signerEmail && signerEmail !== onRecord && toList.includes(signerEmail)
+    ? `${signerEmail} is the signatory's own email, so ${data.letter.recipient_name} may not receive the letter.`
+    : onRecord && !toList.includes(onRecord) ? `${data.letter.recipient_name}'s email on record is ${onRecord}, but it is not in "Send to".` : '';
+  const confirmed = async () => !wrongTo || confirmAction(`${wrongTo} Send to ${toList.join(', ')} anyway?`);
+  const signedAlready = data?.request?.status === 'signed';
+
   async function send() {
+    if (!await confirmed()) return;
     setBusy(true);
     try {
       const { data: res } = await apiClient.post(`/letters/${letter.id}/send`, { signer_user_id: v.signer, to: toList, cc: ccList, subject: v.subject.trim(), message: v.message.trim() || undefined, ...salutationPayload(v.greeting), stamp: Boolean(v.stamp), recipient_sign: Boolean(v.recipientSign) });
@@ -67,10 +78,12 @@ export default function SendLetterDrawer({ letter, onClose, onDone }) {
   }
 
   async function resend() {
+    if (!toList.length || badEmail) { pushError('Check the "Send to" email address', 'Not sent'); return; }
+    if (!await confirmed()) return;
     setBusy(true);
     try {
-      const { data: res } = await apiClient.post(`/letters/${letter.id}/resend-sign-link`);
-      pushSuccess(`A new signing link is emailed to ${res.data.sent_to.join(', ')}`);
+      const { data: res } = await apiClient.post(`/letters/${letter.id}/resend-sign-link`, { to: toList, cc: ccList });
+      pushSuccess(res.data.recipient_sign ? `A new signing link is emailed to ${res.data.sent_to.join(', ')}` : `The signed copy is emailed to ${res.data.sent_to.join(', ')}`);
       onDone?.();
       onClose();
     } catch (err) {
@@ -115,7 +128,7 @@ export default function SendLetterDrawer({ letter, onClose, onDone }) {
           {data.request && (
             <div className={`flex items-start gap-2 rounded-xl px-3 py-2 text-xs ${waiting ? 'bg-amber-50 text-amber-800' : 'bg-emerald-50 text-emerald-800'}`}>
               {waiting ? <Clock className="mt-0.5 h-4 w-4 shrink-0" /> : <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />}
-              <span>{waiting ? `Waiting for ${data.request.signer.name || 'the signatory'} to sign (sent ${when(data.request.requested_at)}). It goes to ${data.request.to.join(', ')} as soon as it is signed.` : data.request.waiting_recipient ? <>Signed by {data.request.signer.name} and emailed to {data.request.to.join(', ')}. Waiting for {data.letter.recipient_name} to sign. <button type="button" className="font-semibold underline" disabled={busy} onClick={resend} data-testid="letter-resend-link">Send the link again</button></> : data.request.sent_at ? `Signed by ${data.request.signer.name} and emailed to ${data.request.to.join(', ')} on ${when(data.request.sent_at)}. You can send it again.` : `Last request: ${data.request.status}.`}</span>
+              <span>{waiting ? `Waiting for ${data.request.signer.name || 'the signatory'} to sign (sent ${when(data.request.requested_at)}). It goes to ${data.request.to.join(', ')} as soon as it is signed.` : data.request.waiting_recipient ? <>Signed by {data.request.signer.name} and emailed to {data.request.to.join(', ')}. Waiting for {data.letter.recipient_name} to sign.</> : data.request.sent_at ? `Signed by ${data.request.signer.name} and emailed to ${data.request.to.join(', ')} on ${when(data.request.sent_at)}.` : `Last request: ${data.request.status}.`}</span>
             </div>
           )}
 
@@ -145,6 +158,13 @@ export default function SendLetterDrawer({ letter, onClose, onDone }) {
             <input className={input} value={v.cc} onChange={set('cc')} />
           </label>
           {badEmail && <p className="text-xs text-red-600">&quot;{badEmail}&quot; is not a valid email address.</p>}
+          {wrongTo && !badEmail && <p className="rounded-xl bg-amber-50 px-3 py-2 text-xs text-amber-800" data-testid="letter-wrong-to">{wrongTo}</p>}
+          {signedAlready && (
+            <div className="rounded-xl border border-primary-100 bg-primary-50 px-3 py-2.5 text-xs text-tertiary-700">
+              <p>Already signed. {data.request.waiting_recipient ? 'Send the signing link to the address above' : 'Email this signed copy to the address above'} without asking for a new signature.</p>
+              <button type="button" className="btn-secondary mt-2 inline-flex items-center gap-1.5 text-xs" disabled={busy || !toList.length || Boolean(badEmail)} onClick={resend} data-testid="letter-resend-link"><Mail className="h-3.5 w-3.5" />{data.request.waiting_recipient ? 'Send the link again' : 'Send the signed copy'}</button>
+            </div>
+          )}
           <label className={label}>Subject<input className={input} value={v.subject} maxLength={200} onChange={set('subject')} /></label>
           <SalutationField value={v.greeting} onChange={(greeting) => setV((c) => ({ ...c, greeting }))} />
           <label className={label}>Message<textarea className={input} rows={3} maxLength={2000} value={v.message} onChange={set('message')} /></label>

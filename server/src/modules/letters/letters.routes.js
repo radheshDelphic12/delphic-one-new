@@ -33,7 +33,8 @@ const ERRORS = {
   signer_has_no_signature: [422, 'The signatory has not saved a signature yet (Documents > Sign documents > My signature)'],
   no_stamp: [422, 'No company stamp is uploaded yet (Documents > Sign documents)'],
   signed_by_both: [409, 'This letter is already signed by both parties. Download it with PDF'],
-  nothing_to_resend: [409, 'No signing link is waiting for this letter'],
+  nothing_to_resend: [409, 'There is no signed copy of this letter to send. Use Sign & send to have it signed again'],
+  mail_not_queued: [500, 'The email could not be queued. Try again'],
 };
 const problem = (res, r) => {
   if (r.error === 'missing_fields') return fail(res, 422, `Fill these first: ${r.missing.join(', ')}`, { missing: r.missing });
@@ -106,7 +107,8 @@ router.post('/:id/send', mayIssue, asyncHandler(async (req, res) => {
   return r.error ? problem(res, r) : ok(res, r);
 }));
 router.post('/:id/resend-sign-link', mayIssue, asyncHandler(async (req, res) => {
-  const r = await letterSend.resendLink(req.user.org_id, req.user, uuid.parse(req.params.id));
+  const body = z.object({ to: z.array(z.string().trim().toLowerCase().max(200)).max(5).optional(), cc: z.array(z.string().trim().toLowerCase().max(200)).max(10).optional() }).parse(req.body || {});
+  const r = await letterSend.resend(req.user.org_id, req.user, uuid.parse(req.params.id), body);
   return r.error ? problem(res, r) : ok(res, r);
 }));
 router.post('/:id/cancel', mayIssue, asyncHandler(async (req, res) => {

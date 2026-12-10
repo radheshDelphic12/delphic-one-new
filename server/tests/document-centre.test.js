@@ -3,7 +3,7 @@
  * the signed copy, and storage clean-up.
  */
 const fs = require('fs');
-const { PDFDocument } = require('pdf-lib');
+const { PDFDocument, degrees } = require('pdf-lib');
 const { app, prisma, request, cleanDatabase, createUser, createOrgMembership, loginAs, authed } = require('./helpers');
 
 const D = '/api/v1/document-centre';
@@ -359,7 +359,7 @@ describe('signing', () => {
     let r = await post(`/sign-requests/${id}/sign`, place, signerToken);
     expect(r.status).toBe(200);
     expect(r.body.data).toMatchObject({ status: 'pending', step_role: 'view', signer: { name: 'Legal Viewer' } });
-    expect((await mails()).slice(1)).toEqual([`${viewer.email}|Please review: Order test`]);
+    expect((await mails()).slice(1)).toEqual([`${signer.email}|Signed 1 of 2: Order test`, `${viewer.email}|Please review: Order test`]);
     expect((await get('/sign-requests', { scope: 'to_sign' }, viewerToken)).body.data.map((x) => x.id)).toEqual([id]);
     expect((await post(`/sign-requests/${id}/sign`, place, viewerToken)).status).toBe(409); // view only
     expect((await authed(request(app).get(`${D}/sign-requests/${id}/signed`), adminToken)).status).toBe(409); // not finished
@@ -368,7 +368,7 @@ describe('signing', () => {
     r = await post(`/sign-requests/${id}/seen`, {}, viewerToken);
     expect(r.status).toBe(200);
     expect(r.body.data).toMatchObject({ status: 'pending', step_role: 'sign', signer: { name: 'Second Signer' } });
-    expect((await mails()).slice(2)).toEqual([`${second.email}|Please sign: Order test`]);
+    expect((await mails()).slice(3)).toEqual([`${second.email}|Please sign: Order test`]);
 
     // the second signs on the copy that already carries the first signature; the last viewer is only informed
     const afterFirst = await authed(request(app).get(`${D}/sign-requests/${id}/current`), secondToken).buffer(true).parse((q, cb) => { const c = []; q.on('data', (d) => c.push(d)); q.on('end', () => cb(null, Buffer.concat(c))); });
@@ -377,7 +377,7 @@ describe('signing', () => {
     expect(r.status).toBe(200);
     expect(r.body.data.status).toBe('signed');
     expect(r.body.data.steps.map((x) => x.status)).toEqual(['done', 'done', 'done', 'informed']);
-    expect((await mails()).slice(3).sort()).toEqual([`${admin.email}|Signed: Order test`, `${last.email}|Signed copy: Order test`].sort());
+    expect((await mails()).slice(4)).toEqual([`${admin.email}|Signed by everyone: Order test`]); // everyone in the order is in CC
     const final = await authed(request(app).get(`${D}/sign-requests/${id}/signed`), lastToken).buffer(true).parse((q, cb) => { const c = []; q.on('data', (d) => c.push(d)); q.on('end', () => cb(null, Buffer.concat(c))); });
     expect(final.status).toBe(200);
     expect(final.body.length).toBeGreaterThan(afterFirst.body.length);
@@ -389,6 +389,61 @@ describe('signing', () => {
     expect((await prisma.signatureRequest.findUnique({ where: { id: half.id } })).signed_path).toBeTruthy();
     expect((await post(`/sign-requests/${half.id}/cancel`)).status).toBe(200);
     expect((await prisma.signatureRequest.findUnique({ where: { id: half.id } })).signed_path).toBeNull();
+  });
+
+  test('the sender places each signer\'s boxes; the mails go one signer at a time with the sender in CC, and the last one carries the signed PDF', async () => {
+    await prisma.emailOutbox.deleteMany({ where: { kind: 'document_signing' } });
+    const second = await createUser({ role: 'employee', name: 'Second Signer', withOrg: false });
+    await createOrgMembership(second.id, org.id, { role: 'employee' });
+    const secondToken = (await loginAs(second)).access_token;
+    await authed(request(app).put(`${D}/signatures/me`), signerToken).send({ image: PNG });
+    await authed(request(app).put(`${D}/signatures/me`), secondToken).send({ image: PNG });
+    // a turned page, as a scanner makes them
+    const turned = await PDFDocument.create();
+    turned.addPage([842, 595]).setRotation(degrees(90));
+    turned.addPage([595, 842]);
+    const bytes = Buffer.from(await turned.save());
+    const box = { page: 1, x: 0.1, y: 0.8, width: 0.22, height: 0.06 };
+    const send = (steps) => authed(request(app).post(`${D}/sign-requests`), adminToken).field('title', 'Agreement').field('steps', JSON.stringify(steps)).attach('file', bytes, 'agreement.pdf');
+
+    // a signer left without a box, a box on a page that is not there, a stamp box with no company stamp
+    expect((await send([{ user_id: signer.id, fields: [box] }, { user_id: second.id }])).status).toBe(422);
+    expect((await send([{ user_id: signer.id, fields: [{ ...box, page: 3 }] }])).status).toBe(422);
+    expect((await send([{ user_id: signer.id, fields: [box, { ...box, kind: 'stamp' }] }])).status).toBe(409);
+    await authed(request(app).put(`${D}/stamp`), adminToken).send({ image: PNG });
+
+    const made = await send([{ user_id: signer.id, fields: [box, { ...box, kind: 'stamp', x: 0.5 }] }, { user_id: second.id, fields: [{ ...box, page: 2 }] }]);
+    expect(made.status).toBe(201);
+    const id = made.body.data.id;
+    expect(made.body.data).toMatchObject({ signed_count: 0, signer_count: 2 });
+    expect(made.body.data.steps[1].fields).toEqual([{ kind: 'signature', ...box, page: 2 }]);
+    const mails = () => prisma.emailOutbox.findMany({ where: { kind: 'document_signing' }, orderBy: { created_at: 'asc' } });
+    let m = await mails();
+    expect(m).toHaveLength(1);
+    expect(m[0]).toMatchObject({ to_email: signer.email, cc_email: admin.email, subject: 'Please sign: Agreement' });
+    expect(m[0].body_text).toContain(`/sign-documents?doc=${id}`);
+
+    // the first signer signs in the sender's boxes (no positions of their own)
+    const first = await post(`/sign-requests/${id}/sign`, {}, signerToken);
+    expect(first.status).toBe(200);
+    expect(first.body.data).toMatchObject({ status: 'pending', signed_count: 1, signer: { name: 'Second Signer' } });
+    expect(first.body.data.waiting_since).toBeTruthy();
+    m = await mails();
+    expect(m.slice(1).map((x) => `${x.to_email}|${x.cc_email}|${x.subject}`)).toEqual([
+      `${signer.email}|${admin.email}|Signed 1 of 2: Agreement`,
+      `${second.email}|${admin.email}|Please sign: Agreement`,
+    ]);
+
+    expect((await post(`/sign-requests/${id}/sign`, {}, secondToken)).body.data).toMatchObject({ status: 'signed', signed_count: 2 });
+    m = await mails();
+    expect(m).toHaveLength(4);
+    expect(m[3]).toMatchObject({ to_email: admin.email, subject: 'Signed by everyone: Agreement' });
+    expect(m[3].cc_email.split(', ').sort()).toEqual([second.email, signer.email].sort());
+    expect(m[3].attachment_name).toBe('Agreement - signed.pdf');
+    expect(fs.readFileSync(m[3].attachment_path).slice(0, 5).toString()).toBe('%PDF-');
+    const row = await prisma.signatureRequest.findUnique({ where: { id } });
+    expect(row.placements).toHaveLength(3);
+    expect(m[3].attachment_path).not.toBe(row.signed_path); // the mailer deletes its copy, not the signed document
   });
 
   test('a photo of a signature or stamp bigger than 100 KB can be saved', async () => {

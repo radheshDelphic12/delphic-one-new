@@ -34,3 +34,26 @@ Rules: a view-only person cannot sign and a signer cannot press "seen" (clear me
 - Anyone it is sent to can open it, sign it or confirm it, and keep their own signature, even without access to People > Documents. They see only their own requests, under **Sign documents** in the menu (`/sign-documents`; the email links there).
 - The company stamp stays with people who have Documents access.
 - Signature and stamp pictures up to 600 KB can be saved (they were refused above about 75 KB).
+
+## Sign boxes, emails with the sender in CC, live status (2026-12-10)
+
+This replaces points 1, 2 and 4 of "What happens" above where they differ.
+
+**Sending** is two screens: (1) PDF, title, tag, who signs and in which order; (2) **Where do they sign?** - the sender puts a signature box (and, with Documents access, a company stamp box) on the pages for every signer, drags and resizes them. Every signer needs a signature box. Fill the document first, then upload the PDF.
+
+**Signing:** the signer clicks their highlighted boxes (or "Fill all my boxes") and presses Sign and finish. Without a saved signature they add it on the same screen. Requests made before boxes existed keep the drag-your-signature way. Turned (scanned) pages are handled.
+
+**Emails** (kind `document_signing`; the link opens the document, `/sign-documents?doc=<id>`):
+
+| When | To | CC |
+|---|---|---|
+| It is someone's turn | that person | sender |
+| A signer signed, more to come ("Signed 1 of 2") | that signer | sender |
+| Last signature ("Signed by everyone"), signed PDF attached | sender | everyone in the order |
+| Declined / cancelled | sender / person whose turn it was | the other of the two |
+
+The PDF is attached up to 2.8 MB with Microsoft Graph (its message limit), 10 MB with SMTP; a bigger copy is downloaded from the portal.
+
+**Status** (Documents > Sign): each person shows "Signed <time>", "Pending - with them since <time>" or "Not sent to them yet"; overall "Waiting for <name>", "n of m signed", "Signed by everyone". Read again when the tab gets focus.
+
+Boxes live in `signature_requests.steps[].fields` (no migration). Only people of the company can be signers; outside parties cannot yet.

@@ -166,3 +166,30 @@ test('the link of a cancelled letter stops working, and a made-up link gives not
   expect((await request(app).post(`${P}/${token}`).send({ name: 'Deepak Jain', signature: PNG, agree: true })).status).toBe(410);
   expect((await request(app).get(`${P}/not-a-real-token`)).status).toBe(404);
 });
+
+test('the mailer deletes only its own copy; the signed letter can be sent again to a corrected address without a new signature', async () => {
+  const { processQueue } = require('../src/lib/email/outbox');
+  const sentMail = [];
+  const transport = { sendMail: async (m) => { sentMail.push(m); } };
+  const send = await authed(request(app).post(`${L}/${letter.id}/send`), directorToken).send({ signer_user_id: director.id, to: ['wrong@example.com'], subject: 'Appointment letter', recipient_sign: false });
+  expect(send.body.data.status).toBe('sent');
+  const row = await prisma.signatureRequest.findFirst({ where: { letter_id: letter.id } });
+  await prisma.emailOutbox.deleteMany({ where: { kind: { not: 'letter_signed' } } });
+  expect(await processQueue({ transport })).toMatchObject({ sent: 1, failed: 0 });
+  expect(fs.existsSync(row.signed_path)).toBe(true); // still there after the mail went out
+
+  const again = await authed(request(app).post(`${L}/${letter.id}/resend-sign-link`), hrToken).send({ to: [employee.email], cc: [hr.email] });
+  expect(again.status).toBe(200);
+  expect(again.body.data).toMatchObject({ sent_to: [employee.email], recipient_sign: false });
+  expect(await processQueue({ transport })).toMatchObject({ sent: 1, failed: 0 });
+  expect(sentMail[1]).toMatchObject({ to: employee.email, cc: hr.email });
+  expect(sentMail[1].attachments[0].content.slice(0, 5).toString()).toBe('%PDF-');
+  expect((await prisma.letter.findUnique({ where: { id: letter.id } })).sent_to).toBe(employee.email);
+  expect(await prisma.signatureRequest.count({ where: { letter_id: letter.id } })).toBe(1); // no second signing
+
+  // a copy an earlier mail removed from the server is read from the employee's file
+  fs.unlinkSync(row.signed_path);
+  expect((await authed(request(app).get(`${DC}/sign-requests/${row.id}/signed`), hrToken)).status).toBe(200);
+  expect((await authed(request(app).post(`${L}/${letter.id}/resend-sign-link`), hrToken).send({ to: [employee.email] })).status).toBe(200);
+  expect((await authed(request(app).post(`${L}/${letter.id}/resend-sign-link`), hrToken).send({ to: ['not-an-email'] })).status).toBe(422);
+});

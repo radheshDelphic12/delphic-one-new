@@ -43,7 +43,7 @@ const ERRORS = {
   signer_has_no_signature: [422, 'Save your signature first (My signature, above)'],
   file_removed: [410, 'The original file was cleaned up to save space'],
   no_signature: [409, 'Add your signature first (Documents > Sign > My signature)'],
-  stamp_not_allowed: [403, 'Only people with access to Documents can place the company stamp'],
+  stamp_not_allowed: [403, 'Only people with access to Documents can use the company stamp'],
   no_stamp: [409, 'The company stamp is not set up yet (Documents > Sign documents > Company stamp)'],
   bad_page: [422, 'A signature is placed on a page that does not exist'],
   not_signed: [409, 'This document is not signed yet'],
@@ -53,6 +53,10 @@ const ERRORS = {
   not_a_viewer: [409, 'Your step is to sign this, not only to read it'],
   no_signing_step: [422, 'Add at least one person who signs'],
   duplicate_step: [422, 'Each person can be in the order only once'],
+
+  box_missing: [422, 'Place a signature box for every person who signs'],
+  viewer_has_boxes: [422, 'A person who only views has no signature box'],
+  place_signature: [422, 'Place your signature on the document'],
 };
 const problem = (res, r) => { const [status, message] = ERRORS[r.error] || [400, 'Bad request']; return fail(res, status, message); };
 
@@ -105,7 +109,7 @@ router.post('/sign-requests', mayUpload, (req, res, next) => upload.single('file
 }), asyncHandler(async (req, res) => {
   let meta;
   try { meta = service.requestMeta.parse(req.body || {}); } catch (e) { removeUploaded(req.file); throw e; }
-  const r = await service.createRequest(req.user.org_id, req.user, meta, req.file);
+  const r = await service.createRequest(req.user.org_id, req.user, meta, req.file, { mayStamp: seesStamp(req.user) });
   if (r.error) { removeUploaded(req.file); return req.file || r.error !== 'file_required' ? problem(res, r) : fail(res, 422, 'Choose a PDF file (only PDF can be signed)'); }
   return created(res, r.request);
 }));

@@ -1,4 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { ArrowDown, ArrowUp, Eye, FileSignature, Plus, Upload, X } from 'lucide-react';
 import apiClient, { downloadAuthenticatedFile } from '../../lib/apiClient.js';
 import { useAuth } from '../../lib/authContext.jsx';
@@ -14,6 +15,7 @@ import SearchableSelect from '../../components/ui/SearchableSelect.jsx';
 import SignaturePad from './SignaturePad.jsx';
 
 const SigningStudio = lazy(() => import('./SigningStudio.jsx'));
+const FieldPlacer = lazy(() => import('./FieldPlacer.jsx'));
 const API = '/api/v1/document-centre';
 const TAGS = [['client', 'Client'], ['vendor', 'Vendor'], ['employee', 'Employee'], ['invoice', 'Invoice'], ['other', 'Something else']];
 const STATUS = { pending: ['amber', 'Waiting for signature'], signed: ['green', 'Signed'], declined: ['red', 'Not signed'], cancelled: ['gray', 'Cancelled'] };
@@ -22,20 +24,35 @@ const input = 'mt-1 w-full rounded-xl border border-tertiary-200 px-3 py-2 text-
 const size = (b) => (b >= 1048576 ? `${(b / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round((b || 0) / 1024))} KB`);
 const when = (d) => (d ? String(d).slice(0, 10) : '');
 
-const STEP_MARK = { done: '✓', informed: '✓', declined: '✗' };
-/** The people on a request in the order they act: who has done their step, and whose turn it is. One person: just the name. */
+const dayTime = (d) => (d ? new Date(d).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : '');
+function stepState(r, s) {
+  if (s.status === 'done') return [s.role === 'view' ? `Seen ${dayTime(s.at)}` : `Signed ${dayTime(s.at)}`, 'text-green-700'];
+  if (s.status === 'declined') return ['Did not sign', 'text-danger-600'];
+  if (s.status === 'informed') return ['Sent the signed copy', 'text-tertiary-500'];
+  if (s.current) return [`${s.role === 'view' ? 'Reading it' : 'Pending'} · with them since ${dayTime(r.waiting_since)}`, 'font-semibold text-warning-700'];
+  return [r.status === 'pending' ? 'Not sent to them yet' : '—', 'text-tertiary-400'];
+}
+/** The people on a request in the order they act, each with where they stand. */
 function SignerOrder({ r }) {
-  const steps = r.steps || [];
-  if (steps.length <= 1) return <>{r.signer?.name}</>;
   return (
-    <ol className="space-y-0.5 text-xs" data-testid="sign-order-list">
-      {steps.map((s, i) => (
-        <li key={i} className={s.current ? 'font-semibold text-tertiary-900' : s.status === 'done' || s.status === 'informed' ? 'text-green-700' : s.status === 'declined' ? 'text-danger-600' : 'text-tertiary-500'}>
-          {i + 1}. {s.user?.name}{s.role === 'view' ? ' (views)' : ''}{STEP_MARK[s.status] ? ` ${STEP_MARK[s.status]}` : ''}{s.current ? ' - now' : ''}
-        </li>
-      ))}
+    <ol className="space-y-1 text-xs" data-testid="sign-order-list">
+      {(r.steps || []).map((s, i) => {
+        const [text, tone] = stepState(r, s);
+        return (
+          <li key={i}>
+            <span className="text-tertiary-900">{i + 1}. {s.user?.name}{s.role === 'view' ? ' (views)' : ''}</span>
+            <span className={`block pl-3.5 text-[11px] ${tone}`}>{text}</span>
+          </li>
+        );
+      })}
     </ol>
   );
+}
+function statusOf(r) {
+  const [tone, text] = STATUS[r.status] || ['gray', r.status];
+  if (r.status === 'signed') return [tone, r.signer_count > 1 ? 'Signed by everyone' : 'Signed'];
+  if (r.status === 'pending') return [tone, r.step_role === 'view' ? `With ${r.signer?.name} to read` : `Waiting for ${r.signer?.name}`];
+  return [tone, text];
 }
 
 /** The company stamp (seal): uploaded once by whoever manages documents; signers drag it onto a document next to their signature. */
@@ -128,11 +145,12 @@ function SignatureCard({ signature, reload, canSign }) {
 }
 
 /** Ask someone to sign a PDF, and tag it: which client, vendor or employee it belongs to and what kind of document it is. */
-function NewRequestDrawer({ open, signers, onClose, onCreated }) {
+function NewRequestDrawer({ open, signers, canStamp, onClose, onCreated }) {
   const { pushError, pushSuccess } = useAlerts();
   const [file, setFile] = useState(null);
   const [f, setF] = useState({ title: '', tag_kind: 'client', entity_id: '', doc_type: '', note: '' });
-  const [steps, setSteps] = useState([{ user_id: '', role: 'sign' }]); // the people in the order they act
+  const [steps, setSteps] = useState([{ key: 1, user_id: '', role: 'sign', fields: [] }]); // the people in the order they act
+  const [placing, setPlacing] = useState(false); // second screen: the boxes on the document
   const [reqs, setReqs] = useState([]);
   const [busy, setBusy] = useState(false);
   const clients = useClientAccountOptions(open);
@@ -141,9 +159,10 @@ function NewRequestDrawer({ open, signers, onClose, onCreated }) {
   useEffect(() => {
     if (!open) return;
     setFile(null); setF({ title: '', tag_kind: 'client', entity_id: '', doc_type: '', note: '' });
-    setSteps([{ user_id: signers.find((s) => s.has_signature)?.id || '', role: 'sign' }]);
+    setSteps([{ key: 1, user_id: '', role: 'sign', fields: [] }]);
+    setPlacing(false);
     apiClient.get('/document-centre/requirements').then(({ data }) => setReqs(data.data || [])).catch(() => setReqs([]));
-  }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [open]);
   const set = (k) => (e) => setF((c) => ({ ...c, [k]: e.target.value, ...(k === 'tag_kind' ? { entity_id: '', doc_type: '' } : {}) }));
   const entityOptions = f.tag_kind === 'client' ? clients : f.tag_kind === 'vendor' ? vendors : f.tag_kind === 'employee' ? people : [];
   const entityType = f.tag_kind === 'employee' ? 'org_membership' : 'account';
@@ -151,37 +170,62 @@ function NewRequestDrawer({ open, signers, onClose, onCreated }) {
   const setStep = (i, patch) => setSteps((cur) => cur.map((s, k) => (k === i ? { ...s, ...patch } : s)));
   const moveStep = (i, d) => setSteps((cur) => { const next = [...cur]; const j = i + d; if (j < 0 || j >= next.length) return cur; [next[i], next[j]] = [next[j], next[i]]; return next; });
   const removeStep = (i) => setSteps((cur) => (cur.length > 1 ? cur.filter((_, k) => k !== i) : cur));
-  const addStep = () => setSteps((cur) => [...cur, { user_id: '', role: 'sign' }]);
+  const addStep = () => setSteps((cur) => [...cur, { key: Math.max(...cur.map((s) => s.key)) + 1, user_id: '', role: 'sign', fields: [] }]);
+  const placerPeople = steps.map((s, i) => ({ ...s, number: i + 1, name: signers.find((x) => x.id === s.user_id)?.name || `Person ${i + 1}` })).filter((s) => s.role === 'sign');
+  const boxesOk = placerPeople.every((p) => p.fields.some((x) => x.kind === 'signature'));
+  const pickFile = (x) => {
+    setFile(x);
+    setSteps((cur) => cur.map((s) => ({ ...s, fields: [] }))); // boxes belong to the pages of the previous file
+    if (x && !f.title) setF((c) => ({ ...c, title: x.name.replace(/\.pdf$/i, '') }));
+  };
   const stepsOk = steps.every((s) => s.user_id) && steps.some((s) => s.role === 'sign') && new Set(steps.map((s) => s.user_id)).size === steps.length;
   const noSignature = steps.filter((s) => s.role === 'sign' && s.user_id && !signers.find((x) => x.id === s.user_id)?.has_signature).map((s) => signers.find((x) => x.id === s.user_id)?.name).filter(Boolean);
   async function submit(e) {
     e.preventDefault();
     if (!file) { pushError('Choose the PDF to be signed', 'Missing file'); return; }
+    if (!placing) { setPlacing(true); return; }
+    if (!boxesOk) return;
     const body = new FormData();
     body.append('file', file);
     body.append('title', f.title.trim());
     body.append('tag_kind', f.tag_kind);
     if (f.entity_id) { body.append('entity_type', entityType); body.append('entity_id', f.entity_id); }
     if (f.doc_type) body.append('doc_type', f.doc_type);
-    if (steps.length === 1) body.append('signer_user_id', steps[0].user_id);
-    else body.append('steps', JSON.stringify(steps));
+    body.append('steps', JSON.stringify(steps.map((s) => ({ user_id: s.user_id, role: s.role, ...(s.role === 'sign' ? { fields: s.fields.map(({ kind, page, x, y, width, height }) => ({ kind, page, x, y, width, height })) } : {}) }))));
     if (f.note.trim()) body.append('note', f.note.trim());
     setBusy(true);
     try {
       await apiClient.post('/document-centre/sign-requests', body, { headers: { 'Content-Type': 'multipart/form-data' } });
-      pushSuccess('Sent for signature');
+      pushSuccess(`Sent to ${signers.find((x) => x.id === steps[0].user_id)?.name || 'the first person'}. You are copied on the email.`);
       onCreated();
       onClose();
     } catch (err) { pushError(apiErrorMessage(err, 'Could not send the document'), 'Not sent'); } finally { setBusy(false); }
   }
   return (
-    <Drawer open={open} onClose={onClose} size="md" tone="create" title="Send a document for signature" footer={<><button type="button" className="btn-secondary" onClick={onClose} disabled={busy}>Cancel</button><button type="submit" form="sign-request-form" className="btn-primary" disabled={busy || !f.title.trim() || !stepsOk || !file} data-testid="send-for-signature">{busy ? 'Sending…' : 'Send for signature'}</button></>}>
-      <form id="sign-request-form" onSubmit={submit} className="space-y-3" data-testid="sign-request-form">
+    <Drawer
+      open={open}
+      onClose={onClose}
+      size={placing ? '2xl' : 'md'}
+      tone="create"
+      title={placing ? `Where do they sign? · ${f.title}` : 'Send a document for signature'}
+      footer={<>
+        {placing && !boxesOk && <span className="mr-auto self-center text-xs text-warning-700">Place a signature box for every signer.</span>}
+        <button type="button" className="btn-secondary" onClick={placing ? () => setPlacing(false) : onClose} disabled={busy}>{placing ? 'Back' : 'Cancel'}</button>
+        <button type="submit" form="sign-request-form" className="btn-primary" disabled={busy || !f.title.trim() || !stepsOk || !file || (placing && !boxesOk)} data-testid={placing ? 'send-for-signature' : 'to-boxes'}>{placing ? (busy ? 'Sending…' : 'Send for signature') : 'Next: place sign boxes'}</button>
+      </>}
+    >
+      <form id="sign-request-form" onSubmit={submit} data-testid="sign-request-form">
+      {placing && file && (
+        <Suspense fallback={<p className="py-10 text-center text-sm text-tertiary-500">Opening the document…</p>}>
+          <FieldPlacer file={file} people={placerPeople} canStamp={canStamp} onChange={(key, fields) => setSteps((cur) => cur.map((s) => (s.key === key ? { ...s, fields } : s)))} />
+        </Suspense>
+      )}
+      <div className={placing ? 'hidden' : 'space-y-3'}>
         <label className={label}>PDF to sign (up to 15 MB)
-          <input type="file" accept="application/pdf,.pdf" className={input} data-testid="sign-file" onChange={(e) => { const x = e.target.files?.[0] || null; setFile(x); if (x && !f.title) setF((c) => ({ ...c, title: x.name.replace(/\.pdf$/i, '') })); }} />
-          <span className="mt-0.5 block text-[11px] text-tertiary-500">Only PDF can be signed here. A Word file: save it as PDF first.</span>
+          <input type="file" accept="application/pdf,.pdf" className={input} data-testid="sign-file" onChange={(e) => pickFile(e.target.files?.[0] || null)} />
+          <span className="mt-0.5 block text-[11px] text-tertiary-500">Fill in the document first, then save it as PDF. Only PDF can be signed here.</span>
         </label>
-        <label className={label}>Title<input required className={input} value={f.title} maxLength={200} onChange={set('title')} placeholder="e.g. Agreement with Alpha Tech" /></label>
+        <label className={label}>Title<input required={!placing} className={input} value={f.title} maxLength={200} onChange={set('title')} placeholder="e.g. Agreement with Alpha Tech" /></label>
         <div className="grid gap-3 sm:grid-cols-2">
           <label className={label}>What is it for?<select className={input} value={f.tag_kind} onChange={set('tag_kind')} data-testid="sign-tag">{TAGS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></label>
           {['client', 'vendor', 'employee'].includes(f.tag_kind) ? (
@@ -200,7 +244,7 @@ function NewRequestDrawer({ open, signers, onClose, onCreated }) {
           <legend className="text-xs font-medium text-tertiary-600">Who signs it, and in which order</legend>
           <p className="text-[11px] text-tertiary-500">The document goes to the first person; only when they have signed does it go to the next. Someone who &quot;only views&quot; reads it and confirms, so the next person can go ahead.</p>
           {steps.map((s, i) => (
-            <div key={i} className="flex min-w-0 flex-wrap items-center gap-2 rounded-xl border border-tertiary-100 bg-canvas-muted p-2" data-testid="sign-step">
+            <div key={s.key} className="flex min-w-0 flex-wrap items-center gap-2 rounded-xl border border-tertiary-100 bg-canvas-muted p-2" data-testid="sign-step">
               <span className="w-5 text-center text-xs font-semibold text-tertiary-500">{i + 1}</span>
               <select aria-label={`Person ${i + 1}`} className="min-w-[10rem] flex-1 rounded-xl border border-tertiary-200 bg-white px-2 py-1.5 text-sm" value={s.user_id} onChange={(e) => setStep(i, { user_id: e.target.value })} data-testid={i === 0 ? 'sign-signer' : undefined}>
                 <option value="">Choose…</option>
@@ -218,9 +262,10 @@ function NewRequestDrawer({ open, signers, onClose, onCreated }) {
           ))}
           <button type="button" className="btn-ghost inline-flex items-center gap-1 text-xs" onClick={addStep} disabled={steps.length >= 10 || steps.length >= signers.length} data-testid="add-sign-step"><Plus className="h-3.5 w-3.5" />Add another person</button>
           {!steps.some((s) => s.role === 'sign') && <p className="text-[11px] text-warning-700">At least one person has to sign.</p>}
-          {noSignature.length > 0 && <p className="text-[11px] text-warning-700">{noSignature.join(', ')} {noSignature.length === 1 ? 'has' : 'have'} not added a signature yet. They open Documents &gt; Sign &gt; My signature first, otherwise they cannot sign.</p>}
+          {noSignature.length > 0 && <p className="text-[11px] text-warning-700">{noSignature.join(', ')} {noSignature.length === 1 ? 'has' : 'have'} not added a signature yet. They are asked to add it when they open the document.</p>}
         </fieldset>
         <label className={label}>Note for the people in the order (optional)<textarea rows={2} className={input} maxLength={1000} value={f.note} onChange={set('note')} /></label>
+      </div>
       </form>
     </Drawer>
   );
@@ -242,6 +287,7 @@ export default function SignTab() {
   const [status, setStatus] = useState('');
   const [open, setOpen] = useState(false);
   const [studio, setStudio] = useState(null);
+  const [params, setParams] = useSearchParams();
 
   const load = useCallback(() => {
     if (canSign) apiClient.get('/document-centre/signatures/me').then(({ data }) => setSignature(data.data)).catch(() => setSignature({ has_signature: false }));
@@ -251,6 +297,19 @@ export default function SignTab() {
     apiClient.get('/document-centre/sign-requests', { params: { scope: 'mine', ...(status ? { status } : {}) } }).then(({ data }) => setMine(data.data || [])).catch(() => setMine([]));
   }, [canSign, seesStamp, canUpload, status]);
   useEffect(() => { load(); }, [load]);
+  // the status moves on while the page is open in another tab: read it again on coming back
+  useEffect(() => {
+    window.addEventListener('focus', load);
+    return () => window.removeEventListener('focus', load);
+  }, [load]);
+  // the link in the email opens that document straight away when it is this person's turn
+  useEffect(() => {
+    const id = params.get('doc');
+    if (!id || !toSign || !signature) return;
+    const r = toSign.find((x) => x.id === id);
+    if (r && !r.letter_id) setStudio(r);
+    setParams((cur) => { const next = new URLSearchParams(cur); next.delete('doc'); return next; }, { replace: true });
+  }, [toSign, signature]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const dl = (path, name) => downloadAuthenticatedFile(`${API}${path}`, name).catch((e) => pushError(apiErrorMessage(e, 'Could not download'), 'Download failed'));
   async function attach(r) {
@@ -294,12 +353,12 @@ export default function SignTab() {
                 <span className="flex gap-2">
                   {r.original_available && <button type="button" className="btn-ghost text-xs" onClick={() => dl(`/sign-requests/${r.id}/original`, `${r.title}.pdf`)}>View original</button>}
                   {r.step_role === 'view' ? <button type="button" className="btn-primary inline-flex items-center gap-1.5 text-xs" data-testid="open-to-review" onClick={() => setStudio(r)}><Eye className="h-3.5 w-3.5" />Open to review</button> : r.letter_id ? <button type="button" className="btn-primary inline-flex items-center gap-1.5 text-xs" data-testid="sign-and-send" disabled={mustAddSignature} title={mustAddSignature ? 'Add your signature first' : undefined} onClick={() => signAndSend(r)}><FileSignature className="h-3.5 w-3.5" />Sign &amp; send</button> : (
-                  <button type="button" className="btn-primary inline-flex items-center gap-1.5 text-xs" data-testid="open-to-sign" disabled={mustAddSignature} title={mustAddSignature ? 'Add your signature first' : undefined} onClick={() => setStudio(r)}><FileSignature className="h-3.5 w-3.5" />Open to sign</button>)}
+                  <button type="button" className="btn-primary inline-flex items-center gap-1.5 text-xs" data-testid="open-to-sign" onClick={() => setStudio(r)}><FileSignature className="h-3.5 w-3.5" />Open to sign</button>)}
                 </span>
               </li>
             ))}
           </ul>
-          {mustAddSignature && <p className="mt-2 text-xs text-warning-700">Add your signature above to be able to sign.</p>}
+          {mustAddSignature && <p className="mt-2 text-xs text-warning-700">You have no saved signature yet: add it above, or when you open the document.</p>}
         </section>
       )}
 
@@ -319,16 +378,16 @@ export default function SignTab() {
         {!mine ? <p className="py-6 text-center text-sm text-tertiary-500">Loading…</p> : mine.length === 0 ? <EmptyState icon={Upload} title="Nothing here yet" description={canUpload ? 'Choose "Send for signature" to upload the first document.' : 'No document has been sent to you.'} /> : (
           <div className="overflow-x-auto">
             <table className="min-w-full text-sm">
-              <thead className="bg-canvas-muted"><tr>{['Document', 'Tagged to', 'Signer', 'Status', 'Date', ''].map((h) => <th key={h} className="px-3 py-2 text-left text-xs font-semibold uppercase tracking-wide text-tertiary-500">{h}</th>)}</tr></thead>
+              <thead className="bg-canvas-muted"><tr>{['Document', 'Tagged to', 'Signing order', 'Status', 'Date', ''].map((h) => <th key={h} className="px-3 py-2 text-left text-xs font-semibold uppercase tracking-wide text-tertiary-500">{h}</th>)}</tr></thead>
               <tbody className="divide-y divide-tertiary-100">
                 {mine.map((r) => {
-                  const [tone, text] = STATUS[r.status] || ['gray', r.status];
+                  const [tone, text] = statusOf(r);
                   return (
                     <tr key={r.id} data-testid="sign-row">
                       <td className="px-3 py-2"><span className="font-medium text-tertiary-900">{r.title}</span><span className="block text-xs text-tertiary-500">{size(r.original_size)}{r.original_available ? '' : ' · original removed to save space'}</span></td>
                       <td className="px-3 py-2">{r.entity_name || <span className="text-tertiary-400">—</span>}{r.doc_type && <span className="block text-xs text-tertiary-500">{r.doc_type}</span>}</td>
                       <td className="px-3 py-2"><SignerOrder r={r} /></td>
-                      <td className="px-3 py-2"><Pill tone={tone}>{text}</Pill>{r.decline_reason && <span className="block text-[11px] text-tertiary-500">{r.decline_reason}</span>}{r.stale && <span className="block text-[11px] text-warning-700">waiting for more than 2 weeks</span>}</td>
+                      <td className="px-3 py-2"><Pill tone={tone}>{text}</Pill>{r.signer_count > 1 && <span className="mt-1 block text-[11px] text-tertiary-500">{r.signed_count} of {r.signer_count} signed</span>}{r.decline_reason && <span className="block text-[11px] text-tertiary-500">{r.decline_reason}</span>}{r.stale && <span className="block text-[11px] text-warning-700">waiting for more than 2 weeks</span>}</td>
                       <td className="whitespace-nowrap px-3 py-2 text-xs text-tertiary-500">{r.status === 'signed' ? when(r.signed_at) : when(r.created_at)}</td>
                       <td className="px-3 py-2 text-right">
                         <div className="flex flex-wrap justify-end gap-1">
@@ -349,7 +408,7 @@ export default function SignTab() {
         )}
       </section>
 
-      <NewRequestDrawer open={open} signers={signers} onClose={() => setOpen(false)} onCreated={load} />
+      <NewRequestDrawer open={open} signers={signers} canStamp={seesStamp && Boolean(stamp?.has_stamp)} onClose={() => setOpen(false)} onCreated={load} />
     </div>
   );
 }

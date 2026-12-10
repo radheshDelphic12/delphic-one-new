@@ -54,3 +54,11 @@ Templates > Edit > Your own fields.
 ## Before using it
 - The signatory (Paras) saves a signature once: Documents > Sign documents > My signature.
 - The company stamp is uploaded once in the same place (Documents manager).
+
+## Sending a signed letter again, and mail copies (2026-12-10)
+
+Reported: a signed appointment letter went to the wrong address (the mail to HR named it) and the person never got it.
+
+- **Fix:** every letter email now carries its own copy of the PDF. Before, the mailer deleted the signed PDF itself after the first mail, so later mails to others failed and "Send the link again" / the private link stopped working. Copies already lost are read from the employee's documents.
+- **Send again without signing again:** People > Letters > Sign & send on a signed letter shows "Send the signed copy" (or "Send the link again"), to the addresses in "Send to".
+- **Warning:** the dialog warns, and asks before sending, when "Send to" misses the email on the person's record or holds the signatory's own.
