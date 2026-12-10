@@ -113,7 +113,7 @@ function percentOf(parts) {
 }
 
 function byBest(a, b) {
-  return (b.percent - a.percent) || (b.matched.length - a.matched.length) || String(b.created_at).localeCompare(String(a.created_at));
+  return (b.percent - a.percent) || (Number(b.ai_interview?.result === 'pass') - Number(a.ai_interview?.result === 'pass')) || (b.matched.length - a.matched.length) || String(b.created_at).localeCompare(String(a.created_at));
 }
 
 async function loadMarks(requirementId, kind) {
@@ -124,15 +124,39 @@ async function loadMarks(requirementId, kind) {
   return new Map(rows.map((r) => [r.target_id, { status: r.status, note: r.note, by: names.get(r.marked_by) || null, at: r.updated_at }]));
 }
 
+/**
+ * The latest AI interview result of every profile that has one (a person's decision wins over the AI's). A later pass replaces an
+ * earlier rejection and the other way round.
+ */
+async function aiResults() {
+  const interviews = await prisma.aiInterview.findMany({
+    where: { deleted_at: null, OR: [{ outcome: { in: ['pass', 'borderline', 'below_pass'] } }, { override_outcome: { not: null } }] },
+    select: { submission_id: true, outcome: true, override_outcome: true, score_percent: true, invited_at: true },
+    orderBy: { invited_at: 'asc' },
+  });
+  if (!interviews.length) return new Map();
+  const submissions = await prisma.submission.findMany({ where: { id: { in: interviews.map((i) => i.submission_id) } }, select: { id: true, profile_id: true } });
+  const profileOf = new Map(submissions.map((x) => [x.id, x.profile_id]));
+  const latest = new Map();
+  for (const i of interviews) {
+    const profileId = profileOf.get(i.submission_id);
+    if (profileId) latest.set(profileId, { result: i.override_outcome || i.outcome, percent: num(i.score_percent) });
+  }
+  return latest;
+}
+
+// A requirement that stopped before the person could be taken forward: worth offering them again.
+const STOPPED = { on_hold: 'on hold', closed: 'closed', dropped: 'dropped' };
+
 function poc(user, role) {
   return user ? { id: user.id, name: user.name, email: user.email, role } : null;
 }
 
 async function profileSuggestions(requirement, skills, { includeMarked, limit, viewer, searching }) {
-  const [profiles, marks] = await Promise.all([
+  const [profiles, marks, ai] = await Promise.all([
     prisma.profile.findMany({
-      // a recruiter is shown the profiles they added; an admin (or anyone else who may open the requirement) sees all of them
-      where: { is_active: true, ...(viewer?.role === 'recruiter' ? { added_by: viewer.id } : {}) },
+      // a recruiter is shown their own profiles (added or submitted by them); an admin, or anyone else who may open the requirement, sees all
+      where: { is_active: true, ...(viewer?.mine ? { OR: [{ added_by: viewer.id }, { submissions: { some: { submitted_by: viewer.id } } }] } : {}) },
       select: {
         id: true, name: true, current_designation: true, current_company: true, current_location: true,
         total_experience_years: true, relevant_experience_years: true, primary_skills: true, secondary_skills: true,
@@ -140,14 +164,18 @@ async function profileSuggestions(requirement, skills, { includeMarked, limit, v
         source: true, resume_url: true, created_at: true,
         added_by_user: { select: { id: true, name: true, email: true } },
         vendor_account: { select: { id: true, name: true, poc_name: true, poc_email: true, poc_phone: true, owner: { select: { id: true, name: true, email: true } } } },
-        submissions: { where: { seat: { requirement_id: requirement.id } }, select: { id: true } },
+        submissions: { select: { id: true, seat: { select: { requirement: { select: { id: true, title: true, status: true } } } } }, orderBy: { created_at: 'desc' } },
       },
     }),
     loadMarks(requirement.id, 'profile'),
+    aiResults(),
   ]);
   const rows = [];
   let hidden = 0;
   for (const p of profiles) {
+    const interview = ai.get(p.id) || null;
+    if (interview?.result === 'below_pass') continue; // rejected in the AI interview: never suggested
+    const earlier = p.submissions.map((x) => x.seat.requirement).find((r) => r.id !== requirement.id && STOPPED[r.status]);
     const years = num(p.total_experience_years);
     let match;
     let percent;
@@ -192,7 +220,9 @@ async function profileSuggestions(requirement, skills, { includeMarked, limit, v
       vendor: vendor ? { id: vendor.id, name: vendor.name, contact_name: vendor.poc_name, contact_email: vendor.poc_email, contact_phone: vendor.poc_phone } : null,
       // our side's contact: the vendor's owner for a vendor's profile, the recruiter who added a market profile
       our_poc: p.source === 'vendor' ? poc(vendor?.owner, 'Vendor owner') : poc(p.added_by_user, 'Recruiter'),
-      already_submitted: p.submissions.length > 0,
+      already_submitted: p.submissions.some((x) => x.seat.requirement.id === requirement.id),
+      ai_interview: interview,
+      earlier_requirement: earlier ? { id: earlier.id, title: earlier.title, status: STOPPED[earlier.status] } : null,
       mark,
       created_at: p.created_at,
     });
@@ -278,7 +308,7 @@ async function suggestionsFor(requirementId, { includeMarked = false, limit = DE
       primary: skills.primary,
       secondary: skills.secondary,
       skills_from: skills.from, // stack | title | description | search | none: what the matching used
-      scope: viewer?.role === 'recruiter' ? 'mine' : 'all', // mine = only the profiles this recruiter added
+      scope: viewer?.mine ? 'mine' : 'all', // mine = only the profiles this recruiter added or submitted
       experience_min: num(requirement.experience_min),
       experience_max: num(requirement.experience_max),
       notice_period_max_days: requirement.notice_period_max_days,

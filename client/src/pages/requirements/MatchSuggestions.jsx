@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { Building2, Check, EyeOff, Loader2, RotateCcw, Search, SkipForward, Sparkles, Store, UserRound, X } from 'lucide-react';
 import apiClient from '../../lib/apiClient.js';
 import { useAlerts } from '../../lib/alerts/alertContext.jsx';
+import Drawer from '../../components/ui/Drawer.jsx';
 
 const STATUS_LABEL = { checked: 'Checked', skipped: 'Skipped', ignored: 'Ignored' };
 const ACTIONS = [
@@ -61,6 +62,11 @@ function Row({ kind, item, busy, onMark, onClear }) {
                 {item.source_group === 'vendor' ? <Building2 className="h-3 w-3" /> : <Store className="h-3 w-3" />} {item.source_label}
               </span>
             )}
+            {item.ai_interview && (
+              <span className={`rounded-full px-2 py-0.5 text-xs ${item.ai_interview.result === 'pass' ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700'}`}>
+                AI interview: {item.ai_interview.result === 'pass' ? 'passed' : 'borderline'}{item.ai_interview.percent != null ? ` ${item.ai_interview.percent}%` : ''}
+              </span>
+            )}
             {item.already_submitted && <span className="rounded-full bg-primary-50 px-2 py-0.5 text-xs text-primary-700">Already submitted</span>}
             {item.already_shared && <span className="rounded-full bg-primary-50 px-2 py-0.5 text-xs text-primary-700">Requirement already shared</span>}
             {marked && <span className="rounded-full bg-tertiary-100 px-2 py-0.5 text-xs text-tertiary-700">{STATUS_LABEL[marked]}</span>}
@@ -72,6 +78,9 @@ function Row({ kind, item, busy, onMark, onClear }) {
               {item.notice_period_days != null && ` · notice ${item.notice_period_days}d`}
               {item.on_bench && ' · on bench'}
             </p>
+          )}
+          {item.earlier_requirement && (
+            <p className="mt-0.5 text-xs text-amber-700">Submitted earlier to <Link to={`/requirements/${item.earlier_requirement.id}`} className="font-medium underline">{item.earlier_requirement.title}</Link>, which is {item.earlier_requirement.status}</p>
           )}
           {!isProfile && item.rate_range && <p className="mt-0.5 text-sm text-tertiary-600">Rate: {item.rate_range}</p>}
           <SkillChips item={item} />
@@ -98,8 +107,7 @@ function Row({ kind, item, busy, onMark, onClear }) {
   );
 }
 
-/** Profiles we already hold, and vendors that likely have the skills, ranked for a requirement. Recruiters clear a row with Checked / Skip / Ignore. */
-export default function MatchSuggestions({ requirementId, canMark = true }) {
+function SuggestionList({ requirementId, canMark }) {
   const { pushError } = useAlerts();
   const [tab, setTab] = useState('profiles');
   const [showMarked, setShowMarked] = useState(false);
@@ -155,9 +163,8 @@ export default function MatchSuggestions({ requirementId, canMark = true }) {
   ];
 
   return (
-    <section className="rounded-lg border bg-white p-4" aria-label="Suggestions">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="inline-flex items-center gap-1.5 text-sm font-semibold text-tertiary-800"><Sparkles className="h-4 w-4 text-primary-600" /> Suggestions for this requirement</h2>
+    <section aria-label="Suggestions">
+      <div className="flex flex-wrap items-center justify-end gap-2">
         <label className="inline-flex items-center gap-1.5 text-xs text-tertiary-600">
           <input type="checkbox" checked={showMarked} onChange={(e) => setShowMarked(e.target.checked)} /> Show marked
           {data && (data.profiles.hidden + data.vendors.hidden > 0) && !showMarked && <span className="text-tertiary-400">({data.profiles.hidden + data.vendors.hidden} hidden)</span>}
@@ -173,7 +180,7 @@ export default function MatchSuggestions({ requirementId, canMark = true }) {
           {data.requirement.primary.length + data.requirement.secondary.length > 0
             ? <>Matched on {FROM_TEXT[data.requirement.skills_from] || 'the requirement'}: {[...data.requirement.primary, ...data.requirement.secondary].map((k) => <span key={k} className="mr-1 rounded-full bg-primary-50 px-2 py-0.5 text-primary-700">{k}</span>)}</>
             : q ? <>Looking for “{q}” in names, titles and skills.</> : null}
-          {data.requirement.scope === 'mine' && <span className="ml-1">Showing the profiles you added.</span>}
+          {data.requirement.scope === 'mine' && <span className="ml-1">Showing the profiles you added or submitted.</span>}
         </p>
       )}
       <div className="mt-3 flex flex-wrap gap-2">
@@ -187,7 +194,7 @@ export default function MatchSuggestions({ requirementId, canMark = true }) {
         {loading && <p className="flex items-center gap-2 text-sm text-tertiary-500"><Loader2 className="h-4 w-4 animate-spin" /> Finding matches…</p>}
         {!loading && data?.no_tech_stack && <p className="text-sm text-tertiary-500">Nothing to match on yet: the tech stack is empty and no skill is named in the title. Type a tech stack or title in the search box above, or add a primary or secondary tech stack to this requirement.</p>}
         {!loading && data && !data.no_tech_stack && list.items.length === 0 && (
-          <p className="text-sm text-tertiary-500">{list.hidden > 0 ? 'Everything here has been marked. Tick “Show marked” to see it again.' : tab === 'profiles' ? (data.requirement?.scope === 'mine' ? 'None of the profiles you added match yet. Try another word in the search box.' : 'No profile in our database matches yet. Try another word in the search box.') : 'No vendor matches yet. Try another word in the search box.'}</p>
+          <p className="text-sm text-tertiary-500">{list.hidden > 0 ? 'Everything here has been marked. Tick “Show marked” to see it again.' : tab === 'profiles' ? (data.requirement?.scope === 'mine' ? 'None of the profiles you added or submitted match yet. Try another word in the search box.' : 'No profile in our database matches yet. Try another word in the search box.') : 'No vendor matches yet. Try another word in the search box.'}</p>
         )}
         {!loading && list?.items?.length > 0 && (
           <ul className="space-y-2">
@@ -198,5 +205,27 @@ export default function MatchSuggestions({ requirementId, canMark = true }) {
         )}
       </div>
     </section>
+  );
+}
+
+/**
+ * Profiles we already hold, and vendors that likely have the skills, ranked for a requirement. A short card on the page (so the job
+ * description stays near the top) opens the list in a panel on the right. Recruiters clear a row with Checked / Skip / Ignore.
+ */
+export default function MatchSuggestions({ requirementId, canMark = true }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-white p-4">
+        <div className="min-w-0">
+          <h2 className="inline-flex items-center gap-1.5 text-sm font-semibold text-tertiary-800"><Sparkles className="h-4 w-4 text-primary-600" /> Suggestions for this requirement</h2>
+          <p className="mt-0.5 text-xs text-tertiary-500">Matching profiles and vendors, best match first.</p>
+        </div>
+        <button type="button" className="btn-secondary inline-flex items-center gap-1.5" onClick={() => setOpen(true)} data-testid="suggestions-open">View suggestions</button>
+      </div>
+      <Drawer open={open} onClose={() => setOpen(false)} size="xl" tone="info" title="Suggestions for this requirement">
+        {open && <SuggestionList requirementId={requirementId} canMark={canMark} />}
+      </Drawer>
+    </>
   );
 }

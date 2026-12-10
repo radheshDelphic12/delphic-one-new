@@ -252,3 +252,24 @@ describe('a requirement without a tech stack, search, and whose profiles a recru
     expect(skills.skillsInText('Back Office Accountant')).toEqual([]);
   });
 });
+
+describe('AI interview results in the suggestions', () => {
+  const interview = async (profileId, extra) => {
+    const org = await prisma.org.findFirst({ where: { slug: 'test-org' } });
+    const seat = await prisma.requirementSeat.findFirst({ where: { requirement_id: req.id } });
+    const someone = await prisma.user.findFirst();
+    const submission = await prisma.submission.create({ data: { requirement_seat_id: seat.id, profile_id: profileId, submitted_by: someone.id } });
+    await prisma.aiInterview.create({ data: { org_id: org.id, submission_id: submission.id, candidate_name: 'x', status: 'completed', token: `t-${submission.id}`, pass_percentage: 60, expires_at: new Date(Date.now() + 86400000), invited_by: someone.id, ...extra } });
+  };
+
+  test('a profile rejected in the AI interview is not suggested; a passed one says so', async () => {
+    const before = (await suggestions()).profiles.items;
+    expect(before.length).toBeGreaterThan(1);
+    const [first, second] = before;
+    await interview(first.id, { outcome: 'below_pass', score_percent: 30 });
+    await interview(second.id, { outcome: 'below_pass', override_outcome: 'pass', score_percent: 55 });
+    const after = (await suggestions()).profiles.items;
+    expect(after.map((p) => p.id)).not.toContain(first.id);
+    expect(after.find((p) => p.id === second.id).ai_interview).toEqual({ result: 'pass', percent: 55 });
+  });
+});
