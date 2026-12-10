@@ -43,7 +43,8 @@ router.get('/requirements/:id', asyncHandler(async (req, res) => {
   const gate = await visible(req, id);
   if (gate.error) return refuse(res, gate.error);
   const limit = Math.min(200, Math.max(1, Number(req.query.limit) || 50));
-  const result = await service.suggestionsFor(id, { includeMarked: req.query.include_marked === 'true', limit });
+  const q = String(req.query.q || '').trim().slice(0, 120);
+  const result = await service.suggestionsFor(id, { includeMarked: req.query.include_marked === 'true', limit, viewer: { id: req.user.id, role: req.user.role }, q });
   const { requirement_row: _row, ...body } = result;
   return ok(res, body);
 }));

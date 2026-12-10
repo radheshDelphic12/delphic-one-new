@@ -1,5 +1,5 @@
 const prisma = require('../../config/db');
-const { normaliseList, expand, keyOf } = require('../../lib/skills');
+const { normaliseList, expand, keyOf, skillsInText } = require('../../lib/skills');
 
 /**
  * Requirement page > Suggestions. Two lists, each best match first:
@@ -25,6 +25,40 @@ function requirementSkills(requirement) {
   const primaryKeys = new Set(primary.map(keyOf));
   const secondary = normaliseList(requirement.secondary_tech_stack).labels.filter((label) => !primaryKeys.has(keyOf(label)));
   return { primary, secondary };
+}
+
+const SEARCH_STOP = new Set(['and', 'the', 'for', 'with', 'developer', 'developers', 'engineer', 'engineers', 'senior', 'junior', 'sr', 'jr', 'lead']);
+const searchTerms = (q) => [...new Set(String(q || '').toLowerCase().split(/[^a-z0-9+#.]+/).filter((w) => w.length >= 2 && !SEARCH_STOP.has(w)))];
+
+/**
+ * What to match on, in this order: what the person typed in the search box; else the requirement's own primary / secondary stack;
+ * else the skills named in the requirement title ("Senior Data Engineer" -> Data Engineering); else the first few named in the job description.
+ * `from` says which one was used so the page can show it.
+ */
+function skillsToMatch(requirement, q) {
+  const typed = String(q || '').trim();
+  if (typed) return { primary: skillsInText(typed), secondary: [], from: 'search', terms: searchTerms(typed) };
+  const own = requirementSkills(requirement);
+  const fromTitle = skillsInText(requirement.title);
+  if (own.primary.length || own.secondary.length) {
+    // the title counts too ("Data Engineer" with only "Data" typed as the stack); a tag that is not a known skill is dropped once the title names one
+    const known = new Set(normaliseList([...own.primary, ...own.secondary]).labels.filter((l) => !normaliseList([l]).unknown.length).map(keyOf));
+    const keep = (list) => (fromTitle.length ? list.filter((l) => known.has(keyOf(l))) : list);
+    const have = new Set([...keep(own.primary), ...keep(own.secondary)].map(keyOf));
+    const added = fromTitle.filter((l) => !have.has(keyOf(l)));
+    return { primary: [...keep(own.primary), ...added], secondary: keep(own.secondary), from: added.length ? 'stack_title' : 'stack', terms: [] };
+  }
+  if (fromTitle.length) return { primary: fromTitle, secondary: [], from: 'title', terms: [] };
+  const fromText = skillsInText(`${requirement.job_description || ''} ${requirement.description || ''}`).slice(0, 5);
+  if (fromText.length) return { primary: fromText, secondary: [], from: 'description', terms: [] };
+  return { primary: [], secondary: [], from: 'none', terms: [] };
+}
+
+/** Plain-words search for what is not a known skill ("sap abap", a name): the share of the typed words found in the text. */
+function termMatch(terms, haystack) {
+  const text = String(haystack || '').toLowerCase();
+  const hits = terms.filter((t) => text.includes(t));
+  return { share: terms.length ? hits.length / terms.length : 0, hits };
 }
 
 /** How much of the requirement's stack the given skills cover (0..1), and which ones are covered / missing. */
@@ -94,10 +128,11 @@ function poc(user, role) {
   return user ? { id: user.id, name: user.name, email: user.email, role } : null;
 }
 
-async function profileSuggestions(requirement, skills, { includeMarked, limit }) {
+async function profileSuggestions(requirement, skills, { includeMarked, limit, viewer, searching }) {
   const [profiles, marks] = await Promise.all([
     prisma.profile.findMany({
-      where: { is_active: true },
+      // a recruiter is shown the profiles they added; an admin (or anyone else who may open the requirement) sees all of them
+      where: { is_active: true, ...(viewer?.role === 'recruiter' ? { added_by: viewer.id } : {}) },
       select: {
         id: true, name: true, current_designation: true, current_company: true, current_location: true,
         total_experience_years: true, relevant_experience_years: true, primary_skills: true, secondary_skills: true,
@@ -113,11 +148,24 @@ async function profileSuggestions(requirement, skills, { includeMarked, limit })
   const rows = [];
   let hidden = 0;
   for (const p of profiles) {
-    const match = skillMatch(skills, [...(p.primary_skills || []), ...(p.secondary_skills || [])]);
-    if (!match.matched.length) continue;
     const years = num(p.total_experience_years);
-    const percent = percentOf({ skill: match.score, experience: experienceFit(requirement, years), notice: noticeFit(requirement, p.notice_period_days) });
-    if (percent < MIN_PERCENT) continue;
+    let match;
+    let percent;
+    if (skills.from === 'search' && !skills.primary.length) {
+      // the search words are not a known skill: look for them in the profile's own words
+      const t = termMatch(skills.terms, [p.name, p.current_designation, p.current_company, ...(p.primary_skills || []), ...(p.secondary_skills || [])].join(' '));
+      if (!t.hits.length) continue;
+      match = { matched: t.hits.map((label) => ({ label, primary: true, via: 'direct' })), missing: skills.terms.filter((x) => !t.hits.includes(x)).map((label) => ({ label, primary: true })) };
+      percent = Math.round(t.share * 100);
+    } else {
+      // the designation counts too: a "Data Engineer" lists Data Engineering even when it is not among the typed skills
+      match = skillMatch(skills, [...(p.primary_skills || []), ...(p.secondary_skills || []), ...skillsInText(p.current_designation)]);
+      if (!match.matched.length) continue;
+      percent = searching
+        ? percentOf({ skill: match.score })
+        : percentOf({ skill: match.score, experience: experienceFit(requirement, years), notice: noticeFit(requirement, p.notice_period_days) });
+      if (percent < (searching ? 1 : MIN_PERCENT)) continue;
+    }
     const mark = marks.get(p.id) || null;
     if (mark && !includeMarked) { hidden += 1; continue; }
     const vendor = p.source === 'vendor' ? p.vendor_account : null;
@@ -153,7 +201,7 @@ async function profileSuggestions(requirement, skills, { includeMarked, limit })
   return { items: rows.slice(0, limit), total: rows.length, hidden };
 }
 
-async function vendorSuggestions(requirement, skills, { includeMarked, limit }) {
+async function vendorSuggestions(requirement, skills, { includeMarked, limit, searching }) {
   const [vendors, marks, shares] = await Promise.all([
     prisma.account.findMany({
       where: { type: 'vendor', stage: { not: 'dropped' } },
@@ -170,10 +218,19 @@ async function vendorSuggestions(requirement, skills, { includeMarked, limit }) 
   const rows = [];
   let hidden = 0;
   for (const v of vendors) {
-    const match = skillMatch(skills, v.vendor_specializations);
-    if (!match.matched.length) continue;
-    const percent = percentOf({ skill: match.score });
-    if (percent < MIN_PERCENT) continue;
+    let match;
+    let percent;
+    if (skills.from === 'search' && !skills.primary.length) {
+      const t = termMatch(skills.terms, [v.name, ...(v.vendor_specializations || [])].join(' '));
+      if (!t.hits.length) continue;
+      match = { matched: t.hits.map((label) => ({ label, primary: true, via: 'direct' })), missing: skills.terms.filter((x) => !t.hits.includes(x)).map((label) => ({ label, primary: true })) };
+      percent = Math.round(t.share * 100);
+    } else {
+      match = skillMatch(skills, v.vendor_specializations);
+      if (!match.matched.length) continue;
+      percent = percentOf({ skill: match.score });
+      if (percent < (searching ? 1 : MIN_PERCENT)) continue;
+    }
     const mark = marks.get(v.id) || null;
     if (mark && !includeMarked) { hidden += 1; continue; }
     rows.push({
@@ -202,33 +259,36 @@ async function requirementAccess(requirementId) {
 }
 
 /** Both lists for a requirement. `user` is checked by the route (a recruiter may only open requirements they are assigned to). */
-async function suggestionsFor(requirementId, { includeMarked = false, limit = DEFAULT_LIMIT } = {}) {
+async function suggestionsFor(requirementId, { includeMarked = false, limit = DEFAULT_LIMIT, viewer = null, q = '' } = {}) {
   const requirement = await prisma.requirement.findUnique({
     where: { id: requirementId },
     select: {
-      id: true, title: true, status: true, primary_tech_stack: true, secondary_tech_stack: true, experience_min: true, experience_max: true,
+      id: true, title: true, status: true, description: true, job_description: true, primary_tech_stack: true, secondary_tech_stack: true, experience_min: true, experience_max: true,
       notice_period_max_days: true, sales_owner_id: true,
       assignments: { where: { unassigned_at: null }, select: { user_id: true } },
     },
   });
   if (!requirement) return { error: 'not_found' };
-  const skills = requirementSkills(requirement);
+  const skills = skillsToMatch(requirement, q);
+  const searching = skills.from === 'search';
   const base = {
     requirement: {
       id: requirement.id,
       title: requirement.title,
       primary: skills.primary,
       secondary: skills.secondary,
+      skills_from: skills.from, // stack | title | description | search | none: what the matching used
+      scope: viewer?.role === 'recruiter' ? 'mine' : 'all', // mine = only the profiles this recruiter added
       experience_min: num(requirement.experience_min),
       experience_max: num(requirement.experience_max),
       notice_period_max_days: requirement.notice_period_max_days,
     },
     requirement_row: requirement,
   };
-  if (!skills.primary.length && !skills.secondary.length) {
+  if (!skills.primary.length && !skills.secondary.length && !skills.terms.length) {
     return { ...base, no_tech_stack: true, profiles: { items: [], total: 0, hidden: 0 }, vendors: { items: [], total: 0, hidden: 0 } };
   }
-  const opts = { includeMarked, limit };
+  const opts = { includeMarked, limit, viewer, searching };
   const [profiles, vendors] = await Promise.all([profileSuggestions(requirement, skills, opts), vendorSuggestions(requirement, skills, opts)]);
   return { ...base, no_tech_stack: false, profiles, vendors };
 }

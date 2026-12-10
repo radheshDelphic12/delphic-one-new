@@ -316,9 +316,53 @@ function expand(labels) {
   return all;
 }
 
+// Words that are also names of a skill but, inside a sentence or a job title, almost never mean it.
+const TEXT_STOP = new Set(['next', 'shell', 'lead', 'all', 'any', 'go', 'r', 'c', 'swift', 'express']);
+const SHORT_OK = new Set(['ai', 'ml', 'qa', 'bi']);
+const textForm = (value) => String(value || '').toLowerCase().replace(/[^a-z0-9+#.]+/g, ' ').replace(/\.(?=\s|$)/g, '').replace(/\s+/g, ' ').trim();
+let textForms = null;
+function formsForText() {
+  if (textForms) return textForms;
+  const rows = [];
+  for (const entry of entries) {
+    const names = [entry.label, ...entry.aliases];
+    if (entry.label.includes(' / ')) names.push(...entry.label.split(' / '));
+    for (const name of names) {
+      const form = textForm(name);
+      if (!form || TEXT_STOP.has(form)) continue;
+      if (form.length < 3 && !/[+#]/.test(form) && !SHORT_OK.has(form)) continue;
+      rows.push({ entry, form });
+    }
+  }
+  textForms = rows.sort((a, b) => b.form.split(' ').length - a.form.split(' ').length || b.form.length - a.form.length); // "react native" is taken before "react"
+  return textForms;
+}
+
+/**
+ * The skills named inside free text, such as a job title ("Senior Data Engineer" -> Data Engineering, "Python Developer" -> Python),
+ * in the order they appear, each once. Whole words only ("Java" is not found inside "JavaScript"); a longer name is taken before a shorter one.
+ */
+function skillsInText(text) {
+  const words = textForm(text).split(' ').filter(Boolean);
+  const used = new Array(words.length).fill(false);
+  const found = [];
+  for (const { entry, form } of formsForText()) {
+    const parts = form.split(' ');
+    for (let i = 0; i + parts.length <= words.length; i += 1) {
+      if (parts.every((p, k) => words[i + k] === p && !used[i + k])) {
+        for (let k = 0; k < parts.length; k += 1) used[i + k] = true; // a word belongs to one skill: "react native" is not also "react"
+        found.push({ label: entry.label, at: i });
+        break;
+      }
+    }
+  }
+  const seen = new Set();
+  return found.sort((x, y) => x.at - y.at).map((f) => f.label).filter((label) => (seen.has(label) ? false : seen.add(label)));
+}
+
 /** For the dropdown: the whole list with its categories and aliases. */
 function catalog() {
   return entries.map(({ label, category, aliases }) => ({ label, category, aliases }));
 }
 
-module.exports = { canonicalise, normaliseList, expand, catalog, keyOf, ENTRIES };
+module.exports = { canonicalise, normaliseList, expand, catalog, keyOf, skillsInText, ENTRIES };

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Building2, Check, EyeOff, Loader2, RotateCcw, SkipForward, Sparkles, Store, UserRound } from 'lucide-react';
+import { Building2, Check, EyeOff, Loader2, RotateCcw, Search, SkipForward, Sparkles, Store, UserRound, X } from 'lucide-react';
 import apiClient from '../../lib/apiClient.js';
 import { useAlerts } from '../../lib/alerts/alertContext.jsx';
 
@@ -10,6 +10,8 @@ const ACTIONS = [
   { status: 'skipped', label: 'Skip', icon: SkipForward },
   { status: 'ignored', label: 'Ignore', icon: EyeOff },
 ];
+
+const FROM_TEXT = { stack: "the requirement's tech stack", stack_title: 'the tech stack and the title', title: 'the requirement title', description: 'the job description', search: 'your search' };
 
 const barTone = (p) => (p >= 75 ? 'bg-emerald-500' : p >= 50 ? 'bg-amber-500' : 'bg-tertiary-400');
 
@@ -104,10 +106,17 @@ export default function MatchSuggestions({ requirementId, canMark = true }) {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
+  const [search, setSearch] = useState('');
+  const [q, setQ] = useState(''); // the search as sent: waits a moment after typing
+
+  useEffect(() => {
+    const t = setTimeout(() => setQ(search.trim()), 350);
+    return () => clearTimeout(t);
+  }, [search]);
 
   const load = useCallback(async () => {
     try {
-      const res = await apiClient.get(`/match-suggestions/requirements/${requirementId}`, { params: { include_marked: showMarked } });
+      const res = await apiClient.get(`/match-suggestions/requirements/${requirementId}`, { params: { include_marked: showMarked, ...(q ? { q } : {}) } });
       setData(res.data?.data || null);
     } catch (err) {
       pushError(err.response?.data?.message || 'Could not load the suggestions');
@@ -115,7 +124,7 @@ export default function MatchSuggestions({ requirementId, canMark = true }) {
       setLoading(false);
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [requirementId, showMarked]);
+  }, [requirementId, showMarked, q]);
 
   useEffect(() => { setLoading(true); load(); }, [load]);
 
@@ -154,6 +163,19 @@ export default function MatchSuggestions({ requirementId, canMark = true }) {
           {data && (data.profiles.hidden + data.vendors.hidden > 0) && !showMarked && <span className="text-tertiary-400">({data.profiles.hidden + data.vendors.hidden} hidden)</span>}
         </label>
       </div>
+      <div className="relative mt-3">
+        <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-tertiary-400" aria-hidden="true" />
+        <input type="text" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search by tech stack or title, for example Python or Data Engineer" aria-label="Search suggestions" data-testid="suggestion-search" className="w-full rounded-xl border border-tertiary-200 py-2 pl-9 pr-9 text-sm focus:border-primary-500 focus:outline-none focus:ring-2 focus:ring-primary-100" />
+        {search && <button type="button" onClick={() => setSearch('')} aria-label="Clear search" className="absolute right-2 top-1/2 -translate-y-1/2 rounded-lg p-1 text-tertiary-400 hover:bg-tertiary-50 hover:text-tertiary-700"><X className="h-4 w-4" /></button>}
+      </div>
+      {data?.requirement && (
+        <p className="mt-2 text-xs text-tertiary-500" data-testid="suggestion-basis">
+          {data.requirement.primary.length + data.requirement.secondary.length > 0
+            ? <>Matched on {FROM_TEXT[data.requirement.skills_from] || 'the requirement'}: {[...data.requirement.primary, ...data.requirement.secondary].map((k) => <span key={k} className="mr-1 rounded-full bg-primary-50 px-2 py-0.5 text-primary-700">{k}</span>)}</>
+            : q ? <>Looking for “{q}” in names, titles and skills.</> : null}
+          {data.requirement.scope === 'mine' && <span className="ml-1">Showing the profiles you added.</span>}
+        </p>
+      )}
       <div className="mt-3 flex flex-wrap gap-2">
         {tabs.map((t) => (
           <button key={t.id} type="button" onClick={() => setTab(t.id)} className={`rounded-full border px-3 py-1 text-sm ${tab === t.id ? 'border-primary-600 bg-primary-50 text-primary-700' : 'border-tertiary-200 text-tertiary-600'}`}>
@@ -163,9 +185,9 @@ export default function MatchSuggestions({ requirementId, canMark = true }) {
       </div>
       <div className="mt-3">
         {loading && <p className="flex items-center gap-2 text-sm text-tertiary-500"><Loader2 className="h-4 w-4 animate-spin" /> Finding matches…</p>}
-        {!loading && data?.no_tech_stack && <p className="text-sm text-tertiary-500">Add a primary or secondary tech stack to this requirement to see matching profiles and vendors.</p>}
+        {!loading && data?.no_tech_stack && <p className="text-sm text-tertiary-500">Nothing to match on yet: the tech stack is empty and no skill is named in the title. Type a tech stack or title in the search box above, or add a primary or secondary tech stack to this requirement.</p>}
         {!loading && data && !data.no_tech_stack && list.items.length === 0 && (
-          <p className="text-sm text-tertiary-500">{list.hidden > 0 ? 'Everything here has been marked. Tick “Show marked” to see it again.' : tab === 'profiles' ? 'No profile in our database matches this stack yet.' : 'No vendor lists this stack yet.'}</p>
+          <p className="text-sm text-tertiary-500">{list.hidden > 0 ? 'Everything here has been marked. Tick “Show marked” to see it again.' : tab === 'profiles' ? (data.requirement?.scope === 'mine' ? 'None of the profiles you added match yet. Try another word in the search box.' : 'No profile in our database matches yet. Try another word in the search box.') : 'No vendor matches yet. Try another word in the search box.'}</p>
         )}
         {!loading && list?.items?.length > 0 && (
           <ul className="space-y-2">

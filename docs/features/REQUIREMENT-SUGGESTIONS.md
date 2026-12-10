@@ -15,3 +15,10 @@ Skills 70% (primary weight 3, secondary 1; implied skills such as MERN -> React 
 ## Files
 Server: `lib/skills.js`, `modules/matching/*`, migration `20261231360000_requirement_match_marks`, routes under `/api/v1/match-suggestions`, tests `tests/matching-suggestions.test.js`.
 Client: `lib/skillNames.js`, `components/ui/SkillPicker.jsx`, `pages/requirements/MatchSuggestions.jsx`, `pages/accounts/StandardiseTechDrawer.jsx`.
+
+## 2026-12-10: what it matches on, whose profiles, search
+
+- **What it matches on** (in this order): what is typed in the search box; else the requirement's primary / secondary tech stack, plus any skill named in the title that the stack misses ("Data Engineer" with only "Data" typed as the stack matches Data Engineering; a tag that is not a known skill is dropped once the title names one); else the skills named in the title; else the first few named in the job description. The box says which it used ("Matched on the tech stack and the title: ...").
+- **Whose profiles**: a recruiter sees only the profiles they added; admin and everyone else who may open the requirement see all. Vendors are shown to all.
+- **Search box**: a skill or a title ("python", "data engineer") is turned into standard skills; any other word is looked for in the profile's name, designation, company and skills. A profile's own designation counts too ("Senior Data Engineer" lists Data Engineering).
+- Code: `skillsInText` in `server/src/lib/skills.js`, `skillsToMatch` in `server/src/modules/matching/matching.service.js`, `?q=` on `GET /match-suggestions/requirements/:id`. Tests in `server/tests/matching-suggestions.test.js` (20).

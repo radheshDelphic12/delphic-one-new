@@ -188,3 +188,67 @@ describe('standardise the vendors that already exist', () => {
     expect((await post(adminToken, '/match-suggestions/standardise-vendor-tech', {})).body.data.changed).toBe(0);
   });
 });
+
+describe('a requirement without a tech stack, search, and whose profiles a recruiter sees', () => {
+  let other;
+  let otherToken;
+  let titled;
+
+  beforeAll(async () => {
+    other = await createUser({ role: 'recruiter', name: 'Other Recruiter' });
+    otherToken = (await loginAs(other)).access_token;
+    await createProfile(otherToken, { name: 'Other Data Person', current_designation: 'Senior Data Engineer', primary_skills: ['Databricks'], total_experience_years: 6 });
+    await createProfile(otherToken, { name: 'Other Python Person', primary_skills: ['Python'], total_experience_years: 6 });
+    titled = await createRequirement(salesToken, (await createActiveClientAccount(sales.id)).id, { title: 'Senior Data Engineer' });
+    await prisma.requirementAssignment.createMany({ data: [
+      { requirement_id: titled.id, user_id: rec.id, role_on_req: 'recruiter', assigned_by: sales.id },
+      { requirement_id: titled.id, user_id: other.id, role_on_req: 'recruiter', assigned_by: sales.id },
+    ] });
+  });
+  const forTitled = async (token, q) => (await get(token, `/match-suggestions/requirements/${titled.id}`, q)).body.data;
+
+  test('with no stack typed, the skills named in the title are matched', async () => {
+    const body = await forTitled(adminToken);
+    expect(body.requirement).toMatchObject({ skills_from: 'title', primary: ['Data Engineering'] });
+    expect(body.profiles.items.map((p) => p.name)).toEqual(['Other Data Person']); // by its designation and by Databricks, which implies Data Engineering
+  });
+
+  test('a recruiter sees only the profiles they added; an admin sees everyone\'s', async () => {
+    expect((await forTitled(adminToken)).requirement.scope).toBe('all');
+    const mine = await forTitled(rec.id ? recToken : adminToken);
+    expect(mine.requirement.scope).toBe('mine');
+    expect(mine.profiles.items).toEqual([]); // the profiles of the other recruiter are not shown to rec
+    const theirs = await forTitled(otherToken);
+    expect(theirs.profiles.items.map((p) => p.name)).toEqual(['Other Data Person']);
+  });
+
+  test('a stack of only "Data" does not hide the title: the title is added and the unknown tag dropped', async () => {
+    const half = await createRequirement(salesToken, (await createActiveClientAccount(sales.id)).id, { title: 'Data Engineer', primary_tech_stack: ['Data'] });
+    const body = (await get(adminToken, `/match-suggestions/requirements/${half.id}`)).body.data;
+    expect(body.requirement).toMatchObject({ skills_from: 'stack_title', primary: ['Data Engineering'] });
+    expect(body.profiles.items.map((p) => p.name)).toEqual(['Other Data Person']);
+  });
+
+  test('the search box finds by tech stack or title, and says what it matched', async () => {
+    const python = await forTitled(adminToken, { q: 'python' });
+    expect(python.requirement.skills_from).toBe('search');
+    expect(python.profiles.items.map((p) => p.name).sort()).toEqual(['Flask Person', 'Other Python Person', 'Perfect Fit', 'Vendor Python']);
+    const byTitle = await forTitled(adminToken, { q: 'data engineer' });
+    expect(byTitle.requirement.primary).toEqual(['Data Engineering']);
+    expect(byTitle.profiles.items.map((p) => p.name)).toEqual(['Other Data Person']);
+    // a recruiter searching still sees only their own
+    expect((await forTitled(otherToken, { q: 'python' })).profiles.items.map((p) => p.name)).toEqual(['Other Python Person']);
+  });
+
+  test('a word that is not a known skill is looked for in the profile text', async () => {
+    const body = await forTitled(adminToken, { q: 'perfect' });
+    expect(body.profiles.items.map((p) => p.name)).toEqual(['Perfect Fit']);
+  });
+
+  test('skills are found in a title as whole words, longest name first', () => {
+    expect(skills.skillsInText('Senior Data Engineer')).toEqual(['Data Engineering']);
+    expect(skills.skillsInText('JavaScript and React Native dev')).toEqual(['JavaScript', 'React Native']);
+    expect(skills.skillsInText('Node.js and C++ and C#')).toEqual(['Node.js', 'C++', 'C#']);
+    expect(skills.skillsInText('Back Office Accountant')).toEqual([]);
+  });
+});
