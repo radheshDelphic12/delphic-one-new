@@ -1426,3 +1426,74 @@ describe('answers: aptitude length, stale windows, communication facts', () => {
     expect(logic.communicationCap(facts)).toBeNull(); // used to be capped at 6 by the six one-word answers
   });
 });
+
+describe('PDF report with screenshots from the recording', () => {
+  const { setExtractorForTests, pickMoments } = require('../src/modules/aiInterviews/recordingFrames');
+  const binary = (res, cb) => { const parts = []; res.on('data', (c) => parts.push(c)); res.on('end', () => cb(null, Buffer.concat(parts))); };
+  const pdf = (id, token) => authed(request(app).get(`/api/v1/ai-interviews/${id}/report.pdf`), token).buffer(true).parse(binary);
+  // a 1x1 white JPEG
+  const JPEG = Buffer.from('/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////wgALCAABAAEBAREA/8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABPxA=', 'base64');
+  let asked;
+  beforeEach(() => {
+    asked = [];
+    setExtractorForTests(async (sources, options) => { asked.push({ sources, options }); return [{ part: 0, at: 12, jpeg: JPEG }]; });
+  });
+  afterAll(() => setExtractorForTests(null));
+
+  async function finishedRecorded() {
+    await authed(request(app).put('/api/v1/ai-interviews/settings'), adminToken).send({ recording_enabled: true });
+    const created = (await invite()).body.data;
+    const token = tokenOf(created.link);
+    await post(`${token}/start`, { consent: true, recording_consent: true });
+    await request(app).post(`/api/v1/public/ai-interviews/${token}/recording?seq=0`).set('Content-Type', 'video/webm').send(Buffer.from('AAAA'));
+    followUps = false;
+    await runInterview(token);
+    return created;
+  }
+
+  test('the team downloads it; pictures go only to those who may see the recording and stop once it is deleted', async () => {
+    const created = await finishedRecorded();
+    const res = await pdf(created.id, recruiterToken);
+    expect(res.status).toBe(200);
+    expect(res.headers['content-type']).toMatch(/application\/pdf/);
+    expect(res.headers['content-disposition']).toMatch(/ai-interview-report-.*\.pdf/);
+    expect(res.body.subarray(0, 5).toString()).toBe('%PDF-');
+    expect(asked).toHaveLength(1);
+    expect(asked[0].options.seed).toBe(created.id);
+    expect(asked[0].sources[0].file).toMatch(/\.webm$/);
+
+    const other = await createUser({ role: 'recruiter' });
+    const { access_token: otherToken } = await loginAs(other);
+    expect((await pdf(created.id, otherToken)).status).toBe(200);
+    expect(asked).toHaveLength(1); // not the sender, not an admin: no pictures taken
+
+    await prisma.aiInterview.update({ where: { id: created.id }, data: { recording_deleted_at: new Date() } });
+    expect((await pdf(created.id, adminToken)).status).toBe(200);
+    expect(asked).toHaveLength(1);
+  });
+
+  test('the report is still made when the pictures cannot be taken, and is refused before the interview is finished', async () => {
+    const open = (await invite()).body.data;
+    expect((await pdf(open.id, recruiterToken)).status).toBe(409);
+    await prisma.aiInterview.deleteMany();
+    const created = await finishedRecorded();
+    setExtractorForTests(async () => { throw new Error('ffmpeg missing'); });
+    const res = await pdf(created.id, recruiterToken);
+    expect(res.status).toBe(200);
+    expect(res.body.subarray(0, 5).toString()).toBe('%PDF-');
+  });
+
+  test('ten moments, one in each tenth of the recording, the same every time for one interview', () => {
+    const picked = pickMoments([600, 400], 10, 'abc');
+    expect(picked).toHaveLength(10);
+    picked.forEach((m, i) => {
+      const overall = m.part === 0 ? m.at : 600 + m.at;
+      expect(overall).toBeGreaterThanOrEqual(i * 100 - 0.5);
+      expect(overall).toBeLessThan((i + 1) * 100);
+    });
+    expect(pickMoments([600, 400], 10, 'abc')).toEqual(picked);
+    expect(pickMoments([600, 400], 10, 'xyz')).not.toEqual(picked);
+    expect(pickMoments([3], 10, 'abc')).toHaveLength(3);
+    expect(pickMoments([0], 10, 'abc')).toEqual([]);
+  });
+});

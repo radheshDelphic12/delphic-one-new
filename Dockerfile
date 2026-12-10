@@ -34,7 +34,8 @@ RUN npm run build --workspace client
 FROM node:22-alpine
 WORKDIR /app
 
-RUN apk add --no-cache nginx gettext openssl libc6-compat
+# ffmpeg takes the screenshots from AI interview recordings for the PDF report.
+RUN apk add --no-cache nginx gettext openssl libc6-compat ffmpeg
 
 # Copy installed workspace dependencies and app files from the build stage.
 COPY --from=build /app/node_modules ./node_modules

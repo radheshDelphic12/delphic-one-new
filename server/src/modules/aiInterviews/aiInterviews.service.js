@@ -11,6 +11,8 @@ const { loadRequirementForSubmission } = require('../interviewTemplates/intervie
 const { AiUnavailableError } = require('./aiClient');
 const logic = require('./aiInterviews.logic');
 const sharepoint = require('../../lib/sharepoint');
+const { framesFor } = require('./recordingFrames');
+const { interviewReportPdf } = require('./aiInterviews.pdf');
 
 // A recording never stays longer than this many days, whatever the setting says (older settings of up to 30 days are cut down).
 const MAX_RECORDING_DAYS = 7;
@@ -270,6 +272,56 @@ async function review(id, user) {
       override_by_name: names.get(a.override_by) || null,
     },
   };
+}
+
+// Still pictures for the PDF report. They come from the recording, so the same people may see them and they are gone once it is deleted
+// (the candidate is told the recording is removed after the retention days, so no copy of the pictures is kept here).
+async function reportFrames(a, user, seesAll) {
+  const none = (note) => ({ frames: [], note });
+  if (!a.recording_on) return none('This interview was not recorded.');
+  if (!canSeeRecording(a, user, seesAll)) return none('Screenshots are left out: the recording is only for admins, the person who sent the interview link and the recording viewers named in Hiring setup.');
+  if (a.recording_deleted_at) return none('The recording was deleted after its retention period, so no screenshots can be taken from it.');
+  const sources = [];
+  for (let part = 0; part < filesOf(a).length; part += 1) {
+    const r = await recordingFor(a.id, part, user);
+    if (!r.error) sources.push(r.file ? { file: r.file } : { url: r.redirect });
+  }
+  if (!sources.length) return none('The recording could not be reached, so there are no screenshots. Download the report again in a few minutes.');
+  try {
+    const frames = await framesFor(sources, { seed: a.id });
+    return frames.length ? { frames } : none('No picture could be read from the recording.');
+  } catch (err) {
+    logger.error('ai_interview_report_frames_failed', { err, id: a.id });
+    return none('Screenshots could not be taken from the recording on this server.');
+  }
+}
+
+// The whole result as a PDF, for anyone who can open the result panel.
+async function reportPdf(id, user) {
+  const result = await review(id, user);
+  if (result.error) return result;
+  const a = await prisma.aiInterview.findUnique({ where: { id } });
+  const [sub, org, notes, seesAll] = await Promise.all([
+    prisma.submission.findUnique({ where: { id: a.submission_id }, select: { seat: { select: { requirement: { select: { title: true, account: { select: { name: true } } } } } } } }),
+    a.org_id ? prisma.org.findUnique({ where: { id: a.org_id }, select: { name: true } }) : null,
+    prisma.aiInterviewFeedback.findMany({ where: { ai_interview_id: id }, orderBy: { created_at: 'asc' }, include: { user: { select: { name: true } } } }),
+    seesAllRecordings(user),
+  ]);
+  const { frames, note } = await reportFrames(a, user, seesAll);
+  const buffer = await interviewReportPdf({
+    review: result.review,
+    org_name: org?.name || null,
+    role_title: sub?.seat?.requirement?.title || a.role_title,
+    client_name: sub?.seat?.requirement?.account?.name || null,
+    candidate_email: a.candidate_email,
+    started_at: a.started_at,
+    integrity: integritySummary(a),
+    feedback: notes.map((n) => ({ name: n.user.name, feedback: n.feedback, at: n.updated_at })),
+    frames,
+    frames_note: note,
+    part_count: filesOf(a).length,
+  });
+  return { buffer, name: `ai-interview-report-${a.candidate_name.replace(/[^a-z0-9]+/gi, '-')}.pdf` };
 }
 
 // A person's decision on top of the AI result; recorded in the audit log. Any team member who can see the candidate may set it.
@@ -1005,7 +1057,7 @@ async function recordEvent(token, { type, seconds_away: secondsAway }) {
 
 module.exports = {
   OUTCOMES, DEFAULTS, getSettings, updateSettings,
-  invite, resend, recordEvent, list, review, override, remove, setRequirementSwitch, analytics, report, REPORT_STATUSES, REPORT_OUTCOMES, REPORT_SUBMISSION_STAGES,
+  invite, resend, recordEvent, list, review, reportPdf, override, remove, setRequirementSwitch, analytics, report, REPORT_STATUSES, REPORT_OUTCOMES, REPORT_SUBMISSION_STAGES,
   openForCandidate, startForCandidate, answerForCandidate,
   saveRecordingChunk, recordingFor, recordingLink, recordingForStream, purgeExpiredRecordings, moveRecordingsToSharePoint, sweepSharePointRecordings, diskStatus, MAX_RECORDING_DAYS,
 };

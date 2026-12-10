@@ -6,6 +6,7 @@ import { apiErrorMessage } from '../../lib/alerts/apiErrorMessage.js';
 import Drawer from '../../components/ui/Drawer.jsx';
 import { isAdminUser } from '../../lib/access.js';
 import { confirmAction, promptAction } from '../../lib/confirmAction.js';
+import { downloadFile } from '../../lib/downloadFile.js';
 
 const STATUS_LABEL = { not_opened: 'Not opened', in_progress: 'In progress', scored: 'Scored', pending_review: 'Needs a person to review', expired: 'Expired', superseded: 'Replaced' };
 const STATUS_TONE = {
@@ -94,6 +95,7 @@ export default function AiInterviewCard({ submissionId, submission, user }) {
   const [enabled, setEnabled] = useState(false);
   const [state, setState] = useState({ items: [], live_id: null });
   const [busy, setBusy] = useState(false);
+  const [pdfFor, setPdfFor] = useState(null); // the interview whose PDF is being made
   const [review, setReview] = useState(null);
   const [override, setOverride] = useState({ outcome: 'pass', reason: '' });
   const [notes, setNotes] = useState([]); // team feedback on the opened result
@@ -226,6 +228,23 @@ export default function AiInterviewCard({ submissionId, submission, user }) {
     }
   }
 
+  // Taking the screenshots from a long recording needs a moment, so the button says it is working.
+  async function downloadReport(item) {
+    setPdfFor(item.id);
+    try {
+      await downloadFile(`/ai-interviews/${item.id}/report.pdf`, undefined, `ai-interview-report-${item.candidate_name.replace(/[^a-z0-9]+/gi, '-')}.pdf`);
+    } catch (err) {
+      pushError(await recordingError(err, 'Could not create the PDF report'), 'Something went wrong');
+    } finally {
+      setPdfFor(null);
+    }
+  }
+  const pdfButton = (item) => (
+    <button type="button" className="inline-flex items-center gap-1 rounded-lg border border-tertiary-200 px-2 py-1 text-xs text-tertiary-700 hover:bg-tertiary-50 disabled:opacity-60" data-testid="ai-report-pdf" disabled={!!pdfFor} onClick={() => downloadReport(item)}>
+      <Download className="h-3.5 w-3.5" /> {pdfFor === item.id ? 'Preparing PDF...' : 'PDF report'}
+    </button>
+  );
+
   const saveOverride = () => run(async () => {
     await apiClient.post(`/ai-interviews/${review.id}/override`, override);
     pushSuccess('Your decision was saved. The AI result is kept for the record.', 'Saved');
@@ -287,6 +306,7 @@ export default function AiInterviewCard({ submissionId, submission, user }) {
               <div className="flex items-center gap-1">
                 {i.link && i.is_live && <button type="button" className="inline-flex items-center gap-1 rounded-lg border border-tertiary-200 px-2 py-1 text-xs text-tertiary-700 hover:bg-tertiary-50" onClick={() => copy(i.link)}><Copy className="h-3.5 w-3.5" /> Copy link</button>}
                 {(['scored', 'pending_review'].includes(i.view_status) || (i.view_status === 'superseded' && ['completed', 'pending_review'].includes(i.status))) && <button type="button" className="inline-flex items-center gap-1 rounded-lg border border-tertiary-200 px-2 py-1 text-xs text-tertiary-700 hover:bg-tertiary-50" onClick={() => openReview(i)}><Eye className="h-3.5 w-3.5" /> View result</button>}
+                {(['scored', 'pending_review'].includes(i.view_status) || (i.view_status === 'superseded' && ['completed', 'pending_review'].includes(i.status))) && pdfButton(i)}
                 {isAdmin && <button type="button" aria-label="Delete AI interview" className="rounded p-1.5 text-tertiary-400 hover:bg-danger-50 hover:text-danger-600" onClick={() => remove(i)}><Trash2 className="h-4 w-4" /></button>}
               </div>
             </div>
@@ -295,7 +315,7 @@ export default function AiInterviewCard({ submissionId, submission, user }) {
       </ul>
 
       <Drawer open={!!review} onClose={() => setReview(null)} size="xl" tone="info" title={review ? `AI interview: ${review.candidate_name}` : ''}
-        footer={<div className="flex justify-end"><button type="button" className="btn-secondary" onClick={() => setReview(null)}>Close</button></div>}>
+        footer={<div className="flex items-center justify-between gap-2">{review ? pdfButton(review) : <span />}<button type="button" className="btn-secondary" onClick={() => setReview(null)}>Close</button></div>}>
         {review && (
           <div className="space-y-5 text-sm">
             <div className="rounded-xl border border-tertiary-100 p-3">

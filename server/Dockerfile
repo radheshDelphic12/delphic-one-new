@@ -1,7 +1,8 @@
 FROM node:22-alpine AS base
 WORKDIR /app
 
-RUN apk add --no-cache openssl libc6-compat
+# ffmpeg takes the screenshots from AI interview recordings for the PDF report.
+RUN apk add --no-cache openssl libc6-compat ffmpeg
 
 COPY package.json package-lock.json ./
 COPY server/package.json ./server/package.json

@@ -184,3 +184,13 @@ Found and fixed:
 
 Not covered (needs the real services): the real Anthropic reply (credits), the real browser speech-to-text, a real face on the camera (the fake camera
 shows no face, so the "face not visible" warning appears), a real "Entire screen" pick, SharePoint upload of recordings, the e-mail to the candidate.
+
+## PDF report with screenshots (2026-12-10)
+**PDF report** button on the AI interview card (each finished interview) and at the foot of the result panel: `GET /ai-interviews/:id/report.pdf`.
+It holds the candidate and requirement details, result, team decision, marks sheet, section remarks, strengths, red flags, what was logged during the
+interview, team feedback, the transcript and up to **10 screenshots from the recording** (one at a random moment in each tenth of it, the same pictures on
+every download).
+- Screenshots only for those who may watch the recording; others get the report without them and a line saying why.
+- No copy of the pictures is stored: once the recording is deleted (retention days) a new download has none. Download the PDF before then to keep them.
+- Needs `ffmpeg` on the server (added to `Dockerfile` and `server/Dockerfile`; locally put it on the PATH or set `FFMPEG_PATH`). Without it the report is still made, without pictures.
+- The candidate consent text now says a few screenshots may be included in the report.

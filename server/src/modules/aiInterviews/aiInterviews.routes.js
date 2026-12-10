@@ -123,6 +123,15 @@ router.get('/:id/review', asyncHandler(async (req, res) => {
   const r = await service.review(z.string().uuid().parse(req.params.id), req.user);
   return r.error ? mapError(res, r.error) : ok(res, r.review);
 }));
+// The result as a PDF, with screenshots from the recording for whoever may see it.
+router.get('/:id/report.pdf', asyncHandler(async (req, res) => {
+  const r = await service.reportPdf(z.string().uuid().parse(req.params.id), req.user);
+  if (r.error) return mapError(res, r.error);
+  res.setHeader('Cache-Control', 'private, no-store');
+  res.setHeader('Content-Type', 'application/pdf');
+  res.setHeader('Content-Disposition', `attachment; filename="${r.name}"`);
+  return res.send(r.buffer);
+}));
 // The stored recording (audio + video), for admins and whoever sent that interview link; it is deleted automatically after the retention days.
 router.get('/:id/recording', asyncHandler(async (req, res) => {
   const part = z.coerce.number().int().min(0).max(20).default(0).parse(req.query.part);
