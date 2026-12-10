@@ -40,6 +40,7 @@ import { delphicOneNavFor } from '../../lib/delphicone/sections.js';
 import { isDelphicOneOrg, useDelphicOne } from '../../lib/delphicone/useDelphicOne.js';
 import { isValterraOrg, useValterra, vtCan } from '../../lib/valterra/useValterra.js';
 import { isNovarexOrg, useNovarex, nxCan } from '../../lib/novarex/useNovarex.js';
+import { trackScreen } from '../../lib/trackScreen.js';
 
 const SIDEBAR_KEY = 'delphic_sidebar_collapsed';
 const NAV_FOLD_KEY = 'delphic_sidebar_folded_sections';
@@ -130,6 +131,8 @@ export default function AppLayout() {
   const { pushInfo } = useAlerts();
   const { pathname, search } = useLocation();
   const navigate = useNavigate();
+  // Adoption dashboard: every screen the person opens is counted once (path and tab only)
+  useEffect(() => { if (user) trackScreen(pathname + search); }, [pathname, search, user?.id, user?.active_org?.id]); // eslint-disable-line react-hooks/exhaustive-deps
   const { can } = usePermissions(user);
   const { interviewUnread } = useNotifications();
   const isContractor = user?.worker_type === 'contractor';

@@ -175,6 +175,8 @@ const RULES = [
   [/^\/finance-categories(\/|$)/, mutating('finance.update')],
   [/^\/(trading|contracts|projects)(\/|$)/, { GET: 'business.view', POST: 'business.create', DELETE: 'business.delete', '*': 'business.update' }],
   [/^\/superadmin\/whoami$/, 'open'], // the route itself is Super Admin only (authorizeSuperadmin); the snapshot viewer calls it
+  [/^\/adoption\/visit$/, 'open'], // counting that a screen was opened (the route keeps only the screen path)
+  [/^\/adoption(\/|$)/, 'admin'], // Adoption dashboard: the group admin (all companies) or a company Admin (their own); the route checks
   [/^\/(group-cash|super-dashboard|hiring|group-offices|group-seating|group-map|group-companies|group-tax|storage)(\/|$)/, 'admin'],
   [/^\/group-teams(\/|$)/, 'admin'], // group superadmin (the route checks)
   [/^\/group-directory(\/|$)/, 'admin'], // group superadmin (the route checks)

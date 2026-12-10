@@ -8,6 +8,7 @@ import FormDrawer from '../../components/ui/FormDrawer.jsx';
 import Pill from '../../components/ui/Pill.jsx';
 import SectionTabs from '../../components/ui/SectionTabs.jsx';
 import Skeleton from '../../components/ui/Skeleton.jsx';
+import { useTrackScreen } from '../../lib/trackScreen.js';
 
 export function ProgressBar({ percent = 0, className = '' }) {
   return (
@@ -154,6 +155,7 @@ function StatusSettings({ meta, reload }) {
 export default function PmProjectsPage() {
   const { pushError, pushSuccess } = useAlerts();
   const [tab, setTab] = useState('projects');
+  useTrackScreen(`/pm?tab=${tab}`);
   const [meta, setMeta] = useState(null);
   const [people, setPeople] = useState([]);
   const [open, setOpen] = useState(false);

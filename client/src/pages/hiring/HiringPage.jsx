@@ -9,6 +9,7 @@ import EmptyState from '../../components/ui/EmptyState.jsx';
 import { confirmAction } from '../../lib/confirmAction.js';
 import SectionTabs from '../../components/ui/SectionTabs.jsx';
 import EmailLink from '../../components/ui/EmailLink.jsx';
+import { useTrackScreen } from '../../lib/trackScreen.js';
 
 const inputCls = 'mt-1 w-full rounded-xl border border-tertiary-200 bg-white px-3 py-2 text-sm focus:border-primary-500 focus:outline-none focus:ring-2 focus:ring-primary-100';
 const labelCls = 'block text-xs font-medium text-tertiary-600';
@@ -226,6 +227,7 @@ function ApplicationsTab({ initialJob }) {
 /** Hiring for the companies other than Delphic Global: jobs on the company's own career page and the applications that come in. */
 export default function HiringPage() {
   const [tab, setTab] = useState('jobs');
+  useTrackScreen(`/hiring?tab=${tab}`);
   const [jobId, setJobId] = useState('');
   return (
     <div className="space-y-4">

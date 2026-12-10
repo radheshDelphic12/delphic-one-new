@@ -8,7 +8,7 @@ import GroupMarketingTab from './GroupMarketingTab.jsx';
 import { useEffect, useState } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { useSearchParams } from 'react-router-dom';
-import { Armchair, Banknote, BookOpen, Building2, Landmark, Lock, Map as MapIcon, MapPin, Percent, PieChart, Users, ListChecks, Network, Plane, PiggyBank, Plus, Receipt, ScrollText, Settings, TrendingUp } from 'lucide-react';
+import { Armchair, Banknote, BarChart3, BookOpen, Building2, Landmark, Lock, Map as MapIcon, MapPin, Percent, PieChart, Users, ListChecks, Network, Plane, PiggyBank, Plus, Receipt, ScrollText, Settings, TrendingUp } from 'lucide-react';
 import apiClient from '../../lib/apiClient.js';
 import { useAlerts } from '../../lib/alerts/alertContext.jsx';
 import { apiErrorMessage } from '../../lib/alerts/apiErrorMessage.js';
@@ -27,6 +27,7 @@ import GroupNotebookTab from './GroupNotebookTab.jsx';
 import GroupTravelHub from './GroupTravelHub.jsx';
 import GroupCashTab from './GroupCashTab.jsx';
 import GroupLogsTab from './GroupLogsTab.jsx';
+import AdoptionTab from './adoption/AdoptionTab.jsx';
 import GroupDebtTab from './GroupDebtTab.jsx';
 import GroupHeadcountTab from './GroupHeadcountTab.jsx';
 import GroupOfficesTab from './GroupOfficesTab.jsx';
@@ -182,6 +183,7 @@ const TABS = [
   { key: 'seating', label: 'Seating', icon: Armchair, description: 'One seating plan for every office of the group: seat people of any company at any office, free places and room for hiring.' },
   { key: 'group-charges', label: 'Billing Charges', icon: Receipt, description: 'Charges the group raises on its companies, such as office rent.' },
   { key: 'month-lock', label: 'Month lock', icon: Lock, description: 'Lock a month: nothing in it, or in any month before it, can be changed by anyone.' },
+  { key: 'adoption', label: 'Adoption', icon: BarChart3, description: 'How much of Delphic One each company and person uses, which features are under-used and why, tickets that are stuck, and who is not checking in.' },
   { key: 'logs', label: 'Logs', icon: ScrollText },
   { key: 'debt', label: 'Debt Management', icon: Landmark },
   { key: 'settings', label: 'Settings', icon: Settings },
@@ -192,7 +194,7 @@ const FAMILIES = [
   ['Finance', PiggyBank, ['finance', 'dashboard', 'cash', 'taxes', 'invoice-numbers', 'projections', 'group-charges', 'debt']],
   ['People & places', Users, ['org-chart', 'directory', 'cross-teams', 'headcount', 'companies', 'offices', 'map', 'seating']],
   ['Work', ListChecks, ['tasks', 'notebook', 'travel', 'marketing']],
-  ['Admin', Settings, ['month-lock', 'logs', 'settings']],
+  ['Admin', Settings, ['month-lock', 'adoption', 'logs', 'settings']],
 ];
 
 /** Group Overview — visible only to org-group superadmins (gated in navItems.js / AppLayout). */
@@ -249,6 +251,7 @@ export default function GroupOverviewPage() {
       {section === 'companies' && <GroupCompaniesTab />}
       {section === 'group-charges' && <GroupChargesTab />}
       {section === 'month-lock' && <GroupMonthLockTab />}
+      {section === 'adoption' && <AdoptionTab />}
       {section === 'logs' && <GroupLogsTab />}
       {section === 'debt' && <GroupDebtTab />}
       {section === 'settings' && <GroupSettingsTab />}

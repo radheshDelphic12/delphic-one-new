@@ -10686,6 +10686,22 @@ model RequirementMatchMark {
   @@map("requirement_match_marks")
 }
 
+// Adoption dashboard: how many times a person opened a screen on a day. Only the screen path (ids removed) is kept, never what was on it.
+model FeatureVisit {
+  id       String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  org_id   String   @db.Uuid
+  user_id  String   @db.Uuid
+  screen   String
+  day      DateTime @db.Date
+  hits     Int      @default(1)
+  first_at DateTime @default(now())
+  last_at  DateTime @default(now())
+
+  @@unique([org_id, user_id, screen, day])
+  @@index([org_id, day])
+  @@map("feature_visits")
+}
+
 // A candidate a vendor put forward through the portal. status: pending_review | approved | rejected | withdrawn.
 model VendorSubmission {
   id                        String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid

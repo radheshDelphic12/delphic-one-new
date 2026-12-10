@@ -29,6 +29,7 @@ import {
   UserPlus,
 } from 'lucide-react';
 import apiClient from '../../lib/apiClient';
+import { useTrackScreen } from '../../lib/trackScreen.js';
 import { fetchAllPages } from '../../lib/fetchAllPages.js';
 import { useAuth } from '../../lib/authContext.jsx';
 import { useAlerts } from '../../lib/alerts/alertContext.jsx';
@@ -344,6 +345,7 @@ export default function ReportsPage() {
   const defaults = useMemo(() => defaultDateRange(), []);
 
   const [active, setActive] = useSavedState('reports.active', available[0]?.key || 'recruiter-performance');
+  useTrackScreen(`/reports?report=${active}`);
   // a report saved earlier that this person cannot open any more (role changed): back to the first one they can
   useEffect(() => { if (available.length && !available.some((r) => r.key === active)) setActive(available[0].key); }, [available, active]); // eslint-disable-line react-hooks/exhaustive-deps
   const [datePreset, setDatePreset] = useSavedState('reports.datePreset', 'this_month');

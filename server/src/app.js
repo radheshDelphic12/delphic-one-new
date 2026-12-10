@@ -18,6 +18,7 @@ const interviewFeedbackRoutes = require('./modules/submissions/interviewFeedback
 const interviewTemplatesRoutes = require('./modules/interviewTemplates/interviewTemplates.routes');
 const { router: assessmentsRoutes, publicRouter: publicAssessmentsRoutes } = require('./modules/assessments/assessments.routes');
 const matchingRoutes = require('./modules/matching/matching.routes');
+const adoptionRoutes = require('./modules/adoption/adoption.routes');
 const { router: aiInterviewsRoutes, publicRouter: publicAiInterviewsRoutes } = require('./modules/aiInterviews/aiInterviews.routes');
 const aiInterviewFeedbackRoutes = require('./modules/aiInterviews/aiInterviewFeedback.routes');
 const clientCvRoutes = require('./modules/clientCv/clientCv.routes');
@@ -153,6 +154,7 @@ app.use('/api/v1/interview-feedback', interviewFeedbackRoutes);
 app.use('/api/v1/interview-templates', interviewTemplatesRoutes);
 app.use('/api/v1/assessments', assessmentsRoutes);
 app.use('/api/v1/match-suggestions', matchingRoutes);
+app.use('/api/v1/adoption', adoptionRoutes);
 app.use('/api/v1/ai-interviews', aiInterviewsRoutes);
 app.use('/api/v1/ai-interviews', aiInterviewFeedbackRoutes);
 app.use('/api/v1/client-cv', clientCvRoutes);
