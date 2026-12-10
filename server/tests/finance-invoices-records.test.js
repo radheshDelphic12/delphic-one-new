@@ -921,6 +921,49 @@ describe('Admin can delete invoices at any status (reason required once sent / p
     expect((await api('post', '/credit-notes').send({ party_type: 'vendor', account_id: ctx.vendor.id, invoice_id: inv.id, amount: 1, reason: 'mismatch' })).status).toBe(404);
   });
 
+  test('credit notes: optional GST and TDS make up the net credit, and an issued note can be edited (a cancelled one cannot)', async () => {
+    const ctx = await seed();
+    const p = await project(ctx, { name: 'Miicare Platform', client: ctx.miicare, rate: 5000, currency: 'USD', end: '2026-08-14' });
+    const user = await createUser({ role: 'employee', name: 'Dev One' });
+    const member = await prisma.orgMembership.create({ data: { person_id: user.id, org_id: ctx.org.id, role: 'employee', joined_at: new Date('2026-01-01') } });
+    await prisma.projectMemberAssignment.create({ data: { org_id: ctx.org.id, account_id: p.id, org_membership_id: member.id, created_by: ctx.adminUser.id } });
+    await hours(ctx, member.id, p.id, WORK_10);
+    const api = (m, url) => authed(request(app)[m]('/api/v1/billing' + url), ctx.adminToken);
+    await prisma.creditNote.deleteMany({});
+    const inv = (await api('post', '/invoices').send({ client_account_id: p.id, ...AUG })).body.data;
+    await api('post', `/invoices/${inv.id}/status`).send({ status: 'sent' });
+    const due = Number(inv.total_amount ?? inv.amount);
+    const getInv = async () => (await api('get', '/invoices')).body.data.find((r) => r.id === inv.id);
+    const body = { account_id: p.id, invoice_id: inv.id, issue_date: '2026-09-02', reason: 'Two days not billable' };
+
+    const made = await api('post', '/credit-notes').send({ party_type: 'client', ...body, amount: 100, gst_rate: 18, tds_rate: 10 });
+    expect(made.status).toBe(201);
+    expect(made.body.data).toMatchObject({ base_amount: 100, gst_amount: 18, tds_amount: 10, amount: 108 });
+    expect(Number((await getInv()).credited_amount)).toBe(108);
+
+    const edit = (changes) => api('put', `/credit-notes/${made.body.data.id}`).send({ ...body, ...changes });
+    // the whole invoice: the note's own 108 is open to it again, and it closes the invoice
+    const full = await edit({ amount: due });
+    expect(full.status).toBe(200);
+    expect(full.body.data).toMatchObject({ number: made.body.data.number, amount: due, gst_amount: 0, tds_amount: 0 });
+    expect((await getInv()).status).toBe('paid');
+    expect((await edit({ amount: due + 1 })).status).toBe(422);
+    // lowered again: the invoice it alone covered re-opens
+    expect((await edit({ amount: 50 })).status).toBe(200);
+    expect((await getInv()).status).toBe('sent');
+    // taking the note off the invoice re-opens it too
+    await edit({ amount: due });
+    expect((await edit({ amount: due, invoice_id: undefined })).body.data.invoice).toBeNull();
+    expect((await getInv()).status).toBe('sent');
+    // and cancelling the only note on a covered invoice re-opens it
+    await edit({ amount: due });
+    expect((await getInv()).status).toBe('paid');
+    expect((await edit({ amount: 10, issue_date: '2027-04-02' })).status).toBe(422);
+    expect((await api('post', `/credit-notes/${made.body.data.id}/cancel`).send({ reason: 'Raised by mistake' })).status).toBe(200);
+    expect((await getInv()).status).toBe('sent');
+    expect((await edit({ amount: 10 })).status).toBe(409);
+  });
+
   test('vendor invoice: delete is audited with a reason', async () => {
     const ctx = await seed();
     const p = await project(ctx, { name: 'Miicare Platform', client: ctx.miicare, rate: 5000, currency: 'USD', end: '2026-08-14' });

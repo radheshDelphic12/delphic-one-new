@@ -101,6 +101,9 @@ const ERRORS = {
   different_customers: [422, 'Pick invoices of one customer only: one email must not carry another customer\'s invoice'],
   attachments_too_large: [422, 'These invoices are over 3 MB together. Send fewer in one email'],
   already_cancelled: [409, 'This credit note is already cancelled'],
+  cancelled_note: [409, 'A cancelled credit note cannot be edited'],
+  other_financial_year: [422, 'The number belongs to its financial year. Keep the date in that year, or cancel this note and issue a new one'],
+  nothing_credited: [422, 'After TDS there is nothing left to credit'],
   mixed_currencies: [422, 'This vendor has invoices in more than one currency for that month; pay it from Live Analytics > Vendor payments'],
   nothing_to_pay: [422, 'There is nothing to pay for this vendor and month'],
   not_approved: [409, 'The vendor payment must be approved first'],
@@ -1034,6 +1037,11 @@ router.post('/credit-notes', ...adminInOrg, asyncHandler(async (req, res) => {
   const r = await creditNotes.create(req.user.org_id, req.user, creditNotes.createSchema.parse(req.body || {}));
   if (r.error === 'more_than_open') return fail(res, 422, `The credit note is more than what is still open on the invoice (${r.currency} ${r.open})`);
   return r.error ? failFor(res, r.error) : created(res, r.note);
+}));
+router.put('/credit-notes/:id', ...adminInOrg, asyncHandler(async (req, res) => {
+  const r = await creditNotes.update(req.user.org_id, req.user, req.params.id, creditNotes.updateSchema.parse(req.body || {}));
+  if (r.error === 'more_than_open') return fail(res, 422, `The credit note is more than what is still open on the invoice (${r.currency} ${r.open})`);
+  return r.error ? failFor(res, r.error) : ok(res, r.note);
 }));
 router.post('/credit-notes/:id/cancel', ...adminInOrg, asyncHandler(async (req, res) => {
   const r = await creditNotes.cancel(req.user.org_id, req.user, req.params.id, creditNotes.cancelSchema.parse(req.body || {}).reason);

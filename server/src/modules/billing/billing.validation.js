@@ -457,6 +457,7 @@ const updateProjectProfileSchema = z
     // How a monthly client rate is billed (contract retainer vs approved hours per day), how contractors'
     // vendor payout is worked out for this project, and the hours that make a full day under approved_hours.
     client_billing_basis: z.enum(['contract', 'approved_hours']).optional(),
+    billing_day_basis: z.enum(['working', 'calendar']).optional(),
     vendor_payout_basis: z.enum(['contract', 'approved_hours']).optional(),
     billable_day_hours: z.coerce.number().min(1).max(24).optional(),
     billing: z

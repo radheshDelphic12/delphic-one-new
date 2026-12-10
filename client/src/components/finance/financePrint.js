@@ -53,10 +53,10 @@ export function billingCalculationLines(d) {
     if (f) lines.push(`Already invoiced before this: ${amountText(f.invoiced_before, c)} · left after this: ${amountText(f.remaining_after, c)}`);
   } else if (d.billing_type === 'monthly') {
     lines.push(`Monthly rate: ${amountText(d.rate, c)}`);
-    lines.push(`Working days in the month: ${d.working_days}${d.calendar ? ` (${d.calendar})` : ''}`);
+    lines.push(`${d.day_basis === 'calendar' ? 'Billing days in the month (calendar days)' : 'Working days in the month'}: ${d.working_days}${d.calendar ? ` (${d.calendar})` : ''}`);
     // On "approved hours" billing only the logged and approved days are billed
     const billedDays = d.billing_basis === 'approved_hours' && Number(d.payable_days) > 0 ? Number(d.payable_days) : d.contract_working_days;
-    lines.push(`Billed working days: ${billedDays}${d.period_from ? ` (${dateText(d.period_from)} – ${dateText(d.period_to)})` : ''}`);
+    lines.push(`Billed ${d.day_basis === 'calendar' ? 'calendar' : 'working'} days: ${billedDays}${d.period_from ? ` (${dateText(d.period_from)} – ${dateText(d.period_to)})` : ''}`);
     lines.push(`Base: ${amountText(d.rate, c)} × ${billedDays} ÷ ${d.working_days} = ${amountText(d.base_amount, c)}`);
   } else if (d.billing_type === 'hourly') {
     lines.push(`Hourly rate: ${amountText(d.rate, c)}/hour`);
@@ -105,7 +105,7 @@ export function printClientInvoice(inv, orgName) {
 export function vendorLineText(c, currency) {
   const parts = [`${amountText(c.monthly_vendor_rate, currency)}/month × ${c.allocation_percent}% allocation`];
   // Approved-hours basis: the payout counts the days actually worked (approved timesheet hours), not the contract days.
-  if (c.payout_basis === 'approved_hours' && c.payable_days !== null && c.payable_days !== undefined) parts.push(`× ${c.payable_days} approved days (of ${c.contract_working_days ?? c.working_days} contract days) ÷ ${c.working_days} working days`);
+  if (c.payout_basis === 'approved_hours' && c.payable_days !== null && c.payable_days !== undefined) parts.push(`× ${c.payable_days} approved days (of ${c.contract_working_days ?? c.working_days} contract days) ÷ ${c.working_days} ${c.day_basis === 'calendar' ? 'calendar' : 'working'} days`);
   else if (c.contract_working_days !== null && c.contract_working_days !== undefined) parts.push(`× ${c.contract_working_days} ÷ ${c.working_days} working days`);
   parts.push(`= ${amountText(c.base_amount, currency)}`);
   if (c.overtime_amount) parts.push(`+ overtime ${c.overtime_hours}h ${amountText(c.overtime_amount, currency)}`);

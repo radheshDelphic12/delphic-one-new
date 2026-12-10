@@ -471,6 +471,7 @@ function serializeProfile(account, rates, calendar, { editable = Boolean(account
     estimated_monthly_hours: account.estimated_monthly_hours !== null && account.estimated_monthly_hours !== undefined ? Number(account.estimated_monthly_hours) : null,
     minimum_monthly_hours: account.minimum_monthly_hours !== null && account.minimum_monthly_hours !== undefined ? Number(account.minimum_monthly_hours) : null,
     client_billing_basis: account.client_billing_basis || 'contract',
+    billing_day_basis: account.billing_day_basis || 'working',
     vendor_payout_basis: account.vendor_payout_basis || 'approved_hours',
     billable_day_hours: Number(account.billable_day_hours ?? 8),
     // Hourly: the hours the contract amount uses and where they come from.
@@ -501,6 +502,7 @@ const PROFILE_SELECT = {
   estimated_monthly_hours: true,
   minimum_monthly_hours: true,
   client_billing_basis: true,
+  billing_day_basis: true,
   vendor_payout_basis: true,
   billable_day_hours: true,
   is_project: true,
@@ -632,6 +634,7 @@ async function updateProjectProfile(orgId, actorUserId, accountId, patch) {
   if (patch.estimated_monthly_hours !== undefined) data.estimated_monthly_hours = patch.estimated_monthly_hours;
   if (patch.minimum_monthly_hours !== undefined) data.minimum_monthly_hours = patch.minimum_monthly_hours;
   if (patch.client_billing_basis !== undefined) data.client_billing_basis = patch.client_billing_basis;
+  if (patch.billing_day_basis !== undefined) data.billing_day_basis = patch.billing_day_basis;
   if (patch.vendor_payout_basis !== undefined) data.vendor_payout_basis = patch.vendor_payout_basis;
   if (patch.billable_day_hours !== undefined) data.billable_day_hours = patch.billable_day_hours;
 

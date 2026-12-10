@@ -136,7 +136,7 @@ function clientLines(inv, opts = {}) {
     const base = d.base_amount ?? inv.amount;
     // On "approved hours" billing only the days that were logged and approved are billed, so those are the days printed
     const days = d.billing_basis === 'approved_hours' && Number(d.payable_days) > 0 ? Number(d.payable_days) : d.contract_working_days;
-    const calc = `Base: ${money(d.rate, cur)} x ${days} / ${d.working_days} working days`;
+    const calc = `Base: ${money(d.rate, cur)} x ${days} / ${d.working_days} ${d.day_basis === 'calendar' ? 'calendar' : 'working'} days`;
     return [{ key: 'main', description: 'Manpower Services', details: [...head, `(${period})`, `Price Per Month ${money(d.rate, cur)}`, calc, ...converted], qty: String(days), unit: 'days', rate: num2(D(base).dividedBy(days)), amount: num2(base) }, ...overtime];
   }
   const kind = d.billing_type === 'one_time' ? 'Fixed-bid project services' : 'Services';
@@ -306,8 +306,8 @@ async function clientInvoicesPdf(orgId, invs) {
 // ---- vendor invoice ----
 function contractorLine(c, project, currency, period, inr) {
   const parts = [`${money(c.monthly_vendor_rate, currency)}/month x ${c.allocation_percent}% allocation`];
-  if (c.payout_basis === 'approved_hours' && c.payable_days !== null && c.payable_days !== undefined) parts.push(`x ${c.payable_days} approved days (of ${c.contract_working_days ?? c.working_days}) / ${c.working_days} working days`);
-  else if (c.contract_working_days !== null && c.contract_working_days !== undefined) parts.push(`x ${c.contract_working_days} / ${c.working_days} working days`);
+  if (c.payout_basis === 'approved_hours' && c.payable_days !== null && c.payable_days !== undefined) parts.push(`x ${c.payable_days} approved days (of ${c.contract_working_days ?? c.working_days}) / ${c.working_days} ${c.day_basis === 'calendar' ? 'calendar' : 'working'} days`);
+  else if (c.contract_working_days !== null && c.contract_working_days !== undefined) parts.push(`x ${c.contract_working_days} / ${c.working_days} ${c.day_basis === 'calendar' ? 'calendar' : 'working'} days`);
   if (c.overtime_amount) parts.push(`+ overtime ${c.overtime_hours}h ${money(c.overtime_amount, currency)}`);
   const title = `${project?.name || 'Project'}${project?.code ? ` (${project.code})` : ''}${project?.client_name ? ` - ${project.client_name}` : ''}`;
   const extra = [...(c.approved_hours !== undefined && c.approved_hours !== null ? [`Approved hours: ${c.approved_hours}`] : []), ...(inr ? [inr] : [])];

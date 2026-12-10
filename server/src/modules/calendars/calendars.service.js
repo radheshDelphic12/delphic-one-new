@@ -714,6 +714,20 @@ function countWorkingDays(year, month, holidayDates = new Set(), workingDates = 
   return count;
 }
 
+// "Calendar days" billing: every day of the month counts as a billing day, so the
+// holidays and weekly offs of the calendar are ignored. Only days the project itself
+// marked as holidays (`kept`, a Set of 'YYYY-MM-DD') stay out. Mutates both Sets.
+function applyCalendarDayBasis(year, month, holidayDates, workingDates, kept = new Set()) {
+  const total = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  holidayDates.clear();
+  workingDates.clear();
+  for (let day = 1; day <= total; day += 1) {
+    const key = new Date(Date.UTC(year, month - 1, day)).toISOString().slice(0, 10);
+    if (kept.has(key)) holidayDates.add(key);
+    else workingDates.add(key);
+  }
+}
+
 // Working days in a calendar month under the calendar this PROJECT follows —
 // what monthly billing prorates against.
 async function projectWorkingDays(orgId, accountId, year, month) {
@@ -731,7 +745,10 @@ async function projectWorkingDays(orgId, accountId, year, month) {
   // holidays marked on the project itself
   const own = await projectHolidays.marked(orgId, accountId, new Date(Date.UTC(year, month - 1, 1)), new Date(Date.UTC(year, month, 0)));
   for (const date of own.keys()) { holidayDates.add(date); workingDates.delete(date); }
-  return { working_days: countWorkingDays(year, month, holidayDates, workingDates), holiday_dates: holidayDates, working_dates: workingDates };
+  const account = await prisma.account.findFirst({ where: { id: accountId, org_id: orgId }, select: { billing_day_basis: true } });
+  const dayBasis = account?.billing_day_basis === 'calendar' ? 'calendar' : 'working';
+  if (dayBasis === 'calendar') applyCalendarDayBasis(year, month, holidayDates, workingDates, new Set(own.keys()));
+  return { working_days: countWorkingDays(year, month, holidayDates, workingDates), holiday_dates: holidayDates, working_dates: workingDates, day_basis: dayBasis };
 }
 
 module.exports = {
@@ -770,5 +787,6 @@ module.exports = {
   clientFields,
   CLIENT_ACCOUNT_SELECT,
   countWorkingDays,
+  applyCalendarDayBasis,
   projectWorkingDays,
 };

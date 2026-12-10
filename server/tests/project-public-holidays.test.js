@@ -88,3 +88,22 @@ test('only an admin marks a holiday, and only on a project of the company', asyn
   expect((await authed(request(app).post(`/api/v1/calendars/projects/${ctx.org.id}/holidays`), ctx.token).send({ date: '2026-09-15' })).status).toBe(404);
   expect((await mark(ctx, { date: '15-09-2026' })).status).toBe(422);
 });
+
+test('billing days: calendar days spread a monthly rate over every day of the month, project holidays still stay out', async () => {
+  const ctx = await seed({ rate_type: 'monthly', rate: 30000, currency: 'INR' });
+  let raw = await engine(ctx);
+  expect(raw.working_days).toBe(22);
+  expect((await setProject(ctx, { billing_day_basis: 'calendar' })).body.data.billing_day_basis).toBe('calendar');
+  raw = await engine(ctx);
+  expect(raw.working_days).toBe(30);
+  expect(total(raw)).toBe(30000);
+  expect(raw.days.find((d) => d.date === '2026-09-12')).toMatchObject({ base_amount: 1000 }); // a Saturday
+
+  expect((await mark(ctx, { date: '2026-09-15', label: 'Client day off' })).status).toBe(201);
+  raw = await engine(ctx);
+  expect(raw.working_days).toBe(29);
+
+  expect((await setProject(ctx, { billing_day_basis: 'working' })).body.data.billing_day_basis).toBe('working');
+  expect((await engine(ctx)).working_days).toBe(21);
+  expect((await setProject(ctx, { billing_day_basis: 'weekly' })).status).toBe(422);
+});

@@ -2911,6 +2911,9 @@ model Account {
   //                    approved timesheet hours logged on it (day = billable_day_hours).
   // Hourly rates always bill approved hours x rate.
   client_billing_basis    String                 @default("contract")
+  // Which days a monthly rate is spread over: working (Mon-Fri less the project calendar's holidays,
+  // the default) or calendar (every day of the month; only holidays marked on the project itself are left out).
+  billing_day_basis       String                 @default("working")
   // How a contractor's vendor payout is worked out for this project (same two
   // options). Default approved_hours: pay for the locked, approved days actually worked.
   vendor_payout_basis     String                 @default("approved_hours")
@@ -10781,6 +10784,12 @@ model CreditNote {
   invoice_id    String?   @db.Uuid
   issue_date    DateTime  @db.Date
   amount        Decimal   @db.Decimal(14, 2)
+  // Optional tax breakup: amount = base_amount + gst_amount - tds_amount (base_amount is null on a note with no breakup saved).
+  base_amount   Decimal?  @db.Decimal(14, 2)
+  gst_rate      Decimal?  @db.Decimal(5, 2)
+  gst_amount    Decimal   @default(0) @db.Decimal(14, 2)
+  tds_rate      Decimal?  @db.Decimal(5, 2)
+  tds_amount    Decimal   @default(0) @db.Decimal(14, 2)
   currency      String    @default("INR")
   reason        String
   status        String    @default("issued")

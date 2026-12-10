@@ -63,6 +63,7 @@ const PROJECT_SELECT = {
   estimated_monthly_hours: true,
   minimum_monthly_hours: true,
   client_billing_basis: true,
+  billing_day_basis: true,
   vendor_payout_basis: true,
   billable_day_hours: true,
   billing_leave_rules: true,
@@ -109,7 +110,7 @@ function dayStatus(entries, { inContract, isWorkingDay }) {
   return isWorkingDay ? 'no_entry' : 'non_working';
 }
 
-async function projectCalendar(orgId, accountId, month, year) {
+async function projectCalendar(orgId, accountId, month, year, dayBasis = 'working') {
   const mapped = await prisma.projectCalendar.findFirst({ where: { org_id: orgId, account_id: accountId }, select: { calendar: { select: { id: true, name: true } } } });
   const calendar = mapped?.calendar || (await calendarsService.defaultCalendar(orgId));
   const { start, end } = monthBounds(month, year);
@@ -119,9 +120,15 @@ async function projectCalendar(orgId, accountId, month, year) {
   const holidayLabels = new Map(holidays.filter((h) => !h.is_working_day).map((h) => [ymd(h.date), h.label]));
   // Client working-day exceptions (e.g. a working Sunday) count as working days.
   const workingDates = new Set(holidays.filter((h) => h.is_working_day).map((h) => ymd(h.date)));
-  for (const [date, label] of await projectHolidays.marked(orgId, accountId, start, end)) {
+  const own = await projectHolidays.marked(orgId, accountId, start, end);
+  for (const [date, label] of own) {
     holidayLabels.set(date, label);
     workingDates.delete(date);
+  }
+  if (dayBasis === 'calendar') {
+    // Calendar days: only holidays marked on the project itself stay out.
+    for (const date of [...holidayLabels.keys()]) if (!own.has(date)) holidayLabels.delete(date);
+    calendarsService.applyCalendarDayBasis(year, month, new Set(), workingDates, new Set(own.keys()));
   }
   const working_days = calendarsService.countWorkingDays(year, month, new Set(holidayLabels.keys()), workingDates);
   return { calendar: calendar ? { id: calendar.id, name: calendar.name } : null, holidayLabels, workingDates, working_days };
@@ -257,7 +264,7 @@ async function computeProjectMonth(orgId, accountOrId, { period_month, period_ye
         approver: { select: { id: true, name: true } },
       },
     }),
-    projectCalendar(orgId, account.id, period_month, period_year),
+    projectCalendar(orgId, account.id, period_month, period_year, account.billing_day_basis === 'calendar' ? 'calendar' : 'working'),
     prisma.billingAdjustment.findMany({
       where: { org_id: orgId, account_id: account.id, period_month, period_year },
       orderBy: { created_at: 'asc' },
@@ -529,6 +536,7 @@ async function computeProjectMonth(orgId, accountOrId, { period_month, period_ye
     benchmark_hours: benchmark,
     project_benchmark_hours: projectBenchmark,
     working_days: cal.working_days,
+    day_basis: account.billing_day_basis === 'calendar' ? 'calendar' : 'working',
     public_holidays: { billable: holidayRule, days: publicHolidays.size, billed_hours: round2(days.reduce((s, d) => s + (d.holiday_hours || 0), 0)) },
     calendar: cal.calendar,
     agreement_start_date: agreementStart ? ymd(agreementStart) : null,
@@ -684,6 +692,7 @@ function invoiceDetails(raw) {
     period_to: billedDays[billedDays.length - 1]?.date || null,
     days_in_month: raw.days.length,
     working_days: raw.working_days,
+    day_basis: raw.day_basis || 'working',
     contract_working_days: billedDays.filter((d) => d.is_working_day).length,
     billable_hours: sum(billedDays.filter((d) => d.rate_type === 'hourly'), (d) => d.hours.approved),
     overtime_billed: overtimeBilled,

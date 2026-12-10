@@ -797,6 +797,7 @@ async function vendorInvoiceSource(orgId, vendorAccountId, period) {
       monthly_vendor_rate: l.monthly_vendor_rate,
       allocation_percent: l.allocation_percent,
       working_days: l.working_days,
+      day_basis: l.day_basis || 'working',
       contract_working_days: l.contract_working_days ?? null,
       payout_basis: l.payout_basis ?? null,
       payable_days: l.payable_days ?? null,

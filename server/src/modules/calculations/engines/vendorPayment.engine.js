@@ -97,7 +97,7 @@ async function computeVendorPayments(orgId, { period_month, period_year, vendor_
       const share = monthShare.get(account.id) || 0;
       const rateOn = (date) => monthlyRate * (sharesOn(spans, date).get(account.id) || 0);
       const benchmark = account.benchmark_hours || DEFAULT_BENCHMARK_HOURS;
-      const { working_days, holiday_dates, working_dates } = await workingDaysFor(account.id);
+      const { working_days, holiday_dates, working_dates, day_basis } = await workingDaysFor(account.id);
       const projectEntries = mine.filter((e) => e.account_id === account.id);
 
       // Approved hours per day on this project.
@@ -166,6 +166,7 @@ async function computeVendorPayments(orgId, { period_month, period_year, vendor_
         monthly_vendor_rate: monthlyRate,
         allocation_percent: round2(share * 100),
         working_days,
+        day_basis,
         contract_working_days: contractDays,
         payout_basis: payoutBasis,
         day_hours: dayHoursMax || projectDayHours,

@@ -131,6 +131,7 @@ function emptyForm(profile) {
     estimated_monthly_hours: profile.estimated_monthly_hours ?? '',
     minimum_monthly_hours: profile.minimum_monthly_hours ?? '',
     client_billing_basis: profile.client_billing_basis || 'contract',
+    billing_day_basis: profile.billing_day_basis || 'working',
     vendor_payout_basis: profile.vendor_payout_basis || 'approved_hours',
     billable_day_hours: profile.billable_day_hours ?? 8,
     billing_type: profile.billing_type || '',
@@ -208,6 +209,7 @@ function ProjectProfileDrawer({ project, rates = [], onClose, onSaved }) {
       exclude_from_capacity: form.exclude_from_capacity,
       overtime_multiplier: Number(form.overtime_multiplier) || 1,
       client_billing_basis: form.client_billing_basis,
+      billing_day_basis: form.billing_day_basis,
       vendor_payout_basis: form.vendor_payout_basis,
       billable_day_hours: Number(form.billable_day_hours) || 8,
     };
@@ -460,7 +462,7 @@ function ProjectProfileDrawer({ project, rates = [], onClose, onSaved }) {
                 <span className="mt-0.5 block font-normal text-tertiary-400">× the {monthly ? 'monthly rate ÷ benchmark hours' : 'hourly rate'}</span>
               </label>
             </div>
-            <div className="mt-3 grid gap-3 rounded-xl border border-tertiary-100 bg-tertiary-50/50 p-3 sm:grid-cols-3">
+            <div className="mt-3 grid gap-3 rounded-xl border border-tertiary-100 bg-tertiary-50/50 p-3 sm:grid-cols-2">
               <label className="block text-xs font-medium text-tertiary-600">
                 Client billing basis
                 <select value={form.client_billing_basis} onChange={(e) => set('client_billing_basis', e.target.value)} disabled={!monthly} className="mt-1 w-full rounded-xl border px-3 py-2 text-sm disabled:bg-tertiary-50">
@@ -470,10 +472,18 @@ function ProjectProfileDrawer({ project, rates = [], onClose, onSaved }) {
                 <span className="mt-0.5 block font-normal text-tertiary-400">Monthly rate only. Hourly always bills approved hours.</span>
               </label>
               <label className="block text-xs font-medium text-tertiary-600">
+                Billing days
+                <select value={form.billing_day_basis} onChange={(e) => set('billing_day_basis', e.target.value)} disabled={!monthly} className="mt-1 w-full rounded-xl border px-3 py-2 text-sm disabled:bg-tertiary-50">
+                  <option value="working">Working days (Mon–Fri)</option>
+                  <option value="calendar">Calendar days (every day)</option>
+                </select>
+                <span className="mt-0.5 block font-normal text-tertiary-400">Monthly rate only. Calendar days spread the rate over 28/30/31 days; holidays marked on this project are still left out.</span>
+              </label>
+              <label className="block text-xs font-medium text-tertiary-600">
                 Vendor payout basis
                 <select value={form.vendor_payout_basis} onChange={(e) => set('vendor_payout_basis', e.target.value)} className="mt-1 w-full rounded-xl border px-3 py-2 text-sm">
                   <option value="approved_hours">Approved hours (locked days worked)</option>
-                  <option value="contract">Contract (all working days)</option>
+                  <option value="contract">Contract (all billing days)</option>
                 </select>
                 <span className="mt-0.5 block font-normal text-tertiary-400">How contractors on this project are paid.</span>
               </label>
@@ -485,7 +495,7 @@ function ProjectProfileDrawer({ project, rates = [], onClose, onSaved }) {
             </div>
             <p className="mt-3 text-xs text-tertiary-500">
               {monthly
-                ? `Monthly: the rate covers a ${form.benchmark_hours || 160}-hour benchmark spread over the month's actual working days (Mon–Fri less the project calendar's holidays). Each working day earns its share in proportion to hours logged.`
+                ? `Monthly: the rate covers a ${form.benchmark_hours || 160}-hour benchmark spread over ${form.billing_day_basis === 'calendar' ? 'every calendar day of the month (only holidays marked on this project are left out). Each of those days' : "the month's actual working days (Mon–Fri less the project calendar's holidays). Each working day"} earns its share in proportion to hours logged.`
                 : 'Hourly: logged (approved, billable) hours × the hourly rate. The estimated hours are a forecast only — billing and invoices always use approved hours.'}
               {' '}Nothing is billed or invoiced before the agreement start date. Changing the type or rate adds a new rate from the agreement start date (or today if none is set) — earlier billing is never rewritten.
             </p>

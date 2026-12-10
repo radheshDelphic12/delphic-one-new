@@ -7,6 +7,8 @@ const prisma = require('../../config/db');
 //                  covers it);
 //   from a vendor - reduces what we owe the vendor (on one vendor invoice when chosen: its net payable drops).
 // Numbers run per company and financial year: CN/2026-27/0001. A credit note is never deleted; it is cancelled with a reason.
+// GST and TDS are optional: the value typed is before tax, TDS is worked out on that value, and `amount` (value + GST - TDS) is what is
+// credited. An issued note can be edited; its number stays, so its date stays inside the same financial year.
 
 const round2 = (n) => Math.round(Number(n) * 100) / 100;
 const ymd = (d) => (d ? new Date(d).toISOString().slice(0, 10) : null);
@@ -18,9 +20,13 @@ const createSchema = z.object({
   invoice_id: z.string().uuid().optional(),
   issue_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use a date like 2026-12-31').optional(),
   amount: z.coerce.number().positive('Enter the amount').max(1e12),
+  gst_rate: z.coerce.number().min(0).max(100).optional(),
+  tds_rate: z.coerce.number().min(0).max(100).optional(),
   currency: z.enum(['INR', 'USD', 'AED', 'EUR', 'GBP', 'SAR']).optional(),
   reason: z.string().trim().min(3, 'Give the reason').max(1000),
 });
+// An edit sends the whole note again: no invoice_id means "no particular invoice", no rate means that tax is not considered.
+const updateSchema = createSchema.omit({ party_type: true, currency: true });
 const cancelSchema = z.object({ reason: z.string().trim().min(3, 'Give a reason').max(500) });
 const listSchema = z.object({ party_type: z.enum(['client', 'vendor']).optional(), status: z.enum(['issued', 'cancelled']).optional(), account_id: z.string().uuid().optional() });
 
@@ -41,6 +47,16 @@ async function nextNumber(tx, orgId, issueDate) {
   const seq = last ? Number(last.number.slice(prefix.length)) + 1 : 1;
   return `${prefix}${String(seq).padStart(4, '0')}`;
 }
+
+/** The value before tax with the optional GST and TDS on it; `amount` is the net that gets credited. */
+function figures(input) {
+  const base = round2(input.amount);
+  const gst = round2((base * (input.gst_rate || 0)) / 100);
+  const tds = round2((base * (input.tds_rate || 0)) / 100);
+  return { base_amount: base, gst_rate: input.gst_rate || null, gst_amount: gst, tds_rate: input.tds_rate || null, tds_amount: tds, amount: round2(base + gst - tds) };
+}
+
+const accountFor = (orgId, partyType, id) => prisma.account.findFirst({ where: { id, org_id: orgId, type: partyType === 'client' ? 'client' : 'vendor' }, select: { id: true, name: true, project_name: true } });
 
 /** The invoice a credit note is written against, with what is still open on it. */
 async function invoiceFor(orgId, partyType, accountId, invoiceId) {
@@ -64,8 +80,11 @@ async function invoiceFor(orgId, partyType, accountId, invoiceId) {
   return { invoice: inv, kind: 'vendor_invoice', currency: inv.currency, open: round2(net - credited) };
 }
 
-/** A client invoice is paid when payments + credit notes cover it; back to sent when a cancelled credit note re-opens it. */
-async function settleClientInvoice(orgId, invoiceId) {
+/**
+ * A client invoice is paid when payments + credit notes cover it, and goes back to sent when cancelling or editing a credit note leaves it
+ * short. `creditedBefore` is the credit it had before that change: an invoice those records did not cover (marked paid by hand) stays paid.
+ */
+async function settleClientInvoice(orgId, invoiceId, creditedBefore = 0) {
   const inv = await prisma.clientInvoice.findFirst({ where: { id: invoiceId, org_id: orgId } });
   if (!inv || !['sent', 'paid'].includes(inv.status)) return;
   const payments = require('../payments/payments.service');
@@ -73,36 +92,71 @@ async function settleClientInvoice(orgId, invoiceId) {
   const paid = Number((await payments.totals(prisma, orgId, 'client_invoice', [inv.id])).get(inv.id).paid);
   const credited = await creditedOf(orgId, 'client_invoice', inv.id);
   if (inv.status === 'sent' && paid + credited >= due - 0.005) await prisma.clientInvoice.update({ where: { id: inv.id }, data: { status: 'paid', paid_at: new Date() } });
-  else if (inv.status === 'paid' && paid + credited < due - 0.005 && credited + paid > 0) await prisma.clientInvoice.update({ where: { id: inv.id }, data: { status: 'sent', paid_at: null } });
+  else if (inv.status === 'paid' && paid + credited < due - 0.005 && paid + creditedBefore >= due - 0.005) await prisma.clientInvoice.update({ where: { id: inv.id }, data: { status: 'sent', paid_at: null } });
 }
 
 async function create(orgId, user, input) {
-  const account = await prisma.account.findFirst({ where: { id: input.account_id, org_id: orgId, type: input.party_type === 'client' ? 'client' : 'vendor' }, select: { id: true, name: true, project_name: true } });
+  const account = await accountFor(orgId, input.party_type, input.account_id);
   if (!account) return { error: 'account_not_found' };
+  const tax = figures(input);
+  if (!(tax.amount > 0)) return { error: 'nothing_credited' };
   const found = await invoiceFor(orgId, input.party_type, input.account_id, input.invoice_id);
   if (found.error) return found;
-  if (found.invoice && input.amount > found.open + 0.005) return { error: 'more_than_open', open: found.open, currency: found.currency };
+  if (found.invoice && tax.amount > found.open + 0.005) return { error: 'more_than_open', open: found.open, currency: found.currency };
   const issueDate = new Date(`${input.issue_date || new Date().toISOString().slice(0, 10)}T00:00:00Z`);
   const note = await prisma.$transaction(async (tx) => {
     const number = await nextNumber(tx, orgId, issueDate);
     return tx.creditNote.create({
       data: {
         org_id: orgId, number, party_type: input.party_type, account_id: account.id, invoice_kind: found.kind || null, invoice_id: found.invoice?.id || null,
-        issue_date: issueDate, amount: input.amount, currency: found.currency || input.currency || 'INR', reason: input.reason, created_by: user.id,
+        issue_date: issueDate, ...tax, currency: found.currency || input.currency || 'INR', reason: input.reason, created_by: user.id,
       },
     });
   });
   if (found.kind === 'client_invoice') await settleClientInvoice(orgId, found.invoice.id);
-  await prisma.auditLog.create({ data: { org_id: orgId, actor_id: user.id, action: 'credit_note_issue', entity_type: 'credit_note', entity_id: note.id, reason: `${note.number} ${input.party_type} ${account.name}: ${note.currency} ${input.amount} - ${input.reason}` } }).catch(() => null);
+  await prisma.auditLog.create({ data: { org_id: orgId, actor_id: user.id, action: 'credit_note_issue', entity_type: 'credit_note', entity_id: note.id, reason: `${note.number} ${input.party_type} ${account.name}: ${note.currency} ${tax.amount} - ${input.reason}` } }).catch(() => null);
   return { note: (await shape(orgId, [note]))[0] };
+}
+
+async function update(orgId, user, id, input) {
+  const note = await prisma.creditNote.findFirst({ where: { id, org_id: orgId } });
+  if (!note) return { error: 'not_found' };
+  if (note.status === 'cancelled') return { error: 'cancelled_note' };
+  const issueDate = input.issue_date ? new Date(`${input.issue_date}T00:00:00Z`) : note.issue_date;
+  if (fyOf(issueDate) !== fyOf(note.issue_date)) return { error: 'other_financial_year' };
+  const account = await accountFor(orgId, note.party_type, input.account_id);
+  if (!account) return { error: 'account_not_found' };
+  const tax = figures(input);
+  if (!(tax.amount > 0)) return { error: 'nothing_credited' };
+
+  const invoiceId = input.invoice_id || null;
+  const sameInvoice = invoiceId === note.invoice_id;
+  let link = { invoice_kind: note.invoice_kind, invoice_id: note.invoice_id, currency: note.currency };
+  // Changing only the date or the reason needs no check against the invoice (it may have been cancelled or settled since).
+  if (!sameInvoice || account.id !== note.account_id || tax.amount !== Number(note.amount)) {
+    const found = await invoiceFor(orgId, note.party_type, account.id, invoiceId);
+    if (found.error) return found;
+    // what this note already credits on the invoice is open to it again
+    const open = found.invoice ? round2(found.open + (sameInvoice ? Number(note.amount) : 0)) : 0;
+    if (found.invoice && tax.amount > open + 0.005) return { error: 'more_than_open', open, currency: found.currency };
+    link = { invoice_kind: found.kind || null, invoice_id: found.invoice?.id || null, currency: found.currency || note.currency };
+  }
+
+  const touched = [...new Set([note.invoice_kind === 'client_invoice' ? note.invoice_id : null, link.invoice_kind === 'client_invoice' ? link.invoice_id : null].filter(Boolean))];
+  const before = await creditedByInvoice(orgId, 'client_invoice', touched);
+  const row = await prisma.creditNote.update({ where: { id }, data: { account_id: account.id, ...link, issue_date: issueDate, ...tax, reason: input.reason } });
+  for (const invId of touched) await settleClientInvoice(orgId, invId, before.get(invId) || 0);
+  await prisma.auditLog.create({ data: { org_id: orgId, actor_id: user.id, action: 'credit_note_edit', entity_type: 'credit_note', entity_id: id, reason: `${note.number}: ${note.currency} ${Number(note.amount)} -> ${row.currency} ${tax.amount} - ${input.reason}` } }).catch(() => null);
+  return { note: (await shape(orgId, [row]))[0] };
 }
 
 async function cancel(orgId, user, id, reason) {
   const note = await prisma.creditNote.findFirst({ where: { id, org_id: orgId } });
   if (!note) return { error: 'not_found' };
   if (note.status === 'cancelled') return { error: 'already_cancelled' };
+  const creditedBefore = note.invoice_kind === 'client_invoice' ? await creditedOf(orgId, 'client_invoice', note.invoice_id) : 0;
   const row = await prisma.creditNote.update({ where: { id }, data: { status: 'cancelled', cancel_reason: reason, cancelled_at: new Date() } });
-  if (note.invoice_kind === 'client_invoice') await settleClientInvoice(orgId, note.invoice_id);
+  if (note.invoice_kind === 'client_invoice') await settleClientInvoice(orgId, note.invoice_id, creditedBefore);
   await prisma.auditLog.create({ data: { org_id: orgId, actor_id: user.id, action: 'credit_note_cancel', entity_type: 'credit_note', entity_id: id, reason: `${note.number}: ${reason}` } }).catch(() => null);
   return { note: (await shape(orgId, [row]))[0] };
 }
@@ -120,7 +174,7 @@ async function shape(orgId, rows) {
   return rows.map((r) => ({
     id: r.id, number: r.number, party_type: r.party_type, account: { id: r.account_id, name: accName.get(r.account_id) || 'Account' },
     invoice: r.invoice_id ? { id: r.invoice_id, kind: r.invoice_kind, number: invNo.get(r.invoice_id) || null } : null,
-    issue_date: ymd(r.issue_date), amount: Number(r.amount), currency: r.currency, reason: r.reason, status: r.status, cancel_reason: r.cancel_reason, cancelled_at: r.cancelled_at, created_at: r.created_at,
+    issue_date: ymd(r.issue_date), amount: Number(r.amount), base_amount: Number(r.base_amount ?? r.amount), gst_rate: r.gst_rate === null ? null : Number(r.gst_rate), gst_amount: Number(r.gst_amount), tds_rate: r.tds_rate === null ? null : Number(r.tds_rate), tds_amount: Number(r.tds_amount), currency: r.currency, reason: r.reason, status: r.status, cancel_reason: r.cancel_reason, cancelled_at: r.cancelled_at, created_at: r.created_at,
   }));
 }
 
@@ -147,7 +201,13 @@ async function pdf(orgId, id) {
     line('Date', v.issue_date);
     line(v.party_type === 'client' ? 'Client' : 'Vendor', v.account.name);
     if (v.invoice) line('Against invoice', v.invoice.number || v.invoice.id);
-    line('Amount', `${v.currency} ${v.amount.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`);
+    const figure = (n) => `${v.currency} ${n.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+    if (v.gst_amount || v.tds_amount) {
+      line('Value before tax', figure(v.base_amount));
+      if (v.gst_amount) line(`GST @ ${v.gst_rate}%`, figure(v.gst_amount));
+      if (v.tds_amount) line(`Less TDS @ ${v.tds_rate}%`, figure(v.tds_amount));
+      line('Net credit amount', figure(v.amount));
+    } else line('Amount', figure(v.amount));
     doc.moveDown(0.6).fillColor('#64748b').text('Reason').fillColor('#0f172a').text(v.reason, { width: 480 });
     if (v.status === 'cancelled') doc.moveDown(1).fillColor('#b91c1c').font('Helvetica-Bold').text(`CANCELLED: ${v.cancel_reason || ''}`);
     doc.end();
@@ -155,4 +215,4 @@ async function pdf(orgId, id) {
   return { buffer: buf, filename: `credit-note-${v.number.replace(/\//g, '-')}.pdf` };
 }
 
-module.exports = { createSchema, cancelSchema, listSchema, create, cancel, list, pdf, creditedByInvoice, creditedOf };
+module.exports = { createSchema, updateSchema, cancelSchema, listSchema, create, update, cancel, list, pdf, creditedByInvoice, creditedOf };
