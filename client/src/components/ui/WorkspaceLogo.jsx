@@ -32,7 +32,7 @@ export default function WorkspaceLogo({ name, logoUrl, size = 'md', className = 
   return (
     <span
       className={`inline-flex shrink-0 items-center justify-center overflow-hidden font-semibold text-white ${box} ${
-        showImage ? 'bg-white p-1 ring-1 ring-black/5' : tintFor(name)
+        showImage ? 'bg-[#fff] p-1 ring-1 ring-black/5' : tintFor(name)
       } ${className}`}
       aria-hidden="true"
     >

@@ -1,3 +1,5 @@
+import { darkColors, darkTheme } from './tailwind.dark.js';
+
 /** @type {import('tailwindcss').Config} */
 export default {
   content: ['./index.html', './src/**/*.{js,jsx}'],
@@ -7,6 +9,7 @@ export default {
   darkMode: ['selector', '.auth-dark'],
   theme: {
     extend: {
+      ...darkColors,
       colors: {
         primary: {
           50: 'rgb(var(--p-50) / <alpha-value>)',
@@ -90,5 +93,5 @@ export default {
       },
     },
   },
-  plugins: [],
+  plugins: [darkTheme],
 };

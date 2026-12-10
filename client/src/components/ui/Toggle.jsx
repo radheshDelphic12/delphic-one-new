@@ -50,7 +50,7 @@ export default function Toggle({
           className={`${dims.track} rounded-full bg-tertiary-200 transition-colors peer-checked:bg-primary-600 peer-focus-visible:ring-2 peer-focus-visible:ring-primary-300`}
         />
         <span
-          className={`pointer-events-none absolute left-0.5 ${dims.knob} rounded-full bg-white shadow transition-transform`}
+          className={`pointer-events-none absolute left-0.5 ${dims.knob} rounded-full bg-[#fff] shadow transition-transform`}
         />
       </span>
       {showLabel && label && <span className="text-sm text-tertiary-700">{label}</span>}

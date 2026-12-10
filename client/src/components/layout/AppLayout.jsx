@@ -15,6 +15,7 @@ import useSignDocuments from '../../pages/documents/useSignDocuments.js';
 import { usePlatformAccess, useLockedMenu } from '../../lib/platform/usePlatformAccess.js';
 import Avatar from '../ui/Avatar.jsx';
 import NotificationBell from '../notifications/NotificationBell.jsx';
+import ThemeSwitch from './ThemeSwitch.jsx';
 import { headerSubtitleForPath, headerTitleForPath } from './headerTitle.js';
 import { DB_SNAPSHOTS_NAV_ITEM, NAV_ITEMS, navSectionOf } from './navItems.js';
 import { useSpeakUpSummary } from '../../pages/speakup/speakUp.js';
@@ -661,6 +662,7 @@ export default function AppLayout() {
                 </div>
               </div>
               <div className="flex shrink-0 items-center gap-1">
+                {user?.active_org?.is_master_workspace && !isGroupPath && <ThemeSwitch />}
                 <NotificationBell />
               </div>
             </div>

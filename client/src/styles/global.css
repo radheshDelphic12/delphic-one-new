@@ -555,3 +555,63 @@ main tbody tr { transition: background-color 0.15s ease; }
 @media (max-width: 639px) {
   body.has-hub-dock main { padding-bottom: 4.5rem; }
 }
+
+/* ---- Dark theme (Delphic Global): the few colours written by hand. Palette colours are handled in tailwind.dark.js. ---- */
+@media screen {
+  /* zero specificity, so a field with its own background class keeps it */
+  :where(html.app-dark) :where(input:not([type='checkbox'], [type='radio'], [type='range'], [type='color']), select, textarea) { background-color: rgb(var(--color-surface)); }
+
+  /* faint white overlays sit on coloured banners: they stay white */
+  html.app-dark .bg-white\/5 { background-color: rgb(255 255 255 / 0.05); }
+  html.app-dark .bg-white\/10, html.app-dark .hover\:bg-white\/10:hover { background-color: rgb(255 255 255 / 0.1); }
+  html.app-dark .bg-white\/15, html.app-dark .hover\:bg-white\/15:hover { background-color: rgb(255 255 255 / 0.15); }
+  html.app-dark .bg-white\/20, html.app-dark .hover\:bg-white\/20:hover { background-color: rgb(255 255 255 / 0.2); }
+
+  /* pale and deep brand shades written as hex on some list pages and the dashboard */
+  html.app-dark .bg-\[\#F9FAFB\] { background-color: rgb(44 50 60); }
+  html.app-dark .bg-\[\#EEF5FC\],
+  html.app-dark .bg-\[\#EAF2FC\],
+  html.app-dark .bg-\[\#EFF6FF\],
+  html.app-dark .hover\:bg-\[\#EEF5FC\]:hover,
+  html.app-dark .hover\:bg-\[\#EAF2FC\]:hover { background-color: rgb(43 55 71); }
+  html.app-dark .hover\:bg-\[\#D8E8F6\]:hover { background-color: rgb(48 65 86); }
+  html.app-dark .bg-\[\#ECFDF5\] { background-color: rgb(37 58 58); }
+  html.app-dark .bg-\[\#ECFEFF\] { background-color: rgb(37 58 68); }
+  html.app-dark .bg-\[\#F5F3FF\] { background-color: rgb(50 48 70); }
+  html.app-dark .bg-\[\#FEF2F2\] { background-color: rgb(59 44 51); }
+  html.app-dark .bg-\[\#FFFBEB\] { background-color: rgb(60 54 44); }
+  html.app-dark .text-\[\#105AA9\],
+  html.app-dark .text-\[\#0048A8\],
+  html.app-dark .text-\[\#06306F\],
+  html.app-dark .hover\:text-\[\#0048A8\]:hover { color: rgb(var(--p-300)); }
+
+  /* calm surfaces: no coloured glow, neutral shadows, and the open menu item as a soft pill instead of a bright block */
+  html.app-dark .dashboard-canvas-glow { background-image: none; }
+  html.app-dark .shadow-card { box-shadow: 0 1px 2px rgb(0 0 0 / 0.18); }
+  html.app-dark .shadow-cardHover:hover, html.app-dark .hover\:shadow-cardHover:hover { box-shadow: 0 4px 14px rgb(0 0 0 / 0.24); }
+  html.app-dark nav a.from-primary-600 {
+    background-image: none;
+    background-color: rgb(74 139 201 / 0.18);
+    color: rgb(var(--p-100));
+    box-shadow: inset 3px 0 0 rgb(var(--p-400));
+  }
+  html.app-dark nav a.from-primary-600 * { color: rgb(var(--p-200)); }
+  html.app-dark nav a.from-primary-600 span.rounded-full, html.app-dark nav a.from-primary-600 span.rounded-lg { background-color: transparent; }
+  html.app-dark input[type='checkbox'], html.app-dark input[type='radio'] { accent-color: rgb(var(--p-400)); }
+
+  /* charts (Recharts writes its grid and tooltip colours inline) */
+  html.app-dark .recharts-cartesian-grid line,
+  html.app-dark .recharts-polar-grid * { stroke: rgb(var(--color-border)); }
+  html.app-dark .recharts-default-tooltip { background-color: rgb(var(--color-surface)) !important; border-color: rgb(var(--color-border)) !important; }
+  html.app-dark .recharts-cartesian-axis-tick-value { fill: rgb(var(--color-text-muted)); }
+  html.app-dark .recharts-bar-rectangle { opacity: 0.85; }
+  html.app-dark .recharts-tooltip-cursor { fill: rgb(255 255 255 / 0.05); }
+
+  html.app-dark .policy-content { color: rgb(var(--color-text)); }
+  html.app-dark .policy-content a { color: #93c5fd; }
+  html.app-dark .policy-content blockquote { color: rgb(var(--color-text-muted)); }
+  html.app-dark .org-tree li::before,
+  html.app-dark .org-tree li::after,
+  html.app-dark .org-tree ul::before { border-color: #46536a; }
+  html.app-dark main .overflow-x-auto.bg-white { background-image: none; }
+}
