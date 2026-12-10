@@ -66,6 +66,8 @@ function TileMap({ points: rawPoints, onPick, picked }) {
   const [full, setFull] = useState(false); // expanded to the whole screen
   const [hover, setHover] = useState(null); // { p, x, y }: the point under the mouse, for its description card
   const drag = useRef(null);
+  const fingers = useRef(new Map()); // pointers on the map now: two of them make a pinch
+  const pinch = useRef(0); // the distance between the two fingers at the last zoom step
   const wheelAcc = useRef(0);
   // the box's real size (it changes when the window does or when the map goes full screen)
   useEffect(() => {
@@ -156,22 +158,54 @@ function TileMap({ points: rawPoints, onPick, picked }) {
           onMouseLeave={() => setHover(null)}
           onFocus={() => setHover({ p, x, y })}
           onBlur={() => setHover(null)}
-          className={`absolute -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white shadow ${on ? 'h-5 w-5 ring-2 ring-tertiary-900' : 'h-3.5 w-3.5'}`}
+          className={`absolute min-h-0 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white shadow after:absolute after:-inset-3 after:content-[''] ${on ? 'h-5 w-5 ring-2 ring-tertiary-900' : 'h-3.5 w-3.5'}`}
           style={{ left: x, top: y, background: KINDS[p.kind]?.[1] || '#64748B' }}
         />,
       );
     }
   }
   const stop = (e) => e.stopPropagation();
+  const spread = () => { const [a, b] = [...fingers.current.values()]; return Math.hypot(a.x - b.x, a.y - b.y); };
+  const startDrag = (at) => { drag.current = view ? { x: at.x, y: at.y, cx: view.cx, cy: view.cy } : null; };
+  const down = (e) => {
+    if (!view) return;
+    setHover(null); // the card belongs to where the point was
+    fingers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    e.currentTarget.setPointerCapture?.(e.pointerId);
+    if (fingers.current.size === 1) { startDrag({ x: e.clientX, y: e.clientY }); return; }
+    drag.current = null;
+    pinch.current = spread();
+  };
+  const move = (e) => {
+    if (fingers.current.has(e.pointerId)) fingers.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (fingers.current.size > 1) {
+      const now = spread();
+      const ratio = now / (pinch.current || now);
+      if (ratio < 1.6 && ratio > 0.625) return; // one zoom level per clear pinch step
+      const [a, b] = [...fingers.current.values()];
+      const r = e.currentTarget.getBoundingClientRect();
+      zoomAt(ratio > 1 ? 1 : -1, (a.x + b.x) / 2 - r.left - r.width / 2, (a.y + b.y) / 2 - r.top - r.height / 2);
+      pinch.current = now;
+      return;
+    }
+    const d = drag.current;
+    if (d) setView((v) => (v ? { ...v, cx: d.cx - (e.clientX - d.x), cy: d.cy - (e.clientY - d.y) } : v));
+  };
+  const up = (e) => {
+    fingers.current.delete(e.pointerId);
+    const [left] = [...fingers.current.values()];
+    if (left) startDrag(left); // lifting one finger of a pinch carries on as a drag
+    else drag.current = null;
+  };
   return (
     <div
       ref={box}
-      className={`${full ? 'fixed inset-0 z-[70] !m-0 rounded-none' : 'relative h-[480px] rounded-2xl'} cursor-grab touch-none overflow-hidden border border-tertiary-100 bg-tertiary-50 active:cursor-grabbing`}
+      className={`${full ? 'fixed inset-0 z-[70] !m-0 rounded-none' : 'relative h-[60vh] max-h-[480px] min-h-[300px] rounded-2xl sm:h-[480px]'} cursor-grab touch-none overflow-hidden border border-tertiary-100 bg-tertiary-50 active:cursor-grabbing`}
       data-testid="group-map"
-      onPointerDown={(e) => { if (!view) return; drag.current = { x: e.clientX, y: e.clientY, cx: view.cx, cy: view.cy }; e.currentTarget.setPointerCapture?.(e.pointerId); }}
-      onPointerMove={(e) => { const d = drag.current; if (d) setView((v) => (v ? { ...v, cx: d.cx - (e.clientX - d.x), cy: d.cy - (e.clientY - d.y) } : v)); }}
-      onPointerUp={() => { drag.current = null; }}
-      onPointerCancel={() => { drag.current = null; }}
+      onPointerDown={down}
+      onPointerMove={move}
+      onPointerUp={up}
+      onPointerCancel={up}
       onDoubleClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); zoomAt(1, e.clientX - r.left - r.width / 2, e.clientY - r.top - r.height / 2); }}
     >
       {tiles}
@@ -252,7 +286,7 @@ export default function GroupMapTab() {
         <button type="button" className="ml-auto inline-flex items-center gap-1 rounded-xl border border-tertiary-200 px-3 py-1.5 text-xs text-tertiary-700" onClick={load}><RefreshCw className="h-3.5 w-3.5" />Refresh</button>
       </div>
       <MapBoundary><TileMap points={shown} picked={picked} onPick={setPicked} /></MapBoundary>
-      <p className="text-xs text-tertiary-500">Drag to move; scroll the mouse wheel, double-click or use + / - to zoom; the square button opens the map full screen (Esc to close). Updated {data.generated_at ? new Date(data.generated_at).toLocaleTimeString() : '-'}; refreshes every minute. Offices without their own point use their check-in area.</p>
+      <p className="text-xs text-tertiary-500">Drag to move; pinch with two fingers, scroll the mouse wheel, double-click or use + / - to zoom; the square button opens the map full screen (Esc to close). Updated {data.generated_at ? new Date(data.generated_at).toLocaleTimeString() : '-'}; refreshes every minute. Offices without their own point use their check-in area.</p>
       {picked && (
         <div className="rounded-2xl border border-tertiary-100 bg-white p-3 text-sm shadow-card" data-testid="map-picked">
           <div className="flex flex-wrap items-start justify-between gap-2">
