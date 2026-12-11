@@ -6,6 +6,7 @@ import { apiErrorMessage } from '../../lib/alerts/apiErrorMessage.js';
 import { confirmAction } from '../../lib/confirmAction.js';
 import useSavedState from '../../lib/useSavedState.js';
 import Modal from '../../components/ui/Modal.jsx';
+import HiringPlanTable from '../people/HiringPlanTable.jsx';
 
 const inputCls = 'mt-1 w-full rounded-xl border border-tertiary-200 px-3 py-2 text-sm';
 
@@ -116,6 +117,8 @@ export default function GroupSeatingTab() {
           <div className="mt-2 flex flex-wrap gap-1.5">{data.unseated.map((p) => <span key={p.id} className="rounded-full bg-white px-2.5 py-0.5 text-xs text-tertiary-800 shadow-sm">{p.name} · {p.company}{p.in_office_today ? ' · in today' : ''}</span>)}</div>
         </section>
       )}
+
+      <HiringPlanTable plan={data.hiring_plan} office={data.location.name} />
 
       <Modal open={adding} title={`Add desks to ${data.location.name}`} onClose={() => setAdding(false)} footer={<><button type="button" className="btn-secondary" onClick={() => setAdding(false)}>Cancel</button><button type="button" className="btn-primary" onClick={() => run(() => apiClient.post('/group-seating/seats', { location_id: data.location.id, prefix: add.prefix, count: Number(add.count), start: Number(add.start), zone: add.zone || null }), 'Desks added').then(() => setAdding(false))} data-testid="group-seating-add-save">Add</button></>}>
         <div className="grid grid-cols-2 gap-2">

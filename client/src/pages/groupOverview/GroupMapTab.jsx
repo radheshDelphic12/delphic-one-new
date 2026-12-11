@@ -11,13 +11,14 @@ const KINDS = {
   office: ['Offices', '#105AA9'],
   property: ['Properties', '#8B5CF6'],
   client: ['Client offices', '#F59E0B'],
+  vendor: ['Vendor offices', '#14B8A6'],
   project: ['Projects', '#10B981'],
   site: ['Mining sites', '#78716C'],
   outlet: ['Outlets', '#EC4899'],
   work_site: ['Work sites', '#0EA5E9'],
 };
 // one point's kind, for its hover card
-const KIND_ONE = { office: 'Office', property: 'Property', client: 'Client office', project: 'Project', site: 'Mining site', outlet: 'Outlet', work_site: 'Work site' };
+const KIND_ONE = { office: 'Office', property: 'Property', client: 'Client office', vendor: 'Vendor office', project: 'Project', site: 'Mining site', outlet: 'Outlet', work_site: 'Work site' };
 const TILE = 256;
 const MIN_ZOOM = 2;
 const MAX_ZOOM = 18;

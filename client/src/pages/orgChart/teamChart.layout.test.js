@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { layoutGroupChart } from './TeamChart.jsx';
+import { layoutGroupChart, layoutTeamChart } from './TeamChart.jsx';
 
 const person = (id, name, extra = {}) => ({ id, person: { name }, role: 'employee', team_id: null, manager_id: null, direct_reports: [], ...extra });
 const company = (name, roots, teams, adminId) => ({ org: { id: name, name, enabled_modules: [] }, headcount: roots.length, roots, teams, admins: [], company_admin_id: adminId });
@@ -35,5 +35,21 @@ describe('group org chart: company admin sits between the company and its teams'
   test('a company without an admin is unchanged (teams without a manager still float)', () => {
     const chart = layoutGroupChart([company('Foundation', [person('s', 'Sam', { team_id: 't1' })], [{ id: 't1', name: 'Programs', lead_membership_id: null, manager_membership_id: null, open_positions: 0, sort_order: 0 }], null)], 'Group Admin');
     expect(chart.floatBoxes.some((b) => b.id === 'team:t1')).toBe(true);
+  });
+});
+
+describe('team chart: Show office', () => {
+  const data = { roots: [person('a', 'Asha', { team_id: 't1', location: { name: 'Pune' } })], teams: [{ id: 't1', name: 'Eng', lead_membership_id: null, manager_membership_id: null, open_positions: 2, vacancy_offices: ['Indore', null], sort_order: 0 }] };
+
+  test('each open position keeps its office', () => {
+    const box = layoutTeamChart(data, 'Co').floatBoxes.find((b) => b.id === 'team:t1');
+    expect([box.lead, ...box.members.filter((m) => m.vacant)].map((s) => s.office)).toEqual(['Indore', null]);
+  });
+
+  test('captions make room under every circle without overlapping the team name', () => {
+    const plain = layoutTeamChart(data, 'Co').floatBoxes[0];
+    const box = layoutTeamChart(data, 'Co', { captions: true }).floatBoxes[0];
+    expect(box.height).toBe(plain.height + 56); // one row of members and the lead
+    expect(box.leadCircle.cy - 32).toBeGreaterThan(box.labelY);
   });
 });

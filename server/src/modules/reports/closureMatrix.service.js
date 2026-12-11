@@ -52,6 +52,35 @@ function monthsBetween(from, to) {
   return out;
 }
 
+/**
+ * Every closed seat of the months firstKey..lastKey (YYYY-MM), one item per seat: the one definition of a closure, shared by this matrix
+ * ("Projects won") and Reports > Closure rate so the two always agree. It follows the Monthly Performance Review: dated by the seat
+ * closing (else its joining date), read from the seats themselves, so a seat closed without a closed candidate on it counts too; an
+ * older seat still marked open that has a closed candidate counts in the month of that candidate's joining date. Months are UTC months.
+ */
+async function wonSeats(orgId, firstKey, lastKey, reqType) {
+  const [ly, lm] = lastKey.split('-').map(Number);
+  const utcRange = { gte: new Date(`${firstKey}-01T00:00:00.000Z`), lte: new Date(Date.UTC(ly, lm, 0, 23, 59, 59, 999)) };
+  const seats = await prisma.requirementSeat.findMany({
+    where: {
+      OR: [
+        { seat_status: 'closed', OR: [{ closed_at: utcRange }, { closed_at: null, joined_at: utcRange }] },
+        { seat_status: { not: 'closed' }, submissions: { some: { stage: 'closed', actual_joining_date: utcRange } } },
+      ],
+      requirement: { deleted_at: null, account: { deleted_at: null, org_id: orgId }, ...(reqType ? { req_type: reqType } : {}) },
+    },
+    select: {
+      id: true, seat_label: true, seat_status: true, closed_at: true, joined_at: true,
+      requirement: { select: { id: true, title: true, req_type: true, account_id: true, account: { select: { type: true, is_project: true } } } },
+      submissions: { where: { stage: 'closed', actual_joining_date: utcRange }, select: { actual_joining_date: true }, orderBy: { actual_joining_date: 'asc' }, take: 1 },
+    },
+  });
+  return seats
+    .map((s) => ({ seat: s, requirement: s.requirement, when: s.seat_status === 'closed' ? s.closed_at || s.joined_at : s.submissions[0]?.actual_joining_date }))
+    .filter((x) => x.requirement && x.when)
+    .map((x) => ({ ...x, month: plainMonth(x.when) }));
+}
+
 // Reads everything the matrix and its records are built from: the row owners and one event per counted item.
 async function collect(orgId, q) {
   const measure = q.kind === 'vendor' ? 'joinings' : q.measure === 'requirements' ? 'projects' : q.measure || 'projects';
@@ -83,30 +112,9 @@ async function collect(orgId, q) {
   };
 
   if (measure === 'projects' || measure === 'requirements') {
-    // "Projects won" follows the Monthly Performance Review: every seat closed counts, one per closed seat (a requirement with three
-    // seats closed in a month counts three), in the month the seat closed (else its joining date). Read from the seats themselves, so
-    // a seat closed without a closed candidate on it counts too; an older seat still marked open that has a closed candidate counts in
-    // the month of that candidate's joining date. Months are UTC months, as in that report.
-    const utcRange = { gte: new Date(`${months[0].key}-01T00:00:00.000Z`), lte: new Date(Date.UTC(ly, lm, 0, 23, 59, 59, 999)) };
-    const seats = await prisma.requirementSeat.findMany({
-      where: {
-        OR: [
-          { seat_status: 'closed', OR: [{ closed_at: utcRange }, { closed_at: null, joined_at: utcRange }] },
-          { seat_status: { not: 'closed' }, submissions: { some: { stage: 'closed', actual_joining_date: utcRange } } },
-        ],
-        requirement: { deleted_at: null, account: { deleted_at: null, org_id: orgId }, ...(q.req_type ? { req_type: q.req_type } : {}) },
-      },
-      select: {
-        id: true, seat_label: true, seat_status: true, closed_at: true, joined_at: true,
-        requirement: { select: { id: true, title: true, req_type: true, account_id: true } },
-        submissions: { where: { stage: 'closed', actual_joining_date: utcRange }, select: { actual_joining_date: true }, orderBy: { actual_joining_date: 'asc' }, take: 1 },
-      },
-    });
-    for (const s of seats) {
-      const r = s.requirement;
-      const when = s.seat_status === 'closed' ? s.closed_at || s.joined_at : s.submissions[0]?.actual_joining_date;
-      if (!r || !when) continue;
-      add(r.account_id, plainMonth(when), {
+    // "Projects won": every seat closed counts, one per closed seat (a requirement with three seats closed in a month counts three).
+    for (const { seat: s, requirement: r, when, month } of await wonSeats(orgId, months[0].key, lastKey, q.req_type)) {
+      add(r.account_id, month, {
         kind: 'requirement', id: r.id, seat_id: s.id, title: s.seat_label ? `${r.title} · ${s.seat_label}` : r.title,
         subtitle: r.req_type ? r.req_type.replace(/_/g, ' ') : null, date: plainDay(when), date_label: 'Won on', path: `/requirements/${r.id}`,
       });
@@ -161,4 +169,4 @@ async function closureRecords(orgId, input) {
   return { kind: q.kind, measure, total: picked.length, truncated: picked.length > RECORDS_LIMIT, records: picked.slice(0, RECORDS_LIMIT).map((e) => ({ ...e.record, month: e.month })), unlinked_total: unlinked.total };
 }
 
-module.exports = { closureMatrix, closureRecords, matrixSchema };
+module.exports = { closureMatrix, closureRecords, matrixSchema, wonSeats };

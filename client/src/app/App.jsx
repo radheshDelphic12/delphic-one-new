@@ -46,6 +46,7 @@ const InterviewFeedbackPage = lazyPage(() => import('../pages/interviewFeedback/
 const CareerRedirect = lazyPage(() => import('../pages/public/CareerRedirect.jsx'));
 const AssessmentTakePage = lazyPage(() => import('../pages/public/AssessmentTakePage.jsx'));
 const AiInterviewPage = lazyPage(() => import('../pages/public/AiInterviewPage.jsx'));
+const SharedRecordingPage = lazyPage(() => import('../pages/public/SharedRecordingPage.jsx'));
 const LetterSignPage = lazyPage(() => import('../pages/public/LetterSignPage.jsx'));
 const VendorPortalPage = lazyPage(() => import('../pages/vendorPortal/VendorPortalPage.jsx'));
 const LeadFormPage = lazyPage(() => import('../pages/public/LeadFormPage.jsx'));
@@ -398,6 +399,7 @@ export default function App() {
       <Route path="/assessment/:token" element={<AssessmentTakePage />} />
       <Route path="/ai-interview/:token" element={<AiInterviewPage />} />
       <Route path="/letter-sign/:token" element={<LetterSignPage />} />
+      <Route path="/ai-recording/:token" element={<SharedRecordingPage />} />
       <Route path="/careers" element={<CareerRedirect />} />
       <Route path="/careers/:slug" element={<CareerRedirect />} />
       <Route

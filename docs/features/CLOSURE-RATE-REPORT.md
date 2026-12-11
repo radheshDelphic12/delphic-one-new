@@ -5,8 +5,10 @@ month, recruiter, sales POC and BDA POC.
 
 ## How it works
 - **Reports > Closure rate** (admin, sales, BDA; a recruiter sees only the requirements they are assigned to).
-- **Rate = seats closed / total seats x 100**, per month of the requirement's **creation date** (IST). A requirement is counted in the
-  month it was created; its seats closed so far, whenever they closed, count against it. So an old month can still go up.
+- **Rate = seats closed in the month / total seats of the requirements created in the month x 100** (creation date in IST).
+- **Seats closed** is the same count as Reports > Client-wise closures (`wonSeats` in `closureMatrix.service.js`), in the month the seat
+  closed, whenever the requirement was created (changed 2026-12-11: the two reports did not match). A month can be above 100%, and shows
+  no rate when no requirement was created in it.
 - **Show by**: All requirements, Recruiter, Sales POC or BDA POC. Each row has one cell per month (rate, "x of y seats") and an
   "All months" column; the last row is the total of every requirement once.
 - **Filters**: from / to month, Recruiter, Sales POC, BDA POC, requirement type. The people lists hold everyone who appears on the

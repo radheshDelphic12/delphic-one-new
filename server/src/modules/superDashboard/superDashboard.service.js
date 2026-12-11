@@ -101,7 +101,7 @@ async function financialsRollup({ orgId, orgGroupIds, from, to, groupBy }) {
     b.headcount = row.headcount;
   }
 
-  const orgScope = orgId ? { org_id: orgId } : { org: { org_group_id: { in: orgGroupIds } } };
+  const orgScope = orgId ? { org_id: orgId } : { org: { org_group_id: { in: orgGroupIds }, deleted_at: null } };
 
   const expenses = await prisma.expenseClaim.findMany({
     where: { ...orgScope, status: { in: ['approved', 'reimbursed'] }, created_at: { gte: from, lte: to } },

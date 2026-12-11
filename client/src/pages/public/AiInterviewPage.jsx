@@ -701,7 +701,7 @@ export default function AiInterviewPage() {
             <input type="checkbox" className="mt-1" checked={recordConsent} onChange={(e) => setRecordConsent(e.target.checked)} />
             <span>
               <span className="flex items-center gap-1 font-medium"><Video className="h-4 w-4" /> I agree to be recorded{mustRecord ? ' (required)' : ''}</span>
-              <span className="block text-xs text-tertiary-500">The company records your audio and video for review. The recording is kept for {view.recording_days || 2} days and then deleted automatically. A few screenshots from it may be included in your interview report. The interview cannot be taken without it.</span>
+              <span className="block text-xs text-tertiary-500">The company records your audio and video for review. The recording is kept for {view.recording_days || 2} days and then deleted automatically. A few screenshots from it may be included in your interview report, and the company may share the recording by a link with the client you are being considered for. The interview cannot be taken without it.</span>
             </span>
           </label>
         )}

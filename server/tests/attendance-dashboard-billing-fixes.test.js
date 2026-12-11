@@ -3,6 +3,8 @@
 // duration decides Finance billing eligibility, client OT yes/no, and billing ignores attendance and cost rates.
 const { app, prisma, request, cleanDatabase, createUser, loginAs, createOrg, createOrgMembership, authed, unique } = require('./helpers');
 
+const { todayIst } = require('../src/lib/istDate');
+
 beforeEach(async () => {
   await cleanDatabase();
 });
@@ -128,9 +130,9 @@ describe('bulk delete logs', () => {
     const dev = await ctx.person('Dev', { dept: ctx.it });
     const other = await ctx.person('Other', { dept: ctx.it });
     const project = await addProject(ctx, 'Proj');
-    const entry = (membership, date, status = 'submitted') => prisma.timesheetEntry.create({ data: { org_id: ctx.org.id, org_membership_id: membership.id, account_id: project.id, date: day(date), hours: 4, status } });
-    const [e1, e2, e3, e4] = [await entry(dev.membership, '2026-09-01'), await entry(dev.membership, '2026-09-02'), await entry(dev.membership, '2026-09-03'), await entry(dev.membership, '2026-09-04')];
-    const theirs = await entry(other.membership, '2026-09-01');
+    const entry = (membership, date, status = 'submitted') => prisma.timesheetEntry.create({ data: { org_id: ctx.org.id, org_membership_id: membership.id, account_id: project.id, date: new Date(todayIst().getTime() - date * 86400000), hours: 4, status } });
+    const [e1, e2, e3, e4] = [await entry(dev.membership, 1), await entry(dev.membership, 2), await entry(dev.membership, 3), await entry(dev.membership, 4)];
+    const theirs = await entry(other.membership, 1);
     const bulk = (token, body) => authed(request(app).post(api('/timesheets/entries/bulk-delete')), token).send(body);
 
     expect((await bulk(ctx.adminToken, { ids: [e1.id, e2.id] })).status).toBe(422); // an admin must give a reason

@@ -246,7 +246,7 @@ async function rollup({ orgId, orgMembershipId, orgGroupIds, from, to, groupBy }
   const rows = await prisma.dailyEmployeeProfitability.findMany({
     where: {
       ...(orgId ? { org_id: orgId } : {}),
-      ...(orgGroupIds?.length ? { org: { org_group_id: { in: orgGroupIds } } } : {}),
+      ...(orgGroupIds?.length ? { org: { org_group_id: { in: orgGroupIds }, deleted_at: null } } : {}),
       ...(orgMembershipId ? { org_membership_id: orgMembershipId } : {}),
       date: { gte: from, lte: to },
     },

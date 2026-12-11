@@ -24,7 +24,7 @@ async function points(groupIds) {
   const orgs = await groupOrgs(groupIds);
   const orgIds = orgs.map((o) => o.id);
   const company = new Map(orgs.map((o) => [o.id, o.name]));
-  const [offices, fences, properties, accounts, sites, outlets, workSites] = await Promise.all([
+  const [offices, fences, properties, accounts, sites, outlets, workSites, partyOffices] = await Promise.all([
     prisma.location.findMany({ where: { org_id: { in: orgIds } }, select: { id: true, org_id: true, name: true, city: true, address: true, latitude: true, longitude: true } }),
     prisma.officeGeofence.findMany({ where: { org_id: { in: orgIds } }, select: { location_id: true, latitude: true, longitude: true } }),
     prisma.zxProperty.findMany({ where: { org_id: { in: orgIds }, deleted_at: null }, select: { id: true, org_id: true, code: true, name: true, city: true, address: true, status: true, latitude: true, longitude: true } }),
@@ -35,7 +35,13 @@ async function points(groupIds) {
     prisma.vtSite.findMany({ where: { org_id: { in: orgIds } }, select: { id: true, org_id: true, code: true, name: true, status: true, latitude: true, longitude: true } }),
     prisma.nxOutlet.findMany({ where: { org_id: { in: orgIds } }, select: { id: true, org_id: true, code: true, name: true, status: true, latitude: true, longitude: true } }),
     prisma.workSite.findMany({ where: { org_id: { in: orgIds } }, select: { id: true, org_id: true, name: true, city: true, latitude: true, longitude: true } }),
+    // the extra offices of clients and vendors, added on the account itself
+    prisma.accountOffice.findMany({
+      where: { latitude: { not: null }, longitude: { not: null }, account: { org_id: { in: orgIds }, deleted_at: null, is_project: false, type: { in: ['client', 'vendor'] } } },
+      select: { id: true, label: true, city: true, address: true, latitude: true, longitude: true, account: { select: { id: true, org_id: true, name: true, type: true } } },
+    }),
   ]);
+  const placedAccounts = new Set(partyOffices.map((o) => o.account.id));
   const fenceOf = new Map(fences.map((f) => [f.location_id, f]));
   const out = [];
   const missing = [];
@@ -57,8 +63,9 @@ async function points(groupIds) {
     const label = a.is_project ? `${a.project_code ? `${a.project_code} ` : ''}${a.project_name || a.name}` : a.name;
     if (has(a)) add(kind, a, { name: label, detail: [a.is_project ? a.name : null, a.location, a.stage].filter(Boolean).join(' · ') || null, editable: true });
     // only clients we work with (active) and projects are asked for; leads would flood the list
-    else if (a.is_project || a.stage === 'active') missing.push({ kind, id: a.id, name: label, company: company.get(a.org_id) || null, detail: a.location || a.billing_address || null });
+    else if (a.is_project || (a.stage === 'active' && !placedAccounts.has(a.id))) missing.push({ kind, id: a.id, name: label, company: company.get(a.org_id) || null, detail: a.location || a.billing_address || null });
   }
+  for (const o of partyOffices) add(o.account.type, { ...o, org_id: o.account.org_id }, { name: `${o.account.name} - ${o.label}`, detail: [o.city, o.address].filter(Boolean).join(' · ') || null, editable: false, account_id: o.account.id });
   for (const s of sites) if (has(s)) add('site', s, { name: `${s.code} ${s.name}`, detail: s.status, editable: false });
   for (const s of outlets) if (has(s)) add('outlet', s, { name: `${s.code} ${s.name}`, detail: s.status, editable: false });
   for (const s of workSites) if (has(s)) add('work_site', s, { name: s.name, detail: s.city || null, editable: false });

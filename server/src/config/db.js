@@ -72,6 +72,16 @@ prisma.$use(async (params, next) => {
   return next(params);
 });
 
+// A removed workspace (Org.deleted_at) drops out of every LIST of companies: the group dashboard tabs, jobs, pickers. Looking one
+// company up by id or slug still works, so restore, audit names and the unique slug check are unaffected.
+prisma.$use(async (params, next) => {
+  if (params.model === 'Org' && READ_ACTIONS.has(params.action)) {
+    params.args = params.args || {};
+    if (!mentionsDeletedAt(params.args.where)) params.args.where = { ...(params.args.where || {}), deleted_at: null };
+  }
+  return next(params);
+});
+
 // --- Group-wide change log (Phase 3): who changed what, old -> new, see config/changeCapture.js ---
 require('./recycleBin').attach(prisma);
 require('./changeCapture').attach(prisma);

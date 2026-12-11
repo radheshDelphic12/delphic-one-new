@@ -49,6 +49,7 @@ const MAX_CHUNK_BYTES = 12 * 1024 * 1024;
 const SETTING_KEYS = Object.keys(DEFAULTS);
 
 const attemptLink = (token) => `${env.corsOrigin.replace(/\/$/, '')}/ai-interview/${token}`;
+const shareLink = (token) => `${env.corsOrigin.replace(/\/$/, '')}/ai-recording/${token}`;
 const isLive = (a) => !a.deleted_at && !a.superseded_at;
 const adminOf = (user) => user?.role === 'admin' || Boolean(user?.is_superadmin);
 // The recording is for admins, the people an admin named in the settings (all recordings), and the team member who sent that candidate's link.
@@ -138,6 +139,7 @@ function toTeamView(a, names = new Map(), user = null, seesAll = false) {
     auto_reject_note: a.auto_reject_note,
     recording_expires_at: a.recording_expires_at,
     recording_deleted: Boolean(a.recording_deleted_at),
+    recording_share_link: seeRecording && a.recording_share_token && !a.recording_deleted_at ? shareLink(a.recording_share_token) : null,
     link: a.status === 'invited' || a.status === 'started' ? (a.superseded_at ? null : attemptLink(a.token)) : null,
   };
 }
@@ -345,7 +347,7 @@ async function remove(id, { reason }, user) {
   if (!a) return { error: 'not_found' };
   await removeRecordingFiles(a);
   await prisma.$transaction(async (tx) => {
-    await tx.aiInterview.update({ where: { id }, data: { deleted_at: new Date(), deleted_by: user.id, recording_path: null, recording_files: [], recording_deleted_at: filesOf(a).length ? new Date() : a.recording_deleted_at } });
+    await tx.aiInterview.update({ where: { id }, data: { deleted_at: new Date(), deleted_by: user.id, recording_share_token: null, recording_path: null, recording_files: [], recording_deleted_at: filesOf(a).length ? new Date() : a.recording_deleted_at } });
     await audit(tx, user, 'delete_ai_interview', a, reason || 'Deleted by admin');
   });
   return { deleted: true };
@@ -835,6 +837,11 @@ async function recordingFor(id, part = 0, user = null) {
   if (!a) return { error: 'not_found' };
   if (!canSeeRecording(a, user, await seesAllRecordings(user))) return { error: 'recording_forbidden' };
   if (a.recording_deleted_at) return { error: 'recording_expired' };
+  return storedPart(a, part);
+}
+
+/** One stored part: the file on this server, or a short-lived link to it on SharePoint. */
+async function storedPart(a, part) {
   const entry = filesOf(a)[part];
   if (!entry) return { error: 'no_recording' };
   const label = a.candidate_name.replace(/[^a-z0-9]+/gi, '-');
@@ -884,6 +891,63 @@ async function recordingForStream(id, part, exp, sig) {
   return { file, mime: entry.mime || 'video/webm', name: `ai-interview-${label}${filesOf(a).length > 1 ? `-part${part + 1}` : ''}.${entry.name.split('.').pop()}` };
 }
 
+// ---- public sharing of a recording ----
+// Whoever may watch a recording may make a link that plays it without a login (for the client the candidate is put forward to). The
+// link shows the candidate's name and the video only - no scores, transcript or contact details - and stops working when it is
+// withdrawn or the recording is deleted after its retention days.
+async function recordingToShare(id, user) {
+  const a = await prisma.aiInterview.findFirst({ where: { id, deleted_at: null } });
+  if (!a) return { error: 'not_found' };
+  if (!canSeeRecording(a, user, await seesAllRecordings(user))) return { error: 'recording_forbidden' };
+  return { a };
+}
+
+async function shareRecording(id, user) {
+  const r = await recordingToShare(id, user);
+  if (r.error) return r;
+  const { a } = r;
+  if (a.recording_deleted_at) return { error: 'recording_expired' };
+  if (!filesOf(a).length) return { error: 'no_recording' };
+  if (a.recording_share_token) return { link: shareLink(a.recording_share_token), expires_at: a.recording_expires_at };
+  const token = crypto.randomBytes(24).toString('hex');
+  await prisma.$transaction(async (tx) => {
+    await tx.aiInterview.update({ where: { id }, data: { recording_share_token: token, recording_shared_by: user.id, recording_shared_at: new Date() } });
+    await audit(tx, user, 'share_ai_interview_recording', a, 'Public link to the recording created');
+  });
+  return { link: shareLink(token), expires_at: a.recording_expires_at };
+}
+
+async function unshareRecording(id, user) {
+  const r = await recordingToShare(id, user);
+  if (r.error) return r;
+  if (r.a.recording_share_token) {
+    await prisma.$transaction(async (tx) => {
+      await tx.aiInterview.update({ where: { id }, data: { recording_share_token: null, recording_shared_by: null, recording_shared_at: null } });
+      await audit(tx, user, 'unshare_ai_interview_recording', r.a, 'Public link to the recording withdrawn');
+    });
+  }
+  return { shared: false };
+}
+
+async function sharedRow(token) {
+  if (!/^[a-f0-9]{48}$/.test(String(token))) return { error: 'share_gone' };
+  const a = await prisma.aiInterview.findFirst({ where: { recording_share_token: token, deleted_at: null } });
+  if (!a || a.recording_deleted_at || !filesOf(a).length || (a.recording_expires_at && a.recording_expires_at < new Date())) return { error: 'share_gone' };
+  return { a };
+}
+
+async function sharedRecording(token) {
+  const r = await sharedRow(token);
+  if (r.error) return r;
+  return { view: { candidate_name: r.a.candidate_name, expires_at: r.a.recording_expires_at, parts: filesOf(r.a).map((p) => ({ bytes: p.bytes })) } };
+}
+
+async function sharedRecordingFile(token, part) {
+  const r = await sharedRow(token);
+  if (r.error) return r;
+  return storedPart(r.a, part);
+}
+
 // Deletes the local file and, when it was moved there, the SharePoint copy. True only when nothing is left behind.
 async function removeRecordingFiles(a) {
   let clean = true;
@@ -907,7 +971,7 @@ async function purgeExpiredRecordings(now = new Date()) {
   let purged = 0;
   for (const a of due) {
     if (!(await removeRecordingFiles(a))) continue;
-    await prisma.aiInterview.update({ where: { id: a.id }, data: { recording_path: null, recording_files: [], recording_deleted_at: now } });
+    await prisma.aiInterview.update({ where: { id: a.id }, data: { recording_share_token: null, recording_path: null, recording_files: [], recording_deleted_at: now } });
     purged += 1;
   }
   return { purged };
@@ -1059,5 +1123,5 @@ module.exports = {
   OUTCOMES, DEFAULTS, getSettings, updateSettings,
   invite, resend, recordEvent, list, review, reportPdf, override, remove, setRequirementSwitch, analytics, report, REPORT_STATUSES, REPORT_OUTCOMES, REPORT_SUBMISSION_STAGES,
   openForCandidate, startForCandidate, answerForCandidate,
-  saveRecordingChunk, recordingFor, recordingLink, recordingForStream, purgeExpiredRecordings, moveRecordingsToSharePoint, sweepSharePointRecordings, diskStatus, MAX_RECORDING_DAYS,
+  saveRecordingChunk, shareRecording, unshareRecording, sharedRecording, sharedRecordingFile, recordingFor, recordingLink, recordingForStream, purgeExpiredRecordings, moveRecordingsToSharePoint, sweepSharePointRecordings, diskStatus, MAX_RECORDING_DAYS,
 };

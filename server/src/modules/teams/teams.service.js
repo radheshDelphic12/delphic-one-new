@@ -11,6 +11,7 @@ const SELECT = {
   manager_membership_id: true,
   manager: { select: { id: true, person: { select: { id: true, name: true } } } },
   open_positions: true,
+  office_openings: { select: { location_id: true, positions: true, location: { select: { name: true } } } },
   sort_order: true,
   projects_per_resource: true,
   created_at: true,
@@ -18,9 +19,10 @@ const SELECT = {
   _count: { select: { members: true } },
 };
 
-function serialize({ _count, ...team }) {
+function serialize({ _count, office_openings: openings, ...team }) {
   return {
     ...team,
+    office_openings: openings.map((o) => ({ location_id: o.location_id, location_name: o.location.name, positions: o.positions })).sort((a, b) => a.location_name.localeCompare(b.location_name)),
     projects_per_resource: team.projects_per_resource !== null && team.projects_per_resource !== undefined ? Number(team.projects_per_resource) : null,
     member_count: _count.members,
   };
@@ -53,6 +55,15 @@ async function checkRefs(orgId, { department_id, lead_membership_id, manager_mem
   return null;
 }
 
+// The offices must be this company's, and the split cannot add up to more than the team's open positions.
+async function checkOpenings(orgId, openings, total) {
+  const ids = openings.map((o) => o.location_id);
+  if (ids.length && (await prisma.location.count({ where: { id: { in: ids }, org_id: orgId } })) !== ids.length) return 'location_not_found';
+  return openings.reduce((sum, o) => sum + o.positions, 0) > total ? 'openings_over_total' : null;
+}
+
+const openingRows = (openings) => openings.filter((o) => o.positions > 0).map(({ location_id, positions }) => ({ location_id, positions }));
+
 async function list(orgId) {
   const rows = await prisma.team.findMany({ where: { org_id: orgId }, select: SELECT, orderBy: [{ sort_order: 'asc' }, { name: 'asc' }] });
   return rows.map(serialize);
@@ -63,6 +74,8 @@ async function create(orgId, body, actorUserId = null) {
   if (existing) return { error: 'name_taken' };
   const refError = await checkRefs(orgId, body);
   if (refError) return { error: refError };
+  const openingError = await checkOpenings(orgId, body.office_openings || [], body.open_positions ?? 0);
+  if (openingError) return { error: openingError };
   const team = await prisma.team.create({
     data: {
       org_id: orgId,
@@ -71,6 +84,7 @@ async function create(orgId, body, actorUserId = null) {
       lead_membership_id: body.lead_membership_id || null,
       manager_membership_id: body.manager_membership_id || null,
       open_positions: body.open_positions ?? 0,
+      office_openings: { create: openingRows(body.office_openings || []) },
       sort_order: body.sort_order ?? 0,
       projects_per_resource: body.projects_per_resource ?? null,
     },
@@ -81,7 +95,7 @@ async function create(orgId, body, actorUserId = null) {
 }
 
 async function update(orgId, id, patch, actorUserId = null) {
-  const existing = await prisma.team.findFirst({ where: { id, org_id: orgId } });
+  const existing = await prisma.team.findFirst({ where: { id, org_id: orgId }, include: { office_openings: { select: { location_id: true, positions: true } } } });
   if (!existing) return { error: 'not_found' };
   if (patch.name) {
     const clash = await prisma.team.findFirst({ where: { org_id: orgId, name: patch.name, NOT: { id } } });
@@ -89,7 +103,15 @@ async function update(orgId, id, patch, actorUserId = null) {
   }
   const refError = await checkRefs(orgId, patch);
   if (refError) return { error: refError };
-  await prisma.team.update({ where: { id }, data: patch });
+  const { office_openings: openings, ...data } = patch;
+  if (openings !== undefined || data.open_positions !== undefined) {
+    const openingError = await checkOpenings(orgId, openings ?? existing.office_openings, data.open_positions ?? existing.open_positions);
+    if (openingError) return { error: openingError };
+  }
+  await prisma.team.update({
+    where: { id },
+    data: { ...data, ...(openings === undefined ? {} : { office_openings: { deleteMany: {}, create: openingRows(openings) } }) },
+  });
   if (patch.lead_membership_id) await joinLeadToTeam(orgId, id, patch.lead_membership_id, actorUserId);
   return { team: serialize(await prisma.team.findUnique({ where: { id }, select: SELECT })) };
 }

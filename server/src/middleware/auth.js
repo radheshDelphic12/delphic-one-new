@@ -28,11 +28,11 @@ async function resolveOrgContext(user, orgId) {
     select: {
       id: true, role: true, employment_status: true, worker_type: true, is_leave_manager: true,
       custom_role: { select: { id: true, name: true, base_role: true, permissions: true } },
-      org: { select: { access_mode: true } },
+      org: { select: { access_mode: true, deleted_at: true } },
       person: { select: { is_superadmin: true, is_group_superadmin: true } },
     },
   });
-  if (!membership || !isWorking(membership.employment_status)) return null;
+  if (!membership || !isWorking(membership.employment_status) || membership.org?.deleted_at) return null;
   // A contractor is always self-service, whatever role is on the row.
   const isContractor = membership.worker_type === 'contractor';
   // A company on the permission model: default basic access + permission set + grants (lib/access). Everyone else is as before.

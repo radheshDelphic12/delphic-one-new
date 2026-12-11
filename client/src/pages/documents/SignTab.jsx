@@ -13,6 +13,7 @@ import Pill from '../../components/ui/Pill.jsx';
 import EmptyState from '../../components/ui/EmptyState.jsx';
 import SearchableSelect from '../../components/ui/SearchableSelect.jsx';
 import SignaturePad from './SignaturePad.jsx';
+import { isRequestId, withoutRequestId } from './signLinks.js';
 
 const SigningStudio = lazy(() => import('./SigningStudio.jsx'));
 const FieldPlacer = lazy(() => import('./FieldPlacer.jsx'));
@@ -305,10 +306,11 @@ export default function SignTab() {
   // the link in the email opens that document straight away when it is this person's turn
   useEffect(() => {
     const id = params.get('doc');
-    if (!id || !toSign || !signature) return;
+    // only a document id: `doc` also names the open tab of People > Documents, and removing that sent the page back to "On file"
+    if (!isRequestId(id) || !toSign || !signature) return;
     const r = toSign.find((x) => x.id === id);
     if (r && !r.letter_id) setStudio(r);
-    setParams((cur) => { const next = new URLSearchParams(cur); next.delete('doc'); return next; }, { replace: true });
+    setParams(withoutRequestId, { replace: true });
   }, [toSign, signature]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const dl = (path, name) => downloadAuthenticatedFile(`${API}${path}`, name).catch((e) => pushError(apiErrorMessage(e, 'Could not download'), 'Download failed'));

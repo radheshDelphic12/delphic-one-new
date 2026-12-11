@@ -3,6 +3,8 @@
 // logged hours (visibility only). Design: docs/features/CLIENT-PROJECT-TIMESHEET.md
 const { app, prisma, request, cleanDatabase, createUser, loginAs, createOrg, createOrgMembership, authed } = require('./helpers');
 
+const { dayKeyIst } = require('../src/lib/istDate');
+
 beforeEach(async () => {
   await cleanDatabase();
 });
@@ -12,6 +14,7 @@ afterAll(async () => {
 });
 
 const DAY = '2026-07-01';
+const TODAY = dayKeyIst(new Date()); // an own edit is allowed only on a recent date
 
 async function seed() {
   const org = await createOrg();
@@ -32,7 +35,7 @@ async function seed() {
 const assign = (ctx, account, person, extra = {}) =>
   prisma.projectMemberAssignment.create({ data: { org_id: ctx.org.id, account_id: account.id, org_membership_id: person.membership.id, created_by: ctx.adminUser.id, ...extra } });
 const log = (person, account, hours, extra = {}) => authed(request(app).post('/api/v1/timesheets/entries'), person.token).send({ date: DAY, account_id: account.id, hours, ...extra });
-const dayOf = (person, account) => authed(request(app).get('/api/v1/timesheets/project-day'), person.token).query({ account_id: account.id, date: DAY });
+const dayOf = (person, account, date = DAY) => authed(request(app).get('/api/v1/timesheets/project-day'), person.token).query({ account_id: account.id, date });
 const teamOf = (person, account) => authed(request(app).get('/api/v1/timesheets/project-team'), person.token).query({ account_id: account.id, year: 2026, month: 7 });
 
 describe('Project timesheet - no hour cap', () => {
@@ -57,11 +60,11 @@ describe('Project timesheet - no hour cap', () => {
     const p = await ctx.project('Miicare');
     await assign(ctx, p, a, { billable_hours_per_day: 6 });
     await assign(ctx, p, b);
-    const first = (await log(a, p, 6)).body.data;
+    const first = (await log(a, p, 6, { date: TODAY })).body.data;
     expect((await authed(request(app).patch(`/api/v1/timesheets/entries/${first.id}`), a.token).send({ hours: 9 })).status).toBe(200);
-    expect((await log(b, p, 8)).status).toBe(201);
+    expect((await log(b, p, 8, { date: TODAY })).status).toBe(201);
 
-    const seen = (await dayOf(b, p)).body.data;
+    const seen = (await dayOf(b, p, TODAY)).body.data;
     expect(seen).toMatchObject({ logged: 17, mine: 8 });
     expect(seen).not.toHaveProperty('capacity');
     expect(seen.people.find((x) => x.name === 'Asha')).toMatchObject({ logged: 9 });

@@ -97,7 +97,7 @@ async function list(groupIds) {
     prisma.orgGroup.findMany({ where: { id: { in: groupIds } }, select: { id: true, name: true } }),
     prisma.groupCompany.findMany({
       where: scoped(groupIds),
-      include: { org: { select: { id: true, name: true, logo_url: true, enabled_modules: true } } },
+      include: { org: { select: { id: true, name: true, logo_url: true, enabled_modules: true, deleted_at: true } } },
       orderBy: [{ created_at: 'asc' }, { name: 'asc' }],
     }),
     prisma.groupCompanyStake.findMany({ where: scoped(groupIds), orderBy: { created_at: 'asc' } }),
@@ -107,7 +107,8 @@ async function list(groupIds) {
   const classified = await taxonomy.classificationOf(groupIds, taxonomy.KIND_COMPANY, rows.map((c) => c.id));
   const sectorOptionRows = await prisma.businessSector.findMany({ where: { org_group_id: groupIds[0] }, select: { name: true } });
 
-  const companies = rows.map((c) => {
+  // a removed workspace is not listed (its stakes are kept, so it comes back as it was when restored)
+  const companies = rows.filter((c) => !c.org?.deleted_at).map((c) => {
     const holders = stakes.filter((s) => s.held_company_id === c.id).map((s) => ({
       id: s.id,
       holder_kind: s.holder_kind,

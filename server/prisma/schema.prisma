@@ -591,10 +591,26 @@ model Team {
   members        OrgMembership[]        @relation("TeamMembers")
   // Every membership period, past and present — the source for any date.
   member_periods TeamMembershipPeriod[]
+  // Which office the open positions are for (People > Seating hiring plan, org chart).
+  office_openings TeamOfficeOpening[]
 
   @@unique([org_id, name])
   @@index([org_id])
   @@map("teams")
+}
+
+// Open positions of a team at one office. The team's open_positions stays the total; what is not given to an office is "office not set".
+model TeamOfficeOpening {
+  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  team_id     String   @db.Uuid
+  team        Team     @relation(fields: [team_id], references: [id], onDelete: Cascade)
+  location_id String   @db.Uuid
+  location    Location @relation(fields: [location_id], references: [id], onDelete: Cascade)
+  positions   Int
+
+  @@unique([team_id, location_id])
+  @@index([location_id])
+  @@map("team_office_openings")
 }
 
 // Effective-dated team membership: which team a person was on for each span
@@ -704,6 +720,7 @@ model Location {
   expense_claims     ExpenseClaim[]
   group_charges      GroupBillingCharge[]
   assets             Asset[]
+  team_openings      TeamOfficeOpening[]
 
   @@unique([org_id, name])
   @@index([org_id])
@@ -2251,6 +2268,11 @@ model Org {
   timezone                     String    @default("Asia/Kolkata")
   default_currency             Currency  @default(INR)
   status                       OrgStatus @default(active)
+  // A workspace removed from the group (soft delete): hidden from the Group Dashboard and the company switcher, its data kept,
+  // restorable from Group Settings. List reads leave it out (config/db.js).
+  deleted_at                   DateTime?
+  deleted_by                   String?   @db.Uuid
+  delete_reason                String?
   // True only for Delphic Global. Gates the recruitment pipeline
   // (accounts/requirements/profiles/submissions/pipeline), Reports,
   // Analytics, and Financials — the strategic/recruitment layer that other
@@ -2768,8 +2790,27 @@ model AccessBackup {
   @@map("access_backups")
 }
 
+// The offices of a client or vendor (a company can have several), each placeable on Group Dashboard > Map.
+model AccountOffice {
+  id         String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  account_id String   @db.Uuid
+  account    Account  @relation("AccountOffices", fields: [account_id], references: [id], onDelete: Cascade)
+  label      String
+  address    String?
+  city       String?
+  latitude   Decimal? @db.Decimal(9, 6)
+  longitude  Decimal? @db.Decimal(9, 6)
+  created_by String?  @db.Uuid
+  created_at DateTime @default(now())
+  updated_at DateTime @updatedAt
+
+  @@index([account_id])
+  @@map("account_offices")
+}
+
 model Account {
   id    String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  offices AccountOffice[] @relation("AccountOffices")
   type  AccountType?
   name  String
   stage AccountStage @default(lead)
@@ -8943,6 +8984,10 @@ model AiInterview {
   recording_deleted_at DateTime?
   // One entry per recording session ({ name, mime, bytes, chunks }): a candidate who closes the tab and comes back records a new part.
   recording_files      Json      @default("[]")
+  // A public link to watch the recording without logging in: made and withdrawn by the team, dies with the recording.
+  recording_share_token String?   @unique
+  recording_shared_by   String?   @db.Uuid
+  recording_shared_at   DateTime?
   // Set when the company's auto-reject switch moved the candidate to Rejected after a below-pass result, or why it did not.
   auto_rejected_at     DateTime?
   auto_reject_note     String?

@@ -766,7 +766,7 @@ async function setAssetValue(orgGroupIds, actorId, orgId, input) {
 async function activity(orgGroupIds, limit = 30, days = 7) {
   const since = new Date(Date.now() - Math.min(Math.max(days, 1), 90) * 86400000);
   const rows = await prisma.auditLog.findMany({
-    where: { org: { org_group_id: { in: orgGroupIds } }, created_at: { gte: since } },
+    where: { org: { org_group_id: { in: orgGroupIds }, deleted_at: null }, created_at: { gte: since } },
     orderBy: { created_at: 'desc' },
     take: Math.min(Math.max(limit, 1), 100),
     select: { id: true, action: true, entity_type: true, reason: true, snapshot: true, created_at: true, actor_id: true, org: { select: { id: true, name: true } } },

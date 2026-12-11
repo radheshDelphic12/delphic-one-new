@@ -13,6 +13,9 @@ const { computeLateMinutes } = require('../src/modules/attendance/attendance.ser
 const { pickCalendarId } = require('../src/modules/calendars/calendars.service');
 const payrollDraft = require('../src/jobs/payrollDraft');
 
+const { dayKeyIst } = require('../src/lib/istDate');
+const TODAY = dayKeyIst(new Date()); // an own edit is allowed only on a recent date
+
 beforeEach(async () => {
   await cleanDatabase();
 });
@@ -71,8 +74,8 @@ describe('multi-project timesheet allocation', () => {
     const ctx = await seed();
     const { empToken, usClient, inClient } = ctx;
     await assign(ctx, usClient, inClient);
-    await logHours(empToken, { date: '2026-09-01', account_id: usClient.id, hours: 20 });
-    const small = await logHours(empToken, { date: '2026-09-01', account_id: inClient.id, hours: 2 });
+    await logHours(empToken, { date: TODAY, account_id: usClient.id, hours: 20 });
+    const small = await logHours(empToken, { date: TODAY, account_id: inClient.id, hours: 2 });
     const patch = await authed(request(app).patch(`/api/v1/timesheets/entries/${small.body.data.id}`), empToken).send({ hours: 6 });
     expect(patch.status).toBe(200);
   });

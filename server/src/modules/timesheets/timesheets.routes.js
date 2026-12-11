@@ -55,6 +55,7 @@ router.use('/project-timesheet', require('./projectTimesheet.routes'));
 
 const ENTRY_ERRORS = {
   day_locked: [409, 'That day is locked (weekly auto-lock) — submit a Timesheet Regularisation request instead'],
+  change_window_closed: [409, 'You can edit or delete a log only within 7 days of its date — ask your admin to correct it'],
   project_required: [422, 'Select a project — timesheet entries are project time, logged against one of your assigned projects'],
   project_not_assigned: [403, "You aren't allocated to that project on that date — ask your admin to assign you to it (or extend your allocation)"],
   not_approver: [403, "You can only decide timesheets for people who report to you"],
@@ -182,8 +183,8 @@ router.patch(
   })
 );
 
-// Admin: delete any entry with a reason. Anyone else: their own entry, only
-// while pending and before the week locks (enforced in the service).
+// Admin: delete any entry with a reason. Anyone else - and an admin deleting their own log without a reason -
+// only their own entry, while it can still be changed (enforced in the service).
 // Bulk delete from the Timesheet Dashboard: only the listed logs; an admin must give a reason.
 router.post(
   '/entries/bulk-delete',
@@ -197,7 +198,9 @@ router.post(
 router.delete(
   '/entries/:id',
   asyncHandler(async (req, res) => {
-    if (req.user.role !== 'admin') {
+    const ownDelete = req.user.role !== 'admin'
+      || (!req.body?.reason && (await service.isOwnEntry(req.user.org_id, req.user.org_membership_id, req.params.id)));
+    if (ownDelete) {
       const result = await service.deleteOwnEntry(req.user.org_id, req.user.org_membership_id, req.params.id);
       if (result.error) return failFor(res, result.error, result);
       return ok(res, { deleted: true });
@@ -283,6 +286,12 @@ router.get(
 const myWork = require('./myWork.service');
 router.get('/my-work', asyncHandler(async (req, res) => {
   const r = await myWork.myWork(req.user, myWork.querySchema.parse(req.query));
+  return r.error ? fail(res, 403, 'Active organization membership required') : ok(res, r);
+}));
+
+// Dashboard > My timings: the caller's shift and their projects' working hours.
+router.get('/my-timings', asyncHandler(async (req, res) => {
+  const r = await myWork.myTimings(req.user);
   return r.error ? fail(res, 403, 'Active organization membership required') : ok(res, r);
 }));
 

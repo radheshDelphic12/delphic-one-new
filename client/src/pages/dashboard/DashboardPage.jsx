@@ -34,6 +34,7 @@ import SpeakUpDashboardCard from '../speakup/SpeakUpDashboardCard.jsx';
 import BenchCard from './BenchCard.jsx';
 import TeamAllocationCard from './TeamAllocationCard.jsx';
 import MyWorkCard from './MyWorkCard.jsx';
+import MyTimingsCard from './MyTimingsCard.jsx';
 import MyTeamsCard from './MyTeamsCard.jsx';
 import CelebrationBadge from './CelebrationBadge.jsx';
 import { DashboardHero } from './HeroBanner.jsx';
@@ -435,6 +436,11 @@ export default function DashboardPage() {
             </div>
             <RecentActivityPanel rows={summary?.recent_activity} />
           </div>
+
+          {/* everyone: your work timing and your projects' timing */}
+          <motion.div {...cardMotion}>
+            <MyTimingsCard />
+          </motion.div>
 
           {/* everyone: the projects you are on and the hours you logged, by week / month / quarter / year */}
           <motion.div {...cardMotion}>

@@ -2,6 +2,7 @@ import { useAuth } from '../../lib/authContext.jsx';
 import LeaveBalancesPanel from '../leave/LeaveBalancesPanel.jsx';
 import AnnouncementsCard from './AnnouncementsCard.jsx';
 import MyWorkCard from './MyWorkCard.jsx';
+import MyTimingsCard from './MyTimingsCard.jsx';
 import MyTeamsCard from './MyTeamsCard.jsx';
 import TeamAllocationCard from './TeamAllocationCard.jsx';
 import CelebrationBadge from './CelebrationBadge.jsx';
@@ -28,6 +29,8 @@ export default function LightweightDashboard({ isAdmin = false }) {
         <DashboardCheckinCard className="h-full xl:col-span-2" />
         <SpeakUpDashboardCard className="h-full" />
       </div>
+
+      <MyTimingsCard />
 
       <MyWorkCard />
 

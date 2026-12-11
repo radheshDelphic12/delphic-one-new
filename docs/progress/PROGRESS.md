@@ -2,6 +2,17 @@
 
 Reverse-chronological log of what's been done. Newest entry on top. See [TODO.md](TODO.md) for what's next and [AGENTS.md](../AGENTS.md) for project context.
 
+## 2026-12-11 - Sign screen, exited seats, recording link, client offices, remove a company, office-wise hiring (local, not pushed)
+
+- **Document sign screen** (live bug from 62c3fdc): the Sign tab and the mail link both used `?doc=`, so opening the tab bounced back to "On file". Only a request id is now treated as a mail link. nginx upload limit 12m -> 16m.
+- **Seating** ("Taken by someone from another office"): a person who exited, passed the last working day or was deleted now gives the seat back; a person whose office is different or not set is now shown by name with "From: ...", so the desk can be freed.
+- **AI interview recording**: public link (share / copy / stop); the page shows only the candidate's name and the video, and the link ends when the recording is deleted (at most 7 days). Consent text now says so. Migration `20261231400000_ai_recording_share`.
+- **Client / vendor offices** with latitude and longitude on the account page, shown on the Group map. Migration `20261231410000_account_offices`.
+- **Remove a company** (Group Dashboard > Admin > Settings): soft delete with reason and typed name, restore from the same page. Migration `20261231420000_org_soft_delete`.
+- **Open positions by office** (People > HR Settings > Teams), a hiring plan under People > Seating and Group Dashboard > Seating, and a **Show office** checkbox on the org chart. Migration `20261231430000_team_office_openings`.
+- **Reports > Closure rate** (Paras: closures did not match the client report): seats closed are now counted in the month the seat closed, the same count as Client-wise closures; rate = closed in the month / seats of requirements created in it (can pass 100%, no rate when nothing new).
+- Affected tests only; schema, `config/db.js` and auth middleware changed, so CI's full run matters before release.
+
 ## 2026-12-09 - Closure rate report and People delete (local, not pushed)
 
 - **Reports > Closure rate**: seats closed / seats of the requirements created in each month, shown by recruiter, sales POC or BDA POC, with filters for each and the requirements behind every number. See [CLOSURE-RATE-REPORT.md](../features/CLOSURE-RATE-REPORT.md). The rate counts the requirements created in the month (an alternative would count seats closed in the month; not chosen).

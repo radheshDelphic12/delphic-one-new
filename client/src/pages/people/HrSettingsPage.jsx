@@ -56,12 +56,13 @@ function NameDrawer({ open, title, value, onClose, onSubmit, editing = false }) 
 // it reports to (used when it has no lead yet; otherwise the lead's own
 // manager), open seats (drawn as vacant circles) and its order among siblings.
 // `team` is null to add one, else the team being edited.
-const EMPTY_TEAM = { name: '', department_id: '', lead_membership_id: '', manager_membership_id: '', open_positions: 0, sort_order: 0, projects_per_resource: '' };
+const EMPTY_TEAM = { name: '', department_id: '', lead_membership_id: '', manager_membership_id: '', open_positions: 0, sort_order: 0, projects_per_resource: '', openings: {} };
 
 function TeamDrawer({ open, team, onClose, onSubmit }) {
   const [fields, setFields] = useState(EMPTY_TEAM);
   const [departments, setDepartments] = useState([]);
   const [members, setMembers] = useState([]);
+  const [offices, setOffices] = useState([]);
   const [saving, setSaving] = useState(false);
   useEffect(() => {
     if (!open) return;
@@ -73,11 +74,15 @@ function TeamDrawer({ open, team, onClose, onSubmit }) {
       open_positions: team.open_positions ?? 0,
       sort_order: team.sort_order ?? 0,
       projects_per_resource: team.projects_per_resource ?? '',
+      openings: Object.fromEntries((team.office_openings || []).map((o) => [o.location_id, o.positions])),
     } : EMPTY_TEAM);
+    apiClient.get('/orgs/locations').then(({ data }) => setOffices(data.data || [])).catch(() => setOffices([]));
     apiClient.get('/departments').then(({ data }) => setDepartments(data.data || [])).catch(() => setDepartments([]));
     apiClient.get('/orgs/memberships').then(({ data }) => setMembers(data.data || [])).catch(() => setMembers([]));
   }, [open, team]);
   function set(key, value) { setFields((current) => ({ ...current, [key]: value })); }
+  const placed = Object.values(fields.openings).reduce((sum, v) => sum + (Number(v) || 0), 0);
+  const overPlaced = placed > (Number(fields.open_positions) || 0);
   async function submit(event) {
     event.preventDefault();
     setSaving(true);
@@ -88,6 +93,8 @@ function TeamDrawer({ open, team, onClose, onSubmit }) {
         lead_membership_id: fields.lead_membership_id || null,
         manager_membership_id: fields.manager_membership_id || null,
         open_positions: Number(fields.open_positions) || 0,
+        // Not sent until the offices are loaded, so a slow or failed load cannot wipe the split.
+        ...(offices.length ? { office_openings: offices.map((o) => ({ location_id: o.id, positions: Number(fields.openings[o.id]) || 0 })).filter((o) => o.positions > 0) } : {}),
         sort_order: Number(fields.sort_order) || 0,
         // Blank = the company default (People → Capacity & Allocation).
         projects_per_resource: fields.projects_per_resource === '' ? null : Number(fields.projects_per_resource),
@@ -109,7 +116,7 @@ function TeamDrawer({ open, team, onClose, onSubmit }) {
       onClose={onClose}
       size="sm"
       tone={team ? 'edit' : 'create'}
-      footer={<><button type="button" className="btn-secondary" onClick={onClose}>Cancel</button><button type="submit" form="team-form" className="btn-primary" disabled={saving || !fields.name.trim()}>{saving ? 'Saving...' : team ? 'Save team' : 'Add team'}</button></>}
+      footer={<><button type="button" className="btn-secondary" onClick={onClose}>Cancel</button><button type="submit" form="team-form" className="btn-primary" disabled={saving || !fields.name.trim() || overPlaced}>{saving ? 'Saving...' : team ? 'Save team' : 'Add team'}</button></>}
     >
       <form id="team-form" onSubmit={submit} className="space-y-3">
         <label className={label}>Name<input required value={fields.name} onChange={(event) => set('name', event.target.value)} className={input} /></label>
@@ -131,6 +138,15 @@ function TeamDrawer({ open, team, onClose, onSubmit }) {
               <span className="mt-1 block font-normal text-tertiary-400">Team capacity = members × this. Blank uses the company default.</span>
             </label>
           </div>
+          {offices.length > 0 && Number(fields.open_positions) > 0 && (
+            <div data-testid="team-office-openings">
+              <p className={label}>Open positions by office</p>
+              <div className="mt-1 grid grid-cols-2 gap-3">
+                {offices.map((o) => <label key={o.id} className={label}>{o.name}<input type="number" min="0" max="50" value={fields.openings[o.id] ?? ''} placeholder="0" onChange={(event) => set('openings', { ...fields.openings, [o.id]: event.target.value })} className={input} /></label>)}
+              </div>
+              <p className={`mt-1 text-xs ${overPlaced ? 'text-danger-600' : 'text-tertiary-400'}`}>{overPlaced ? `The offices add up to ${placed}, more than the ${Number(fields.open_positions) || 0} open positions.` : `${(Number(fields.open_positions) || 0) - placed} not given to an office yet.`}</p>
+            </div>
+          )}
           <p className="text-xs text-tertiary-400">Open positions show as vacant (purple) circles — the lead&apos;s seat first when there is no lead. Lower order numbers sit further left.</p>
         </fieldset>
       </form>
@@ -518,7 +534,7 @@ export default function HrSettingsPage({ only = null, onChanged = null } = {}) {
         { key: 'lead', header: 'Team lead', render: (row) => row.lead?.person?.name || 'Not set' },
         { key: 'members', header: 'Members', render: (row) => row.member_count ?? 0 },
         { key: 'manager', header: 'Reports to', render: (row) => row.manager?.person?.name || <span className="text-tertiary-400">Lead&apos;s manager</span> },
-        { key: 'open', header: 'Open positions', render: (row) => row.open_positions || 0 },
+        { key: 'open', header: 'Open positions', render: (row) => <>{row.open_positions || 0}{row.office_openings?.length > 0 && <span className="block text-xs text-tertiary-500">{row.office_openings.map((o) => `${o.location_name} ${o.positions}`).join(', ')}</span>}</> },
         { key: 'order', header: 'Order', render: (row) => row.sort_order ?? 0 },
         { key: 'capacity', header: 'Projects / resource', render: (row) => (row.projects_per_resource ?? <span className="text-tertiary-400">default</span>) },
         ...(canManage ? [{ key: 'actions', header: '', render: (row) => <span className="flex justify-end gap-1"><button type="button" aria-label="Edit team" className="rounded-lg p-1.5 text-tertiary-400 hover:bg-primary-50 hover:text-primary-700" onClick={() => setEditingTeam(row)}><Pencil className="h-3.5 w-3.5" /></button><button type="button" aria-label="Delete team" className="rounded-lg p-1.5 text-tertiary-400 hover:bg-danger-50 hover:text-danger-600" onClick={() => deleteTeam(row)}><Trash2 className="h-3.5 w-3.5" /></button></span> }] : []),

@@ -23,7 +23,7 @@ const MEMBERSHIP_SELECT = {
 // context" and falls back to today's global-role behavior.
 async function defaultMembershipFor(userId) {
   return prisma.orgMembership.findFirst({
-    where: { person_id: userId, employment_status: { in: WORKING_STATUSES } },
+    where: { person_id: userId, employment_status: { in: WORKING_STATUSES }, org: { deleted_at: null } },
     orderBy: [{ joined_at: 'asc' }, { org: { is_master_workspace: 'desc' } }, { org: { name: 'asc' } }],
     select: MEMBERSHIP_SELECT,
   });
@@ -35,8 +35,8 @@ async function defaultMembershipFor(userId) {
 async function hasExited(user) {
   if (user.is_group_superadmin) return false;
   const [working, exited] = await Promise.all([
-    prisma.orgMembership.count({ where: { person_id: user.id, employment_status: { in: WORKING_STATUSES } } }),
-    prisma.orgMembership.count({ where: { person_id: user.id, employment_status: 'terminated' } }),
+    prisma.orgMembership.count({ where: { person_id: user.id, employment_status: { in: WORKING_STATUSES }, org: { deleted_at: null } } }),
+    prisma.orgMembership.count({ where: { person_id: user.id, OR: [{ employment_status: 'terminated' }, { org: { deleted_at: { not: null } } }] } }),
   ]);
   return working === 0 && exited > 0;
 }
@@ -81,7 +81,7 @@ async function login(email, password, orgSlug) {
 
   const [memberships, defaultMembership] = await Promise.all([
     prisma.orgMembership.findMany({
-      where: { person_id: user.id, employment_status: { in: WORKING_STATUSES } },
+      where: { person_id: user.id, employment_status: { in: WORKING_STATUSES }, org: { deleted_at: null } },
       orderBy: [{ joined_at: 'asc' }, { org: { is_master_workspace: 'desc' } }, { org: { name: 'asc' } }],
       select: MEMBERSHIP_SELECT,
     }),
@@ -139,9 +139,9 @@ async function refresh(refreshToken) {
   if (payload.org_id) {
     const membership = await prisma.orgMembership.findUnique({
       where: { person_id_org_id: { person_id: user.id, org_id: payload.org_id } },
-      select: { org_id: true, role: true, employment_status: true },
+      select: { org_id: true, role: true, employment_status: true, org: { select: { deleted_at: true } } },
     });
-    if (membership && isWorking(membership.employment_status)) {
+    if (membership && isWorking(membership.employment_status) && !membership.org.deleted_at) {
       orgId = membership.org_id;
       role = membership.role;
     }
@@ -172,6 +172,7 @@ async function switchOrg(userId, orgId) {
     select: MEMBERSHIP_SELECT,
   });
   if (!membership || membership.employment_status !== 'active') return { error: 'not_a_member' };
+  if ((await prisma.org.findUnique({ where: { id: orgId }, select: { deleted_at: true } }))?.deleted_at) return { error: 'not_a_member' };
   if (membership.org.enabled_modules?.includes('coming_soon')) return { error: 'coming_soon', org: membership.org };
   await withWorkspaceKind([membership.org]);
 

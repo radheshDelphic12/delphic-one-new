@@ -4,6 +4,7 @@ import { allowed, isAdminUser } from '../../lib/access.js';
 import OverviewTab from './OverviewTab.jsx';
 import SignTab from './SignTab.jsx';
 import StorageTab from './StorageTab.jsx';
+import { isRequestId } from './signLinks.js';
 
 /**
  * People > Documents: what is on file for every client, vendor and employee (and what is missing), documents to sign with a person's own
@@ -20,7 +21,9 @@ export default function DocumentsPage() {
     ...(canView ? [{ key: 'storage', label: 'Storage' }] : []),
   ];
   const [params, setParams] = useSearchParams();
-  const requested = params.get('doc') || tabs[0]?.key;
+  // `doc` is the open tab, or (from a link in an email) the id of a document to sign, which belongs to the Sign tab
+  const doc = params.get('doc');
+  const requested = isRequestId(doc) ? 'sign' : doc || tabs[0]?.key;
   const tab = tabs.some((t) => t.key === requested) ? requested : tabs[0]?.key;
   const choose = (key) => { const next = new URLSearchParams(params); next.set('doc', key); setParams(next); };
   return (

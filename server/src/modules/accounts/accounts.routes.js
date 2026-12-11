@@ -4,6 +4,7 @@ const { authenticate, authorizeSuperadmin, loadSuperadminFlag } = require('../..
 const { requireProductWorkspace } = require('../../middleware/requireMasterWorkspace');
 const lockCheck = require('../../middleware/lockCheck');
 const controller = require('./accounts.controller');
+const offices = require('./accountOffices');
 
 const router = express.Router();
 
@@ -16,6 +17,10 @@ router.get('/:id/history', controller.history);
 router.get('/:id/owner-history', controller.ownerHistory);
 router.get('/:id/bank-details', controller.bankDetails);
 router.get('/:id/activity', controller.activity);
+router.get('/:id/offices', offices.list);
+router.post('/:id/offices', can('accounts.update', 'bda', 'admin'), offices.add);
+router.patch('/:id/offices/:officeId', can('accounts.update', 'bda', 'admin'), offices.change);
+router.delete('/:id/offices/:officeId', can('accounts.update', 'bda', 'admin'), offices.remove);
 router.post('/', can('accounts.create', 'bda', 'admin'), controller.create);
 router.patch('/:id', can('accounts.update', 'bda', 'admin'), loadSuperadminFlag, lockCheck('accounts'), controller.update);
 router.post('/:id/stage', canAny(['meetings.schedule', 'accounts.update'], 'bda', 'admin'), controller.changeStage);

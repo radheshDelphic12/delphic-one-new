@@ -1,5 +1,6 @@
 const { z } = require('zod');
 const prisma = require('../../config/db');
+const { todayIst } = require('../../lib/istDate');
 
 // Dashboard > My projects: for the signed-in person, the projects they are allocated to in a week / month / quarter / year, and the hours
 // they logged on each, split into parts (a week by day, a month by week, a quarter or a year by month). Their own data only.
@@ -85,4 +86,27 @@ async function myWork(user, { period, date }) {
   };
 }
 
-module.exports = { querySchema, myWork, periodOf };
+const clock = (minutes) => `${String(Math.floor(minutes / 60) % 24).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`;
+
+/** Dashboard > My timings: the caller's own shift, and the working hours of the projects they are allocated to today. */
+async function myTimings(user) {
+  const membershipId = user.org_membership_id;
+  if (!membershipId) return { error: 'membership_required' };
+  const today = todayIst();
+  const [membership, assignments] = await Promise.all([
+    prisma.orgMembership.findUnique({ where: { id: membershipId }, select: { worker_type: true, shift: { select: { name: true, start_minutes: true, end_minutes: true } } } }),
+    prisma.projectMemberAssignment.findMany({
+      where: { org_membership_id: membershipId, account: { deleted_at: null }, AND: [{ OR: [{ start_date: null }, { start_date: { lte: today } }] }, { OR: [{ end_date: null }, { end_date: { gte: today } }] }] },
+      select: { account: { select: { id: true, name: true, project_name: true, client_name: true, work_start_time: true, work_end_time: true } } },
+    }),
+  ]);
+  const shift = membership?.shift;
+  const projects = new Map(assignments.map(({ account: a }) => [a.id, { id: a.id, name: a.project_name || a.name, client: a.client_name || null, start: a.work_start_time || null, end: a.work_end_time || null }]));
+  return {
+    contractor: membership?.worker_type === 'contractor',
+    shift: shift ? { name: shift.name, start: clock(shift.start_minutes), end: clock(shift.end_minutes) } : null,
+    projects: [...projects.values()].sort((a, b) => a.name.localeCompare(b.name)),
+  };
+}
+
+module.exports = { querySchema, myWork, myTimings, periodOf };

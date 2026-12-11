@@ -7,6 +7,7 @@ import EmptyState from '../../components/ui/EmptyState.jsx';
 import MyHolidaysTab from '../time/MyHolidaysTab.jsx';
 import { ContractorCheckinPortalCard } from '../time/ContractorCheckinTab.jsx';
 import ItTimesheetPage from '../time/ItTimesheetPage.jsx';
+import MyTimingsCard from '../dashboard/MyTimingsCard.jsx';
 import ProjectTeamTimesheet from '../time/ProjectTeamTimesheet.jsx';
 
 const TABS = [
@@ -49,6 +50,7 @@ export default function ContractorPortalPage() {
   return (
     <div className="space-y-4">
       <ContractorCheckinPortalCard />
+      <MyTimingsCard />
       <div className="flex flex-wrap gap-1 border-b border-tertiary-200">
         {TABS.map(({ key, label, icon: Icon }) => (
           <button

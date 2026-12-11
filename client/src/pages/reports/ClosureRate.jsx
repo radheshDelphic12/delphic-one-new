@@ -27,16 +27,18 @@ const lastDay = (ym) => {
   return `${ym}-${String(new Date(y, m, 0).getDate()).padStart(2, '0')}`;
 };
 const rowParam = (r) => (r.id === 'all' ? undefined : r.id); // the single "All requirements" row has no person to narrow to
-const pct = (n) => `${Number(n).toFixed(1)}%`;
+const pct = (n) => (n === null || n === undefined ? '—' : `${Number(n).toFixed(1)}%`); // no new seats = no rate
 const th = 'px-3 py-2 text-left text-xs font-semibold uppercase tracking-wide text-tertiary-500';
 
-/** One cell: the rate, with seats closed / seats below. A cell with no requirements is plain text; every other opens its requirements. */
+const hasData = (c) => Boolean(c && (c.requirements || c.seats_closed));
+
+/** One cell: the rate, with closed and new seats below. An empty cell is plain text; every other opens its requirements. */
 function Rate({ cell, onClick, label, strong = false }) {
-  if (!cell || !cell.requirements) return <span className="text-tertiary-300">·</span>;
+  if (!hasData(cell)) return <span className="text-tertiary-300">·</span>;
   return (
     <button type="button" data-testid="closure-rate-cell" title="Click to see the requirements" aria-label={label} onClick={onClick} className="rounded-md px-1.5 py-0.5 text-right hover:bg-primary-50">
       <span className={`block tabular-nums text-primary-700 ${strong ? 'font-bold' : 'font-semibold'}`}>{pct(cell.rate)}</span>
-      <span className="block text-[11px] tabular-nums text-tertiary-500">{cell.seats_closed} of {cell.seats_total} seats</span>
+      <span className="block text-[11px] tabular-nums text-tertiary-500">{cell.seats_closed} closed · {cell.seats_total} new</span>
     </button>
   );
 }
@@ -60,13 +62,13 @@ function RecordsDrawer({ request, onClose }) {
       {data && (
         <div className="space-y-2" data-testid="closure-rate-records">
           <p className="text-xs text-tertiary-500">
-            {data.total} requirement{data.total === 1 ? '' : 's'}, {data.seats_closed} of {data.seats_total} seats closed ({data.seats_total ? pct((data.seats_closed / data.seats_total) * 100) : '0.0%'}){data.truncated ? '. The first 1000 are shown' : ''}. Click a title to open it.
+            {data.total} requirement{data.total === 1 ? '' : 's'}: {data.seats_closed} seat{data.seats_closed === 1 ? '' : 's'} closed, {data.seats_total} new seat{data.seats_total === 1 ? '' : 's'} ({pct(data.seats_total ? (data.seats_closed / data.seats_total) * 100 : null)}){data.truncated ? '. The first 1000 are shown' : ''}. Click a title to open it.
           </p>
           <div className="overflow-x-auto rounded-xl border border-tertiary-100">
             <table className="min-w-full text-sm">
               <thead className="bg-tertiary-50">
                 <tr>
-                  <th className={th}>Requirement</th><th className={th}>Client</th><th className={th}>Created</th><th className={th}>Sales POC</th><th className={th}>BDA POC</th><th className={th}>Recruiters</th><th className={`${th} text-right`}>Seats closed</th>
+                  <th className={th}>Requirement</th><th className={th}>Client</th><th className={th}>Created</th><th className={th}>Sales POC</th><th className={th}>BDA POC</th><th className={th}>Recruiters</th><th className={`${th} text-right`}>New seats</th><th className={`${th} text-right`}>Seats closed</th>
                 </tr>
               </thead>
               <tbody>
@@ -78,10 +80,11 @@ function RecordsDrawer({ request, onClose }) {
                     <td className="px-3 py-2 text-tertiary-700">{r.sales || '—'}</td>
                     <td className="px-3 py-2 text-tertiary-700">{r.bda || '—'}</td>
                     <td className="px-3 py-2 text-tertiary-700">{r.recruiters.length ? r.recruiters.join(', ') : '—'}</td>
-                    <td className="whitespace-nowrap px-3 py-2 text-right tabular-nums text-tertiary-900">{r.seats_closed} of {r.seats_total} <span className="text-xs text-tertiary-500">({pct(r.rate)})</span></td>
+                    <td className="px-3 py-2 text-right tabular-nums text-tertiary-700">{r.seats_total}</td>
+                    <td className="px-3 py-2 text-right font-medium tabular-nums text-tertiary-900">{r.seats_closed}</td>
                   </tr>
                 ))}
-                {!data.records.length && <tr><td colSpan={7} className="px-3 py-6 text-center text-sm text-tertiary-500">Nothing here.</td></tr>}
+                {!data.records.length && <tr><td colSpan={8} className="px-3 py-6 text-center text-sm text-tertiary-500">Nothing here.</td></tr>}
               </tbody>
             </table>
           </div>
@@ -91,7 +94,7 @@ function RecordsDrawer({ request, onClose }) {
   );
 }
 
-/** Closure rate: seats closed / seats on the requirements created in each month, by recruiter, sales POC or BDA POC. */
+/** Closure rate: seats closed in each month / seats of the requirements created in it, by recruiter, sales POC or BDA POC. */
 export default function ClosureRate() {
   const { pushError } = useAlerts();
   const now = new Date();
@@ -140,9 +143,9 @@ export default function ClosureRate() {
 
   function exportCsv() {
     if (!data) return;
-    const cell = (c) => (c && c.requirements ? [pct(c.rate), `${c.seats_closed}/${c.seats_total}`] : ['', '']);
+    const cell = (c) => (hasData(c) ? [pct(c.rate), c.seats_closed, c.seats_total] : ['', '', '']);
     saveCsv(`closure-rate-${from}-to-${to}.csv`, [
-      [group.head, ...data.months.flatMap((m) => [`${m.label} rate`, `${m.label} seats closed/total`]), 'All months rate', 'All months seats closed/total'],
+      [group.head, ...data.months.flatMap((m) => [`${m.label} rate`, `${m.label} seats closed`, `${m.label} new seats`]), 'All months rate', 'All months seats closed', 'All months new seats'],
       ...data.rows.map((r) => [r.name, ...data.months.flatMap((m) => cell(r.months[m.key])), ...cell(r.all)]),
       ['All requirements', ...data.months.flatMap((m) => cell(data.totals.months[m.key])), ...cell(data.totals.all)],
     ]);
@@ -176,7 +179,7 @@ export default function ClosureRate() {
       </div>
 
       <p className="text-xs text-tertiary-500">
-        Closure rate = seats closed ÷ total seats on the requirements created in that month. A requirement is counted in the month it was created, and its seats closed so far (whenever they closed) are counted against it.
+        Closure rate = seats closed in the month ÷ seats on the requirements created in the month. Seats closed matches Client-wise closures, whenever the requirement was created, so a month can go above 100%.
         Sales POC is the requirement&apos;s sales owner; BDA POC is who brought the client; Recruiter is anyone assigned to the requirement, so a requirement with two recruiters counts for each of them.
       </p>
 
@@ -201,7 +204,7 @@ export default function ClosureRate() {
                 <td className="border-b px-3 py-2 text-right"><Rate strong cell={r.all} label={`${r.name} all months: ${pct(r.all.rate)}`} onClick={() => open(`${r.name} · all months`, { row: rowParam(r) })} /></td>
               </tr>
             ))}
-            {data && data.rows.length === 0 && <tr><td colSpan={data.months.length + 2} className="px-3 py-10 text-center text-sm text-tertiary-500">No requirements were created in this period with these filters.</td></tr>}
+            {data && data.rows.length === 0 && <tr><td colSpan={data.months.length + 2} className="px-3 py-10 text-center text-sm text-tertiary-500">No requirements were created or closed in this period with these filters.</td></tr>}
             {!data && <tr><td colSpan={3} className="px-3 py-10 text-center text-sm text-tertiary-500">{loading ? 'Loading…' : 'Choose a period.'}</td></tr>}
           </tbody>
           {data && data.rows.length > 0 && (

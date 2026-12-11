@@ -67,6 +67,9 @@ export default function DaySchedule() {
   const [selPeople, setSelPeople] = useSavedState('reports.daySchedule.selPeople', []);
   // Picking projects also picks the people allocated to them today (switch off to choose the employees by hand).
   const [autoPeople, setAutoPeople] = useSavedState('reports.daySchedule.autoPeople', true);
+  // Office and work type narrow the employees drawn, and the projects to those with such a person allocated today.
+  const [office, setOffice] = useSavedState('reports.daySchedule.office', '');
+  const [workMode, setWorkMode] = useSavedState('reports.daySchedule.workMode', '');
   const [noticeOpen, setNoticeOpen] = useState(false); // the list of projects without working hours and employees without a shift
 
   useEffect(() => {
@@ -104,6 +107,9 @@ export default function DaySchedule() {
   // picked projects with nobody on a shift allocated: show no employees (an empty pick would otherwise mean everyone)
   const noPeople = autoPeople && selProjects.length > 0 && !peopleFilter;
   const projectVisible = (id) => (!projectFilter || selProjects.includes(id)) && pOn(id);
+  const workplaceFilter = Boolean(office || workMode);
+  const fitsWorkplace = (p) => (!office || p.office_id === office) && (!workMode || p.work_mode === workMode);
+  const projectInScope = (p) => (!projectFilter || selProjects.includes(p.id)) && (!workplaceFilter || (p.allocated || []).some(fitsWorkplace));
   const nowMin = (() => { const d = new Date(); return d.getHours() * 60 + d.getMinutes(); })();
 
   if (!data) return <div className="py-10 text-center text-sm text-tertiary-500">Loading…</div>;
@@ -169,13 +175,25 @@ export default function DaySchedule() {
         <div className="w-64"><MultiSelectDropdown value={selProjects} onChange={pickProjects} options={projectOptions} placeholder="All projects" searchPlaceholder="Search projects…" emptyMessage="No project yet." /></div>
         <div className="w-64"><MultiSelectDropdown value={selPeople} onChange={setSelPeople} options={peopleOptions} placeholder="All employees" searchPlaceholder="Search employees…" emptyMessage="No employee is on a shift yet." /></div>
         <label className="flex items-center gap-2 text-sm text-tertiary-700" title="When you pick projects, the people allocated to them today are picked too"><input type="checkbox" checked={autoPeople} onChange={(e) => setAutoPeople(e.target.checked)} data-testid="auto-people" />Pick allocated people</label>
-        {(projectFilter || peopleFilter) && <button type="button" className="text-xs text-primary-700 underline" onClick={() => { setSelProjects([]); setSelPeople([]); }}>Clear filters</button>}
+        <select value={office} onChange={(e) => setOffice(e.target.value)} aria-label="Office" className="rounded-xl border px-3 py-2 text-sm">
+          <option value="">All offices</option>
+          {(data.offices || []).map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
+        </select>
+        <select value={workMode} onChange={(e) => setWorkMode(e.target.value)} aria-label="Work type" className="rounded-xl border px-3 py-2 text-sm">
+          <option value="">All work types</option>
+          <option value="onsite">On-site</option>
+          <option value="hybrid">Hybrid</option>
+          <option value="remote">Remote</option>
+        </select>
+        {(projectFilter || peopleFilter || workplaceFilter) && <button type="button" className="text-xs text-primary-700 underline" onClick={() => { setSelProjects([]); setSelPeople([]); setOffice(''); setWorkMode(''); }}>Clear filters</button>}
+        <div className="flex w-full flex-wrap items-center gap-3 border-t border-tertiary-100 pt-3">
         <span className="text-sm font-medium text-tertiary-800">Show:</span>
         <button type="button" className="btn-secondary text-xs" onClick={() => setShownProjects(new Set(allProjectIds))}>All projects</button>
         <button type="button" className="btn-secondary text-xs" onClick={() => setShownProjects(new Set())}>No projects</button>
         <button type="button" className="btn-secondary text-xs" onClick={() => setShownShifts(new Set(allShiftIds))}>All shifts</button>
         <button type="button" className="btn-secondary text-xs" onClick={() => setShownShifts(new Set())}>No shifts</button>
         <label className="flex items-center gap-2 text-sm text-tertiary-700"><input type="checkbox" checked={showPeople} onChange={(e) => setShowPeople(e.target.checked)} />Show employees under each shift</label>
+        </div>
       </div>
 
       {autoPeople && projectFilter && (
@@ -200,7 +218,8 @@ export default function DaySchedule() {
             <h3 className="mb-1 mt-2 text-xs font-semibold uppercase tracking-wide text-tertiary-500">Projects — working hours</h3>
             {withHours.length === 0 && <p className="py-2 text-sm text-tertiary-500">No project has working hours yet. Set Work start / end time in Finance &gt; Projects.</p>}
             {withHours.length > 0 && projectFilter && !withHours.some((p) => selProjects.includes(p.id)) && <p className="py-2 text-sm text-tertiary-500" data-testid="picked-no-hours">The picked {selProjects.length === 1 ? 'project has' : 'projects have'} no working hours set (Finance &gt; Projects), so there is no bar to draw. The people allocated to {selProjects.length === 1 ? 'it' : 'them'} are shown under their shifts.</p>}
-            {withHours.filter((p) => !projectFilter || selProjects.includes(p.id)).map((p) => (
+            {withHours.length > 0 && workplaceFilter && !withHours.some(projectInScope) && <p className="py-2 text-sm text-tertiary-500">No project with working hours has a person of this office / work type allocated today.</p>}
+            {withHours.filter(projectInScope).map((p) => (
               <Row key={p.id} name={`${p.code ? `${p.code} ` : ''}${p.name}`} sub={`${p.client || 'No client'} · ${p.start}–${p.end} (${span(p.start, p.end)})`} checked={projectVisible(p.id)} onToggle={() => toggle(shownProjects, setShownProjects, allProjectIds, p.id)}>
                 <Track segs={projectVisible(p.id) ? segments(p.start, p.end) : []} tone={p.on_hold ? 'bg-amber-400/80' : 'bg-primary-500'} label={`${p.name} ${p.start} to ${p.end}`} />
               </Row>
@@ -208,13 +227,15 @@ export default function DaySchedule() {
 
             <h3 className="mb-1 mt-5 text-xs font-semibold uppercase tracking-wide text-tertiary-500">Employee shifts</h3>
             {data.shifts.length === 0 && <p className="py-2 text-sm text-tertiary-500">No shifts are set up yet (HR settings).</p>}
+            {workplaceFilter && data.shifts.length > 0 && !data.shifts.some((sh) => sh.people.some(fitsWorkplace)) && <p className="py-2 text-sm text-tertiary-500">Nobody of this office / work type is on a shift.</p>}
             {peopleFilter && data.shifts.length > 0 && !data.shifts.some((sh) => sh.people.some((p) => selPeople.includes(p.id))) && <p className="py-2 text-sm text-tertiary-500">None of the selected employees is on a shift.</p>}
             {data.shifts.map((s) => {
-              const people = noPeople ? [] : peopleFilter ? s.people.filter((p) => selPeople.includes(p.id)) : s.people;
-              if ((peopleFilter || noPeople) && people.length === 0) return null;
+              const atWorkplace = s.people.filter(fitsWorkplace);
+              const people = noPeople ? [] : peopleFilter ? atWorkplace.filter((p) => selPeople.includes(p.id)) : atWorkplace;
+              if ((peopleFilter || noPeople || workplaceFilter) && people.length === 0) return null;
               return (
                 <div key={s.id}>
-                  <Row name={s.name} sub={`${s.start}–${s.end} (${span(s.start, s.end)}) · ${s.people.length} ${s.people.length === 1 ? 'person' : 'people'}`} checked={sOn(s.id)} onToggle={() => toggle(shownShifts, setShownShifts, allShiftIds, s.id)}>
+                  <Row name={s.name} sub={`${s.start}–${s.end} (${span(s.start, s.end)}) · ${atWorkplace.length} ${atWorkplace.length === 1 ? 'person' : 'people'}`} checked={sOn(s.id)} onToggle={() => toggle(shownShifts, setShownShifts, allShiftIds, s.id)}>
                     <Track segs={sOn(s.id) ? segments(s.start, s.end) : []} tone="bg-emerald-500" label={`${s.name} ${s.start} to ${s.end}`} />
                   </Row>
                   {sOn(s.id) && (showPeople || peopleFilter) && people.map((p) => (

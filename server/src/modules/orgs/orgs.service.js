@@ -87,6 +87,38 @@ async function updateSettings(orgGroupIds, orgId, patch) {
   return { org: updated };
 }
 
+// Remove a workspace from the group (soft delete). Nothing is erased: it leaves the Group Dashboard and the company switcher, nobody
+// can work in it, and it can be restored. The recruitment workspace and the one you are standing in cannot be removed.
+async function removeWorkspace(orgGroupIds, orgId, { reason, confirm_name: confirmName }, user) {
+  const org = await prisma.org.findFirst({ where: { id: orgId, org_group_id: { in: orgGroupIds } } });
+  if (!org) return { error: 'not_found' };
+  if (org.is_master_workspace) return { error: 'master_workspace' };
+  if (org.id === user.org_id) return { error: 'current_workspace' };
+  if (confirmName.trim().toLowerCase() !== org.name.trim().toLowerCase()) return { error: 'name_mismatch' };
+  await prisma.org.update({ where: { id: orgId }, data: { deleted_at: new Date(), deleted_by: user.id, delete_reason: reason, status: 'inactive' } });
+  await prisma.auditLog.create({ data: { org_id: orgId, actor_id: user.id, action: 'workspace_removed', entity_type: 'org', entity_id: orgId, reason, snapshot: { name: org.name, status_before: org.status } } });
+  return { removed: true };
+}
+
+async function removedWorkspaces(orgGroupIds) {
+  const rows = await prisma.org.findMany({
+    where: { org_group_id: { in: orgGroupIds }, deleted_at: { not: null } },
+    select: { id: true, name: true, deleted_at: true, deleted_by: true, delete_reason: true },
+    orderBy: { deleted_at: 'desc' },
+  });
+  const users = await prisma.user.findMany({ where: { id: { in: rows.map((r) => r.deleted_by).filter(Boolean) } }, select: { id: true, name: true } });
+  const names = new Map(users.map((u) => [u.id, u.name]));
+  return rows.map((r) => ({ id: r.id, name: r.name, removed_at: r.deleted_at, removed_by: names.get(r.deleted_by) || null, reason: r.delete_reason }));
+}
+
+async function restoreWorkspace(orgGroupIds, orgId, user) {
+  const org = await prisma.org.findFirst({ where: { id: orgId, org_group_id: { in: orgGroupIds }, deleted_at: { not: null } } });
+  if (!org) return { error: 'not_found' };
+  await prisma.org.update({ where: { id: orgId }, data: { deleted_at: null, deleted_by: null, delete_reason: null, status: 'active' } });
+  await prisma.auditLog.create({ data: { org_id: orgId, actor_id: user.id, action: 'workspace_restored', entity_type: 'org', entity_id: orgId, reason: 'Restored from Group Settings', snapshot: { name: org.name } } });
+  return { restored: true };
+}
+
 async function createOrganization(userId, currentOrgId, { name, slug, logo_url, timezone, default_currency }) {
   const currentOrg = await prisma.org.findUnique({ where: { id: currentOrgId }, select: { org_group_id: true } });
   if (!currentOrg) return { error: 'org_not_found' };
@@ -456,6 +488,9 @@ async function updatePersonalDetails(orgId, membershipId, patch) {
 }
 
 module.exports = {
+  removeWorkspace,
+  removedWorkspaces,
+  restoreWorkspace,
   officesOverview,
   getReporting,
   getPersonalDetails,

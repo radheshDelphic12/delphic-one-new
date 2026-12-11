@@ -19,13 +19,13 @@ const get = (path, token = adminToken) => authed(request(app).get(`/api/v1${path
 const mkClient = (bda) => prisma.account.create({ data: { org_id: org.id, type: 'client', name: unique('Client '), stage: 'active', owner_id: bda.id, origin_owner_id: bda.id } });
 
 // A requirement created at `createdAt` with `seats` seats of which `closed` are closed, owned by `sales`, for a client brought by `bda`.
-async function mkReq({ createdAt, seats, closed, sales, bda, recruiters = [], type = 'recruitment' }) {
+async function mkReq({ createdAt, seats, closed, sales, bda, recruiters = [], type = 'recruitment', closedAt }) {
   const client = await mkClient(bda);
   const requirement = await prisma.requirement.create({
     data: { org_id: org.id, account_id: client.id, title: unique('Req '), req_type: type, sales_owner_id: sales.id, seats_total: seats, created_at: new Date(createdAt) },
   });
   for (let i = 0; i < seats; i += 1) {
-    await prisma.requirementSeat.create({ data: { requirement_id: requirement.id, seat_status: i < closed ? 'closed' : 'open', closed_at: i < closed ? new Date() : null } });
+    await prisma.requirementSeat.create({ data: { requirement_id: requirement.id, seat_status: i < closed ? 'closed' : 'open', closed_at: i < closed ? new Date(closedAt || createdAt) : null } });
   }
   for (const r of recruiters) {
     await prisma.requirementAssignment.create({ data: { requirement_id: requirement.id, user_id: r.id, role_on_req: 'recruiter', assigned_by: admin.id } });
@@ -48,7 +48,25 @@ async function seed() {
 }
 
 describe('GET /reports/closure-rate', () => {
-  test('rate per month = seats closed / seats of the requirements created that month', async () => {
+  test('a closure counts in the month the seat closed and the numbers match Client-wise closures', async () => {
+    const { s1, b1 } = await seed();
+    // created in January, closed in March; one more seat closed in March with nothing new created that month
+    await mkReq({ createdAt: '2026-01-12T06:00:00Z', closedAt: '2026-03-10T06:00:00Z', seats: 3, closed: 2, sales: s1, bda: b1 });
+    // created before the period, closed inside it
+    const old = await mkReq({ createdAt: '2025-11-02T06:00:00Z', closedAt: '2026-02-15T06:00:00Z', seats: 1, closed: 1, sales: s1, bda: b1 });
+    const range = 'date_from=2026-01-01&date_to=2026-03-31';
+    const rate = (await get(`/reports/closure-rate?${range}`)).body.data;
+    const clients = (await get(`/reports/closure-matrix?kind=client&${range}`)).body.data;
+    for (const m of rate.months) expect(rate.totals.months[m.key].seats_closed).toBe(clients.totals[m.key] || 0);
+    expect(rate.totals.all.seats_closed).toBe(clients.grand_total);
+    expect(rate.totals.months['2026-03']).toEqual({ requirements: 0, seats_total: 0, seats_closed: 2, rate: null });
+    expect(rate.totals.months['2026-02']).toMatchObject({ seats_total: 1, seats_closed: 1, rate: 100 });
+    const feb = (await get(`/reports/closure-rate/records?${range}&month=2026-02`)).body.data;
+    expect(feb.records.find((r) => r.id === old.id)).toMatchObject({ seats_total: 0, seats_closed: 1 });
+    expect(feb.seats_closed).toBe(1);
+  });
+
+  test('rate per month = seats closed in the month / seats of the requirements created in it', async () => {
     await seed();
     const res = await get('/reports/closure-rate?date_from=2026-01-01&date_to=2026-03-31');
     expect(res.status).toBe(200);
@@ -64,7 +82,7 @@ describe('GET /reports/closure-rate', () => {
 
   test('a requirement is counted in the month it was created in IST, not UTC', async () => {
     const { s1, b1 } = await seed();
-    await mkReq({ createdAt: '2026-01-31T19:00:00Z', seats: 1, closed: 1, sales: s1, bda: b1 }); // 1 Feb, 00:30 IST
+    await mkReq({ createdAt: '2026-01-31T19:00:00Z', closedAt: '2026-02-10T06:00:00Z', seats: 1, closed: 1, sales: s1, bda: b1 }); // created 1 Feb, 00:30 IST
     const d = (await get('/reports/closure-rate?date_from=2026-01-01&date_to=2026-02-28')).body.data;
     expect(d.rows[0].months['2026-01'].requirements).toBe(2);
     expect(d.rows[0].months['2026-02']).toMatchObject({ requirements: 2, seats_total: 2, seats_closed: 1, rate: 50 });

@@ -84,9 +84,10 @@ async function getOrgChart(orgId, { include_terminated, exclude_group_admins = f
   // HR Settings → Teams, for the team view (a box per team around its lead).
   const teams = await prisma.team.findMany({
     where: { org_id: orgId },
-    select: { id: true, name: true, lead_membership_id: true, manager_membership_id: true, open_positions: true, sort_order: true },
+    select: { id: true, name: true, lead_membership_id: true, manager_membership_id: true, open_positions: true, sort_order: true, office_openings: { select: { positions: true, location: { select: { name: true } } } } },
     orderBy: [{ sort_order: 'asc' }, { name: 'asc' }],
   });
+  const offices = await prisma.location.findMany({ where: { org_id: orgId }, select: { name: true }, take: 2 });
   // The group chart draws the group superadmin once, at the bottom. But when that person was put in a team of this company
   // as its lead (or a member) they stay in the company's chart, or the team would lose its head. Being only the
   // "reports-to" of a team does not keep them: the company's own admin heads the company, not the group account again.
@@ -102,7 +103,17 @@ async function getOrgChart(orgId, { include_terminated, exclude_group_admins = f
     select: MEMBER_SELECT,
     orderBy: { joined_at: 'asc' },
   });
-  return { headcount: memberships.length, roots: buildTree(memberships), teams };
+  // The office of each open position, one entry per position (the team chart's "Show office"). A company with one office has them all there.
+  const openingOffices = (t) => {
+    const given = t.office_openings.flatMap((o) => Array(o.positions).fill(o.location.name)).sort((a, b) => a.localeCompare(b));
+    const rest = Math.max(0, t.open_positions - given.length);
+    return [...given, ...Array(rest).fill(offices.length === 1 ? offices[0].name : null)];
+  };
+  return {
+    headcount: memberships.length,
+    roots: buildTree(memberships),
+    teams: teams.map(({ office_openings: openings, ...t }) => ({ ...t, vacancy_offices: openingOffices({ ...t, office_openings: openings }) })),
+  };
 }
 
 // Cross-org — mirrors super-dashboard's posture (HLD §7): gated to
@@ -131,4 +142,4 @@ async function getGroupOrgChart({ org_group_id, include_terminated }, allowedGro
   return charts;
 }
 
-module.exports = { getOrgChart, getGroupOrgChart };
+module.exports = { getOrgChart, getGroupOrgChart, exitedWhere };

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Copy, Download, Eye, RotateCcw, Send, Trash2 } from 'lucide-react';
+import { Copy, Download, Eye, Link2, RotateCcw, Send, Trash2 } from 'lucide-react';
 import apiClient from '../../lib/apiClient.js';
 import { useAlerts } from '../../lib/alerts/alertContext.jsx';
 import { apiErrorMessage } from '../../lib/alerts/apiErrorMessage.js';
@@ -228,6 +228,22 @@ export default function AiInterviewCard({ submissionId, submission, user }) {
     }
   }
 
+  // A link that plays the recording without a login, for the client the candidate is put forward to.
+  async function shareRecording() {
+    if (!await confirmAction('Anyone who has this link can watch the recording without logging in, until you stop sharing or the recording is deleted. Create the link?')) return;
+    run(async () => {
+      const { link } = (await apiClient.post(`/ai-interviews/${review.id}/share`)).data.data;
+      setReview((r) => ({ ...r, recording_share_link: link }));
+      pushSuccess(await writeClipboard(link) ? 'The link is copied. Send it to whoever should watch it.' : 'The link is shown under the recording. Copy it from there.', 'Link created');
+    }, 'Could not create the public link');
+  }
+  const copyShare = async () => pushSuccess(await writeClipboard(review.recording_share_link) ? 'Link copied' : 'Select the link and copy it', 'Public link');
+  const stopSharing = () => run(async () => {
+    await apiClient.delete(`/ai-interviews/${review.id}/share`);
+    setReview((r) => ({ ...r, recording_share_link: null }));
+    pushSuccess('The old link no longer works.', 'Sharing stopped');
+  }, 'Could not stop sharing');
+
   // Taking the screenshots from a long recording needs a moment, so the button says it is working.
   async function downloadReport(item) {
     setPdfFor(item.id);
@@ -428,6 +444,18 @@ export default function AiInterviewCard({ submissionId, submission, user }) {
                         </span>
                       ))}
                     </div>
+                    {review.recording_share_link ? (
+                      <div className="mt-3 rounded-xl border border-amber-200 bg-amber-50 p-3" data-testid="ai-share-box">
+                        <p className="text-xs font-medium text-amber-900">Public link is on: anyone who has it can watch this recording.</p>
+                        <div className="mt-2 flex flex-wrap items-center gap-2">
+                          <input readOnly aria-label="Public recording link" className="min-w-0 flex-1 rounded-lg border border-tertiary-200 bg-white px-2 py-1 text-xs" value={review.recording_share_link} onFocus={(e) => e.target.select()} />
+                          <button type="button" className="btn-secondary inline-flex items-center gap-1 text-xs" onClick={copyShare}><Copy className="h-3.5 w-3.5" />Copy</button>
+                          <button type="button" className="text-xs font-medium text-danger-600 hover:underline" disabled={busy} onClick={stopSharing} data-testid="ai-share-stop">Stop sharing</button>
+                        </div>
+                      </div>
+                    ) : (
+                      <button type="button" className="btn-secondary mt-3 inline-flex items-center gap-1.5 text-xs" disabled={busy} onClick={shareRecording} data-testid="ai-share-create"><Link2 className="h-3.5 w-3.5" />Share a public link</button>
+                    )}
                   </>
                 )}
               </div>

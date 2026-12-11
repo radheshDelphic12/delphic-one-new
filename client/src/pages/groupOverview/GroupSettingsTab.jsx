@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Building2, KeyRound, UserRound } from 'lucide-react';
 import apiClient from '../../lib/apiClient.js';
 import { useAuth } from '../../lib/authContext.jsx';
@@ -9,6 +9,8 @@ import ChangePasswordForm from '../../components/ChangePasswordForm.jsx';
 import Skeleton from '../../components/ui/Skeleton.jsx';
 import StorageCard from './StorageCard.jsx';
 import EmailLink from '../../components/ui/EmailLink.jsx';
+import Drawer from '../../components/ui/Drawer.jsx';
+import { confirmAction } from '../../lib/confirmAction.js';
 
 const THRESHOLD_FIELDS = [
   ['revenue_drop_pct', 'Revenue drop (%)', 'Alert when a company revenue falls by at least this much against the previous period'],
@@ -38,10 +40,30 @@ export default function GroupSettingsTab() {
   const { pushError, pushInfo } = useAlerts();
   const [orgs, setOrgs] = useState(null);
   const [thresholds, setThresholds] = useState(loadThresholds);
+  const [removed, setRemoved] = useState([]);
+  const [removing, setRemoving] = useState(null); // { org, confirm_name, reason }
+  const [busy, setBusy] = useState(false);
 
-  useEffect(() => {
+  const load = useCallback(() => {
     apiClient.get('/orgs').then(({ data }) => setOrgs(data.data || [])).catch((err) => pushError(apiErrorMessage(err, 'Failed to load the companies'), 'Something went wrong'));
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+    apiClient.get('/orgs/removed').then(({ data }) => setRemoved(data.data || [])).catch(() => setRemoved([]));
+  }, [pushError]);
+  useEffect(() => { load(); }, [load]);
+
+  async function remove(e) {
+    e.preventDefault();
+    setBusy(true);
+    try {
+      await apiClient.delete(`/orgs/${removing.org.id}/workspace`, { data: { reason: removing.reason, confirm_name: removing.confirm_name } });
+      pushInfo(`${removing.org.name} was removed from the group. You can restore it below.`);
+      setRemoving(null);
+      load();
+    } catch (err) { pushError(apiErrorMessage(err, 'Could not remove the company'), 'Not removed'); } finally { setBusy(false); }
+  }
+  async function restore(o) {
+    if (!await confirmAction(`Restore ${o.name}? It returns to the Group Dashboard and the company switcher.`)) return;
+    try { await apiClient.post(`/orgs/${o.id}/restore`); pushInfo(`${o.name} is back`); load(); } catch (err) { pushError(apiErrorMessage(err, 'Could not restore it'), 'Not restored'); }
+  }
 
   function saveAlerts(e) {
     e.preventDefault();
@@ -66,7 +88,7 @@ export default function GroupSettingsTab() {
       <Card icon={Building2} title="Companies in the group" hint="Each company keeps its own settings; open the company to change them">
         {!orgs ? <Skeleton className="h-24 w-full" /> : (
           <table className="w-full text-sm">
-            <thead><tr className="text-left text-xs text-tertiary-500"><th className="py-1">Company</th><th>Status</th><th>Currency</th><th>Modules</th></tr></thead>
+            <thead><tr className="text-left text-xs text-tertiary-500"><th className="py-1">Company</th><th>Status</th><th>Currency</th><th>Modules</th><th><span className="sr-only">Remove</span></th></tr></thead>
             <tbody>
               {orgs.map((o) => (
                 <tr key={o.id} className="border-t border-tertiary-100">
@@ -74,12 +96,44 @@ export default function GroupSettingsTab() {
                   <td className="capitalize">{o.status}</td>
                   <td>{o.default_currency}</td>
                   <td className="text-xs text-tertiary-500">{o.enabled_modules?.length ? o.enabled_modules.join(', ') : 'core'}</td>
+                  <td className="text-right">
+                    {o.id !== user?.org_id && <button type="button" className="text-xs font-medium text-danger-600 hover:underline" data-testid="remove-workspace" onClick={() => setRemoving({ org: o, confirm_name: '', reason: '' })}>Remove</button>}
+                  </td>
                 </tr>
               ))}
             </tbody>
           </table>
         )}
+        {removed.length > 0 && (
+          <div className="mt-4 border-t border-tertiary-100 pt-3" data-testid="removed-workspaces">
+            <p className="text-xs font-semibold text-tertiary-700">Removed companies</p>
+            <ul className="mt-1 divide-y divide-tertiary-100">
+              {removed.map((o) => (
+                <li key={o.id} className="flex items-center justify-between gap-2 py-2 text-sm">
+                  <span className="min-w-0">
+                    <span className="font-medium text-tertiary-900">{o.name}</span>
+                    <span className="block text-xs text-tertiary-500">{[String(o.removed_at).slice(0, 10), o.removed_by, o.reason].filter(Boolean).join(' · ')}</span>
+                  </span>
+                  <button type="button" className="btn-secondary text-xs" onClick={() => restore(o)}>Restore</button>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
       </Card>
+      <Drawer open={Boolean(removing)} onClose={() => setRemoving(null)} size="sm" tone="edit" title={removing ? `Remove ${removing.org.name}` : ''} footer={<><button type="button" className="btn-secondary" onClick={() => setRemoving(null)}>Cancel</button><button type="submit" form="remove-workspace-form" className="btn-primary" disabled={busy || !removing || removing.reason.trim().length < 3 || removing.confirm_name.trim().toLowerCase() !== removing.org.name.trim().toLowerCase()}>{busy ? 'Removing…' : 'Remove company'}</button></>}>
+        {removing && (
+          <form id="remove-workspace-form" onSubmit={remove} className="space-y-3">
+            <p className="text-sm text-tertiary-700">It leaves the Group Dashboard and the company switcher, and nobody can work in it. No data is deleted, and you can restore it from this page.</p>
+            <label className="block text-xs font-medium text-tertiary-600">Reason
+              <textarea rows={2} className="mt-1 w-full rounded-xl border px-3 py-2 text-sm" maxLength={500} value={removing.reason} onChange={(e) => setRemoving((r) => ({ ...r, reason: e.target.value }))} />
+            </label>
+            <label className="block text-xs font-medium text-tertiary-600">Type <b>{removing.org.name}</b> to confirm
+              <input className="mt-1 w-full rounded-xl border px-3 py-2 text-sm" value={removing.confirm_name} onChange={(e) => setRemoving((r) => ({ ...r, confirm_name: e.target.value }))} />
+            </label>
+          </form>
+        )}
+      </Drawer>
 
       <StorageCard />
 

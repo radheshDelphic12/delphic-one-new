@@ -76,3 +76,50 @@ test('add desks, seat people (one desk each), free a desk, delete a free desk; t
   expect((await authed(request(app).post('/api/v1/seating/seats'), (await loginAs(emp)).access_token).send({ location_id: office.id, count: 1 })).status).toBeGreaterThanOrEqual(401);
   await prisma.$disconnect();
 }, 120000);
+
+test('a person who exits (or is deleted) gives the desk back instead of showing as someone from another office', async () => {
+  await cleanDatabase();
+  await prisma.$executeRawUnsafe('TRUNCATE TABLE office_seats CASCADE');
+  const admin = await createUser({ role: 'admin' });
+  const token = (await loginAs(admin)).access_token;
+  const orgId = (await prisma.orgMembership.findFirst({ where: { person_id: admin.id } })).org_id;
+  const office = await prisma.location.create({ data: { org_id: orgId, name: 'Pune HQ' } });
+  const person = async (name) => { const u = await createUser({ role: 'employee', name, withOrg: false }); const m = await createOrgMembership(u.id, orgId, { role: 'employee' }); return prisma.orgMembership.update({ where: { id: m.id }, data: { location_id: office.id } }); };
+  const [exited, removed, next] = [await person('Exited'), await person('Removed'), await person('Next')];
+  const api = (m, url) => authed(request(app)[m](`/api/v1/seating${url}`), token);
+  await api('post', '/seats').send({ location_id: office.id, labels: ['A-1', 'A-2'] });
+  const read = async () => (await api('get', `?location_id=${office.id}`)).body.data;
+  const [a1, a2] = (await read()).seats;
+  await api('put', `/seats/${a1.id}/person`).send({ org_membership_id: exited.id });
+  await api('put', `/seats/${a2.id}/person`).send({ org_membership_id: removed.id });
+  await prisma.orgMembership.update({ where: { id: exited.id }, data: { employment_status: 'terminated' } });
+  await prisma.orgMembership.update({ where: { id: removed.id }, data: { deleted_at: new Date() } });
+  const o = await read();
+  expect(o.seats.map((s) => [s.people.length, s.others, s.free])).toEqual([[0, 0, 1], [0, 0, 1]]);
+  expect((await api('put', `/seats/${a1.id}/person`).send({ org_membership_id: next.id })).status).toBe(200);
+});
+
+test('a person of another office is named so the desk can be freed; someone past their last working day gives it back', async () => {
+  await cleanDatabase();
+  await prisma.$executeRawUnsafe('TRUNCATE TABLE office_seats CASCADE');
+  const admin = await createUser({ role: 'admin' });
+  const token = (await loginAs(admin)).access_token;
+  const orgId = (await prisma.orgMembership.findFirst({ where: { person_id: admin.id } })).org_id;
+  const pune = await prisma.location.create({ data: { org_id: orgId, name: 'Pune' } });
+  const indore = await prisma.location.create({ data: { org_id: orgId, name: 'Indore' } });
+  const person = async (name, data) => { const u = await createUser({ role: 'employee', name, withOrg: false }); const m = await createOrgMembership(u.id, orgId, { role: 'employee' }); return prisma.orgMembership.update({ where: { id: m.id }, data }); };
+  const mover = await person('Mover', { location_id: pune.id });
+  const gone = await person('Gone', { location_id: pune.id });
+  const api = (m, url) => authed(request(app)[m](`/api/v1/seating${url}`), token);
+  await api('post', '/seats').send({ location_id: pune.id, prefix: 'D-', count: 2 });
+  const [d1, d2] = (await api('get', `?location_id=${pune.id}`)).body.data.seats;
+  await api('put', `/seats/${d1.id}/person`).send({ org_membership_id: mover.id });
+  await api('put', `/seats/${d2.id}/person`).send({ org_membership_id: gone.id });
+
+  await prisma.orgMembership.update({ where: { id: mover.id }, data: { location_id: indore.id } });
+  await prisma.orgMembership.update({ where: { id: gone.id }, data: { employment_status: 'notice_period', notice_end_date: new Date('2020-01-31') } });
+  const { seats } = (await api('get', `?location_id=${pune.id}`)).body.data;
+  expect(seats.find((s) => s.id === d1.id)).toMatchObject({ others: 0, people: [expect.objectContaining({ name: 'Mover', elsewhere: 'Indore', other_company: false })] });
+  expect(seats.find((s) => s.id === d2.id)).toMatchObject({ others: 0, free: 1, people: [] });
+  expect((await api('put', `/seats/${d1.id}/person`).send({ org_membership_id: null })).status).toBe(200);
+});

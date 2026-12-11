@@ -17,6 +17,7 @@ import AccountStageMoveDrawer from './AccountStageMoveDrawer.jsx';
 import AccountStageOverrideDrawer from './AccountStageOverrideDrawer.jsx';
 import AccountMeetingEditDrawer from './AccountMeetingEditDrawer.jsx';
 import AccountClientMeetings from './AccountClientMeetings.jsx';
+import AccountOffices from './AccountOffices.jsx';
 import { accountAccent } from '../../lib/accountAccent.js';
 import { VendorPortalCard } from '../vendorPortal/VendorPortalInternal.jsx';
 import { ACCOUNT_TRANSITIONS, accountKey, apiErrorMessage, canClassifyAccount, canEditAccountDetails, canMutateAccount, formatAccountValue, vendorTypeLabel } from './accountUtils.js';
@@ -357,6 +358,7 @@ export default function AccountDetailPage() {
           </DetailSection>
 
           {!account.is_project && <AccountClientMeetings account={account} canMutate={canMutate} />}
+          {!account.is_project && ['client', 'vendor'].includes(account.type) && <AccountOffices account={account} canEdit={canMutate} />}
 
           {account.type && (
           <DetailSection title={account.type === 'vendor' ? 'Vendor details' : 'Client details'}>

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { CalendarDays, Check, CheckCircle2, ClipboardList, Clock, Download, Filter, ListChecks, Plus, Ticket, Timer, Trash2 } from 'lucide-react';
+import { CalendarDays, Check, CheckCircle2, ClipboardList, Clock, Download, Filter, ListChecks, Pencil, Plus, Ticket, Timer, Trash2 } from 'lucide-react';
 import apiClient from '../../lib/apiClient.js';
 import { useAlerts } from '../../lib/alerts/alertContext.jsx';
 import { apiErrorMessage } from '../../lib/alerts/apiErrorMessage.js';
@@ -14,6 +14,8 @@ import RegularisationSection from './RegularisationSection.jsx';
 import ProjectTimesheetDownload from './ProjectTimesheetDownload.jsx';
 import NoteText, { MarkupPreview } from '../../components/NoteText.jsx';
 import { monthWeeks } from '../../lib/timesheetWeeks.js';
+import { confirmAction } from '../../lib/confirmAction.js';
+import EditLogModal from './EditLogModal.jsx';
 
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 const STATUS_LABEL = { submitted: 'Pending', approved: 'Approved', rejected: 'Rejected' };
@@ -73,6 +75,7 @@ export default function ItTimesheetPage() {
   // Attendance-paid people raise overtime as a ticket (OT Tickets tab) instead of logging OT hours here.
   const [usesTickets, setUsesTickets] = useState(false);
   const leave = useLeaveDay(date);
+  const [editing, setEditing] = useState(null); // { entry, date } of the pending log being edited
 
   const projectOptions = useMemo(() => (projects || []).map((p) => ({ value: p.id, label: p.name })), [projects]);
 
@@ -242,6 +245,18 @@ export default function ItTimesheetPage() {
     }
   }
 
+  async function deleteLog(entry, day) {
+    const ok = await confirmAction(`Delete the ${entry.hours} hr log for ${entry.account?.name || 'this project'} on ${dateLabel(day)}?`);
+    if (!ok) return;
+    try {
+      await apiClient.delete(`/timesheets/entries/${entry.id}`);
+      pushSuccess('Log deleted');
+    } catch (err) {
+      pushError(apiErrorMessage(err, 'Failed to delete the log'), 'Not deleted');
+    }
+    load();
+  }
+
   async function exportExcel() {
     try {
       const { data: blob } = await apiClient.get('/timesheets/export/excel', { params: period, responseType: 'blob' });
@@ -407,7 +422,7 @@ export default function ItTimesheetPage() {
               </span>
               <div>
                 <h2 className="font-heading text-sm font-semibold text-tertiary-900">My logged hours</h2>
-                <p className="text-xs text-tertiary-500">{MONTHS[period.month - 1]} {period.year}{filtered ? ' · filtered' : ''}</p>
+                <p className="text-xs text-tertiary-500">{MONTHS[period.month - 1]} {period.year}{filtered ? ' · filtered' : ''} · a pending log can be edited or deleted for up to 7 days, until it is locked</p>
               </div>
             </div>
             <div className="flex items-center gap-3">
@@ -487,13 +502,26 @@ export default function ItTimesheetPage() {
                         <td className="px-3 py-3.5 tabular-nums text-tertiary-800">{entry.hours}{entry.overtime_hours ? <span className="ml-1 text-xs text-warning-700">+{entry.overtime_hours} OT</span> : null}</td>
                         <td className="px-3 py-3.5 text-tertiary-600"><NoteText text={entry.notes} /></td>
                         <td className="px-5 py-3.5">
-                          <StatusBadge status={entry.status} label={STATUS_LABEL[entry.status]} size="xs" />
+                          <div className="flex items-center justify-between gap-2">
+                            <StatusBadge status={entry.status} label={STATUS_LABEL[entry.status]} size="xs" />
+                            {entry.can_change && (
+                              <div className="-my-1.5 flex shrink-0 gap-1">
+                                <button type="button" title="Edit" aria-label="Edit log" className="rounded-lg p-1.5 text-tertiary-500 transition-colors hover:bg-primary-50 hover:text-primary-700" onClick={() => setEditing({ entry, date: day.date })}>
+                                  <Pencil className="h-5 w-5" />
+                                </button>
+                                <button type="button" title="Delete" aria-label="Delete log" className="rounded-lg p-1.5 text-red-600 transition-colors hover:bg-red-50 hover:text-red-700" onClick={() => deleteLog(entry, day.date)}>
+                                  <Trash2 className="h-5 w-5" />
+                                </button>
+                              </div>
+                            )}
+                          </div>
                           {entry.status === 'approved' && entry.approved_by && (
                             <p className="mt-1 text-[11px] leading-snug text-tertiary-500">by {entry.approved_by.name}{entry.approved_at ? ` · ${new Date(entry.approved_at).toLocaleString()}` : ''}</p>
                           )}
                           {entry.status === 'rejected' && entry.decision_reason && (
                             <p className="mt-1 text-xs leading-snug text-danger-600">Manager: {entry.decision_reason}</p>
                           )}
+                          {entry.manager_approved && <p className="mt-1 text-[11px] leading-snug text-tertiary-500">Manager approved · waiting for admin</p>}
                         </td>
                       </tr>
                     ))}
@@ -505,6 +533,16 @@ export default function ItTimesheetPage() {
           </div>
         )}
       </section>
+
+      {editing && (
+        <EditLogModal
+          entry={editing.entry}
+          dayLabel={dateLabel(editing.date)}
+          usesTickets={usesTickets}
+          onClose={() => setEditing(null)}
+          onSaved={() => { setEditing(null); load(); }}
+        />
+      )}
 
       <RegularisationSection requireProject projectOptions={projectOptions} onChanged={load} />
     </div>

@@ -54,3 +54,18 @@ test('offices, clients and projects of every group company with coordinates are 
   // group superadmins only
   expect((await g('get', '', employeeToken)).status).toBe(403);
 });
+
+test('every office of a client or vendor with coordinates is its own point, and that client is no longer listed as missing', async () => {
+  const mk = (type, name) => prisma.account.create({ data: { org_id: alpha.id, type, name, stage: 'active', owner_id: sup.id, origin_owner_id: sup.id } });
+  const client = await mk('client', 'Acme');
+  const vendor = await mk('vendor', 'Staffer');
+  await prisma.accountOffice.createMany({ data: [
+    { account_id: client.id, label: 'Delhi', latitude: 28.6, longitude: 77.2 },
+    { account_id: client.id, label: 'Pune', latitude: 18.5, longitude: 73.8 },
+    { account_id: client.id, label: 'No point yet' },
+    { account_id: vendor.id, label: 'Indore', latitude: 22.7, longitude: 75.8 },
+  ] });
+  const d = (await g('get', '')).body.data;
+  expect(d.points.map((p) => [p.kind, p.name, p.editable])).toEqual([['client', 'Acme - Delhi', false], ['client', 'Acme - Pune', false], ['vendor', 'Staffer - Indore', false]]);
+  expect(d.missing.map((m) => m.name)).not.toContain('Acme');
+});

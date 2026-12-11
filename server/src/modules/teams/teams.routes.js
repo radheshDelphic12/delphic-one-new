@@ -14,6 +14,8 @@ function failFor(res, result) {
   if (result.error === 'department_not_found') return fail(res, 404, 'Department not found');
   if (result.error === 'lead_not_found') return fail(res, 404, 'Team lead not found in this organization');
   if (result.error === 'manager_not_found') return fail(res, 404, 'Reports-to manager not found in this organization');
+  if (result.error === 'location_not_found') return fail(res, 404, 'Office not found in this company');
+  if (result.error === 'openings_over_total') return fail(res, 409, 'The offices add up to more than the open positions of the team');
   if (result.error === 'has_history') return fail(res, 409, 'People were on this team before — it is kept for their history (rename it instead of deleting)');
   if (result.error === 'in_use') return fail(res, 409, `This team still has ${result.count} member(s) — move them to another team first`);
   return null;

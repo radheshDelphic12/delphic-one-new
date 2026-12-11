@@ -517,6 +517,40 @@ describe('optional recording (audio + video), deleted after the retention days',
     expect((await authed(request(app).get(`/api/v1/ai-interviews/${created.id}/review`), otherToken)).body.data.has_recording).toBe(true);
   });
 
+  test('a public share link plays the recording without a login, and stops working when sharing is withdrawn or the recording goes', async () => {
+    const { created, token } = await startRecorded(true);
+    await chunk(token, 0, 'AAAA');
+    const base = `/api/v1/ai-interviews/${created.id}/share`;
+    // only people who may watch the recording may share it
+    const { access_token: strangerToken } = await loginAs(await createUser({ role: 'recruiter' }));
+    expect((await authed(request(app).post(base), strangerToken)).status).toBe(403);
+    const first = await authed(request(app).post(base), recruiterToken);
+    expect(first.status).toBe(200);
+    expect(first.body.data.link).toMatch(/\/ai-recording\/[a-f0-9]{48}$/);
+    expect((await authed(request(app).post(base), adminToken)).body.data.link).toBe(first.body.data.link);
+    const share = tokenOf(first.body.data.link);
+
+    const view = await pub(`recording-share/${share}`);
+    expect(view.status).toBe(200);
+    expect(Object.keys(view.body.data).sort()).toEqual(['candidate_name', 'expires_at', 'parts']); // no scores, transcript or contacts
+    const play = await pub(`recording-share/${share}/stream?part=0`).buffer(true).parse(binary);
+    expect(play.status).toBe(200);
+    expect(play.body.toString()).toBe('AAAA');
+
+    expect((await authed(request(app).delete(base), recruiterToken)).status).toBe(200);
+    expect((await pub(`recording-share/${share}`)).status).toBe(410);
+    expect((await pub(`recording-share/${share}/stream`)).status).toBe(410);
+
+    // a new link dies with the recording
+    const again = tokenOf((await authed(request(app).post(base), adminToken)).body.data.link);
+    expect(again).not.toBe(share);
+    await prisma.aiInterview.update({ where: { token }, data: { recording_expires_at: new Date(Date.now() - 1000) } });
+    expect((await pub(`recording-share/${again}`)).status).toBe(410);
+    await require('../src/modules/aiInterviews/aiInterviews.service').purgeExpiredRecordings();
+    expect((await prisma.aiInterview.findUnique({ where: { token } })).recording_share_token).toBeNull();
+    expect((await authed(request(app).post(base), adminToken)).status).toBe(410);
+  });
+
   test('once the retention time has passed the hourly job deletes the file; the interview and its scores stay', async () => {
     const { created, token } = await startRecorded(true);
     await chunk(token, 0, 'AAAA');

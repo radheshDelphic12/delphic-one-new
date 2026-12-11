@@ -250,6 +250,12 @@ async function monthlyGrouped(orgId, orgMembershipId, year, month) {
     include: { account: { select: { id: true, name: true, project_name: true, project_code: true } }, approver: { select: { id: true, name: true } } },
   });
 
+  // The screen shows Edit / Delete from the same rule the write endpoints enforce.
+  const changeable = new Set();
+  for (const row of rows) {
+    if (!(await ownChangeBlock(orgId, row))) changeable.add(row.id);
+  }
+
   const byDate = new Map();
   for (const row of rows) {
     const key = row.date.toISOString().slice(0, 10);
@@ -264,6 +270,8 @@ async function monthlyGrouped(orgId, orgMembershipId, year, month) {
       billable: row.billable,
       notes: row.notes,
       status: row.status,
+      can_change: changeable.has(row.id),
+      manager_approved: row.status === 'submitted' && Boolean(row.manager_approved_at),
       approved_by: row.approver,
       approved_at: row.approved_at,
       decision_reason: row.decision_reason,
@@ -284,14 +292,27 @@ async function monthlyGrouped(orgId, orgMembershipId, year, month) {
   return Array.from(byDate.values());
 }
 
-// Owner-only, and only while still 'submitted' (not yet decided) and the
-// day isn't locked — a locked/decided entry can only change via a
-// regularization ticket.
+// The owner may change or delete an entry only while it is pending, no approver has approved any step of it,
+// its date is at most a week old and the day is not locked. Anything else goes through an admin or a regularisation.
+const OWN_CHANGE_DAYS = 7;
+
+// Why the owner can no longer change this entry, or null when they still can.
+async function ownChangeBlock(orgId, entry) {
+  if (entry.status !== 'submitted') return 'already_decided';
+  if (entry.manager_approved_at) return 'awaiting_admin';
+  if (entry.date.getTime() < todayIst().getTime() - OWN_CHANGE_DAYS * 86400000) return 'change_window_closed';
+  return employeeLogBlock(orgId, entry.date, entry.org_membership_id);
+}
+
+async function isOwnEntry(orgId, orgMembershipId, entryId) {
+  return (await prisma.timesheetEntry.count({ where: { id: entryId, org_id: orgId, org_membership_id: orgMembershipId } })) > 0;
+}
+
+// Owner-only edit (see ownChangeBlock).
 async function updateEntry(orgId, orgMembershipId, entryId, patch) {
   const existing = await prisma.timesheetEntry.findFirst({ where: { id: entryId, org_id: orgId, org_membership_id: orgMembershipId } });
   if (!existing) return { error: 'not_found' };
-  if (existing.status !== 'submitted') return { error: 'already_decided' };
-  const blocked = await employeeLogBlock(orgId, existing.date, existing.org_membership_id);
+  const blocked = await ownChangeBlock(orgId, existing);
   if (blocked) return { error: blocked };
   if (patch.overtime_hours > 0 && (await overtimeTickets.usesTickets(orgMembershipId))) return { error: 'overtime_requires_ticket' };
 
@@ -302,13 +323,11 @@ async function updateEntry(orgId, orgMembershipId, entryId, patch) {
   return { entry };
 }
 
-// Employee: remove their own entry — only while it's pending and its week
-// isn't locked. Approved / rejected / locked entries are final for them.
+// Employee: remove their own entry (see ownChangeBlock). Approved / rejected / locked entries are final for them.
 async function deleteOwnEntry(orgId, orgMembershipId, entryId) {
   const existing = await prisma.timesheetEntry.findFirst({ where: { id: entryId, org_id: orgId, org_membership_id: orgMembershipId } });
   if (!existing) return { error: 'not_found' };
-  if (existing.status !== 'submitted') return { error: 'already_decided' };
-  const blocked = await employeeLogBlock(orgId, existing.date, existing.org_membership_id);
+  const blocked = await ownChangeBlock(orgId, existing);
   if (blocked) return { error: blocked };
   await prisma.timesheetEntry.delete({ where: { id: entryId } });
   await workHours.syncDayOvertime(orgId, orgMembershipId, existing.date);
@@ -1109,6 +1128,7 @@ module.exports = {
   bulkApprove,
   importEntries,
   deleteOwnEntry,
+  isOwnEntry,
   decideOvertime,
   adminCreateEntry,
   adminUpdateEntry,

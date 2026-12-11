@@ -1,5 +1,8 @@
 const { z } = require('zod');
 const prisma = require('../../config/db');
+const { hiringPlan } = require('./hiringPlan');
+const { exitedWhere } = require('../orgChart/orgChart.service'); // who counts as still here (the same rule as the org chart)
+const { todayIst } = require('../../lib/istDate');
 
 // People > Seating: the desks of each office, who sits at which desk, who is in the office today, and the room left for hiring
 // (free places against the open positions of the teams and the people joining soon at that office). A desk seats one person; a
@@ -28,27 +31,46 @@ const seatRow = (s, people, others = 0) => ({
 
 const today = () => new Date(`${new Date().toISOString().slice(0, 10)}T00:00:00Z`);
 
+/**
+ * A person who has left (exited, past their last working day, or deleted from People) gives their place back. Their seat row used to stay behind, so the plan
+ * showed it as "Taken by someone from another office" and the place could not be given to anybody else.
+ */
+async function releaseLeavers(orgIds) {
+  const seated = await prisma.officeSeatPerson.findMany({ where: { seat: { org_id: { in: orgIds } } }, select: { org_membership_id: true } });
+  if (!seated.length) return;
+  const ids = seated.map((x) => x.org_membership_id);
+  const staying = new Set((await prisma.orgMembership.findMany({ where: { id: { in: ids }, deleted_at: null, ...exitedWhere(todayIst()) }, select: { id: true } })).map((m) => m.id));
+  const gone = ids.filter((id) => !staying.has(id));
+  if (gone.length) await prisma.officeSeatPerson.deleteMany({ where: { org_membership_id: { in: gone } } });
+}
+
 async function overview(orgId, locationId) {
+  await releaseLeavers([orgId]);
   const locations = await prisma.location.findMany({ where: { org_id: orgId }, select: { id: true, name: true, city: true }, orderBy: { name: 'asc' } });
   const loc = locations.find((l) => l.id === locationId) || locations[0];
   if (!loc) return { locations: [], location: null, seats: [], unseated: [], summary: null };
-  const [seats, people, teams, attendance] = await Promise.all([
+  const [seats, people, attendance] = await Promise.all([
     prisma.officeSeat.findMany({ where: { org_id: orgId, location_id: loc.id }, include: SEAT_PEOPLE, orderBy: [{ zone: 'asc' }, { label: 'asc' }] }),
     prisma.orgMembership.findMany({
       where: { org_id: orgId, location_id: loc.id, employment_status: { in: [...WORKING, 'pending_onboarding'] }, deleted_at: null },
-      select: { id: true, employment_status: true, joined_at: true, worker_type: true, person: { select: { name: true } }, designation: { select: { name: true } }, department: { select: { name: true } } },
+      select: { id: true, team_id: true, employment_status: true, joined_at: true, worker_type: true, person: { select: { name: true } }, designation: { select: { name: true } }, department: { select: { name: true } } },
     }),
-    prisma.team.findMany({ where: { org_id: orgId }, select: { open_positions: true } }),
     prisma.attendanceRecord.findMany({ where: { org_id: orgId, date: today() }, select: { org_membership_id: true, status: true, check_in_at: true } }),
   ]);
   const todayBy = new Map(attendance.map((a) => [a.org_membership_id, a]));
   const inOffice = (id) => { const a = todayBy.get(id); return a ? ['present', 'half_day'].includes(a.status) : false; };
   const byId = new Map(people.map((p) => [p.id, p]));
   const card = (p) => ({ id: p.id, name: p.person?.name || 'Unknown', designation: p.designation?.name || null, department: p.department?.name || null, status: p.employment_status, in_office_today: inOffice(p.id), today: todayBy.get(p.id)?.status || null });
+  // People whose own office is not this one (moved, no office set, or seated from Group Dashboard > Seating) are named too, with where
+  // they belong, so the desk can be freed.
+  const visitorIds = seats.flatMap((s) => s.occupants.map((o) => o.org_membership_id)).filter((id) => !byId.has(id));
+  const visitors = new Map((visitorIds.length ? await prisma.orgMembership.findMany({
+    where: { id: { in: visitorIds }, deleted_at: null },
+    select: { id: true, org_id: true, employment_status: true, org: { select: { name: true } }, location: { select: { name: true } }, person: { select: { name: true } }, designation: { select: { name: true } }, department: { select: { name: true } } },
+  }) : []).map((m) => [m.id, { ...card(m), elsewhere: m.org_id !== orgId ? m.org.name : m.location?.name || 'No office set', other_company: m.org_id !== orgId }]));
   const seatRows = seats.map((s) => {
-    const here = s.occupants.map((o) => byId.get(o.org_membership_id)).filter(Boolean);
-    // people of another company or office sitting here still take a place
-    return seatRow(s, here.map(card), s.occupants.length - here.length);
+    const here = s.occupants.map((o) => (byId.has(o.org_membership_id) ? card(byId.get(o.org_membership_id)) : visitors.get(o.org_membership_id))).filter(Boolean);
+    return seatRow(s, here, s.occupants.length - here.length);
   });
   const seated = new Set(seats.flatMap((s) => s.occupants.map((o) => o.org_membership_id)));
   const now = new Date();
@@ -58,15 +80,16 @@ async function overview(orgId, locationId) {
   const activeSeats = seatRows.filter((s) => s.active);
   const places = activeSeats.reduce((t, x) => t + x.capacity, 0);
   const free = activeSeats.reduce((t, x) => t + x.free, 0);
-  const openPositions = teams.reduce((t, x) => t + (x.open_positions || 0), 0);
+  const plan = await hiringPlan(orgId, loc.id, locations.length, { working, joining });
   const joiningSoon = joining.filter((p) => !seated.has(p.id)).length;
   return {
     locations, location: loc, seats: seatRows, unseated,
     joining: joining.map(card),
+    hiring_plan: plan,
     summary: {
       seats: activeSeats.length, places, occupied: places - free, free, people: working.length,
       cabins: activeSeats.filter((x) => x.kind === 'cabin').length, cabins_free: activeSeats.filter((x) => x.kind === 'cabin' && x.free > 0).length, unseated: unseated.length,
-      in_office_today: working.filter((p) => inOffice(p.id)).length, joining_soon: joiningSoon, open_positions: openPositions,
+      in_office_today: working.filter((p) => inOffice(p.id)).length, joining_soon: joiningSoon, open_positions: plan.open, open_positions_unplaced: plan.unplaced_open,
       // free places once the people already at the office without a desk and those joining are seated; negative = desks to add
       free_after_planned: free - unseated.length - joiningSoon,
       room_for_hiring: free - unseated.length - joiningSoon,
@@ -82,7 +105,10 @@ async function addSeats(orgId, input) {
   return { added: res.count, skipped: labels.length - res.count };
 }
 
-const findSeat = (orgId, id) => prisma.officeSeat.findFirst({ where: { id, org_id: orgId }, include: { _count: { select: { occupants: true } } } });
+async function findSeat(orgId, id) {
+  await releaseLeavers([orgId]);
+  return prisma.officeSeat.findFirst({ where: { id, org_id: orgId }, include: { _count: { select: { occupants: true } } } });
+}
 
 async function updateSeat(orgId, id, input) {
   const seat = await findSeat(orgId, id);
@@ -153,6 +179,7 @@ const groupOrgs = (groupIds) => prisma.org.findMany({ where: { org_group_id: { i
 async function groupOverview(groupIds, locationId) {
   const orgs = await groupOrgs(groupIds);
   const orgIds = orgs.map((o) => o.id);
+  await releaseLeavers(orgIds);
   const orgName = new Map(orgs.map((o) => [o.id, o.name]));
   const locations = (await prisma.location.findMany({ where: { org_id: { in: orgIds } }, select: { id: true, name: true, city: true, org_id: true }, orderBy: { name: 'asc' } }))
     .map((l) => ({ ...l, company: orgName.get(l.org_id) || null }));
@@ -163,7 +190,7 @@ async function groupOverview(groupIds, locationId) {
     // everybody working in the group (or joining) - the office's own people and anyone another company sends there
     prisma.orgMembership.findMany({
       where: { org_id: { in: orgIds }, employment_status: { in: [...WORKING, 'pending_onboarding'] }, deleted_at: null },
-      select: { id: true, org_id: true, location_id: true, employment_status: true, joined_at: true, person: { select: { name: true } }, designation: { select: { name: true } }, department: { select: { name: true } } },
+      select: { id: true, org_id: true, location_id: true, team_id: true, employment_status: true, joined_at: true, person: { select: { name: true } }, designation: { select: { name: true } }, department: { select: { name: true } } },
     }),
     prisma.attendanceRecord.findMany({ where: { org_id: { in: orgIds }, date: today() }, select: { org_membership_id: true, status: true } }),
   ]);
@@ -188,12 +215,14 @@ async function groupOverview(groupIds, locationId) {
   const free = active.reduce((t, x) => t + x.free, 0);
   const byCompany = {};
   for (const x of active) for (const p of x.people) byCompany[p.company || 'Other'] = (byCompany[p.company || 'Other'] || 0) + 1;
+  const officeCount = locations.filter((l) => l.org_id === loc.org_id).length;
+  const plan = await hiringPlan(loc.org_id, loc.id, officeCount, { working: here.filter(working), joining: here.filter((m) => !working(m)) });
   return {
-    locations, companies: orgs, location: loc, seats: seatRows, unseated, joining, candidates,
+    locations, companies: orgs, location: loc, seats: seatRows, unseated, joining, candidates, hiring_plan: plan,
     summary: {
       seats: active.length, places, occupied: places - free, free, unseated: unseated.length, joining_soon: joining.length,
       in_office_today: active.reduce((t, x) => t + x.people.filter((p) => p.in_office_today).length, 0),
-      room_for_hiring: free - unseated.length - joining.length,
+      room_for_hiring: free - unseated.length - joining.length, open_positions: plan.open, open_positions_unplaced: plan.unplaced_open,
       by_company: Object.entries(byCompany).map(([company, count]) => ({ company, count })).sort((a, b) => b.count - a.count),
     },
   };
@@ -203,7 +232,9 @@ async function groupLocation(groupIds, locationId) {
   return prisma.location.findFirst({ where: { id: locationId, org: { org_group_id: { in: groupIds } } }, select: { id: true, org_id: true } });
 }
 async function groupSeat(groupIds, id) {
-  return prisma.officeSeat.findFirst({ where: { id, org_id: { in: (await groupOrgs(groupIds)).map((o) => o.id) } }, include: { _count: { select: { occupants: true } } } });
+  const orgIds = (await groupOrgs(groupIds)).map((o) => o.id);
+  await releaseLeavers(orgIds);
+  return prisma.officeSeat.findFirst({ where: { id, org_id: { in: orgIds } }, include: { _count: { select: { occupants: true } } } });
 }
 
 async function groupAddSeats(groupIds, input) {

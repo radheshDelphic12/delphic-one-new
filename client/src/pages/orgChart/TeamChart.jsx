@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import { Minus, Plus } from 'lucide-react';
+import useSavedState from '../../lib/useSavedState.js';
 
 // Sizes in px. The whole chart is laid out here in JS (not CSS flow) so the
 // connector arrows can be drawn between exact points in one SVG.
@@ -13,6 +14,7 @@ const V_GAP = 72; // between tree rows
 const ROOT_W = 116;
 const ROOT_H = 30;
 const ROOT_STUB = 34; // the line running into the company node from below
+const CAPTION = 28; // the office name (up to two lines) under a circle, when "Show office" is ticked
 const MAX_COLS = 4;
 const LAST = Number.MAX_SAFE_INTEGER;
 
@@ -58,14 +60,14 @@ const nameOf = (node) => node?.person?.name || '';
 const byName = (a, b) => nameOf(a).localeCompare(nameOf(b));
 
 // A box: members in a grid, then the team-name row, then the lead (if any)
-// centred at the bottom — the lead's seat may be a vacancy.
-function sizeBox(unit) {
+// centred at the bottom — the lead's seat may be a vacancy. `cap` is the room under each circle for its office.
+function sizeBox(unit, cap = 0) {
   const n = unit.members.length;
   const cols = Math.max(1, Math.min(MAX_COLS, n));
   const rows = n ? Math.ceil(n / cols) : 0;
   unit.cols = cols;
   unit.width = Math.max(cols * C + (cols - 1) * GAP, C, 132) + PAD * 2;
-  unit.height = PAD + (rows ? rows * C + (rows - 1) * GAP : 0) + LABEL + (unit.lead ? C : 0) + PAD;
+  unit.height = PAD + (rows ? rows * (C + cap) + (rows - 1) * GAP : 0) + LABEL + (unit.lead ? C + cap : 0) + PAD;
 }
 
 /**
@@ -81,7 +83,8 @@ function sizeBox(unit) {
  * manager takes the lowest order among the teams under them), then by name.
  * Reporting cycles or a missing manager fall back to the company.
  */
-export function layoutTeamChart({ roots, teams = [] }, companyName, { attachUnassigned = false, companyAdminId = null } = {}) {
+export function layoutTeamChart({ roots, teams = [] }, companyName, { attachUnassigned = false, companyAdminId = null, captions = false } = {}) {
+  const cap = captions ? CAPTION : 0;
   const people = flatten(roots);
   const byId = new Map(people.map((p) => [p.id, p]));
   const units = [];
@@ -91,10 +94,10 @@ export function layoutTeamChart({ roots, teams = [] }, companyName, { attachUnas
   for (const team of teams) {
     const lead = byId.get(team.lead_membership_id) || null;
     const members = people.filter((p) => p.team_id === team.id && p.id !== lead?.id).sort(byName);
-    let vacancies = team.open_positions || 0;
-    const leadSeat = lead || (vacancies > 0 ? { vacant: true } : null);
-    if (!lead && vacancies > 0) vacancies -= 1;
-    const seats = [...members, ...Array.from({ length: vacancies }, () => ({ vacant: true }))];
+    // One seat per open position, each carrying the office it is for (null = no office given).
+    const open = Array.from({ length: team.open_positions || 0 }, (_, i) => ({ vacant: true, office: team.vacancy_offices?.[i] || null }));
+    const leadSeat = lead || open.shift() || null;
+    const seats = [...members, ...open];
     // A team with nobody in it yet (a new "Board of Directors") is still drawn, as an empty box, so planning can start from it.
     let managerId = team.manager_membership_id && byId.has(team.manager_membership_id) ? team.manager_membership_id : lead?.manager_id;
     // Group chart: a team nobody manages reports to its company's admin; the team the admin sits in hangs off the company itself.
@@ -183,7 +186,7 @@ export function layoutTeamChart({ roots, teams = [] }, companyName, { attachUnas
 
   for (const u of units) {
     u.children = [];
-    if (u.kind === 'manager') { u.width = C; u.height = C; } else sizeBox(u);
+    if (u.kind === 'manager') { u.width = C; u.height = C + cap; } else sizeBox(u, cap);
   }
   for (const u of units) parent.get(u.id).children.push(u);
 
@@ -220,7 +223,7 @@ export function layoutTeamChart({ roots, teams = [] }, companyName, { attachUnas
     { id: 'float:contractors', kind: 'floating', contractor: true, label: 'Contractor', lead: null, members: contractors },
     { id: 'float:unassigned', kind: 'floating', label: 'Not in a team', lead: null, members: unassigned },
   ].filter((b) => b.members.length > 0 || b.lead || b.id.startsWith('team:'));
-  floatBoxes.forEach(sizeBox);
+  floatBoxes.forEach((b) => sizeBox(b, cap));
   const floatH = floatBoxes.reduce((m, b) => Math.max(m, b.height), 0);
 
   const rowBottom = [];
@@ -258,10 +261,10 @@ export function layoutTeamChart({ roots, teams = [] }, companyName, { attachUnas
     b.circles = b.members.map((seat, i) => ({
       seat,
       cx: startX + (i % b.cols) * (C + GAP) + R,
-      cy: b.y + PAD + Math.floor(i / b.cols) * (C + GAP) + R,
+      cy: b.y + PAD + Math.floor(i / b.cols) * (C + cap + GAP) + R,
     }));
-    b.labelY = b.y + PAD + (rows ? rows * C + (rows - 1) * GAP : 0) + LABEL / 2;
-    if (b.lead) b.leadCircle = { seat: b.lead, cx: b.x + b.width / 2, cy: b.y + b.height - PAD - R };
+    b.labelY = b.y + PAD + (rows ? rows * (C + cap) + (rows - 1) * GAP : 0) + LABEL / 2;
+    if (b.lead) b.leadCircle = { seat: b.lead, cx: b.x + b.width / 2, cy: b.y + b.height - PAD - cap - R };
   };
   units.filter((u) => u.kind !== 'manager').forEach(positionBox);
   floatBoxes.forEach(positionBox);
@@ -321,11 +324,11 @@ function arrowLine(id, from, to) {
  * them all with an arrow up to every company. A company that is not live yet shows as a dashed
  * "Coming soon" node with nobody under it.
  */
-export function layoutGroupChart(companies, adminName) {
+export function layoutGroupChart(companies, adminName, { captions = false } = {}) {
   // "Coming soon" only while the company has nothing in it: once teams or people are added they must show, flag or not.
   const soonOf = (c) => Boolean(c.org.enabled_modules?.includes('coming_soon')) && !(c.roots || []).length && !(c.teams || []).length;
   // A company with no teams has nothing to draw its people under, so they hang off the company (its admin is the group superadmin).
-  const parts = companies.map((c) => ({ c, chart: layoutTeamChart({ roots: soonOf(c) ? [] : c.roots, teams: soonOf(c) ? [] : c.teams || [] }, c.org.name, { attachUnassigned: !(c.teams || []).length, companyAdminId: soonOf(c) ? null : c.company_admin_id }) }));
+  const parts = companies.map((c) => ({ c, chart: layoutTeamChart({ roots: soonOf(c) ? [] : c.roots, teams: soonOf(c) ? [] : c.teams || [] }, c.org.name, { attachUnassigned: !(c.teams || []).length, companyAdminId: soonOf(c) ? null : c.company_admin_id, captions }) }));
   const top = Math.max(...parts.map((p) => p.chart.height), ROOT_H + ROOT_STUB);
   const units = [];
   const floatBoxes = [];
@@ -369,9 +372,13 @@ function circleClass(seat) {
   return 'border-slate-700 bg-[#9fc9f0]';
 }
 
-function Seat({ seat, cx, cy }) {
-  const title = seat.vacant ? 'Open position' : [nameOf(seat), seat.designation?.name, seat.employee_code].filter(Boolean).join(' · ');
+function Seat({ seat, cx, cy, showOffice = false }) {
+  const office = seat.vacant ? seat.office : seat.location?.name;
+  const title = seat.vacant
+    ? ['Open position', seat.office].filter(Boolean).join(' · ')
+    : [nameOf(seat), seat.designation?.name, seat.employee_code, seat.location?.name].filter(Boolean).join(' · ');
   return (
+    <>
     <div
       className={`absolute flex items-center justify-center rounded-full border p-1.5 text-center ${circleClass(seat)}`}
       style={{ left: cx - R, top: cy - R, width: C, height: C }}
@@ -379,6 +386,16 @@ function Seat({ seat, cx, cy }) {
     >
       {!seat.vacant && <span className="line-clamp-3 break-words text-[9.5px] font-semibold leading-tight text-slate-900">{nameOf(seat)}</span>}
     </div>
+    {showOffice && (
+      <p
+        className={`absolute line-clamp-2 break-words rounded bg-white/90 px-0.5 text-center text-[9px] leading-[11px] ${office ? 'text-slate-800' : 'italic text-slate-500'}`}
+        style={{ left: cx - R - 7, top: cy + R + 2, width: C + 14 }}
+        title={office || 'No office set'}
+      >
+        {office || 'No office'}
+      </p>
+    )}
+    </>
   );
 }
 
@@ -419,7 +436,11 @@ const ZOOMS = [0.5, 0.65, 0.8, 1, 1.2];
 export default function TeamChart({ data, companyName, group, hint = 'Teams, leads, reports-to, open positions and order: People → HR Settings → Teams.' }) {
   // The group chart puts every company side by side: with many companies start zoomed out so they all fit on screen.
   const [zoom, setZoom] = useState(group ? (group.companies.length > 5 ? 0 : 2) : 3);
-  const chart = useMemo(() => (group ? layoutGroupChart(group.companies, group.adminName) : layoutTeamChart(data, companyName)), [data, companyName, group]);
+  const [showOffice, setShowOffice] = useSavedState('orgChart.showOffice', false);
+  const chart = useMemo(
+    () => (group ? layoutGroupChart(group.companies, group.adminName, { captions: showOffice }) : layoutTeamChart(data, companyName, { captions: showOffice })),
+    [data, companyName, group, showOffice]
+  );
   const scale = ZOOMS[zoom];
   const boxes = [...chart.units.filter((u) => u.kind !== 'manager'), ...chart.floatBoxes];
 
@@ -433,6 +454,10 @@ export default function TeamChart({ data, companyName, group, hint = 'Teams, lea
           <span className="inline-flex items-center gap-1.5"><span className="h-3 w-3 rounded-full border border-amber-600 bg-amber-200" /> Notice period</span>
           <span>{hint}</span>
         </div>
+        <label className="ml-auto flex items-center gap-1.5 text-sm text-tertiary-700">
+          <input type="checkbox" checked={showOffice} onChange={(e) => setShowOffice(e.target.checked)} data-testid="org-show-office" />
+          Show office
+        </label>
         <div className="inline-flex items-center rounded-lg border border-tertiary-200 bg-white shadow-sm">
           <button type="button" className="p-1.5 text-tertiary-600 hover:bg-tertiary-50 disabled:opacity-40" onClick={() => setZoom((z) => z - 1)} disabled={zoom === 0} aria-label="Zoom out"><Minus className="h-3.5 w-3.5" /></button>
           <span className="w-10 text-center tabular-nums text-tertiary-700">{Math.round(scale * 100)}%</span>
@@ -454,10 +479,10 @@ export default function TeamChart({ data, companyName, group, hint = 'Teams, lea
               ))}
             </svg>
             {boxes.flatMap((b) => [
-              ...b.circles.map((c, i) => <Seat key={`${b.id}:${i}`} seat={c.seat} cx={c.cx} cy={c.cy} />),
-              ...(b.leadCircle ? [<Seat key={`${b.id}:lead`} seat={b.leadCircle.seat} cx={b.leadCircle.cx} cy={b.leadCircle.cy} />] : []),
+              ...b.circles.map((c, i) => <Seat key={`${b.id}:${i}`} seat={c.seat} cx={c.cx} cy={c.cy} showOffice={showOffice} />),
+              ...(b.leadCircle ? [<Seat key={`${b.id}:lead`} seat={b.leadCircle.seat} cx={b.leadCircle.cx} cy={b.leadCircle.cy} showOffice={showOffice} />] : []),
             ])}
-            {chart.units.filter((u) => u.kind === 'manager').map((u) => <Seat key={u.id} seat={u.person} cx={u.x + R} cy={u.y + R} />)}
+            {chart.units.filter((u) => u.kind === 'manager').map((u) => <Seat key={u.id} seat={u.person} cx={u.x + R} cy={u.y + R} showOffice={showOffice} />)}
             {chart.roots.map((r) => (
               <div
                 key={r.id || 'root'}

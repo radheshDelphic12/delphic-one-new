@@ -10,6 +10,9 @@ const {
   authed,
 } = require('./helpers');
 
+const { dayKeyIst } = require('../src/lib/istDate');
+const TODAY = dayKeyIst(new Date()); // an own edit is allowed only on a recent date
+
 beforeEach(async () => {
   await cleanDatabase();
 });
@@ -171,7 +174,7 @@ describe('Phase 3 — approval + editing', () => {
     await assignTo(org.id, membership.id, account.id, admin.id);
 
     const created = await authed(request(app).post('/api/v1/timesheets/entries'), empToken).send({
-      date: '2026-09-10',
+      date: TODAY,
       account_id: account.id,
       hours: 6,
     });
@@ -219,19 +222,19 @@ describe('Phase 3 — daily lock + regularization tickets', () => {
     await assignTo(org.id, membership.id, account.id, admin.id);
 
     const entry = await authed(request(app).post('/api/v1/timesheets/entries'), empToken).send({
-      date: '2026-09-10',
+      date: TODAY,
       account_id: account.id,
       hours: 6,
     });
 
-    const lock = await authed(request(app).post('/api/v1/timesheets/locks'), adminToken).send({ date: '2026-09-10' });
+    const lock = await authed(request(app).post('/api/v1/timesheets/locks'), adminToken).send({ date: TODAY });
     expect(lock.status).toBe(201);
 
-    const dupLock = await authed(request(app).post('/api/v1/timesheets/locks'), adminToken).send({ date: '2026-09-10' });
+    const dupLock = await authed(request(app).post('/api/v1/timesheets/locks'), adminToken).send({ date: TODAY });
     expect(dupLock.status).toBe(409);
 
     const newEntry = await authed(request(app).post('/api/v1/timesheets/entries'), empToken).send({
-      date: '2026-09-10',
+      date: TODAY,
       account_id: account.id,
       hours: 2,
     });

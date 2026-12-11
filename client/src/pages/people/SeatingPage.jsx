@@ -8,6 +8,7 @@ import { apiErrorMessage } from '../../lib/alerts/apiErrorMessage.js';
 import { confirmAction } from '../../lib/confirmAction.js';
 import useSavedState from '../../lib/useSavedState.js';
 import Modal from '../../components/ui/Modal.jsx';
+import HiringPlanTable from './HiringPlanTable.jsx';
 
 const inputCls = 'mt-1 w-full rounded-xl border border-tertiary-200 px-3 py-2 text-sm';
 
@@ -55,7 +56,7 @@ export default function SeatingPage() {
   const match = (p) => !find.trim() || p.name.toLowerCase().includes(find.trim().toLowerCase());
   const candidates = [...data.unseated, ...(data.joining || [])].filter(match);
   // people already seated here can be moved to this seat (they leave their old one)
-  const movable = data.seats.filter((x) => x.id !== seatFor?.id).flatMap((x) => x.people.filter(match).map((p) => ({ ...p, from: x.label })));
+  const movable = data.seats.filter((x) => x.id !== seatFor?.id).flatMap((x) => x.people.filter((p) => !p.other_company && match(p)).map((p) => ({ ...p, from: x.label })));
   const taken = (seat) => seat.people.length + seat.others;
   const unseat = (seat, p) => run(() => apiClient.delete(`/seating/seats/${seat.id}/people/${p.id}`), `${p.name} moved out of ${seat.label}`);
   const hasCabins = data.seats.some((x) => x.kind === 'cabin');
@@ -78,7 +79,7 @@ export default function SeatingPage() {
         <Stat label="Desks & cabins" value={s.seats} hint={!s.seats ? 'none added yet' : `${s.places} place${s.places === 1 ? '' : 's'}: ${s.occupied} taken · ${s.free} free${s.cabins ? ` · ${s.cabins} cabin${s.cabins === 1 ? '' : 's'} (${s.cabins_free} with room)` : ''}`} />
         <Stat label="People at this office" value={s.people} hint={`${s.unseated} without a seat`} tone={s.unseated ? 'border-amber-200 bg-amber-50/40' : ''} />
         <Stat label="In the office today" value={s.in_office_today} hint="checked in today" />
-        <Stat label="Joining soon / open positions" value={`${s.joining_soon} / ${s.open_positions}`} hint="people not started yet / open team positions" />
+        <Stat label="Joining soon / open positions" value={`${s.joining_soon} / ${s.open_positions}`} hint="people not started yet / positions open at this office" />
         <Stat label="Room for hiring" value={s.room_for_hiring} hint={s.room_for_hiring < 0 ? `${-s.room_for_hiring} more places needed for those already planned` : s.room_for_hiring < s.open_positions ? `free places after seating everyone; ${s.open_positions - Math.max(s.room_for_hiring, 0)} short of the open positions` : 'free places after seating everyone'} tone={s.room_for_hiring < 0 ? 'border-danger-200 bg-danger-50/30' : ''} />
       </div>
 
@@ -99,6 +100,7 @@ export default function SeatingPage() {
                   <div className="mt-1">
                     <p className="truncate font-medium text-tertiary-900" title={seat.people[0].name}>{seat.people[0].name}</p>
                     <p className="truncate text-[10px] text-tertiary-500">{seat.people[0].designation || seat.people[0].department || ''}</p>
+                    {seat.people[0].elsewhere && <p className="truncate text-[10px] font-medium text-amber-700" title={`Not of this office: ${seat.people[0].elsewhere}`}>From: {seat.people[0].elsewhere}</p>}
                     <p className={`text-[10px] ${seat.people[0].in_office_today ? 'text-success-700' : 'text-tertiary-500'}`}>{seat.people[0].in_office_today ? 'In today' : seat.people[0].today ? seat.people[0].today.replace('_', ' ') : 'Not in yet'}</p>
                     {canEdit && <button type="button" className="mt-1 text-[10px] text-primary-700 hover:underline" onClick={() => run(() => apiClient.put(`/seating/seats/${seat.id}/person`, { org_membership_id: null }), 'Desk freed')}>Free desk</button>}
                   </div>
@@ -107,7 +109,7 @@ export default function SeatingPage() {
                     {seat.people.map((p) => (
                       <li key={p.id} className="flex items-center gap-1">
                         <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${p.in_office_today ? 'bg-success-500' : 'bg-tertiary-300'}`} title={p.in_office_today ? 'In today' : 'Not in yet'} />
-                        <span className="min-w-0 flex-1 truncate font-medium text-tertiary-900" title={[p.name, p.designation, p.in_office_today ? 'in today' : null].filter(Boolean).join(' · ')}>{p.name}</span>
+                        <span className="min-w-0 flex-1 truncate font-medium text-tertiary-900" title={[p.name, p.designation, p.elsewhere ? `from ${p.elsewhere}` : null, p.in_office_today ? 'in today' : null].filter(Boolean).join(' · ')}>{p.name}{p.elsewhere && <span className="font-normal text-amber-700"> ({p.elsewhere})</span>}</span>
                         {canEdit && <button type="button" aria-label={`Move ${p.name} out of ${seat.label}`} className="shrink-0 text-tertiary-300 hover:text-danger-600" onClick={() => unseat(seat, p)}><X className="h-3 w-3" /></button>}
                       </li>
                     ))}
@@ -130,6 +132,8 @@ export default function SeatingPage() {
           <div className="mt-2 flex flex-wrap gap-1.5">{data.unseated.map((p) => <span key={p.id} className="rounded-full bg-white px-2.5 py-0.5 text-xs text-tertiary-800 shadow-sm">{p.name}{p.in_office_today ? ' · in today' : ''}</span>)}</div>
         </section>
       )}
+
+      <HiringPlanTable plan={data.hiring_plan} office={data.location.name} />
 
       <Modal open={adding} title={`Add desks or cabins to ${data.location.name}`} onClose={() => setAdding(false)} footer={<><button type="button" className="btn-secondary" onClick={() => setAdding(false)}>Cancel</button><button type="button" className="btn-primary" onClick={() => run(() => apiClient.post('/seating/seats', { location_id: data.location.id, prefix: add.prefix, count: Number(add.count), start: Number(add.start), zone: add.zone || null, kind: add.kind, capacity: add.kind === 'cabin' ? Number(add.capacity) || 1 : undefined }), add.kind === 'cabin' ? 'Cabins added' : 'Desks added').then((done) => done && setAdding(false))} data-testid="seating-add-save">Add</button></>}>
         <div className="grid grid-cols-2 gap-2">

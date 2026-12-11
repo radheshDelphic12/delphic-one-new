@@ -37,6 +37,7 @@ const ERRORS = {
   recording_too_big: [413, 'The recording is too large'],
   recording_expired: [410, 'The recording was deleted after its retention period'],
   no_recording: [404, 'There is no recording for this interview'],
+  share_gone: [410, 'This recording link is no longer available. Ask the person who sent it for a new one'],
   recording_unavailable: [502, 'The recording is stored on SharePoint and could not be reached right now. Try again in a minute'],
   ai_unavailable: [503, 'The interviewer is not available right now. Please try again in a few minutes'],
 };
@@ -151,6 +152,15 @@ router.get('/:id/recording-link', asyncHandler(async (req, res) => {
   res.setHeader('Cache-Control', 'private, no-store');
   return ok(res, { url: r.url, name: r.name });
 }));
+// A public link to watch the recording without logging in, and withdrawing it again.
+router.post('/:id/share', asyncHandler(async (req, res) => {
+  const r = await service.shareRecording(z.string().uuid().parse(req.params.id), req.user);
+  return r.error ? mapError(res, r.error) : ok(res, r);
+}));
+router.delete('/:id/share', asyncHandler(async (req, res) => {
+  const r = await service.unshareRecording(z.string().uuid().parse(req.params.id), req.user);
+  return r.error ? mapError(res, r.error) : ok(res, r);
+}));
 router.post('/:id/override', authorize('admin', 'recruiter', 'sales'), asyncHandler(async (req, res) => {
   const body = z.object({ outcome: z.enum(service.OUTCOMES), reason: z.string().trim().min(3).max(500) }).parse(req.body);
   const r = await service.override(z.string().uuid().parse(req.params.id), body, req.user);
@@ -166,11 +176,12 @@ router.delete('/:id', authorize('admin'), asyncHandler(async (req, res) => {
 const publicRouter = express.Router();
 // Recording sends a chunk every 5 seconds (about 720 an hour), so it has its own, much higher budget; sharing the 240/hour limit of
 // the interview calls would cut a recording off a few minutes in.
-const isRecording = (req) => req.path.endsWith('/recording') || req.path.startsWith('/recording-stream/');
+const WATCHING = ['recording-stream', 'recording-share']; // watching a recording: many partial requests, the id / token is the 2nd segment
+const isRecording = (req) => req.path.endsWith('/recording') || WATCHING.includes(req.path.split('/')[1]);
 // The budget is kept PER INTERVIEW LINK, not per IP address: candidates who take the interview from the same office or network share one
 // address, and an address-wide limit cut their answers and their camera uploads off (the answer box then stayed inactive). The link is a
 // 48-character secret, so a second, much higher limit per address still stops anyone trying to guess links.
-const linkKey = (req) => `link:${(req.path.startsWith('/recording-stream/') ? req.path.split('/')[2] : req.path.split('/')[1]) || req.ip}`;
+const linkKey = (req) => `link:${(WATCHING.includes(req.path.split('/')[1]) ? req.path.split('/')[2] : req.path.split('/')[1]) || req.ip}`;
 if (env.nodeEnv !== 'test') {
   publicRouter.use('/ai-interviews', rateLimit({ windowMs: 60 * 60 * 1000, max: 5000, skip: isRecording, standardHeaders: true, legacyHeaders: false })); // per address, generous
   publicRouter.use('/ai-interviews', rateLimit({ windowMs: 60 * 60 * 1000, max: 600, skip: isRecording, keyGenerator: linkKey, standardHeaders: true, legacyHeaders: false }));
@@ -187,6 +198,22 @@ publicRouter.get('/ai-interviews/recording-stream/:id', asyncHandler(async (req,
   res.setHeader('Content-Type', r.mime);
   if (req.query.download === 'true') res.setHeader('Content-Disposition', `attachment; filename="${r.name}"`);
   return res.sendFile(r.file); // answers Range requests, so playback starts at once and can be scrubbed
+}));
+// A shared recording: the token in the link is the credential, and it is checked on every request so withdrawing it stops playback.
+publicRouter.get('/ai-interviews/recording-share/:token', asyncHandler(async (req, res) => {
+  const r = await service.sharedRecording(req.params.token);
+  res.setHeader('Cache-Control', 'private, no-store');
+  return r.error ? mapError(res, r.error) : ok(res, r.view);
+}));
+publicRouter.get('/ai-interviews/recording-share/:token/stream', asyncHandler(async (req, res) => {
+  const part = z.coerce.number().int().min(0).max(20).default(0).parse(req.query.part);
+  const r = await service.sharedRecordingFile(req.params.token, part);
+  if (r.error) return mapError(res, r.error);
+  res.setHeader('Cache-Control', 'private, no-store');
+  if (r.redirect) return res.redirect(302, r.redirect);
+  res.setHeader('Content-Type', r.mime);
+  if (req.query.download === 'true') res.setHeader('Content-Disposition', `attachment; filename="${r.name}"`);
+  return res.sendFile(r.file);
 }));
 publicRouter.get('/ai-interviews/:token', asyncHandler(async (req, res) => {
   const r = await service.openForCandidate(req.params.token);

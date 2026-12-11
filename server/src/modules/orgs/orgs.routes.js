@@ -325,6 +325,34 @@ router.patch(
   })
 );
 
+// Group Dashboard > Settings: remove a workspace from the group (soft delete) and bring it back.
+const WORKSPACE_ERRORS = {
+  not_found: [404, 'Company not found in your holding group'],
+  master_workspace: [409, 'The main recruitment workspace cannot be removed'],
+  current_workspace: [409, 'You are working in this company right now. Switch to another one first'],
+  name_mismatch: [422, 'Type the company name exactly to confirm'],
+};
+router.get('/removed', authorizeGroupSuperadmin, asyncHandler(async (req, res) => ok(res, await service.removedWorkspaces(req.user.org_group_ids))));
+router.delete(
+  '/:id/workspace',
+  authorizeGroupSuperadmin,
+  asyncHandler(async (req, res) => {
+    const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim().slice(0, 500) : '';
+    const confirmName = typeof req.body?.confirm_name === 'string' ? req.body.confirm_name : '';
+    if (reason.length < 3) return fail(res, 422, 'Give a reason of at least 3 characters');
+    const result = await service.removeWorkspace(req.user.org_group_ids, req.params.id, { reason, confirm_name: confirmName }, req.user);
+    return result.error ? fail(res, ...WORKSPACE_ERRORS[result.error]) : ok(res, result);
+  })
+);
+router.post(
+  '/:id/restore',
+  authorizeGroupSuperadmin,
+  asyncHandler(async (req, res) => {
+    const result = await service.restoreWorkspace(req.user.org_group_ids, req.params.id, req.user);
+    return result.error ? fail(res, ...WORKSPACE_ERRORS[result.error]) : ok(res, result);
+  })
+);
+
 router.patch(
   '/:id/valuation',
   authorizeGroupSuperadmin,
