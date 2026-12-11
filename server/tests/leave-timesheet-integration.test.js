@@ -213,7 +213,10 @@ describe('conflicts: apply, approve and timesheet creation (rule 8)', () => {
     expect(more.status).toBe(201); // a client may be billed for the full day
     const first = await logHours(s.emp.token, '2026-09-11', 3);
     expect(first.status).toBe(201);
-    const edit = await api('patch', s.emp.token, `/timesheets/entries/${first.body.data.id}`).send({ hours: 4 });
+    // The employee's own edit closes 7 days after the log's date; the admin correction is not capped either.
+    const own = await api('patch', s.emp.token, `/timesheets/entries/${first.body.data.id}`).send({ hours: 4 });
+    expect(own.status).toBe(409);
+    const edit = await api('patch', s.admin.token, `/timesheets/entries/${first.body.data.id}/admin`).send({ hours: 4, reason: 'Correction' });
     expect(edit.status).toBe(200);
   });
 
