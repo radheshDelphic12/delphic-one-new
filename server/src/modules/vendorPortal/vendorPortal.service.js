@@ -227,7 +227,8 @@ const invoiceSchema = z.object({
 const invShape = (i, extra = {}) => ({
   id: i.id, vendor_account_id: i.vendor_account_id, period_month: i.period_month, period_year: i.period_year, invoice_number: i.invoice_number,
   invoice_date: i.invoice_date ? i.invoice_date.toISOString().slice(0, 10) : null, amount: num(i.amount), currency: i.currency, notes: i.notes,
-  file_name: i.file_name, file_size: i.file_size, status: i.status, review_note: i.review_note, reviewed_at: i.reviewed_at, created_at: i.created_at, ...extra,
+  file_name: i.file_name, file_size: i.file_size, status: i.status, review_note: i.review_note, reviewed_at: i.reviewed_at, created_at: i.created_at,
+  linked_invoice_id: i.linked_invoice_id || null, edited_at: i.edited_at || null, ...extra,
 });
 
 async function createInvoice(u, input, file) {
@@ -429,16 +430,114 @@ async function adminInvoices(orgId, { status }) {
   const rows = await prisma.vendorPortalInvoice.findMany({ where: { org_id: orgId, ...(status ? { status } : {}) }, orderBy: { created_at: 'desc' }, take: 300 });
   const vendors = await prisma.account.findMany({ where: { id: { in: [...new Set(rows.map((r) => r.vendor_account_id))] } }, select: { id: true, name: true } });
   const vn = new Map(vendors.map((v) => [v.id, v.name]));
-  return rows.map((r) => invShape(r, { vendor_name: vn.get(r.vendor_account_id) || 'Vendor', source: 'Uploaded by vendor' }));
+  // the invoice of Finance a file is linked to, by its number (shown beside the file)
+  const linkIds = [...new Set(rows.map((r) => r.linked_invoice_id).filter(Boolean))];
+  const linked = linkIds.length ? await prisma.projectVendorInvoice.findMany({ where: { org_id: orgId, id: { in: linkIds } }, select: { id: true, invoice_number: true } }) : [];
+  const ln = new Map(linked.map((l) => [l.id, l.invoice_number]));
+  return rows.map((r) => invShape(r, { vendor_name: vn.get(r.vendor_account_id) || 'Vendor', source: 'Uploaded by vendor', linked_invoice_number: r.linked_invoice_id ? ln.get(r.linked_invoice_id) || null : null }));
 }
 
-const reviewSchema = z.object({ status: z.enum(['accepted', 'rejected']), note: z.string().trim().max(500).optional() });
+/** The invoices of Finance a file of this vendor can be linked to (newest first), grouped by invoice number so one invoice is one choice. */
+async function linkableInvoices(orgId, vendorId) {
+  const rows = await prisma.projectVendorInvoice.findMany({ where: { org_id: orgId, vendor_account_id: vendorId }, orderBy: [{ period_year: 'desc' }, { period_month: 'desc' }, { created_at: 'desc' }], take: 300, select: { id: true, invoice_number: true, period_month: true, period_year: true, amount: true, currency: true } });
+  const seen = new Map();
+  for (const r of rows) {
+    const key = r.invoice_number ? norm(r.invoice_number) : r.id;
+    if (!seen.has(key)) seen.set(key, { id: r.id, invoice_number: r.invoice_number, period_month: r.period_month, period_year: r.period_year, amounts: {} });
+    const s = seen.get(key); s.amounts[r.currency] = Math.round(((s.amounts[r.currency] || 0) + Number(r.amount)) * 100) / 100;
+  }
+  return [...seen.values()];
+}
+
+// The team's side of one uploaded invoice: decide it (accept / reject / back to "uploaded") and correct what the vendor typed. Every field is optional;
+// `null` clears a field that may be empty. Nothing about the file itself changes, and the vendor sees the corrected details and the status.
+const clearable = (n) => z.preprocess((v) => (v === undefined ? undefined : v === null || String(v).trim() === '' ? null : String(v).trim()), z.string().max(n).nullable().optional());
+const reviewSchema = z.object({
+  status: z.enum(['uploaded', 'accepted', 'rejected']).optional(),
+  note: z.string().trim().max(500).optional(),
+  invoice_number: clearable(60),
+  invoice_date: z.preprocess((v) => (v === undefined ? undefined : v === null || String(v).trim() === '' ? null : String(v).trim()), z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use a date like 2026-12-31').nullable().optional()),
+  amount: z.preprocess((v) => (v === undefined ? undefined : v === null || v === '' ? null : Number(v)), z.number().min(0).max(1e10).nullable().optional()),
+  currency: z.enum(['INR', 'USD', 'AED', 'EUR', 'GBP']).optional(),
+  period_month: z.preprocess((v) => (v === undefined ? undefined : Number(v)), z.number().int().min(1).max(12).optional()),
+  period_year: z.preprocess((v) => (v === undefined ? undefined : Number(v)), z.number().int().min(2020).max(2100).optional()),
+  notes: clearable(1000),
+  // the invoice of Finance this file is the vendor's copy of (null = not linked)
+  linked_invoice_id: z.string().uuid().nullable().optional(),
+});
+const DETAIL_FIELDS = ['invoice_number', 'invoice_date', 'amount', 'currency', 'period_month', 'period_year', 'notes', 'linked_invoice_id'];
+
 async function reviewInvoice(orgId, actorId, id, input) {
   const row = await prisma.vendorPortalInvoice.findFirst({ where: { id, org_id: orgId } });
   if (!row) return { error: 'not_found' };
-  if (input.status === 'rejected' && !input.note) return { error: 'reason_required' };
-  const u = await prisma.vendorPortalInvoice.update({ where: { id }, data: { status: input.status, reviewed_by: actorId, reviewed_at: new Date(), review_note: input.note || null } });
+  const data = {};
+  if (input.status && input.status !== row.status) {
+    if (input.status === 'rejected' && !input.note && !row.review_note) return { error: 'reason_required' };
+    Object.assign(data, { status: input.status, reviewed_by: actorId, reviewed_at: new Date(), review_note: input.status === 'accepted' || input.status === 'uploaded' ? (input.note || null) : (input.note || row.review_note) });
+  } else if (input.note !== undefined) {
+    data.review_note = input.note || null;
+  }
+  const changed = DETAIL_FIELDS.filter((k) => input[k] !== undefined);
+  for (const k of changed) data[k] = k === 'invoice_date' ? (input[k] ? new Date(`${input[k]}T00:00:00Z`) : null) : input[k];
+  if (input.linked_invoice_id) {
+    const target = await prisma.projectVendorInvoice.findFirst({ where: { id: input.linked_invoice_id, org_id: orgId, vendor_account_id: row.vendor_account_id }, select: { id: true } });
+    if (!target) return { error: 'bad_link' };
+  }
+  if (!Object.keys(data).length) return { invoice: invShape(row) };
+  if (changed.length) Object.assign(data, { edited_by: actorId, edited_at: new Date() });
+  const u = await prisma.vendorPortalInvoice.update({ where: { id }, data });
+  if (changed.length) {
+    const before = Object.fromEntries(changed.map((k) => [k, k === 'invoice_date' ? (row.invoice_date ? row.invoice_date.toISOString().slice(0, 10) : null) : row[k] instanceof Object ? Number(row[k]) : row[k]]));
+    const after = Object.fromEntries(changed.map((k) => [k, input[k]]));
+    await prisma.auditLog.create({ data: { org_id: orgId, actor_id: actorId, action: 'vendor_upload_edit', entity_type: 'vendor_portal_invoice', entity_id: id, reason: `Uploaded vendor invoice ${row.invoice_number || row.file_name} corrected`, snapshot: { before, after } } });
+  }
   return { invoice: invShape(u) };
+}
+
+const norm = (s) => String(s || '').trim().toLowerCase().replace(/\s+/g, '');
+
+/**
+ * The files vendors uploaded for the given vendor invoices of Finance (the rows of Live Analytics > Vendors), per invoice row id. A file belongs to an invoice
+ * when the team linked it to it, or - not linked - when the vendor's invoice number is the same, or - last - when it is the vendor's only upload and
+ * only invoice of that month. `by` says which of the three matched, so the screen can show how sure the match is.
+ */
+async function uploadsForInvoices(orgId, rows) {
+  const out = new Map();
+  if (!rows.length) return out;
+  const groups = new Map();
+  for (const r of rows) {
+    const key = `${r.vendor_account_id}|${r.invoice_number ? norm(r.invoice_number) : r.id}`;
+    if (!groups.has(key)) groups.set(key, { vendor: r.vendor_account_id, number: norm(r.invoice_number), ids: [], period: `${r.period_year}-${r.period_month}` });
+    groups.get(key).ids.push(r.id);
+  }
+  const periods = [...new Set(rows.map((r) => `${r.vendor_account_id}|${r.period_year}|${r.period_month}`))].map((p) => { const [v, y, m] = p.split('|'); return { vendor_account_id: v, period_year: Number(y), period_month: Number(m) }; });
+  const uploads = await prisma.vendorPortalInvoice.findMany({
+    where: { org_id: orgId, OR: [{ linked_invoice_id: { in: rows.map((r) => r.id) } }, ...(periods.length <= 60 ? periods : [{ vendor_account_id: { in: [...new Set(rows.map((r) => r.vendor_account_id))] } }])] },
+    orderBy: { created_at: 'desc' },
+  });
+  const shape = (u, by) => ({ id: u.id, file_name: u.file_name, invoice_number: u.invoice_number, amount: num(u.amount), currency: u.currency, status: u.status, by, uploaded_at: u.created_at });
+  const groupOfRow = new Map();
+  for (const g of groups.values()) for (const id of g.ids) groupOfRow.set(id, g);
+  const perGroup = new Map([...groups.values()].map((g) => [g, new Map()]));
+  const taken = new Set();
+  for (const u of uploads) { // 1. linked by the team
+    const g = u.linked_invoice_id ? groupOfRow.get(u.linked_invoice_id) : null;
+    if (g && g.vendor === u.vendor_account_id) { perGroup.get(g).set(u.id, shape(u, 'link')); taken.add(u.id); }
+  }
+  for (const u of uploads) { // 2. the same invoice number
+    if (taken.has(u.id) || u.linked_invoice_id || !norm(u.invoice_number)) continue;
+    const g = [...groups.values()].find((x) => x.vendor === u.vendor_account_id && x.number && x.number === norm(u.invoice_number));
+    if (g) { perGroup.get(g).set(u.id, shape(u, 'number')); taken.add(u.id); }
+  }
+  for (const u of uploads) { // 3. the vendor's only invoice of that month and its only upload of it
+    if (taken.has(u.id) || u.linked_invoice_id) continue;
+    const month = `${u.period_year}-${u.period_month}`;
+    const sameMonth = [...groups.values()].filter((x) => x.vendor === u.vendor_account_id && x.period === month);
+    const uploadsThatMonth = uploads.filter((x) => x.vendor_account_id === u.vendor_account_id && `${x.period_year}-${x.period_month}` === month && !taken.has(x.id) && !x.linked_invoice_id);
+    if (sameMonth.length === 1 && uploadsThatMonth.length === 1) { perGroup.get(sameMonth[0]).set(u.id, shape(u, 'month')); taken.add(u.id); }
+  }
+  for (const [g, found] of perGroup) { const list = [...found.values()]; for (const id of g.ids) out.set(id, list); }
+  return out;
 }
 
 async function adminInvoiceFile(orgId, id) {
@@ -451,5 +550,5 @@ module.exports = {
   portalResources, invoiceSchema, createInvoice, portalInvoices, portalInvoiceFile,
   userSchema, userPatchSchema, vendorOverview, addUser, updateUser, requirementShares, setRequirementShares,
   adminSubmissions, pendingCount, submissionOwner, decisionSchema, approve, reject, submissionCv,
-  adminInvoices, reviewSchema, reviewInvoice, adminInvoiceFile,
+  adminInvoices, reviewSchema, reviewInvoice, adminInvoiceFile, linkableInvoices, uploadsForInvoices,
 };

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Building2, IndianRupee, Printer, Truck, Users } from 'lucide-react';
+import { Building2, Download, IndianRupee, Printer, Truck, Users } from 'lucide-react';
 import apiClient from '../../lib/apiClient.js';
 import useLiveData from '../../lib/useLiveData.js';
 import { useAlerts } from '../../lib/alerts/alertContext.jsx';
@@ -334,6 +334,23 @@ function VendorInvoiceEditDrawer({ group, onClose, onSaved }) {
   );
 }
 
+/** The invoice files the vendor uploaded in the vendor portal for one invoice: open one, and see whether the team linked it or it was matched. */
+function VendorFiles({ uploads }) {
+  const { pushError } = useAlerts();
+  if (!uploads?.length) return <span className="text-xs text-tertiary-400" data-testid="vendor-file-none">No file uploaded</span>;
+  return (
+    <div className="space-y-1" data-testid="vendor-files">
+      {uploads.map((u) => (
+        <div key={u.id} className="flex flex-wrap items-center gap-1 text-xs">
+          <button type="button" className="inline-flex max-w-[12rem] items-center gap-1 truncate text-primary-700 hover:underline" title={u.file_name} onClick={() => downloadFile(`/vendor-portal-admin/invoices/${u.id}/file`, {}, u.file_name).catch((err) => pushError(apiErrorMessage(err, 'Could not open the file'), 'Something went wrong'))}><Download className="h-3 w-3 shrink-0" /><span className="truncate">{u.file_name}</span></button>
+          <Badge value={u.status === 'uploaded' ? 'pending' : u.status} />
+          {u.by !== 'link' && <span className="text-[11px] text-tertiary-400" title={`The team has not linked this file; it was matched by ${u.by === 'number' ? 'the invoice number' : 'the month'}`}>{u.by === 'number' ? 'same number' : 'same month'}</span>}
+        </div>
+      ))}
+    </div>
+  );
+}
+
 /** Generated vendor invoices of the month, one line per vendor invoice. */
 function VendorInvoicesTable({ period, refreshKey, onEdit }) {
   const { pushError, pushInfo } = useAlerts();
@@ -370,6 +387,7 @@ function VendorInvoicesTable({ period, refreshKey, onEdit }) {
     { key: 'period', header: 'Period', render: (g) => periodLabel(g.rows[0]) },
     { key: 'date', header: 'Invoice date', render: (g) => dateText(g.rows[0].invoice_date) },
     { key: 'amount', header: 'Amount', render: (g) => <span className="font-medium tabular-nums">{g.rows.map((r) => amountText(r.amount, r.currency)).join(' + ')}</span> },
+    { key: 'files', header: 'Vendor\u2019s file', render: (g) => <VendorFiles uploads={g.rows[0].vendor_uploads} /> },
     { key: 'source', header: 'Source', render: (g) => (g.rows[0].generated ? <span className="text-xs text-success-700">Generated{g.rows[0].details?.source === 'locked' ? ` · locked v${g.rows[0].details.locked_version}` : ''}</span> : <span className="text-xs text-tertiary-500">Added by hand</span>) },
     {
       key: 'actions',

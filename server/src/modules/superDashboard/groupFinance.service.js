@@ -491,6 +491,7 @@ async function overview(orgGroupIds, query = {}) {
       granularity: 'Month is the finest period (books and asset values are monthly). Stock values use the last month of the period.',
     },
     totals,
+    group_money: await require('../groupExpenses/groupMoney.service').forOverview(orgGroupIds, { from, to, totals }),
     companies,
     trends: { revenue: trend('revenue'), expenses: trend('expenses'), profit: trend('profit'), valuation: trend('valuation'), assets: trend('asset_value') },
     contribution: { revenue: share((c) => c.totals.revenue), profit: share((c) => c.totals.profit) },

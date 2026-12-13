@@ -1,0 +1,29 @@
+# Group Expenses, group earning rate and the group money check
+
+Group Dashboard > Finance > **Group Expenses**, and a new block in **Group Finance** ("Group earning and group expenses").
+Visible to group superadmins only (route `/api/v1/group-expenses`, routeRules `admin`, the route itself checks `authorizeGroupSuperadmin`).
+
+## What it is
+What the group itself spends (the marketing of the whole group, group travel, the salary the owners withdraw as a group ...), as opposed to the
+expenses of one company. A group expense counts once, as the group's own spending; it is never added to a company's expenses or to a company's
+profit/valuation. The optional "paid through a company" field is informational.
+
+## Parts
+- **Expenses**: date, category, what for, amount + currency, paid to, company, notes. Soft delete. Totals by category, INR headline; other currencies are listed apart and never added.
+- **Categories** (customizable): add, rename, hide/show, delete only when unused (past months keep their names). Default set is seeded lazily (Office & rent, Travel, Software & tools, Legal & professional fees, Marketing, Salaries (group team), Other). A category can carry its own cap (% of group revenue or profit).
+- **Caps & daily targets** (`group_expense_settings`): overall cap in % of group revenue (or profit); daily profit target (profit after group expenses) and daily expense limit, per calendar day. 80% of a cap = warning, above 100% = alert.
+- **Money check**: opening month + opening balance; where the money sits (`group_fund_locations`: bank, cash, TDS to get back, money to receive, invested, TDS/tax to pay, money to pay, others). Should hold = opening balance + group profit (opening month to now) - group expenses. Found in = held or due - to pay. The difference is money not found / not recorded.
+- **Group Finance block**: earning per day / hour / minute / second (revenue, profit, profit after group expenses; client helper `client/src/lib/earningRate.js`, India time, an unfinished period is counted up to now), group expenses, profit after group expenses, expense % of revenue and profit, cap bars, daily targets, alerts. Data: `group_money` in the Group Finance overview (`groupMoney.service.js: forOverview`).
+
+## Rules
+- Group figures are compared only when the companies report in INR (one currency). Otherwise the block says so and the money check is unavailable.
+- Daily figures divide by the calendar days of the selected months (30 for November), weekends and holidays included.
+- Tables: `group_expense_categories` (+ `cap_pct`), `group_expenses`, `group_expense_settings`, `group_fund_locations`. Migrations 20261231450000, 20261231460000 (additive).
+
+## Not built yet
+- Link of a group expense to a Book Keeping wallet (a payment popup that debits a wallet).
+- TDS receivable/payable taken from GST & TDS automatically for the money check (today they are typed in under "Where the money sits").
+- Monthly/yearly targets (only daily today).
+
+## Tests
+`server/tests/group-expenses.test.js` (pure position + API), `client/src/lib/earningRate.test.mjs`.

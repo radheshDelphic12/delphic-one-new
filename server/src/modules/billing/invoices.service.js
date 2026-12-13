@@ -984,6 +984,8 @@ async function listVendorInvoices(orgId, { period_month, period_year, vendor_acc
   const chases = await followups.summaries('vendor_invoice', rows.map((r) => r.id));
   // credit notes from the vendor on an invoice lower what we owe on it
   const credits = await require('./creditNotes.service').creditedByInvoice(orgId, 'vendor_invoice', rows.map((r) => r.id));
+  // the invoice files the vendor uploaded in the vendor portal for these invoices (Live Analytics > Vendors shows them beside each invoice)
+  const uploads = await require('../vendorPortal/vendorPortal.service').uploadsForInvoices(orgId, rows);
   return rows.map((row) => {
     const isPaid = paid.has(`${row.vendor_account_id}|${row.period_year}-${row.period_month}`);
     const part = isPaid ? null : partPaid.get(`${row.vendor_account_id}|${row.period_year}-${row.period_month}`);
@@ -993,7 +995,7 @@ async function listVendorInvoices(orgId, { period_month, period_year, vendor_acc
     // overdue = still unpaid after the due date; follow-up due = the next follow-up date has come (the same rules as a client invoice)
     return {
       ...base, credited_amount: credited, net_payable: credited ? round2(base.net_payable - credited) : base.net_payable, paid: isPaid,
-      payment_status: isPaid ? 'paid' : part ? 'partly_paid' : 'unpaid', ...(part || {}), file_count: filesBy.get(row.id) || 0,
+      payment_status: isPaid ? 'paid' : part ? 'partly_paid' : 'unpaid', ...(part || {}), file_count: filesBy.get(row.id) || 0, vendor_uploads: uploads.get(row.id) || [],
       ...followups.collectionState({ due_date: row.due_date, next_followup_date: row.next_followup_date, open: !isPaid }),
       followup_count: chase?.followup_count || 0, last_followup_note: chase?.last_followup_note || null, last_followup_on: chase?.last_followup_on || null,
     };

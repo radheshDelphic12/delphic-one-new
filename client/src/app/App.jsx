@@ -1,5 +1,6 @@
 import { Suspense } from 'react';
-import { Navigate, Route, Routes, useParams } from 'react-router-dom';
+import { Navigate, Route, Routes, useLocation, useParams } from 'react-router-dom';
+import { rememberReturnTo } from '../lib/returnTo.js';
 import { lazyPage } from '../lib/lazyPage.js';
 import { useAuth } from '../lib/authContext.jsx';
 import { can, userCan } from '../lib/permissions.js';
@@ -175,10 +176,17 @@ function LoadingScreen() {
   return <div className="flex h-screen items-center justify-center text-tertiary-500">Loading…</div>;
 }
 
+/** Not signed in: go to the login page, and come back to this page afterwards (a link in an email lands here). */
+function ToLogin() {
+  const { pathname, search, hash } = useLocation();
+  rememberReturnTo(`${pathname}${search}${hash}`);
+  return <Navigate to="/login" replace />;
+}
+
 function ProtectedRoute({ children }) {
   const { user, loading } = useAuth();
   if (loading) return <LoadingScreen />;
-  if (!user) return <Navigate to="/login" replace />;
+  if (!user) return <ToLogin />;
   return children;
 }
 
@@ -238,7 +246,7 @@ function HomePage() {
 function RequirePermission({ capability, need, children }) {
   const { user, loading } = useAuth();
   if (loading) return <LoadingScreen />;
-  if (!user) return <Navigate to="/login" replace />;
+  if (!user) return <ToLogin />;
   // A company on permissions: a short "no access" page, never an empty one. `need` names the exact permission for the page.
   if (isPermissionMode(user)) return (need ? hasNeed(user, need) : userCan(user, capability)) ? children : <NoAccess />;
   if (!can(user.role, capability)) return <Navigate to="/" replace />;
@@ -253,7 +261,7 @@ function SubmissionOrFeedback() {
   const { user, loading } = useAuth();
   const { id } = useParams();
   if (loading) return <LoadingScreen />;
-  if (!user) return <Navigate to="/login" replace />;
+  if (!user) return <ToLogin />;
   const allowed = isPermissionMode(user) ? hasNeed(user, 'submissions.view') : can(user.role, 'viewPipeline');
   return allowed ? <SubmissionDetailPage /> : <Navigate to={`/interview-feedback/${id}`} replace />;
 }
@@ -262,7 +270,7 @@ function SubmissionOrFeedback() {
 function RequireAccess({ need, children }) {
   const { user, loading } = useAuth();
   if (loading) return <LoadingScreen />;
-  if (!user) return <Navigate to="/login" replace />;
+  if (!user) return <ToLogin />;
   if (isPermissionMode(user) && !hasNeed(user, need)) return <NoAccess />;
   return children;
 }
@@ -271,7 +279,7 @@ function RequireAccess({ need, children }) {
 function RequireMeetingsCalendar({ children }) {
   const { user, loading } = useAuth();
   if (loading) return <LoadingScreen />;
-  if (!user) return <Navigate to="/login" replace />;
+  if (!user) return <ToLogin />;
   if (!canSeeMeetingsCalendar(user)) return <Navigate to="/" replace />;
   return children;
 }
@@ -283,7 +291,7 @@ function RequireMeetingsCalendar({ children }) {
 function RequireModule({ module, capability, children }) {
   const { user, loading } = useAuth();
   if (loading) return <LoadingScreen />;
-  if (!user) return <Navigate to="/login" replace />;
+  if (!user) return <ToLogin />;
   if (!user.active_org?.enabled_modules?.includes(module) || !can(user.role, capability)) return <Navigate to="/" replace />;
   return children;
 }
@@ -298,7 +306,7 @@ function RequireModule({ module, capability, children }) {
 function RequireMasterWorkspace({ children, strict = false }) {
   const { user, loading } = useAuth();
   if (loading) return <LoadingScreen />;
-  if (!user) return <Navigate to="/login" replace />;
+  if (!user) return <ToLogin />;
   if (!isProductWorkspace(user, strict)) return <Navigate to="/" replace />;
   return children;
 }
@@ -307,7 +315,7 @@ function RequireMasterWorkspace({ children, strict = false }) {
 function RequireZephyr({ children }) {
   const { user, loading } = useAuth();
   if (loading) return <LoadingScreen />;
-  if (!user) return <Navigate to="/login" replace />;
+  if (!user) return <ToLogin />;
   if (!isZephyrOrg(user)) return <Navigate to="/" replace />;
   return children;
 }
@@ -316,7 +324,7 @@ function RequireZephyr({ children }) {
 function RequireGulati({ children }) {
   const { user, loading } = useAuth();
   if (loading) return <LoadingScreen />;
-  if (!user) return <Navigate to="/login" replace />;
+  if (!user) return <ToLogin />;
   if (!isGulatiOrg(user)) return <Navigate to="/" replace />;
   return children;
 }
@@ -325,7 +333,7 @@ function RequireGulati({ children }) {
 function RequireAcconcy({ children }) {
   const { user, loading } = useAuth();
   if (loading) return <LoadingScreen />;
-  if (!user) return <Navigate to="/login" replace />;
+  if (!user) return <ToLogin />;
   if (!isAcconcyOrg(user)) return <Navigate to="/" replace />;
   // the open company's services (Acconcy Finance or Aurenza Advisory) for every picker and filter below
   applyServiceSet(user.active_org.enabled_modules);
@@ -336,7 +344,7 @@ function RequireAcconcy({ children }) {
 function RequireValterra({ children }) {
   const { user, loading } = useAuth();
   if (loading) return <LoadingScreen />;
-  if (!user) return <Navigate to="/login" replace />;
+  if (!user) return <ToLogin />;
   if (!isValterraOrg(user)) return <Navigate to="/" replace />;
   return children;
 }
@@ -345,7 +353,7 @@ function RequireValterra({ children }) {
 function RequireDelphicOne({ children }) {
   const { user, loading } = useAuth();
   if (loading) return <LoadingScreen />;
-  if (!user) return <Navigate to="/login" replace />;
+  if (!user) return <ToLogin />;
   if (!isDelphicOneOrg(user)) return <Navigate to="/" replace />;
   return children;
 }
@@ -354,7 +362,7 @@ function RequireDelphicOne({ children }) {
 function RequireNovarex({ children }) {
   const { user, loading } = useAuth();
   if (loading) return <LoadingScreen />;
-  if (!user) return <Navigate to="/login" replace />;
+  if (!user) return <ToLogin />;
   if (!isNovarexOrg(user)) return <Navigate to="/" replace />;
   return children;
 }
@@ -363,7 +371,7 @@ function RequireNovarex({ children }) {
 function RequireZklyrera({ children }) {
   const { user, loading } = useAuth();
   if (loading) return <LoadingScreen />;
-  if (!user) return <Navigate to="/login" replace />;
+  if (!user) return <ToLogin />;
   if (!isZklyreraOrg(user)) return <Navigate to="/" replace />;
   return children;
 }
@@ -372,7 +380,7 @@ function RequireZklyrera({ children }) {
 function RequireFoundation({ children }) {
   const { user, loading } = useAuth();
   if (loading) return <LoadingScreen />;
-  if (!user) return <Navigate to="/login" replace />;
+  if (!user) return <ToLogin />;
   if (!isFoundationOrg(user)) return <Navigate to="/" replace />;
   return children;
 }
@@ -381,7 +389,7 @@ function RequireFoundation({ children }) {
 function RequireGroupSuperadmin({ children }) {
   const { user, loading, isGroupSuperadmin } = useAuth();
   if (loading) return <LoadingScreen />;
-  if (!user) return <Navigate to="/login" replace />;
+  if (!user) return <ToLogin />;
   if (!isGroupSuperadmin) return <Navigate to="/" replace />;
   return children;
 }

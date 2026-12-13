@@ -2,6 +2,7 @@ import { createContext, useContext, useEffect, useState } from 'react';
 import apiClient from './apiClient';
 import { uiRole } from './access.js';
 import { clearSession, getSessionItem, onSessionCleared, setSessionItem } from './sessionStore.js';
+import { signedOutByUser } from './returnTo.js';
 
 const AuthContext = createContext(null);
 
@@ -153,6 +154,7 @@ export function AuthProvider({ children }) {
 
   function logout() {
     clearSession();
+    signedOutByUser();
     setUser(null);
   }
 

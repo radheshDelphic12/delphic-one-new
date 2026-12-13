@@ -1,0 +1,199 @@
+const { z } = require('zod');
+const prisma = require('../../config/db');
+const groupExpenses = require('./groupExpenses.service');
+
+// Group Dashboard > Group Expenses: the money side of the group.
+//  - caps: how much of the group revenue (or profit) group expenses may take, overall and per category, with alerts
+//  - daily view: the group's revenue, profit and expenses per calendar day against the targets
+//  - money check: what the group should hold (opening balance + profit - group expenses) against where the money sits (bank, TDS, receivables ...)
+
+const MONTH = /^\d{4}-(0[1-9]|1[0-2])$/;
+const DAY = /^\d{4}-\d{2}-\d{2}$/;
+const round2 = (n) => Math.round(Number(n) * 100) / 100;
+const asDate = (v) => new Date(`${v}T00:00:00Z`);
+const num = (v) => (v == null ? null : Number(v));
+const NEAR = 80; // percent of a cap used from which it is shown as "close to the cap"
+
+// Where money can sit. "asset" adds to the group's money, "liability" is money the group still owes.
+const KINDS = {
+  bank: { label: 'Bank balance', side: 'asset' },
+  cash: { label: 'Cash in hand', side: 'asset' },
+  tds_receivable: { label: 'TDS to get back', side: 'asset' },
+  receivable: { label: 'Money to receive', side: 'asset' },
+  invested: { label: 'Invested / lent', side: 'asset' },
+  other_asset: { label: 'Other (to get)', side: 'asset' },
+  tds_payable: { label: 'TDS / tax to pay', side: 'liability' },
+  payable: { label: 'Money to pay', side: 'liability' },
+  other_liability: { label: 'Other (to pay)', side: 'liability' },
+};
+
+const money = z.preprocess((v) => (v === '' || v == null ? null : Number(v)), z.number().min(0).max(1e12).nullable());
+const settingsSchema = z.object({
+  cap_pct: z.preprocess((v) => (v === '' || v == null ? null : Number(v)), z.number().min(0, 'A cap is 0 to 100 percent').max(100, 'A cap is 0 to 100 percent').nullable()).optional(),
+  cap_basis: z.enum(['revenue', 'profit']).optional(),
+  daily_profit_target: money.optional(),
+  daily_expense_limit: money.optional(),
+  opening_month: z.preprocess((v) => (v === '' ? null : v), z.string().regex(MONTH, 'Pick the month').nullable()).optional(),
+  opening_balance: z.preprocess((v) => (v === '' || v == null ? 0 : Number(v)), z.number().min(-1e12).max(1e12)).optional(),
+});
+const locationSchema = z.object({
+  kind: z.enum(Object.keys(KINDS)),
+  name: z.string().trim().min(1, 'Name it (for example the bank account)').max(120),
+  amount: z.preprocess((v) => (v === '' || v == null ? undefined : Number(v)), z.number({ required_error: 'Enter the amount' }).min(0, 'Enter the amount').max(1e12)),
+  as_of: z.string().regex(DAY, 'Pick the date of the balance'),
+  notes: z.preprocess((v) => (v == null || String(v).trim() === '' ? null : String(v).trim()), z.string().max(1000).nullable()).optional(),
+});
+const locationUpdateSchema = locationSchema.partial();
+
+const settingsView = (r) => ({
+  cap_pct: num(r?.cap_pct), cap_basis: r?.cap_basis || 'revenue',
+  daily_profit_target: num(r?.daily_profit_target), daily_expense_limit: num(r?.daily_expense_limit),
+  opening_month: r?.opening_month || null, opening_balance: num(r?.opening_balance) || 0,
+});
+
+async function getSettings(groupIds) {
+  return settingsView(await prisma.groupExpenseSettings.findUnique({ where: { org_group_id: groupIds[0] } }));
+}
+
+async function saveSettings(groupIds, actorId, input) {
+  const data = {};
+  for (const k of ['cap_pct', 'cap_basis', 'daily_profit_target', 'daily_expense_limit', 'opening_month', 'opening_balance']) if (input[k] !== undefined) data[k] = input[k];
+  const row = await prisma.groupExpenseSettings.upsert({ where: { org_group_id: groupIds[0] }, update: { ...data, updated_by: actorId }, create: { ...data, org_group_id: groupIds[0], updated_by: actorId } });
+  return settingsView(row);
+}
+
+/** Calendar days in an inclusive month range (the whole of both end months). */
+function calendarDays(from, to) {
+  const start = Date.UTC(Number(from.slice(0, 4)), Number(from.slice(5)) - 1, 1);
+  const end = Date.UTC(Number(to.slice(0, 4)), Number(to.slice(5)), 1);
+  return Math.round((end - start) / 86400000);
+}
+
+const status = (usedPct) => (usedPct == null ? 'none' : usedPct > 100 ? 'over' : usedPct >= NEAR ? 'near' : 'ok');
+
+/**
+ * The caps, daily figures and alerts of a period. Pure: everything it needs is passed in.
+ * totals: the companies' revenue/profit of the period; expenses: the group-expense summary; categories: the group's categories (with cap_pct).
+ */
+function buildPosition({ settings, totals, expenses, categories, from, to }) {
+  const cur = totals.currency;
+  if (totals.mixed_currency || (cur && cur !== 'INR')) {
+    return { available: false, reason: 'The companies report in more than one currency (or not in INR), so the group figures cannot be compared with the INR group expenses.', settings, expenses: { total: expenses.total, other_currencies: expenses.other_currencies } };
+  }
+  const basis = settings.cap_basis === 'profit' ? 'profit' : 'revenue';
+  const base = Number(totals[basis]) || 0;
+  const spent = expenses.total || 0;
+  const days = calendarDays(from, to);
+  const perDay = (v) => (days ? round2(v / days) : null);
+  const alerts = [];
+
+  const used = (amount, pct) => {
+    if (pct == null) return { limit_amount: null, used_pct: null, status: 'none' };
+    const limit = round2((base * pct) / 100);
+    const usedPct = limit > 0 ? round2((amount / limit) * 100) : amount > 0 ? Infinity : 0;
+    return { limit_amount: limit, used_pct: Number.isFinite(usedPct) ? usedPct : null, status: Number.isFinite(usedPct) ? status(usedPct) : 'over' };
+  };
+  const overall = { pct: settings.cap_pct, basis, base, ...used(spent, settings.cap_pct) };
+  if (overall.status === 'over') alerts.push({ code: 'cap_over', level: 'danger', message: `Group expenses are over the ${settings.cap_pct}% cap of group ${basis}` });
+  else if (overall.status === 'near') alerts.push({ code: 'cap_near', level: 'warn', message: `Group expenses have used ${overall.used_pct}% of the ${settings.cap_pct}% cap of group ${basis}` });
+
+  const spentBy = new Map(expenses.by_category.map((c) => [c.id, c.total]));
+  const category_caps = categories.filter((c) => c.cap_pct != null && c.active).map((c) => {
+    const amount = spentBy.get(c.id) || 0;
+    const u = used(amount, c.cap_pct);
+    if (u.status === 'over') alerts.push({ code: 'category_over', level: 'danger', message: `${c.name} is over its ${c.cap_pct}% cap of group ${basis}` });
+    else if (u.status === 'near') alerts.push({ code: 'category_near', level: 'warn', message: `${c.name} has used ${u.used_pct}% of its ${c.cap_pct}% cap` });
+    return { id: c.id, name: c.name, cap_pct: c.cap_pct, spent: amount, share_pct: base > 0 ? round2((amount / base) * 100) : null, ...u };
+  });
+
+  const profitAfter = round2(totals.profit - spent);
+  const daily = {
+    days, revenue: perDay(totals.revenue), profit: perDay(totals.profit), expenses: perDay(spent), profit_after_expenses: perDay(profitAfter),
+    profit_target: settings.daily_profit_target,
+    expense_limit: settings.daily_expense_limit,
+  };
+  daily.profit_status = settings.daily_profit_target == null || daily.profit_after_expenses == null ? 'none' : daily.profit_after_expenses >= settings.daily_profit_target ? 'met' : 'short';
+  daily.expense_status = settings.daily_expense_limit == null || daily.expenses == null ? 'none' : daily.expenses <= settings.daily_expense_limit ? 'ok' : 'over';
+  if (daily.profit_status === 'short') alerts.push({ code: 'daily_profit_short', level: 'warn', message: `Daily profit after group expenses is below the target (${daily.profit_after_expenses} a day against ${settings.daily_profit_target})` });
+  if (daily.expense_status === 'over') alerts.push({ code: 'daily_expense_over', level: 'warn', message: `Daily group expenses are above the limit (${daily.expenses} a day against ${settings.daily_expense_limit})` });
+
+  return {
+    available: true, from, to, settings,
+    expenses_total: spent, other_currencies: expenses.other_currencies,
+    profit_before_expenses: round2(totals.profit), profit_after_expenses: profitAfter,
+    expense_pct_of_revenue: totals.revenue > 0 ? round2((spent / totals.revenue) * 100) : null,
+    expense_pct_of_profit: totals.profit > 0 ? round2((spent / totals.profit) * 100) : null,
+    overall_cap: overall, category_caps, daily, alerts,
+  };
+}
+
+/** For Group Dashboard > Group Finance: expenses summary + position for the month range it shows. */
+async function forOverview(groupIds, { from, to, totals }) {
+  const [settings, summary, categories] = await Promise.all([
+    getSettings(groupIds),
+    groupExpenses.summaryFor(groupIds, { from, to }),
+    groupExpenses.listCategories(groupIds, null),
+  ]);
+  return { summary, position: buildPosition({ settings, totals, expenses: summary, categories, from, to }) };
+}
+
+const locView = (r) => ({ id: r.id, kind: r.kind, kind_label: KINDS[r.kind]?.label || r.kind, side: KINDS[r.kind]?.side || 'asset', name: r.name, amount: Number(r.amount), as_of: r.as_of.toISOString().slice(0, 10), notes: r.notes });
+
+async function listLocations(groupIds) {
+  const rows = await prisma.groupFundLocation.findMany({ where: { org_group_id: { in: groupIds }, deleted_at: null }, orderBy: [{ kind: 'asc' }, { name: 'asc' }] });
+  return rows.map(locView);
+}
+async function createLocation(groupIds, actorId, input) {
+  const row = await prisma.groupFundLocation.create({ data: { ...input, as_of: asDate(input.as_of), org_group_id: groupIds[0], created_by: actorId, updated_by: actorId } });
+  return { location: locView(row) };
+}
+async function updateLocation(groupIds, actorId, id, input) {
+  const cur = await prisma.groupFundLocation.findFirst({ where: { id, org_group_id: { in: groupIds }, deleted_at: null }, select: { id: true } });
+  if (!cur) return { error: 'not_found' };
+  const { as_of, ...rest } = input;
+  const row = await prisma.groupFundLocation.update({ where: { id }, data: { ...rest, ...(as_of ? { as_of: asDate(as_of) } : {}), updated_by: actorId } });
+  return { location: locView(row) };
+}
+async function removeLocation(groupIds, actorId, id) {
+  const cur = await prisma.groupFundLocation.findFirst({ where: { id, org_group_id: { in: groupIds }, deleted_at: null }, select: { id: true } });
+  if (!cur) return { error: 'not_found' };
+  await prisma.groupFundLocation.update({ where: { id }, data: { deleted_at: new Date() } });
+  return { removed: true };
+}
+
+/** What the group should hold against where the money is. Pure. */
+function reconcile({ settings, profit, expensesTotal, locations }) {
+  const expected = round2(settings.opening_balance + profit - expensesTotal);
+  const sum = (side) => round2(locations.filter((l) => l.side === side).reduce((a, l) => a + l.amount, 0));
+  const assets = sum('asset');
+  const liabilities = sum('liability');
+  const accounted = round2(assets - liabilities);
+  const difference = round2(expected - accounted);
+  return {
+    opening_balance: settings.opening_balance, profit, expenses: expensesTotal, expected,
+    assets, liabilities, accounted, difference,
+    status: Math.abs(difference) < 1 ? 'matched' : difference > 0 ? 'unexplained_short' : 'unexplained_extra',
+  };
+}
+
+/** Group Expenses > Money check: opening balance + profit - group expenses from the opening month to now, against where the money sits. */
+async function reconciliation(groupIds) {
+  const settings = await getSettings(groupIds);
+  const locations = await listLocations(groupIds);
+  if (!settings.opening_month) return { needs_opening: true, settings, locations, kinds: KINDS };
+  const groupFinance = require('../superDashboard/groupFinance.service'); // loaded here: it needs this module for its own overview
+  const now = new Intl.DateTimeFormat('en-CA', { timeZone: process.env.APP_TIMEZONE || 'Asia/Kolkata', year: 'numeric', month: '2-digit' }).format(new Date());
+  const overview = await groupFinance.overview(groupIds, { from: settings.opening_month, to: now });
+  const t = overview.totals;
+  if (t.mixed_currency || (t.currency && t.currency !== 'INR')) {
+    return { available: false, reason: 'The companies report in more than one currency (or not in INR), so the money check is not available.', settings, locations, kinds: KINDS };
+  }
+  const exp = await groupExpenses.summaryFor(groupIds, { from: overview.filters.from, to: overview.filters.to });
+  return { available: true, from: overview.filters.from, to: overview.filters.to, settings, locations, kinds: KINDS, ...reconcile({ settings, profit: t.profit, expensesTotal: exp.total, locations }) };
+}
+
+module.exports = {
+  KINDS, settingsSchema, locationSchema, locationUpdateSchema,
+  getSettings, saveSettings, forOverview, buildPosition, calendarDays,
+  listLocations, createLocation, updateLocation, removeLocation, reconcile, reconciliation,
+};

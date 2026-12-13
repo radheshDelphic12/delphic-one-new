@@ -21,6 +21,7 @@ const ERRORS = {
   not_pending: [409, 'This candidate has already been decided'],
   email_taken: [409, 'That email already has a vendor portal login'],
   reason_required: [422, 'Give a reason'],
+  bad_link: [422, 'Pick an invoice of the same vendor'],
   bad_reset_link: [400, 'This reset link is not valid any more. Ask for a new one'],
 };
 const problem = (res, r) => { const [status, message] = ERRORS[r.error] || [400, 'Bad request']; return fail(res, status, message); };
@@ -142,6 +143,8 @@ admin.get('/invoices', mayView, asyncHandler(async (req, res) => {
   const { status } = z.object({ status: z.enum(['uploaded', 'accepted', 'rejected']).optional() }).parse(req.query);
   return ok(res, await service.adminInvoices(req.user.org_id, { status }));
 }));
+// the invoices of Finance a vendor's file can be linked to
+admin.get('/invoices/linkable', mayView, asyncHandler(async (req, res) => ok(res, await service.linkableInvoices(req.user.org_id, uuid.parse(req.query.vendor_account_id)))));
 admin.get('/invoices/:id/file', mayView, asyncHandler(async (req, res) => sendFile(res, await service.adminInvoiceFile(req.user.org_id, uuid.parse(req.params.id)))));
 admin.patch('/invoices/:id', mayManage, asyncHandler(async (req, res) => {
   const r = await service.reviewInvoice(req.user.org_id, req.user.id, uuid.parse(req.params.id), service.reviewSchema.parse(req.body || {}));

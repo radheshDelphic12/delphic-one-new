@@ -5,10 +5,11 @@ import GroupMapTab from './GroupMapTab.jsx';
 import GroupDirectoryTab from './GroupDirectoryTab.jsx';
 import GroupMonthLockTab from './GroupMonthLockTab.jsx';
 import GroupMarketingTab from './GroupMarketingTab.jsx';
+import GroupExpensesTab from './GroupExpensesTab.jsx';
 import { useEffect, useState } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { useSearchParams } from 'react-router-dom';
-import { Armchair, Banknote, BarChart3, BookOpen, Building2, Landmark, Lock, Map as MapIcon, MapPin, Percent, PieChart, Users, ListChecks, Network, Plane, PiggyBank, Plus, Receipt, ScrollText, Settings, TrendingUp } from 'lucide-react';
+import { Armchair, Banknote, BarChart3, BookOpen, Building2, Landmark, Lock, Map as MapIcon, MapPin, Percent, PieChart, Users, ListChecks, Network, Plane, PiggyBank, Plus, Receipt, ScrollText, Settings, TrendingUp, Wallet } from 'lucide-react';
 import apiClient from '../../lib/apiClient.js';
 import { useAlerts } from '../../lib/alerts/alertContext.jsx';
 import { apiErrorMessage } from '../../lib/alerts/apiErrorMessage.js';
@@ -166,6 +167,7 @@ const TABS = [
   { key: 'finance', label: 'Group Finance', icon: PiggyBank, description: 'Revenue, profit, assets and valuation of every company, side by side.' },
   { key: 'dashboard', label: 'Dashboard', icon: Building2, description: 'Live figures for every company in the group, across locked and unlocked months.' },
   { key: 'cash', label: 'Book Keeping', icon: Banknote },
+  { key: 'group-expenses', label: 'Group Expenses', icon: Wallet, description: 'What the group itself spends (group marketing, travel, salary withdrawal), in categories you set, with caps, daily targets and a check of where the money is.' },
   { key: 'taxes', label: 'GST & TDS', icon: Percent, description: 'Invoice-wise GST and TDS across the group: TDS receivable, GST payable and vendor TDS.' },
   { key: 'invoice-numbers', label: 'Invoice numbers', icon: Receipt, description: 'The latest invoice number of every company, by invoice date.' },
   { key: 'projections', label: 'Projections & Valuation', icon: TrendingUp, description: 'Where each company is heading: projections from recent history, and the valuation of the group.' },
@@ -191,7 +193,7 @@ const TABS = [
 
 // The sections in four families, so the menu is one short row instead of three wrapped lines.
 const FAMILIES = [
-  ['Finance', PiggyBank, ['finance', 'dashboard', 'cash', 'taxes', 'invoice-numbers', 'projections', 'group-charges', 'debt']],
+  ['Finance', PiggyBank, ['finance', 'dashboard', 'cash', 'group-expenses', 'taxes', 'invoice-numbers', 'projections', 'group-charges', 'debt']],
   ['People & places', Users, ['org-chart', 'directory', 'cross-teams', 'headcount', 'companies', 'offices', 'map', 'seating']],
   ['Work', ListChecks, ['tasks', 'notebook', 'travel', 'marketing']],
   ['Admin', Settings, ['month-lock', 'adoption', 'logs', 'settings']],
@@ -234,6 +236,7 @@ export default function GroupOverviewPage() {
       {section === 'finance' && <GroupFinanceTab />}
       {section === 'dashboard' && <GroupDashboardTab />}
       {section === 'cash' && <GroupCashTab />}
+      {section === 'group-expenses' && <GroupExpensesTab />}
       {section === 'taxes' && <GroupTaxTab />}
       {section === 'invoice-numbers' && <GroupInvoiceNumbersTab />}
       {section === 'cross-teams' && <GroupCrossTeamsTab />}

@@ -1,5 +1,6 @@
 import axios from 'axios';
 import { clearSession, getSessionItem, setSessionItem } from './sessionStore.js';
+import { rememberReturnTo } from './returnTo.js';
 
 const apiClient = axios.create({ baseURL: '/api/v1' });
 
@@ -12,6 +13,8 @@ apiClient.interceptors.request.use((config) => {
 function clearSessionAndRedirect() {
   clearSession();
   if (window.location.pathname !== '/login') {
+    // a session that ended while a page was open: sign in again and come back to that page
+    rememberReturnTo(`${window.location.pathname}${window.location.search}${window.location.hash}`);
     window.location.href = '/login';
   }
 }

@@ -10810,10 +10810,16 @@ model VendorPortalInvoice {
   reviewed_by       String?   @db.Uuid
   reviewed_at       DateTime?
   review_note       String?
+  // The invoice of Finance (a ProjectVendorInvoice row of the invoice) this uploaded file is the vendor's copy of; shown in Live Analytics > Vendors.
+  linked_invoice_id String?   @db.Uuid
+  // The team corrected the details the vendor typed (number, amount, period, link).
+  edited_by         String?   @db.Uuid
+  edited_at         DateTime?
   created_at        DateTime  @default(now())
 
   @@index([org_id, status])
   @@index([vendor_account_id, period_year, period_month])
+  @@index([linked_invoice_id])
   @@map("vendor_portal_invoices")
 }
 
@@ -11190,4 +11196,86 @@ model MonthLock {
 
   @@index([org_group_id, year, month])
   @@map("month_locks")
+}
+
+// Group Dashboard > Group Expenses: what the group itself spends (not one company), sorted into categories the group admin makes up and renames.
+// A category used by an expense is hidden, never deleted. Counted in Group Finance beside the companies' own expenses.
+model GroupExpenseCategory {
+  id           String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  org_group_id String         @db.Uuid
+  name         String
+  active       Boolean        @default(true)
+  sort_order   Int            @default(0)
+  // The most this category may take of the group revenue (or profit, see the settings), in percent; null = no cap of its own.
+  cap_pct      Decimal?       @db.Decimal(6, 2)
+  created_by   String?        @db.Uuid
+  created_at   DateTime       @default(now())
+  updated_at   DateTime       @default(now()) @updatedAt
+  expenses     GroupExpense[]
+
+  @@unique([org_group_id, name])
+  @@map("group_expense_categories")
+}
+
+model GroupExpense {
+  id               String               @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  org_group_id     String               @db.Uuid
+  category_id      String               @db.Uuid
+  category         GroupExpenseCategory @relation(fields: [category_id], references: [id])
+  expense_date     DateTime             @db.Date
+  title            String
+  amount           Decimal              @db.Decimal(16, 2)
+  currency         Currency             @default(INR)
+  vendor_name      String?
+  // The company that paid it or carries it, when it is not the group itself (informational: the figure counts once, as a group expense).
+  company_id       String?              @db.Uuid
+  notes            String?
+  created_by       String?              @db.Uuid
+  created_at       DateTime             @default(now())
+  updated_by       String?              @db.Uuid
+  updated_at       DateTime             @default(now()) @updatedAt
+  deleted_at       DateTime?
+  deleted_by       String?              @db.Uuid
+
+  @@index([org_group_id, expense_date])
+  @@index([category_id])
+  @@map("group_expenses")
+}
+
+// One row per group: the caps, daily targets and the starting balance of the group money check.
+model GroupExpenseSettings {
+  id                   String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  org_group_id         String   @unique @db.Uuid
+  // Overall cap on group expenses, in percent of the group revenue or profit (cap_basis: revenue | profit).
+  cap_pct              Decimal? @db.Decimal(6, 2)
+  cap_basis            String   @default("revenue")
+  // Targets per calendar day (group currency).
+  daily_profit_target  Decimal? @db.Decimal(16, 2)
+  daily_expense_limit  Decimal? @db.Decimal(16, 2)
+  // Money check: the group balance at the start of opening_month, from which profit and expenses are added.
+  opening_month        String?
+  opening_balance      Decimal  @default(0) @db.Decimal(16, 2)
+  updated_by           String?  @db.Uuid
+  updated_at           DateTime @default(now()) @updatedAt
+
+  @@map("group_expense_settings")
+}
+
+// Where the money of the group sits right now (bank, cash, TDS to get back, money to receive, money owed ...), for the money check.
+model GroupFundLocation {
+  id           String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  org_group_id String    @db.Uuid
+  kind         String
+  name         String
+  amount       Decimal   @db.Decimal(16, 2)
+  as_of        DateTime  @db.Date
+  notes        String?
+  created_by   String?   @db.Uuid
+  created_at   DateTime  @default(now())
+  updated_by   String?   @db.Uuid
+  updated_at   DateTime  @default(now()) @updatedAt
+  deleted_at   DateTime?
+
+  @@index([org_group_id])
+  @@map("group_fund_locations")
 }

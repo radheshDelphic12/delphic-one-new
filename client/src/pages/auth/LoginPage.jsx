@@ -4,6 +4,7 @@ import { ArrowRight, Loader2 } from 'lucide-react';
 import { useAuth } from '../../lib/authContext.jsx';
 import { DEFAULT_DEV_PASSWORD, isQuickLoginEnabled } from '../../lib/testAccounts.js';
 import { detectWorkspaceSlug, getRecentWorkspaces, rememberWorkspace } from '../../lib/workspace.js';
+import { forgetReturnTo, peekReturnTo, signedInAgain } from '../../lib/returnTo.js';
 import PasswordInput from '../../components/ui/PasswordInput.jsx';
 import WorkspaceLogo from '../../components/ui/WorkspaceLogo.jsx';
 import { orgLogo } from '../../lib/orgLogo.js';
@@ -21,6 +22,8 @@ export default function LoginPage() {
   // A shared link (?workspace=acme) or tenant subdomain still signs straight
   // into that workspace; otherwise people with 2+ orgs pick one after sign-in.
   const [linkedSlug] = useState(detectWorkspaceSlug);
+  // Kept for the life of this page: the path is removed from storage once it is used, but the sign-in flow may re-render several times.
+  const [returnTo] = useState(peekReturnTo);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [errors, setErrors] = useState({});
@@ -44,7 +47,8 @@ export default function LoginPage() {
   // A group superadmin never picks a company here: they land on the Group Dashboard and switch from the sidebar.
   const toGroupDashboard = Boolean(user?.is_group_superadmin) && signedInHere && !linkedSlug;
   const choosingOrg = Boolean(user) && signedInHere && !linkedSlug && !user.is_group_superadmin && (user.memberships?.length || 0) > 1;
-  if (user && !choosingOrg) return <Navigate to={toGroupDashboard ? '/group-overview' : '/'} replace />;
+  // A page the person was sent to before signing in (the link in an email): go back to it instead of the home page.
+  if (user && !choosingOrg) return <Navigate to={returnTo || (toGroupDashboard ? '/group-overview' : '/')} replace />;
 
   // Restart the CSS shake without remounting the form (which would steal focus).
   function shake() {
@@ -65,10 +69,12 @@ export default function LoginPage() {
     setSignedInHere(true);
     try {
       const nextUser = await login(nextEmail, nextPassword, slug);
+      signedInAgain();
+      forgetReturnTo(); // this page already holds the path in `returnTo`
       if (nextUser?.is_group_superadmin && !slug) return; // redirected to the Group Dashboard above
       if ((nextUser?.memberships?.length || 0) > 1 && !slug) return; // org pills render next
       if (nextUser?.active_org) rememberWorkspace(nextUser.active_org);
-      navigate('/');
+      navigate(returnTo || '/');
     } catch (err) {
       if (mounted.current) setSignedInHere(false);
       const status = err.response?.status;

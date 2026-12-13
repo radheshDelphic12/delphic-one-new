@@ -20,6 +20,7 @@ import ValterraGroupSection from './ValterraGroupSection.jsx';
 import NovarexGroupSection from './NovarexGroupSection.jsx';
 import CompanyInsightSection from './CompanyInsightSection.jsx';
 import GroupTotalCharts from './GroupTotalCharts.jsx';
+import GroupMoneyPanel from './GroupMoneyPanel.jsx';
 import useSavedState from '../../lib/useSavedState.js';
 import { GROUPINGS, GroupFilterBar, FigureSwitch, periodBinding, usePeriod } from './groupFilters.jsx';
 import { COMPANY_COLORS, CompanyAvatar, ContributionLines, DeltaPill, Disclosure, SectionHeading, TrendLines } from './groupUi.jsx';
@@ -473,6 +474,8 @@ export default function GroupFinanceTab() {
               <ul className="space-y-1">{data.alerts.map((a, i) => <li key={`${a.org_id}-${a.type}-${i}`}><b>{a.org_name}:</b> {a.message}</li>)}</ul>
             </Disclosure>
           )}
+
+          <GroupMoneyPanel totals={t} money={data.group_money} range={range} onOpen={() => navigate('/group-overview?section=group-expenses')} />
 
           <SectionTitle title="2. Companies" hint="Click a row for details, a heading to sort, the pin to keep a company on top" />
           <div className="overflow-hidden rounded-xl border border-tertiary-200 bg-white">

@@ -190,6 +190,70 @@ describe('invoice files', () => {
   });
 });
 
+describe('uploaded invoice: the team corrects it and links it to an invoice of Finance', () => {
+  const upload = (number, month = '10', amount = '90000') => ppost('/invoices').field('period_month', month).field('period_year', '2026').field('amount', amount).field('invoice_number', number).attach('file', Buffer.from('%PDF-1.4 inv'), `${number}.pdf`);
+  const patch = (id, body, token = adminToken) => authed(request(app).patch(`${A}/invoices/${id}`), token).send(body);
+  const financeInvoice = async (number, month = 10, amount = 1000) => {
+    const project = await prisma.account.create({ data: { type: 'client', name: `P ${number}`, stage: 'active', owner_id: admin.id, org_id: org.id, is_project: true, project_name: `P ${number}` } });
+    return prisma.projectVendorInvoice.create({ data: { org_id: org.id, account_id: project.id, vendor_account_id: vendor.id, period_month: month, period_year: 2026, invoice_number: number, invoice_date: new Date('2026-10-31'), amount, created_by: admin.id } });
+  };
+  const analyticsRow = async (month, number) => {
+    const list = (await authed(request(app).get('/api/v1/billing/vendor-invoices').query({ period_month: month, period_year: 2026 }), adminToken)).body.data;
+    return list.find((r) => r.invoice_number === number);
+  };
+
+  test('the admin can correct the details at any status, and the change is audited and shown to the vendor', async () => {
+    const up = (await upload('V-1')).body.data;
+    expect((await patch(up.id, { status: 'accepted' })).status).toBe(200);
+    const edited = await patch(up.id, { invoice_number: 'V-1A', amount: 95000, currency: 'USD', period_month: 11, invoice_date: '2026-11-02', notes: 'Corrected by finance' });
+    expect(edited.status).toBe(200);
+    expect(edited.body.data).toMatchObject({ invoice_number: 'V-1A', amount: 95000, currency: 'USD', period_month: 11, invoice_date: '2026-11-02', notes: 'Corrected by finance', status: 'accepted' });
+    expect((await pget('/invoices')).body.data[0]).toMatchObject({ invoice_number: 'V-1A', amount: 95000 });
+    expect(await prisma.auditLog.count({ where: { action: 'vendor_upload_edit', entity_id: up.id } })).toBe(1);
+    // the number can be cleared; an accepted file can go back to "uploaded" or be rejected (with a reason)
+    expect((await patch(up.id, { invoice_number: null })).body.data.invoice_number).toBeNull();
+    expect((await patch(up.id, { status: 'uploaded' })).body.data.status).toBe('uploaded');
+    expect((await patch(up.id, { status: 'rejected' })).status).toBe(422);
+    expect((await patch(up.id, { status: 'rejected', note: 'Wrong entity name' })).body.data).toMatchObject({ status: 'rejected', review_note: 'Wrong entity name' });
+    expect((await patch(up.id, { amount: -5 })).status).toBe(422);
+    expect((await patch(up.id, { notes: 'x' }, pocToken)).status).toBe(403);
+  });
+
+  test('a file is linked to an invoice of the same vendor only, and shows beside that invoice in Live Analytics > Vendors', async () => {
+    const inv = await financeInvoice('FIN-7');
+    const other = await prisma.account.create({ data: { org_id: org.id, type: 'vendor', name: 'Vendor Two', stage: 'active', owner_id: admin.id, origin_owner_id: admin.id } });
+    const project = await prisma.account.create({ data: { type: 'client', name: 'P other', stage: 'active', owner_id: admin.id, org_id: org.id, is_project: true, project_name: 'P other' } });
+    const foreign = await prisma.projectVendorInvoice.create({ data: { org_id: org.id, account_id: project.id, vendor_account_id: other.id, period_month: 10, period_year: 2026, invoice_number: 'FIN-X', amount: 5, created_by: admin.id } });
+    const up = (await upload('THEIR-9')).body.data;
+
+    expect((await patch(up.id, { linked_invoice_id: foreign.id })).status).toBe(422);
+    const choices = (await aget(`/invoices/linkable?vendor_account_id=${vendor.id}`)).body.data;
+    expect(choices.map((c) => c.invoice_number)).toEqual(['FIN-7']);
+    const linked = await patch(up.id, { linked_invoice_id: inv.id });
+    expect(linked.body.data.linked_invoice_id).toBe(inv.id);
+    expect((await aget('/invoices')).body.data[0].linked_invoice_number).toBe('FIN-7');
+
+    const row = await analyticsRow(10, 'FIN-7');
+    expect(row.vendor_uploads).toEqual([expect.objectContaining({ id: up.id, file_name: 'THEIR-9.pdf', by: 'link', status: 'uploaded' })]);
+    expect((await patch(up.id, { linked_invoice_id: null })).body.data.linked_invoice_id).toBeNull();
+  });
+
+  test('without a link a file is matched by the invoice number, then by the only invoice and upload of the month', async () => {
+    await financeInvoice('SAME-1', 10);
+    await financeInvoice('JUNE-ONLY', 6);
+    const byNumber = (await upload('same-1')).body.data; // the case of the number does not matter
+    const byMonth = (await upload('RANDOM-55', '6')).body.data;
+    expect((await analyticsRow(10, 'SAME-1')).vendor_uploads).toEqual([expect.objectContaining({ id: byNumber.id, by: 'number' })]);
+    expect((await analyticsRow(6, 'JUNE-ONLY')).vendor_uploads).toEqual([expect.objectContaining({ id: byMonth.id, by: 'month' })]);
+
+    // two invoices in the month: a file with another number is not guessed onto either
+    await financeInvoice('SAME-2', 10);
+    await upload('NOT-THEM', '10');
+    expect((await analyticsRow(10, 'SAME-2')).vendor_uploads).toEqual([]);
+    expect((await analyticsRow(10, 'SAME-1')).vendor_uploads).toHaveLength(1);
+  });
+});
+
 describe('who may manage', () => {
   test('creating a login needs the manage permission; a duplicate email is refused', async () => {
     expect((await apost(`/vendors/${vendor.id}/users`, { name: 'X', email: 'x@v.test', password: 'Vendor@1234' }, pocToken)).status).toBe(403);

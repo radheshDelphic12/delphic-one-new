@@ -182,6 +182,7 @@ const RULES = [
   [/^\/group-directory(\/|$)/, 'admin'], // group superadmin (the route checks)
   [/^\/month-locks(\/|$)/, 'admin'], // Group Dashboard > Month lock: group superadmin (the route checks)
   [/^\/group-marketing(\/|$)/, 'admin'], // group superadmin (the route checks)
+  [/^\/group-expenses(\/|$)/, 'admin'], // group superadmin (the route checks)
   [/^\/seating(\/|$)/, { GET: ['people.view', 'hr_settings.view', 'hr_settings.update'], '*': 'hr_settings.update' }], // People > Seating
   [/^\/meeting-rooms\/bookings(\/|$)/, 'open'], // everyone books; cancelling is the booker's or HR's (the service checks)
   [/^\/meeting-rooms(\/|$)/, { GET: 'open', '*': 'hr_settings.update' }], // People > Meeting rooms: rooms are managed by HR settings

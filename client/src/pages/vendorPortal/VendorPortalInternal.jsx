@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Check, Download, ExternalLink, KeyRound, Share2, UserPlus, X } from 'lucide-react';
+import { Check, Download, ExternalLink, KeyRound, Pencil, Share2, UserPlus, X } from 'lucide-react';
 import apiClient from '../../lib/apiClient.js';
 import { promptAction } from '../../lib/confirmAction.js';
 import { useAlerts } from '../../lib/alerts/alertContext.jsx';
 import { apiErrorMessage } from '../../lib/alerts/apiErrorMessage.js';
 import Modal from '../../components/ui/Modal.jsx';
+import UploadedInvoiceEditDrawer from './UploadedInvoiceEditDrawer.jsx';
 
 // The company's side of the vendor portal (docs/features/VENDOR-PORTAL.md): vendor logins and resources on the vendor account, sharing a
 // requirement with vendors, the inbox of candidates vendors put forward, and invoice files vendors uploaded (shown in Finance).
@@ -133,6 +134,7 @@ export function VendorSubmissionsInbox() {
 export function VendorUploadedInvoices() {
   const { pushError, pushSuccess } = useAlerts();
   const [rows, setRows] = useState(null);
+  const [editing, setEditing] = useState(null);
   const load = useCallback(() => apiClient.get(`${A}/invoices`).then(({ data }) => setRows(data.data)).catch(() => setRows([])), []);
   useEffect(() => { load(); }, [load]);
   async function review(r, status) {
@@ -142,19 +144,20 @@ export function VendorUploadedInvoices() {
   }
   return (
     <section className="space-y-3" data-testid="vendor-uploaded-invoices">
-      <div className="rounded-2xl border border-tertiary-100 bg-white p-4 shadow-card"><p className="text-xs font-semibold uppercase tracking-wide text-primary-700">Finance</p><h2 className="mt-1 font-heading text-xl font-semibold text-tertiary-900">Uploaded by vendor</h2><p className="mt-1 text-sm text-tertiary-500">Invoice files vendors sent through the vendor portal. They are only files: check each one here, then raise the invoice in Vendor invoices as usual.</p></div>
+      <div className="rounded-2xl border border-tertiary-100 bg-white p-4 shadow-card"><p className="text-xs font-semibold uppercase tracking-wide text-primary-700">Finance</p><h2 className="mt-1 font-heading text-xl font-semibold text-tertiary-900">Uploaded by vendor</h2><p className="mt-1 text-sm text-tertiary-500">Invoice files vendors sent through the vendor portal. They are only files: check each one here, correct its details with the pencil, and link it to the invoice you raise in Vendor invoices; it then shows beside that invoice in Live Analytics &gt; Vendors.</p></div>
       <div className="overflow-x-auto rounded-2xl border border-tertiary-100 bg-white shadow-card">
         {!rows ? <p className="p-4 text-sm text-tertiary-500">Loading...</p> : rows.length === 0 ? <p className="p-6 text-center text-sm text-tertiary-500">No vendor has uploaded an invoice yet.</p> : (
-          <table className="min-w-full text-sm"><thead className="bg-canvas-muted text-left text-xs uppercase text-tertiary-500"><tr><th className="px-3 py-2">Vendor</th><th className="px-3 py-2">Period</th><th className="px-3 py-2">Invoice</th><th className="px-3 py-2">Amount</th><th className="px-3 py-2">Status</th><th /></tr></thead>
+          <table className="min-w-full text-sm"><thead className="bg-canvas-muted text-left text-xs uppercase text-tertiary-500"><tr><th className="px-3 py-2">Vendor</th><th className="px-3 py-2">Period</th><th className="px-3 py-2">Invoice</th><th className="px-3 py-2">Amount</th><th className="px-3 py-2">Invoice in Finance</th><th className="px-3 py-2">Status</th><th /></tr></thead>
             <tbody>{rows.map((r) => (
               <tr key={r.id} className="border-t border-tertiary-100" data-testid="vendor-upload-row">
-                <td className="px-3 py-2 font-medium text-tertiary-900">{r.vendor_name}</td><td className="px-3 py-2">{MONTHS[r.period_month - 1]} {r.period_year}</td><td className="px-3 py-2">{r.invoice_number || r.file_name}</td><td className="px-3 py-2">{money(r.amount, r.currency)}</td>
+                <td className="px-3 py-2 font-medium text-tertiary-900">{r.vendor_name}</td><td className="px-3 py-2">{MONTHS[r.period_month - 1]} {r.period_year}</td><td className="px-3 py-2">{r.invoice_number || r.file_name}</td><td className="px-3 py-2">{money(r.amount, r.currency)}</td><td className="px-3 py-2 text-xs" data-testid="vendor-upload-linked">{r.linked_invoice_id ? <span className="font-mono text-tertiary-800">{r.linked_invoice_number || 'Linked'}</span> : <span className="text-tertiary-400">Not linked</span>}</td>
                 <td className="px-3 py-2"><Pill s={r.status} />{r.review_note && <div className="text-xs text-tertiary-500">{r.review_note}</div>}</td>
-                <td className="px-3 py-2 text-right"><span className="flex flex-wrap justify-end gap-1"><button type="button" className="btn-ghost text-xs" onClick={() => saveBlob(`${A}/invoices/${r.id}/file`, r.file_name).catch((e) => pushError(apiErrorMessage(e)))}><Download className="h-3 w-3" /> Open</button>
+                <td className="px-3 py-2 text-right"><span className="flex flex-wrap items-center justify-end gap-1"><button type="button" aria-label="Edit uploaded invoice" title="Edit" data-testid="vendor-upload-edit" className="rounded-lg p-1.5 text-tertiary-500 hover:bg-tertiary-50 hover:text-primary-700" onClick={() => setEditing(r)}><Pencil className="h-4 w-4" /></button><button type="button" className="btn-ghost text-xs" onClick={() => saveBlob(`${A}/invoices/${r.id}/file`, r.file_name).catch((e) => pushError(apiErrorMessage(e)))}><Download className="h-3 w-3" /> Open</button>
                   {r.status === 'uploaded' && <><button type="button" className="btn-secondary text-xs" onClick={() => review(r, 'accepted')} data-testid="vendor-upload-accept">Accept</button><button type="button" className="btn-ghost text-xs text-danger-600" onClick={() => review(r, 'rejected')}>Reject</button></>}</span></td>
               </tr>))}</tbody></table>
         )}
       </div>
+      <UploadedInvoiceEditDrawer row={editing} onClose={() => setEditing(null)} onSaved={load} />
     </section>
   );
 }
