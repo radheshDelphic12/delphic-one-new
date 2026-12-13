@@ -475,7 +475,7 @@ export default function GroupFinanceTab() {
             </Disclosure>
           )}
 
-          <GroupMoneyPanel totals={t} money={data.group_money} range={range} onOpen={() => navigate('/group-overview?section=group-expenses')} />
+          <GroupMoneyPanel totals={t} money={data.group_money} range={range} companies={data.companies} onOpen={() => navigate('/group-overview?section=group-expenses')} />
 
           <SectionTitle title="2. Companies" hint="Click a row for details, a heading to sort, the pin to keep a company on top" />
           <div className="overflow-hidden rounded-xl border border-tertiary-200 bg-white">

@@ -1,5 +1,5 @@
 import { AlertTriangle, ArrowRight } from 'lucide-react';
-import { earningRate, formatRate } from '../../lib/earningRate.js';
+import GroupEarningRate from './GroupEarningRate.jsx';
 import { SectionHeading } from './groupUi.jsx';
 
 // Group Dashboard > Group Finance: what the group earns every day / hour / minute / second, and what the group itself spends
@@ -30,39 +30,15 @@ export function CapBar({ label, spent, limit, usedPct, status, capPct, basis }) 
   );
 }
 
-export default function GroupMoneyPanel({ totals, money, range, onOpen }) {
+export default function GroupMoneyPanel({ totals, money, range, companies, onOpen }) {
   if (!money) return null;
-  const symbol = totals.mixed_currency ? '' : (!totals.currency || totals.currency === 'INR' ? '₹' : `${totals.currency} `);
   const pos = money.position;
-  const rows = [
-    ['Revenue', totals.revenue],
-    ['Profit', totals.profit],
-    ...(pos?.available ? [['Profit after group expenses', pos.profit_after_expenses]] : []),
-  ].map(([name, amount]) => [name, earningRate({ amount, from: range.from, to: range.to })]);
-  const first = rows.find(([, r]) => r)?.[1];
 
   return (
     <section className="space-y-4" data-testid="group-money">
       <SectionHeading title="Group earning and group expenses" hint="What the group earns every moment, and what the group itself spends" />
 
-      <div className="overflow-hidden rounded-xl border border-tertiary-200 bg-white" data-testid="earning-rate">
-        <div className="overflow-x-auto">
-          <table className="w-full min-w-[34rem] text-sm">
-            <thead className="border-b border-tertiary-200 bg-tertiary-50 text-[11px] uppercase tracking-wide text-tertiary-500">
-              <tr><th className="px-4 py-2.5 text-left font-semibold">Group earning</th>{['Per day', 'Per hour', 'Per minute', 'Per second'].map((h) => <th key={h} className="px-4 py-2.5 text-right font-semibold">{h}</th>)}</tr>
-            </thead>
-            <tbody className="divide-y divide-tertiary-100">
-              {rows.map(([name, r]) => (
-                <tr key={name}>
-                  <td className="px-4 py-2.5 font-medium text-tertiary-800">{name}</td>
-                  {r ? ['per_day', 'per_hour', 'per_minute', 'per_second'].map((k) => <td key={k} className={`px-4 py-2.5 text-right tabular-nums ${r[k] < 0 ? 'text-rose-700' : ''}`}>{formatRate(r[k], symbol)}</td>) : <td colSpan={4} className="px-4 py-2.5 text-right text-tertiary-400">This period has not started</td>}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-        {first && <p className="border-t border-tertiary-100 px-4 py-2 text-xs text-tertiary-500">Over {Math.round(first.days * 10) / 10} days{first.complete ? '' : ' so far (the period is still running)'}. Every day counts, weekends and holidays too.</p>}
-      </div>
+      <GroupEarningRate pageRange={range} pageTotals={totals} pageCompanies={companies} pageMoney={money} />
 
       {!pos?.available ? (
         <div className="rounded-xl border border-tertiary-200 bg-white px-4 py-3 text-sm text-tertiary-600">
