@@ -68,6 +68,12 @@ async function listCategories(groupIds, actorId) {
   return rows.map((c) => catView(c, n.get(c.id) || 0));
 }
 
+/** Categories as they are now, for reports: never creates anything (the defaults are only seeded when the group opens its own Group Expenses screen). */
+async function readCategories(groupIds) {
+  const rows = await prisma.groupExpenseCategory.findMany({ where: { org_group_id: { in: groupIds } }, orderBy: [{ sort_order: 'asc' }, { name: 'asc' }] });
+  return rows.map((c) => catView(c, 0));
+}
+
 async function nameTaken(groupId, name, exceptId) {
   const same = await prisma.groupExpenseCategory.findFirst({ where: { org_group_id: groupId, name: { equals: name, mode: 'insensitive' }, ...(exceptId ? { id: { not: exceptId } } : {}) }, select: { id: true } });
   return Boolean(same);
@@ -206,5 +212,5 @@ async function remove(groupIds, actorId, id) {
 
 module.exports = {
   categorySchema, categoryUpdateSchema, expenseSchema, expenseUpdateSchema, listSchema,
-  listCategories, createCategory, updateCategory, removeCategory, list, summaryFor, create, update, remove, bounds, summarise, DEFAULT_CATEGORIES,
+  listCategories, readCategories, createCategory, updateCategory, removeCategory, list, summaryFor, create, update, remove, bounds, summarise, DEFAULT_CATEGORIES,
 };

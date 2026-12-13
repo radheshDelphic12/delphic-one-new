@@ -132,7 +132,7 @@ async function forOverview(groupIds, { from, to, totals }) {
   const [settings, summary, categories] = await Promise.all([
     getSettings(groupIds),
     groupExpenses.summaryFor(groupIds, { from, to }),
-    groupExpenses.listCategories(groupIds, null),
+    groupExpenses.readCategories(groupIds),
   ]);
   return { summary, position: buildPosition({ settings, totals, expenses: summary, categories, from, to }) };
 }
