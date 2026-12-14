@@ -521,7 +521,8 @@ export default function ItTimesheetPage() {
                           {entry.status === 'rejected' && entry.decision_reason && (
                             <p className="mt-1 text-xs leading-snug text-danger-600">Manager: {entry.decision_reason}</p>
                           )}
-                          {entry.manager_approved && <p className="mt-1 text-[11px] leading-snug text-tertiary-500">Manager approved · waiting for admin</p>}
+                          {entry.regularisation && <p className="mt-1 text-[11px] leading-snug text-tertiary-500">Regularisation request{entry.manager_approved ? ' · manager approved, waiting for admin' : ' · waiting for approval'}</p>}
+                          {entry.manager_approved && !entry.regularisation && <p className="mt-1 text-[11px] leading-snug text-tertiary-500">Manager approved · waiting for admin</p>}
                         </td>
                       </tr>
                     ))}

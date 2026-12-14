@@ -227,6 +227,7 @@ describe('GST & TDS tracking', () => {
 
   test('GST / TDS tracking can be skipped from a month on and resumed, and a TDS deduction can be counted as the group\'s own profit', async () => {
     const mk = (n, month, tds) => prisma.projectVendorInvoice.create({ data: { org_id: alpha.id, account_id: project.id, vendor_account_id: vendor.id, period_month: month, period_year: 2026, invoice_number: n, amount: 100000, currency: 'INR', tds_amount: tds, created_by: superUser.id } });
+    await seedInvoices(); // client invoices with GST in September and October
     const sep = await mk('TRK-SEP', 9, 1000);
     const oct = await mk('TRK-OCT', 10, 2000);
     const put = (path, body) => authed(request(app).put(`${base}${path}`), superToken).send(body);
@@ -252,7 +253,12 @@ describe('GST & TDS tracking', () => {
     expect((await get('/gst', RANGE)).body.data.vendor_gst.rows.map((r) => r.number)).toContain('TRK-OCT');
     await put('/tracking', { gst_tracking: false });
     expect((await get('/gst', RANGE)).body.data.vendor_gst.rows).toHaveLength(0);
+    // the invoice-wise list stops saying "not in a challan" for months that are skipped
+    const skippedRows = (await get('/invoices', RANGE)).body.data.rows.filter((r) => r.currency === 'INR' && r.gst > 0);
+    expect(skippedRows.length).toBeGreaterThan(0);
+    expect(skippedRows.every((r) => r.gst_skipped === true && r.gst_challan === undefined)).toBe(true);
     await put('/tracking', { gst_tracking: true });
+    expect((await get('/invoices', RANGE)).body.data.rows.filter((r) => r.currency === 'INR' && r.gst > 0).every((r) => r.gst_skipped === undefined && r.gst_challan !== undefined)).toBe(true);
 
     // count one deduction as the group's own profit, and take it back
     expect((await get('/tds-payable', RANGE)).body.data.rows.every((r) => r.as_profit === false)).toBe(true);

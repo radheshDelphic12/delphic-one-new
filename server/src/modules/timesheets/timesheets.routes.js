@@ -126,7 +126,7 @@ router.get(
     // Only an admin may pull someone else's log (the monitoring hub's drill-down) —
     // everyone else always gets their own, same rule as /export/excel.
     const targetMembershipId = req.user.role === 'admin' && org_membership_id ? org_membership_id : req.user.org_membership_id;
-    const days = await service.monthlyGrouped(req.user.org_id, targetMembershipId, year, month);
+    const days = await service.monthlyGrouped(req.user.org_id, targetMembershipId, year, month, { includeRequests: true });
     return ok(res, days);
   })
 );

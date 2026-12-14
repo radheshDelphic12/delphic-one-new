@@ -241,19 +241,30 @@ async function listTeam(orgId, { from, to, org_membership_id, account_id, status
 // [year, month], grouped by date with a running daily total — the exact
 // shape both the "My IT timesheet" grid and the Excel export read from, so
 // the two can never drift apart.
-async function monthlyGrouped(orgId, orgMembershipId, year, month) {
+// includeRequests: also list the person's pending regularisation requests that will create a new entry on a locked day, as pending rows,
+// so the day shows up on the screen as soon as it is asked for (the Excel export leaves them out).
+async function monthlyGrouped(orgId, orgMembershipId, year, month, { includeRequests = false } = {}) {
   const from = new Date(Date.UTC(year, month - 1, 1));
   const to = new Date(Date.UTC(year, month, 1));
-  const rows = await prisma.timesheetEntry.findMany({
+  const entries = await prisma.timesheetEntry.findMany({
     where: { org_id: orgId, org_membership_id: orgMembershipId, date: { gte: from, lt: to } },
     orderBy: [{ date: 'asc' }, { created_at: 'asc' }],
     include: { account: { select: { id: true, name: true, project_name: true, project_code: true } }, approver: { select: { id: true, name: true } } },
   });
+  const requests = includeRequests ? await prisma.timesheetRegularizationTicket.findMany({
+    where: { org_membership_id: orgMembershipId, status: 'pending', timesheet_entry_id: null, date: { gte: from, lt: to } },
+    include: { account: { select: { id: true, name: true, project_name: true, project_code: true } } },
+  }) : [];
+  const rows = [...entries, ...requests.map((t) => ({
+    id: t.id, regularisation: true, date: t.date, account: t.account, hours: t.target_hours, overtime_hours: 0, billable: Boolean(t.account_id),
+    notes: richText.plainText(t.reason), status: 'submitted', manager_approved_at: t.manager_approved_at, approver: null, approved_at: null,
+    decision_reason: null, is_holiday_overtime: false, holiday_label: null, created_at: t.created_at,
+  }))].sort((a, b) => a.date - b.date || a.created_at - b.created_at);
 
   // The screen shows Edit / Delete from the same rule the write endpoints enforce.
   const changeable = new Set();
   for (const row of rows) {
-    if (!(await ownChangeBlock(orgId, row))) changeable.add(row.id);
+    if (!row.regularisation && !(await ownChangeBlock(orgId, row))) changeable.add(row.id);
   }
 
   const byDate = new Map();
@@ -271,6 +282,7 @@ async function monthlyGrouped(orgId, orgMembershipId, year, month) {
       notes: row.notes,
       status: row.status,
       can_change: changeable.has(row.id),
+      regularisation: Boolean(row.regularisation),
       manager_approved: row.status === 'submitted' && Boolean(row.manager_approved_at),
       approved_by: row.approver,
       approved_at: row.approved_at,

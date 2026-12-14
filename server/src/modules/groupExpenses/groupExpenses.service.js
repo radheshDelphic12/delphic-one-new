@@ -124,6 +124,7 @@ function summarise(rows) {
   const by_currency = {};
   const cat = new Map();
   const month = new Map();
+  const catMonth = new Map();
   for (const e of rows) {
     const amt = Number(e.amount);
     by_currency[e.currency] = round2((by_currency[e.currency] || 0) + amt);
@@ -132,6 +133,7 @@ function summarise(rows) {
     const key = ymd(e.expense_date).slice(0, 7);
     const m = month.get(key) || { month: key, count: 0, by_currency: {} };
     m.count += 1; m.by_currency[e.currency] = round2((m.by_currency[e.currency] || 0) + amt); month.set(key, m);
+    if (e.currency === 'INR') { const ck = `${key}|${e.category.id}`; catMonth.set(ck, { month: key, category_id: e.category.id, total: round2((catMonth.get(ck)?.total || 0) + amt) }); }
   }
   const inr = (o) => o.by_currency.INR || 0;
   return {
@@ -139,6 +141,7 @@ function summarise(rows) {
     other_currencies: Object.entries(by_currency).filter(([c]) => c !== 'INR').map(([currency, total]) => ({ currency, total })),
     by_category: [...cat.values()].map((c) => ({ ...c, total: inr(c) })).sort((a, b) => b.total - a.total || a.name.localeCompare(b.name)),
     by_month: [...month.values()].map((m) => ({ ...m, total: inr(m) })).sort((a, b) => a.month.localeCompare(b.month)),
+    by_category_month: [...catMonth.values()], // INR, for the month-by-month cap check
   };
 }
 

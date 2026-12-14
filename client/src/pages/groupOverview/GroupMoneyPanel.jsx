@@ -1,5 +1,8 @@
+import { useState } from 'react';
 import { AlertTriangle, ArrowRight } from 'lucide-react';
 import GroupEarningRate from './GroupEarningRate.jsx';
+import GroupMonthByMonth from './GroupMonthByMonth.jsx';
+import { Segmented } from './groupFilters.jsx';
 import { SectionHeading } from './groupUi.jsx';
 
 // Group Dashboard > Group Finance: what the group earns every day / hour / minute / second, and what the group itself spends
@@ -31,8 +34,10 @@ export function CapBar({ label, spent, limit, usedPct, status, capPct, basis }) 
 }
 
 export default function GroupMoneyPanel({ totals, money, range, companies, onOpen }) {
+  const [view, setView] = useState('overall');
   if (!money) return null;
   const pos = money.position;
+  const monthCaps = money.month_caps;
 
   return (
     <section className="space-y-4" data-testid="group-money">
@@ -59,7 +64,13 @@ export default function GroupMoneyPanel({ totals, money, range, companies, onOpe
             <Tile k="Per calendar day" v={`${inr(pos.daily.expenses)} spent`} hint={`${inr(pos.daily.profit_after_expenses)} profit after expenses · ${pos.daily.days} days`} />
           </div>
 
-          {(pos.overall_cap.pct != null || pos.category_caps.length > 0) && (
+          {monthCaps?.months?.length > 0 && (
+            <Segmented label="Caps and months" value={view} onChange={setView} options={[['overall', 'Overall'], ['month', 'Month by month']]} />
+          )}
+
+          {view === 'month' && monthCaps?.months?.length > 0 && <GroupMonthByMonth caps={monthCaps} />}
+
+          {view === 'overall' && (pos.overall_cap.pct != null || pos.category_caps.length > 0) && (
             <div className="rounded-xl border border-tertiary-200 bg-white p-4">
               <h3 className="font-heading text-sm font-semibold text-tertiary-900">Caps</h3>
               <ul className="mt-2 space-y-3">

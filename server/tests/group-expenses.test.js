@@ -71,6 +71,43 @@ describe('monthly profit table and balance match (pure)', () => {
     ]);
   });
 
+  test('caps month by month: a month over the cap is named even when the whole period averages below it', () => {
+    // cap 15% of profit: Oct 16%, Nov 10%, Dec 14% -> the period averages 13.3%, but October is over
+    const rows = [
+      { month: '2026-10', revenue: 2000, profit_before: 1000, group_expenses: 160, tds_profit: 0, profit_after: 840 },
+      { month: '2026-11', revenue: 2200, profit_before: 1000, group_expenses: 100, tds_profit: 0, profit_after: 900 },
+      { month: '2026-12', revenue: 1800, profit_before: 1000, group_expenses: 140, tds_profit: 0, profit_after: 860 },
+    ];
+    const categories = [{ id: 'c1', name: 'Travel', cap_pct: 5, active: true }, { id: 'c2', name: 'Misc', cap_pct: null, active: true }];
+    const expenses = { total: 400, other_currencies: [], by_category: [{ id: 'c1', total: 90 }], by_category_month: [{ month: '2026-10', category_id: 'c1', total: 60 }, { month: '2026-11', category_id: 'c1', total: 10 }, { month: '2026-12', category_id: 'c1', total: 20 }] };
+    const cfg = settings({ cap_pct: 15, cap_basis: 'profit' });
+    const position = money.buildPosition({ settings: cfg, totals: { revenue: 6000, profit: 3000, currency: 'INR', mixed_currency: false }, expenses, categories, from: '2026-10', to: '2026-12' });
+    expect(position.overall_cap.status).not.toBe('over'); // 400 of 450 is 88.89%, close to the cap but not over it
+    const caps = money.monthlyCaps({ settings: cfg, rows, expenses, categories, position });
+    expect(caps.months.map((m) => m.overall.used_pct)).toEqual([106.67, 66.67, 93.33]);
+    expect(caps.months.map((m) => m.overall.status)).toEqual(['over', 'ok', 'near']);
+    expect(caps.months_over).toBe(1);
+    expect(caps.months[1].profit_change_pct).toBe(0);
+    expect(caps.months[0].profit_change_pct).toBeNull();
+    // only the capped category is listed; October's travel (60 of 50) is over its 5% cap
+    expect(caps.categories).toEqual([{ id: 'c1', name: 'Travel', cap_pct: 5 }]);
+    expect(caps.months[0].categories[0]).toMatchObject({ spent: 60, status: 'over' });
+    expect(caps.alerts).toHaveLength(2);
+    expect(caps.alerts[0]).toMatchObject({ code: 'month_cap_over', level: 'warn' });
+    expect(caps.alerts[0].message).toMatch(/Oct 2026 106\.67%/);
+  });
+
+  test('caps month by month: no extra alert when the whole period is over already, and a month with no profit uses its cap up', () => {
+    const cfg = settings({ cap_pct: 10, cap_basis: 'profit' });
+    const rows = [{ month: '2026-11', revenue: 500, profit_before: -50, group_expenses: 30, tds_profit: 0, profit_after: -80 }];
+    const expenses = { total: 30, other_currencies: [], by_category: [], by_category_month: [] };
+    const position = money.buildPosition({ settings: cfg, totals: { revenue: 500, profit: -50, currency: 'INR', mixed_currency: false }, expenses, categories: [], from: '2026-11', to: '2026-11' });
+    const caps = money.monthlyCaps({ settings: cfg, rows, expenses, categories: [], position });
+    expect(caps.months[0].overall).toMatchObject({ used_pct: null, status: 'over' });
+    expect(caps.alerts).toEqual([]); // the period alert already says it
+    expect(money.capUse(1000, 100, null)).toEqual({ limit_amount: null, used_pct: null, status: 'none' });
+  });
+
   test('TDS counted as profit raises the profit after group expenses', () => {
     const totals = { revenue: 1000, profit: 500, currency: 'INR', mixed_currency: false };
     const p = money.buildPosition({ settings: settings(), totals, expenses: summary({ total: 100 }), categories: [], from: '2026-11', to: '2026-11', tdsProfit: 40 });

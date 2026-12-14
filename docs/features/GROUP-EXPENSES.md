@@ -27,6 +27,12 @@ profit/valuation. The optional "paid through a company" field is informational.
 - Needs Book Keeping > Receivables switched on, an opening month and balance (Money check tab), and INR-only companies. Salary TDS payable is not part of the formula (only vendor TDS), as specified.
 - API: `GET /group-expenses/balance-match`. Migration 20261231480000.
 
+## Caps month by month (added 2026-12-14)
+
+A cap is a share (%) of revenue or profit, so one month can be over it while the whole period averages below it. Group Dashboard > Finance > Group Finance has an **Overall | Month by month** switch under the figures. Month by month shows, for the period chosen on the page: a revenue / profit line chart, a bar chart of each month's cap use against 100% and the whole-period average, a "Caps by month" matrix (all group expenses and every capped category, each month plus a Whole period column, red over the cap, amber near it, amounts on hover) and a month table with the change against the previous month. A change % is left empty when the month before had no profit (or a loss).
+
+Server: `monthlyCaps()` in `groupMoney.service.js` builds it from the monthly table and `by_category_month` (INR, from `summarise()`), returned as `group_money.month_caps`. A month or category over its cap while the whole period is not adds a `month_cap_over` warning naming the months. Tests: "caps month by month" in `server/tests/group-expenses.test.js`.
+
 ## Not built yet
 - Link of a group expense to a Book Keeping wallet (a payment popup that debits a wallet).
 - TDS receivable/payable taken from GST & TDS automatically for the money check (today they are typed in under "Where the money sits").

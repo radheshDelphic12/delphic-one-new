@@ -242,9 +242,12 @@ function totalsByCurrency(rows) {
 }
 
 async function invoices(groupIds, q) {
-  const [loaded, marks] = await Promise.all([loadInvoices(groupIds, q), challanMarks(groupIds)]);
-  // only rupee GST is paid by a challan
-  const rows = loaded.map((r) => (r.currency === 'INR' && r.gst > 0 ? { ...r, gst_challan: marks.gst.get(r.key) || null } : r));
+  const [loaded, marks, tracking] = await Promise.all([loadInvoices(groupIds, q), challanMarks(groupIds), taxOptions.getTracking(groupIds)]);
+  // only rupee GST is paid by a challan; a month the group does not track is neither "in" nor "not in" a challan (gst_skipped)
+  const rows = loaded.map((r) => {
+    if (r.currency !== 'INR' || !(r.gst > 0)) return r;
+    return taxOptions.tracked(tracking.gst, r.period_year, r.period_month) ? { ...r, gst_challan: marks.gst.get(r.key) || null } : { ...r, gst_skipped: true };
+  });
   return { rows, totals: totalsByCurrency(rows) };
 }
 

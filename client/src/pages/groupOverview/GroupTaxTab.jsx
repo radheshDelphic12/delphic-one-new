@@ -76,7 +76,8 @@ const PENDING_ROW = 'bg-amber-50/70';
 const isLeft = (r, key = 'challan') => r[key] === null;
 const challanName = (c) => c.number || `paid ${c.paid_on}`;
 
-function ChallanMark({ challan }) {
+function ChallanMark({ challan, skipped = false }) {
+  if (skipped) return <span data-testid="challan-skipped" title="GST tracking is skipped for this month (GST & TDS > tracking options)"><Pill tone="gray">Not tracked</Pill></span>;
   if (challan === undefined) return <span className="text-tertiary-300">—</span>;
   if (!challan) return <span data-testid="challan-left"><Pill tone="amber">Not in a challan</Pill></span>;
   return <span data-testid="challan-done" title={`Challan ${challanName(challan)}, paid on ${challan.paid_on}`}><Pill tone="green">In challan {challanName(challan)}</Pill></span>;
@@ -175,7 +176,7 @@ function InvoicesView({ params, onOpenTds }) {
                 <td className={tdr}>{r.tds ? money(-r.tds, r.currency) : '—'}</td>
                 <td className={`${tdr} font-medium`}>{money(r.total, r.currency)}{r.pending > 0 && r.pending < r.total && <span className="block text-[11px] font-normal text-amber-700" data-testid="tax-row-unpaid">{money(r.pending, r.currency)} unpaid</span>}</td>
                 <td className={tdn}><span className="flex flex-wrap gap-1"><Pill tone={TAX_BADGE[r.tax_mode][0]}>{TAX_BADGE[r.tax_mode][1]}</Pill><Pill tone={(INV_STATUS[r.status] || INV_STATUS.sent)[0]}>{(INV_STATUS[r.status] || INV_STATUS.sent)[1]}</Pill></span></td>
-                <td className={tdn}><ChallanMark challan={r.gst_challan} /></td>
+                <td className={tdn}><ChallanMark challan={r.gst_challan} skipped={r.gst_skipped} /></td>
               </tr>
             ))}
             {!shown.length && <tr><td colSpan={9} className="px-3 py-8 text-center text-sm text-tertiary-500">{data.rows.length ? 'No invoice matches this challan filter.' : 'No invoices in these months.'}</td></tr>}
@@ -802,8 +803,8 @@ export default function GroupTaxTab() {
       <div className="flex flex-wrap gap-1.5" role="tablist" aria-label="GST and TDS views">
         {SUBTABS.map((s) => <button key={s.key} type="button" role="tab" aria-selected={view === s.key} data-testid={`tax-view-${s.key}`} onClick={() => setView(s.key)} className={`rounded-lg border px-3 py-1.5 text-xs font-medium ${view === s.key ? 'border-yellow-300 bg-yellow-100 text-yellow-900 shadow-sm' : 'border-tertiary-100 bg-canvas-muted text-tertiary-600 hover:bg-tertiary-50'}`}>{s.label}</button>)}
       </div>
-      {['gst', 'vendors', 'challans'].includes(view) && <TrackingCard kinds={view === 'gst' ? ['gst'] : view === 'vendors' ? ['tds'] : ['gst', 'tds']} onChanged={() => setTrackKey((k) => k + 1)} />}
-      {view === 'invoices' && <InvoicesView params={params} onOpenTds={() => setView('tds')} />}
+      {['invoices', 'gst', 'vendors', 'challans'].includes(view) && <TrackingCard kinds={view === 'vendors' ? ['tds'] : view === 'challans' ? ['gst', 'tds'] : ['gst']} onChanged={() => setTrackKey((k) => k + 1)} />}
+      {view === 'invoices' && <InvoicesView key={trackKey} params={params} onOpenTds={() => setView('tds')} />}
       {view === 'tds' && <TdsView params={params} />}
       {view === 'gst' && <GstView key={trackKey} params={{ from, to, ...(orgId ? { org_id: orgId } : {}), ...clientBasis }} companies={options.companies} />}
       {view === 'vendors' && <TdsPayableView key={trackKey} params={{ from, to, ...(orgId ? { org_id: orgId } : {}), ...clientBasis }} companies={options.companies} />}

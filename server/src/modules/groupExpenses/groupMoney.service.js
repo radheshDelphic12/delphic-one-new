@@ -71,6 +71,14 @@ function calendarDays(from, to) {
 
 const status = (usedPct) => (usedPct == null ? 'none' : usedPct > 100 ? 'over' : usedPct >= NEAR ? 'near' : 'ok');
 
+/** How much of a cap (pct of base) an amount uses. No cap: nothing to compare. A cap with a base of nothing (or a loss) is used up by any spending. */
+function capUse(base, amount, pct) {
+  if (pct == null) return { limit_amount: null, used_pct: null, status: 'none' };
+  const limit = round2((base * pct) / 100);
+  const usedPct = limit > 0 ? round2((amount / limit) * 100) : amount > 0 ? Infinity : 0;
+  return { limit_amount: limit, used_pct: Number.isFinite(usedPct) ? usedPct : null, status: Number.isFinite(usedPct) ? status(usedPct) : 'over' };
+}
+
 /**
  * The caps, daily figures and alerts of a period. Pure: everything it needs is passed in.
  * totals: the companies' revenue/profit of the period; expenses: the group-expense summary; categories: the group's categories (with cap_pct).
@@ -87,12 +95,7 @@ function buildPosition({ settings, totals, expenses, categories, from, to, tdsPr
   const perDay = (v) => (days ? round2(v / days) : null);
   const alerts = [];
 
-  const used = (amount, pct) => {
-    if (pct == null) return { limit_amount: null, used_pct: null, status: 'none' };
-    const limit = round2((base * pct) / 100);
-    const usedPct = limit > 0 ? round2((amount / limit) * 100) : amount > 0 ? Infinity : 0;
-    return { limit_amount: limit, used_pct: Number.isFinite(usedPct) ? usedPct : null, status: Number.isFinite(usedPct) ? status(usedPct) : 'over' };
-  };
+  const used = (amount, pct) => capUse(base, amount, pct);
   const overall = { pct: settings.cap_pct, basis, base, ...used(spent, settings.cap_pct) };
   if (overall.status === 'over') alerts.push({ code: 'cap_over', level: 'danger', message: `Group expenses are over the ${settings.cap_pct}% cap of group ${basis}` });
   else if (overall.status === 'near') alerts.push({ code: 'cap_near', level: 'warn', message: `Group expenses have used ${overall.used_pct}% of the ${settings.cap_pct}% cap of group ${basis}` });
@@ -139,7 +142,10 @@ async function forOverview(groupIds, { from, to, totals, monthly = [] }) {
   ]);
   const tdsProfit = round2(tdsRows.reduce((a, r) => a + r.amount, 0));
   const position = buildPosition({ settings, totals, expenses: summary, categories, from, to, tdsProfit });
-  return { summary, position, monthly: position.available ? monthlyTable({ monthly, expenses: summary, tdsRows }) : [] };
+  const rows = position.available ? monthlyTable({ monthly, expenses: summary, tdsRows }) : [];
+  const month_caps = position.available ? monthlyCaps({ settings, rows, expenses: summary, categories, position }) : null;
+  if (month_caps) position.alerts.push(...month_caps.alerts);
+  return { summary, position, monthly: rows, month_caps };
 }
 
 /** One row per month: revenue, profit before group expenses, group expenses, TDS counted as profit, and the profit after both. */
@@ -154,6 +160,50 @@ function monthlyTable({ monthly, expenses, tdsRows }) {
     const kept = tds.get(month) || 0;
     return { month, revenue: round2(by.get(month)?.revenue || 0), profit_before: round2(profit), group_expenses: round2(group), tds_profit: round2(kept), profit_after: round2(profit - group + kept) };
   });
+}
+
+const monthText = (m) => new Date(`${m}-01T00:00:00Z`).toLocaleDateString('en-IN', { month: 'short', year: 'numeric', timeZone: 'UTC' });
+// growth against the month before; from nothing or from a loss a percentage means nothing, so none is given
+const changePct = (now, before) => (before > 0 ? round2(((now - before) / before) * 100) : null);
+
+/**
+ * The caps month by month. A cap is a share (%) of the month's own revenue or profit, so one month can be over it while the whole period
+ * averages out below it. Each month gets the overall cap and every category cap; `period` is the whole period for comparison, and
+ * `alerts` names the months over a cap when the period as a whole is not. Pure.
+ */
+function monthlyCaps({ settings, rows, expenses, categories, position }) {
+  const basis = settings.cap_basis === 'profit' ? 'profit' : 'revenue';
+  const baseOf = (r) => (basis === 'profit' ? r.profit_before : r.revenue);
+  const spentIn = new Map(expenses.by_category_month.map((c) => [`${c.month}|${c.category_id}`, c.total]));
+  const caps = categories.filter((c) => c.cap_pct != null && c.active);
+  const months = rows.map((r, i) => {
+    const prev = rows[i - 1];
+    return {
+      month: r.month, revenue: r.revenue, profit_before: r.profit_before, group_expenses: r.group_expenses, profit_after: r.profit_after,
+      revenue_change_pct: prev ? changePct(r.revenue, prev.revenue) : null,
+      profit_change_pct: prev ? changePct(r.profit_before, prev.profit_before) : null,
+      base: baseOf(r),
+      overall: settings.cap_pct == null ? null : { spent: r.group_expenses, ...capUse(baseOf(r), r.group_expenses, settings.cap_pct) },
+      categories: caps.map((c) => ({ id: c.id, spent: spentIn.get(`${r.month}|${c.id}`) || 0, ...capUse(baseOf(r), spentIn.get(`${r.month}|${c.id}`) || 0, c.cap_pct) })),
+    };
+  });
+  const period = {
+    overall: settings.cap_pct == null ? null : { spent: position.expenses_total, ...position.overall_cap },
+    categories: position.category_caps.map((c) => ({ id: c.id, spent: c.spent, limit_amount: c.limit_amount, used_pct: c.used_pct, status: c.status })),
+  };
+  const alerts = [];
+  const over = (pick) => months.filter((m) => pick(m)?.status === 'over');
+  const note = (list, pick, label, pct, periodStatus, periodPct) => {
+    if (!list.length || periodStatus === 'over') return; // the whole-period alert already says it
+    const where = list.slice(0, 4).map((m) => `${monthText(m.month)} ${pick(m).used_pct == null ? 'no ' + basis : `${pick(m).used_pct}%`}`).join(', ');
+    alerts.push({ code: 'month_cap_over', level: 'warn', message: `${label} crossed the ${pct}% cap of ${basis} in ${list.length} ${list.length === 1 ? 'month' : 'months'} (${where}${list.length > 4 ? ', ...' : ''}), although the period as a whole is ${periodPct == null ? 'within it' : `at ${periodPct}% of it`}` });
+  };
+  if (settings.cap_pct != null) note(over((m) => m.overall), (m) => m.overall, 'Group expenses', settings.cap_pct, period.overall.status, period.overall.used_pct);
+  caps.forEach((c, i) => note(over((m) => m.categories[i]), (m) => m.categories[i], c.name, c.cap_pct, period.categories[i]?.status, period.categories[i]?.used_pct));
+  return {
+    basis, cap_pct: settings.cap_pct, categories: caps.map((c) => ({ id: c.id, name: c.name, cap_pct: c.cap_pct })), months, period,
+    months_over: settings.cap_pct == null ? 0 : over((m) => m.overall).length, alerts,
+  };
 }
 
 const locView = (r) => ({ id: r.id, kind: r.kind, kind_label: KINDS[r.kind]?.label || r.kind, side: KINDS[r.kind]?.side || 'asset', name: r.name, amount: Number(r.amount), as_of: r.as_of.toISOString().slice(0, 10), notes: r.notes });
@@ -214,6 +264,6 @@ async function reconciliation(groupIds) {
 
 module.exports = {
   KINDS, settingsSchema, locationSchema, locationUpdateSchema,
-  getSettings, saveSettings, forOverview, buildPosition, monthlyTable, calendarDays,
+  getSettings, saveSettings, forOverview, buildPosition, monthlyTable, monthlyCaps, capUse, calendarDays,
   listLocations, createLocation, updateLocation, removeLocation, reconcile, reconciliation,
 };

@@ -66,3 +66,21 @@ test('an admin can delete their own pending log without a reason', async () => {
   const row = await ctx.entry(0);
   expect((await remove(ctx.token, row.id)).status).toBe(200);
 });
+
+test('a pending regularisation request for a locked day shows in my log as a pending row', async () => {
+  const ctx = await seed();
+  const date = daysAgo(3);
+  const account = await prisma.account.findFirst({ where: { org_id: ctx.org.id } });
+  const membership = await prisma.orgMembership.findFirst({ where: { org_id: ctx.org.id } });
+  await prisma.projectMemberAssignment.create({ data: { org_id: ctx.org.id, account_id: account.id, org_membership_id: membership.id, created_by: ctx.user.id } });
+  await prisma.timesheetLock.create({ data: { org_id: ctx.org.id, date, is_auto: true } });
+
+  const sent = await authed(request(app).post('/api/v1/timesheets/regularization-requests'), ctx.token)
+    .send({ date: date.toISOString().slice(0, 10), account_id: account.id, hours: 8, reason: 'Missed the weekly lock' });
+  expect(sent.status).toBe(201);
+
+  const res = await authed(request(app).get('/api/v1/timesheets/my-log'), ctx.token).query({ month: date.getUTCMonth() + 1, year: date.getUTCFullYear() });
+  const day = res.body.data.find((d) => d.date === date.toISOString().slice(0, 10));
+  expect(day.total_hours).toBe(8);
+  expect(day.entries).toEqual([expect.objectContaining({ regularisation: true, status: 'submitted', hours: 8, can_change: false, notes: 'Missed the weekly lock' })]);
+});
