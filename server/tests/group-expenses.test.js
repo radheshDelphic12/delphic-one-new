@@ -55,6 +55,45 @@ describe('position (pure)', () => {
   });
 });
 
+describe('monthly profit table and balance match (pure)', () => {
+  const balance = require('../src/modules/groupExpenses/groupBalance.service');
+
+  test('monthly table: profit before and after group expenses, with TDS counted as profit', () => {
+    const rows = money.monthlyTable({
+      monthly: [{ month: '2026-10', revenue: 1000, profit: 400 }, { month: '2026-11', revenue: 2000, profit: 900 }],
+      expenses: { by_month: [{ month: '2026-11', total: 250 }] },
+      tdsRows: [{ month: '2026-10', amount: 50 }, { month: '2026-12', amount: 20 }],
+    });
+    expect(rows).toEqual([
+      { month: '2026-10', revenue: 1000, profit_before: 400, group_expenses: 0, tds_profit: 50, profit_after: 450 },
+      { month: '2026-11', revenue: 2000, profit_before: 900, group_expenses: 250, tds_profit: 0, profit_after: 650 },
+      { month: '2026-12', revenue: 0, profit_before: 0, group_expenses: 0, tds_profit: 20, profit_after: 20 },
+    ]);
+  });
+
+  test('TDS counted as profit raises the profit after group expenses', () => {
+    const totals = { revenue: 1000, profit: 500, currency: 'INR', mixed_currency: false };
+    const p = money.buildPosition({ settings: settings(), totals, expenses: summary({ total: 100 }), categories: [], from: '2026-11', to: '2026-11', tdsProfit: 40 });
+    expect(p).toMatchObject({ profit_before_expenses: 500, tds_profit: 40, profit_after_expenses: 440 });
+  });
+
+  test('balance: wallets + receivable - payable + GST and TDS parts, no rupee counted twice', () => {
+    const r = balance.systemParts({ wallets: 1000, clientPending: 600, clientGst: 100, vendorToPay: 300, vendorGst: 50, governmentGst: 70, vendorTds: 30, clientTds: 20 });
+    // 1000 + (600-100) - (300-50) + 100 - 50 - 70 - 30 + 20
+    expect(r.total).toBe(1220);
+    expect(r.parts.map((x) => x.key)).toEqual(['wallets', 'client_receivable', 'vendor_payable', 'client_gst_receivable', 'vendor_gst_payable', 'government_gst_payable', 'vendor_tds_payable', 'client_tds_receivable']);
+    expect(r.parts.find((x) => x.key === 'client_receivable').amount).toBe(500);
+  });
+
+  test('reports balance month by month from the opening balance, and the match status', () => {
+    expect(balance.reportsByMonth(1000, [{ month: '2026-10', profit_after: 200 }, { month: '2026-11', profit_after: -50 }])).toEqual([
+      { month: '2026-10', balance: 1200, change: 200 }, { month: '2026-11', balance: 1150, change: -50 },
+    ]);
+    expect(balance.status(0.4)).toBe('matched');
+    expect(balance.status(500)).toBe('system_higher');
+    expect(balance.status(-500)).toBe('reports_higher');
+  });
+});
 describe('group expenses API', () => {
   test('categories you manage, expenses, settings, locations, and the money check', async () => {
     await cleanDatabase();
@@ -125,6 +164,11 @@ describe('group expenses API', () => {
     expect((await m('patch', `/locations/${bank.id}`).send({ amount: 41000 })).body.data.amount).toBe(41000);
     expect((await m('delete', `/locations/${bank.id}`)).status).toBe(200);
     expect((await m('get', '/locations')).body.data.locations).toHaveLength(2);
+    // the monthly table and the balance match
+    expect(Array.isArray(ov.group_money.monthly)).toBe(true);
+    expect((await m('get', '/balance-match')).status).toBe(200);
+    expect((await m('get', '/balance-match')).body.data).toMatchObject({ available: false });
+    expect(await prisma.groupBalanceSnapshot.count()).toBe(0);
     await prisma.$disconnect();
   });
 });

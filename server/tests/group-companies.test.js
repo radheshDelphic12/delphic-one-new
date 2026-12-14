@@ -198,3 +198,16 @@ describe('group companies register', () => {
     expect(byName(list, 'Foreign')).toBeUndefined();
   });
 });
+
+describe("a workspace removed from the group", () => {
+  test("is not in the company list of the sidebar / switcher, and comes back when restored", async () => {
+    const names = async () => (await authed(request(app).get("/api/v1/orgs/me/memberships"), superToken)).body.data.map((m) => m.org.name);
+    expect(await names()).toEqual(expect.arrayContaining(["Alpha Global", "Beta Trading"]));
+    await prisma.org.update({ where: { id: beta.id }, data: { deleted_at: new Date() } });
+    const after = await names();
+    expect(after).toContain("Alpha Global");
+    expect(after).not.toContain("Beta Trading");
+    await prisma.org.update({ where: { id: beta.id }, data: { deleted_at: null } });
+    expect(await names()).toContain("Beta Trading");
+  });
+});

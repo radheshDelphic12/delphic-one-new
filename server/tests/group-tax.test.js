@@ -5,6 +5,7 @@
 const { app, prisma, request, cleanDatabase, createUser, createOrg, createOrgMembership, loginAs, authed } = require('./helpers');
 
 let alpha;
+const taxService = require('../src/modules/groupTax/groupTax.service');
 let group;
 let superUser;
 let superToken;
@@ -222,6 +223,48 @@ describe('GST & TDS tracking', () => {
     expect(res.deposits.find((d) => d.challan_number === 'CHN-281')).toMatchObject({ amount: 5000, kind: 'tds_vendor', bsr_code: '0510308', parties: [{ kind: 'vendor', label: 'EkamNext', amount: 5000 }] });
     await del(`/challans/${dep.body.data.id}`);
     expect((await get('/tds-payable', RANGE)).body.data.inr.to_deposit).toBe(20000);
+  });
+
+  test('GST / TDS tracking can be skipped from a month on and resumed, and a TDS deduction can be counted as the group\'s own profit', async () => {
+    const mk = (n, month, tds) => prisma.projectVendorInvoice.create({ data: { org_id: alpha.id, account_id: project.id, vendor_account_id: vendor.id, period_month: month, period_year: 2026, invoice_number: n, amount: 100000, currency: 'INR', tds_amount: tds, created_by: superUser.id } });
+    const sep = await mk('TRK-SEP', 9, 1000);
+    const oct = await mk('TRK-OCT', 10, 2000);
+    const put = (path, body) => authed(request(app).put(`${base}${path}`), superToken).send(body);
+
+    expect((await get('/tracking')).body.data).toEqual({ gst: { tracking: true, from: null }, tds: { tracking: true, from: null } });
+    expect((await get('/tds-payable', RANGE)).body.data.inr).toMatchObject({ withheld: 3000, to_deposit: 3000 });
+
+    // track from October on: September (before the start) leaves the payable balance
+    expect((await put('/tracking', { tds_from: '2026-10' })).status).toBe(200);
+    let res = (await get('/tds-payable', RANGE)).body.data;
+    expect(res.rows.map((r) => r.number)).toEqual(['TRK-OCT']);
+    expect(res.inr).toMatchObject({ withheld: 2000, to_deposit: 2000 });
+
+    // switched off: nothing is tracked; switched on again: everything is back
+    await put('/tracking', { tds_tracking: false });
+    expect((await get('/tds-payable', RANGE)).body.data.rows).toHaveLength(0);
+    expect((await put('/tracking', { tds_tracking: true, tds_from: '' })).body.data.tds).toEqual({ tracking: true, from: null });
+    expect((await get('/tds-payable', RANGE)).body.data.inr.withheld).toBe(3000);
+    expect((await put('/tracking', { tds_from: 'nonsense' })).status).toBe(422);
+
+    // GST switch works the same way on the vendor GST list
+    await prisma.projectVendorInvoice.update({ where: { id: oct.id }, data: { gst_amount: 18000 } });
+    expect((await get('/gst', RANGE)).body.data.vendor_gst.rows.map((r) => r.number)).toContain('TRK-OCT');
+    await put('/tracking', { gst_tracking: false });
+    expect((await get('/gst', RANGE)).body.data.vendor_gst.rows).toHaveLength(0);
+    await put('/tracking', { gst_tracking: true });
+
+    // count one deduction as the group's own profit, and take it back
+    expect((await get('/tds-payable', RANGE)).body.data.rows.every((r) => r.as_profit === false)).toBe(true);
+    expect((await post('/tds-profit', { source_type: 'vendor_invoice', source_id: sep.id, on: true })).status).toBe(200);
+    res = (await get('/tds-payable', RANGE)).body.data;
+    expect(res.rows.find((r) => r.number === 'TRK-SEP').as_profit).toBe(true);
+    expect(res.rows.find((r) => r.number === 'TRK-OCT').as_profit).toBe(false);
+    expect(await taxService.tdsProfitByMonth([group.id], { from: '2026-09', to: '2026-10' })).toEqual([{ month: '2026-09', amount: 1000 }]);
+    expect((await post('/tds-profit', { source_type: 'vendor_invoice', source_id: sep.id, on: false })).status).toBe(200);
+    expect(await taxService.tdsProfitByMonth([group.id], { from: '2026-09', to: '2026-10' })).toEqual([]);
+    // a record from another group cannot be marked
+    expect((await post('/tds-profit', { source_type: 'vendor_invoice', source_id: '00000000-0000-4000-8000-000000000000', on: true })).status).toBe(404);
   });
 
   test('a normal vendor purchase (a vendor bill with no project) shows in TDS payable and in the vendor GST, and a cancelled one does not', async () => {

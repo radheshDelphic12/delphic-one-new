@@ -23,7 +23,8 @@ async function listMyMemberships(userId) {
   // Group superadmins see (and can switch to) every company of their group.
   await ensureGroupAdminMemberships(userId);
   const rows = await prisma.orgMembership.findMany({
-    where: { person_id: userId, employment_status: { in: WORKING_STATUSES } },
+    // a workspace removed from the group (Org.deleted_at) is not offered, whichever way the list is asked for
+    where: { person_id: userId, employment_status: { in: WORKING_STATUSES }, org: { deleted_at: null } },
     orderBy: { joined_at: 'asc' },
     select: MEMBERSHIP_SELECT,
   });

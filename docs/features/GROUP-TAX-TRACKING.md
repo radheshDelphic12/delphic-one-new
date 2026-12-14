@@ -64,3 +64,12 @@ a **challan**: type, challan number (CIN / CRN), BSR code, bank, the period it s
 (or all), the **employees and / or vendors it covers** (multi-select, optionally an amount for each), a note and the **uploaded challan** (PDF or image, downloaded only by the
 group superadmin). `gst_credit` is a credit set against GST (no challan). GST payable and TDS payable read their "paid / deposited" from the challans, so recording a
 challan from the GST or TDS screen and from the Challans tab is the same thing. Every add / edit / remove is audited; remove keeps the row (soft delete).
+
+## Tracking options and TDS counted as profit (added 2026-12-14)
+- **Skip / resume tracking** (Group Dashboard > GST & TDS, a card on the GST payable, TDS payable and Challans tabs). Per tax (GST, TDS): a switch, and an optional
+  "track from month". Months before the start month (or all months when the switch is off) leave GST payable, vendor GST, TDS payable, TDS deposited, the challan
+  mapping lists, the tax summary, Receivables funds and the Balance match. Nothing is deleted: switching it on / clearing the month brings everything back.
+  Use it when the books are reconciled from the middle of a financial year. Table `group_tax_settings`; API `GET/PUT /group-tax/tracking`.
+- **TDS counted as our profit**: on TDS payable each salary / vendor TDS row has an "As our profit" tick (INR only). A ticked deduction is added to the group profit
+  after group expenses of its month (Group Finance month-wise table, daily figures, Money check, Balance match). Case by case, so a TDS deposited only at year end can be
+  counted or not as needed. Table `tds_profit_marks`; API `POST /group-tax/tds-profit { source_type, source_id, on }`.

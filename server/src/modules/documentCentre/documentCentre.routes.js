@@ -153,6 +153,10 @@ router.post('/sign-requests/:id/cancel', mayUpload, asyncHandler(async (req, res
   const r = await service.cancel(req.user.org_id, req.user, z.string().uuid().parse(req.params.id), decide);
   return r.error ? problem(res, r) : ok(res, r.request);
 }));
+router.delete('/sign-requests/:id', mayUpload, asyncHandler(async (req, res) => {
+  const r = await service.remove(req.user.org_id, req.user, z.string().uuid().parse(req.params.id), decide);
+  return r.error ? problem(res, r) : ok(res, r);
+}));
 router.post('/sign-requests/:id/attach', mayUpload, asyncHandler(async (req, res) => {
   const r = await service.attach(req.user.org_id, req.user, z.string().uuid().parse(req.params.id), decide);
   return r.error ? problem(res, r) : created(res, r.document);

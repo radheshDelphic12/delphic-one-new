@@ -40,6 +40,7 @@ router.delete('/categories/:id', asyncHandler(async (req, res) => {
 router.get('/settings', asyncHandler(async (req, res) => ok(res, await money.getSettings(req.user.org_group_ids))));
 router.put('/settings', asyncHandler(async (req, res) => ok(res, await money.saveSettings(req.user.org_group_ids, req.user.id, money.settingsSchema.parse(req.body || {})))));
 
+router.get('/balance-match', asyncHandler(async (req, res) => ok(res, await require('./groupBalance.service').balanceMatch(req.user.org_group_ids))));
 router.get('/reconciliation', asyncHandler(async (req, res) => ok(res, await money.reconciliation(req.user.org_group_ids))));
 router.get('/locations', asyncHandler(async (req, res) => ok(res, { kinds: money.KINDS, locations: await money.listLocations(req.user.org_group_ids) })));
 router.post('/locations', asyncHandler(async (req, res) => created(res, (await money.createLocation(req.user.org_group_ids, req.user.id, money.locationSchema.parse(req.body || {}))).location)));

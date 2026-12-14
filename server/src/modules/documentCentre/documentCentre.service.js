@@ -540,7 +540,7 @@ async function createRequest(orgId, user, meta, file, { mayStamp = true } = {}) 
 
 async function listRequests(orgId, user, { status, scope, decide }) {
   const manager = isManager(user, decide);
-  const where = { org_id: orgId, ...(status ? { status } : {}) };
+  const where = { org_id: orgId, deleted_at: null, ...(status ? { status } : {}) };
   if (scope === 'to_sign') where.signer_user_id = user.id;
   else if (scope === 'all' && manager) { /* everything in the company */ } else where.OR = [{ signer_user_id: user.id }, { requested_by: user.id }, { steps: { array_contains: [{ user_id: user.id }] } }];
   const rows = await prisma.signatureRequest.findMany({ where, orderBy: [{ created_at: 'desc' }], take: 300 });
@@ -550,7 +550,7 @@ async function listRequests(orgId, user, { status, scope, decide }) {
 }
 
 async function loadRequest(orgId, id) {
-  return prisma.signatureRequest.findFirst({ where: { id, org_id: orgId } });
+  return prisma.signatureRequest.findFirst({ where: { id, org_id: orgId, deleted_at: null } });
 }
 const mayRead = (r, user, decide) => r.signer_user_id === user.id || r.requested_by === user.id || stepsOf(r).some((s) => s.user_id === user.id) || isManager(user, decide);
 
@@ -738,6 +738,19 @@ async function cancel(orgId, user, id, decide) {
   return { request: viewRequest(row, await namesOf([row])) };
 }
 
+/** Soft delete: the request disappears from every list and nobody can open or sign it any more; the row and its files stay. A request still waiting for a signature is cancelled first (the signer is told). */
+async function remove(orgId, user, id, decide) {
+  const r = await loadRequest(orgId, id);
+  if (!r) return { error: 'not_found' };
+  if (r.requested_by !== user.id && !isManager(user, decide)) return { error: 'forbidden' };
+  if (r.status === 'pending') {
+    await prisma.signatureRequest.update({ where: { id }, data: { status: 'cancelled' } });
+    await mailSigning(orgId, r.signer_user_id, `No longer needed: ${r.title}`, [`The request to sign "${r.title}" was withdrawn; nothing to do.`], { cc: [r.requested_by], requestId: id });
+  }
+  await prisma.signatureRequest.update({ where: { id }, data: { deleted_at: new Date(), deleted_by: user.id } });
+  return { removed: true };
+}
+
 /** The signed PDF becomes a normal document of the client / vendor / employee it was tagged for (so the overview shows it as on file). */
 async function attach(orgId, user, id, decide) {
   const r = await loadRequest(orgId, id);
@@ -799,7 +812,7 @@ module.exports = {
   KINDS, TAGS, MAX_PDF_BYTES, signingDir, requirementSchema, overviewQuery, requestMeta, signBody,
   listRequirements, addRequirement, renameRequirement, removeRequirement, overview,
   mySignature, setMySignature, clearMySignature, listSigners,
-  createRequest, listRequests, originalFile, currentFile, signedFile, sign, seen, decline, cancel, attach,
+  createRequest, listRequests, originalFile, currentFile, signedFile, sign, seen, decline, cancel, remove, attach,
   storageInfo, cleanup,
   decodeImage,
 };

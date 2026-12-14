@@ -51,6 +51,9 @@ export default function GroupEarningRate({ pageRange, pageTotals, pageCompanies,
   const symbol = !t || t.mixed_currency ? '' : (!t.currency || t.currency === 'INR' ? '₹' : `${t.currency} `);
   const pos = showing?.group_money?.position;
   const companies = (showing?.companies || []).filter((c) => !c.coming_soon && c.has_data);
+  const monthly = pos?.available ? showing?.group_money?.monthly || [] : [];
+  const hasTds = monthly.some((m) => m.tds_profit);
+  const sum = (k) => Math.round(monthly.reduce((a, m) => a + (m[k] || 0), 0) * 100) / 100;
 
   return (
     <div className="overflow-hidden rounded-xl border border-tertiary-200 bg-white" data-testid="earning-rate">
@@ -91,6 +94,47 @@ export default function GroupEarningRate({ pageRange, pageTotals, pageCompanies,
           </tbody>
         </table>
       </div>
+      {t && valid && monthly.length > 0 && (
+        <details open className="border-t border-tertiary-100" data-testid="monthly-profit">
+          <summary className="cursor-pointer px-4 py-2.5 text-sm font-medium text-primary-700">Month-wise profit, before and after group expenses</summary>
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[40rem] text-sm">
+              <thead className="border-y border-tertiary-200 bg-tertiary-50 text-[11px] uppercase tracking-wide text-tertiary-500">
+                <tr>
+                  <th className="px-4 py-2.5 text-left font-semibold">Month</th>
+                  <th className="px-4 py-2.5 text-right font-semibold">Revenue</th>
+                  <th className="px-4 py-2.5 text-right font-semibold">Profit before group expenses</th>
+                  <th className="px-4 py-2.5 text-right font-semibold">Group expenses</th>
+                  {hasTds && <th className="px-4 py-2.5 text-right font-semibold">TDS counted as profit</th>}
+                  <th className="px-4 py-2.5 text-right font-semibold">Profit after group expenses</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-tertiary-100">
+                {monthly.map((m) => (
+                  <tr key={m.month} data-testid="monthly-profit-row">
+                    <td className="px-4 py-2.5 font-medium text-tertiary-800">{monthName(m.month)}</td>
+                    <td className="px-4 py-2.5 text-right tabular-nums">{formatRate(m.revenue, symbol)}</td>
+                    <td className={`px-4 py-2.5 text-right tabular-nums ${m.profit_before < 0 ? 'text-rose-700' : ''}`}>{formatRate(m.profit_before, symbol)}</td>
+                    <td className="px-4 py-2.5 text-right tabular-nums">{formatRate(m.group_expenses, symbol)}</td>
+                    {hasTds && <td className="px-4 py-2.5 text-right tabular-nums">{formatRate(m.tds_profit, symbol)}</td>}
+                    <td className={`px-4 py-2.5 text-right font-semibold tabular-nums ${m.profit_after < 0 ? 'text-rose-700' : 'text-tertiary-900'}`}>{formatRate(m.profit_after, symbol)}</td>
+                  </tr>
+                ))}
+              </tbody>
+              <tfoot className="border-t border-tertiary-200 bg-tertiary-50 font-semibold text-tertiary-900">
+                <tr data-testid="monthly-profit-total">
+                  <td className="px-4 py-2.5">Total</td>
+                  <td className="px-4 py-2.5 text-right tabular-nums">{formatRate(sum('revenue'), symbol)}</td>
+                  <td className="px-4 py-2.5 text-right tabular-nums">{formatRate(sum('profit_before'), symbol)}</td>
+                  <td className="px-4 py-2.5 text-right tabular-nums">{formatRate(sum('group_expenses'), symbol)}</td>
+                  {hasTds && <td className="px-4 py-2.5 text-right tabular-nums">{formatRate(sum('tds_profit'), symbol)}</td>}
+                  <td className="px-4 py-2.5 text-right tabular-nums">{formatRate(sum('profit_after'), symbol)}</td>
+                </tr>
+              </tfoot>
+            </table>
+          </div>
+        </details>
+      )}
       {t && valid && companies.length > 0 && (
         <details className="border-t border-tertiary-100" data-testid="earning-by-company">
           <summary className="cursor-pointer px-4 py-2.5 text-sm font-medium text-primary-700">Earning of each company</summary>

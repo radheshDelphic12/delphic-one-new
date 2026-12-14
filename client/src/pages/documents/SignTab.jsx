@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { ArrowDown, ArrowUp, Eye, FileSignature, Plus, Upload, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, Eye, FileSignature, Plus, Trash2, Upload, X } from 'lucide-react';
 import apiClient, { downloadAuthenticatedFile } from '../../lib/apiClient.js';
 import { useAuth } from '../../lib/authContext.jsx';
 import { allowed, isAdminUser } from '../../lib/access.js';
@@ -331,6 +331,12 @@ export default function SignTab() {
     try { await apiClient.post(`/document-centre/sign-requests/${r.id}/cancel`); load(); } catch (err) { pushError(apiErrorMessage(err, 'Could not cancel'), 'Not cancelled'); }
   }
 
+  async function removeRequest(r) {
+    const waiting = r.status === 'pending' ? ` It is still waiting for a signature, so ${r.signer?.name || 'the signer'} will be told it is no longer needed.` : '';
+    if (!await confirmAction(`Delete "${r.title}"? It disappears from this list; nothing is erased.${waiting}`)) return;
+    try { await apiClient.delete(`/document-centre/sign-requests/${r.id}`); pushSuccess('Document deleted'); load(); } catch (err) { pushError(apiErrorMessage(err, 'Could not delete it'), 'Not deleted'); }
+  }
+
   if (studio) {
     return (
       <Suspense fallback={<p className="py-10 text-center text-sm text-tertiary-500">Opening the signing page…</p>}>
@@ -399,6 +405,7 @@ export default function SignTab() {
                           {r.status === 'signed' && r.entity_id && !r.attached && canUpload && <button type="button" className="btn-ghost text-xs text-primary-700" data-testid="attach-signed" onClick={() => attach(r)}>Attach to {r.entity_name}</button>}
                           {r.attached && <span className="px-2 text-[11px] text-green-700">Attached</span>}
                           {r.status === 'pending' && canUpload && <button type="button" className="btn-ghost text-xs text-danger-600" onClick={() => cancel(r)}>Cancel</button>}
+                          {canUpload && <button type="button" aria-label={`Delete ${r.title}`} title="Delete" className="rounded-lg p-1.5 text-tertiary-400 hover:bg-danger-50 hover:text-danger-600" data-testid="sign-delete" onClick={() => removeRequest(r)}><Trash2 className="h-3.5 w-3.5" /></button>}
                         </div>
                       </td>
                     </tr>

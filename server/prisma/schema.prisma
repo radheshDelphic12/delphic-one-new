@@ -11174,6 +11174,9 @@ model SignatureRequest {
   recipient_signed_at   DateTime?
   recipient_signed_name String?
   created_at           DateTime  @default(now())
+  // soft delete: hidden from every list, the row and its files stay
+  deleted_at           DateTime?
+  deleted_by           String?   @db.Uuid
 
   @@index([org_id, status])
   @@index([signer_user_id, status])
@@ -11278,4 +11281,46 @@ model GroupFundLocation {
 
   @@index([org_group_id])
   @@map("group_fund_locations")
+}
+
+// Group Dashboard > GST & TDS > options: skip (and later resume) tracking of GST / TDS payments to the government and vendors, optionally from a month on.
+model GroupTaxSettings {
+  id           String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  org_group_id String   @unique @db.Uuid
+  gst_tracking Boolean  @default(true)
+  // months before this one are not tracked (YYYY-MM), for a group that reconciles from the middle of a financial year
+  gst_from     String?
+  tds_tracking Boolean  @default(true)
+  tds_from     String?
+  updated_by   String?  @db.Uuid
+  updated_at   DateTime @default(now()) @updatedAt
+
+  @@map("group_tax_settings")
+}
+
+// A TDS deduction (salary or vendor) the group counts as its own profit: the TDS is kept until it is deposited (often at year end). Marking and un-marking is one row.
+model TdsProfitMark {
+  id           String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  org_group_id String   @db.Uuid
+  source_type  String // salary_tds | vendor_invoice | vendor_purchase
+  source_id    String   @db.Uuid
+  created_by   String?  @db.Uuid
+  created_at   DateTime @default(now())
+
+  @@unique([org_group_id, source_type, source_id])
+  @@map("tds_profit_marks")
+}
+
+// Group Expenses > Balance match: what the group balance was made of, saved once for every month (month-on-month changes).
+model GroupBalanceSnapshot {
+  id             String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  org_group_id   String   @db.Uuid
+  month          String // YYYY-MM
+  components     Json
+  system_balance Decimal  @db.Decimal(16, 2)
+  reports_balance Decimal? @db.Decimal(16, 2)
+  taken_at       DateTime @default(now())
+
+  @@unique([org_group_id, month])
+  @@map("group_balance_snapshots")
 }

@@ -20,6 +20,13 @@ profit/valuation. The optional "paid through a company" field is informational.
 - Daily figures divide by the calendar days of the selected months (30 for November), weekends and holidays included.
 - Tables: `group_expense_categories` (+ `cap_pct`), `group_expenses`, `group_expense_settings`, `group_fund_locations`. Migrations 20261231450000, 20261231460000 (additive).
 
+## Month-wise profit and Balance match (added 2026-12-14)
+- Group Finance > Group earning: a **Month-wise profit, before and after group expenses** table (revenue, profit before, group expenses, TDS counted as profit, profit after, with a total). It follows the period picked on the card.
+- Group Expenses > **Balance match**: all wallets + client receivable - vendor payable + client GST receivable - vendor GST payable - government GST payable - vendor TDS payable + client's TDS receivable must equal the **Reports balance** (opening balance + group profit from the opening month - group expenses + TDS counted as profit). Client / vendor receivable and payable are split into the part without GST and the GST so nothing counts twice. Every amount links to where it comes from.
+- Month on month: each visit stores the books side of the current month (`group_balance_snapshots`), so the history of the books side starts from the first visit; the Reports balance is computed for every month from the opening month.
+- Needs Book Keeping > Receivables switched on, an opening month and balance (Money check tab), and INR-only companies. Salary TDS payable is not part of the formula (only vendor TDS), as specified.
+- API: `GET /group-expenses/balance-match`. Migration 20261231480000.
+
 ## Not built yet
 - Link of a group expense to a Book Keeping wallet (a payment popup that debits a wallet).
 - TDS receivable/payable taken from GST & TDS automatically for the money check (today they are typed in under "Where the money sits").

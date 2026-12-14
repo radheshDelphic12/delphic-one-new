@@ -261,6 +261,21 @@ describe('signing', () => {
     expect((await get('/overview', { kind: 'client' })).body.data.rows.find((r) => r.id === client.id).items[0]).toMatchObject({ state: 'uploaded', document: { label: 'Alpha MSA (signed)' } });
   });
 
+  test("a request can be soft deleted: hidden from every list, nobody can open or sign it, the row stays; a waiting one is cancelled first", async () => {
+    const id = (await makeRequest()).res.body.data.id;
+    const mineBefore = (await get("/sign-requests", { scope: "all" })).body.data.map((r) => r.id);
+    expect(mineBefore).toContain(id);
+    expect((await authed(request(app).delete(`${D}/sign-requests/${id}`), adminToken)).status).toBe(200);
+    expect((await get("/sign-requests", { scope: "all" })).body.data.map((r) => r.id)).not.toContain(id);
+    expect((await get("/sign-requests", { scope: "to_sign" }, signerToken)).body.data.map((r) => r.id)).not.toContain(id);
+    expect((await post(`/sign-requests/${id}/sign`, { placements: [{ page: 1, x: 0.1, y: 0.8, width: 0.2 }] }, signerToken)).status).toBe(404);
+    expect((await get(`/sign-requests/${id}/original`)).status).toBe(404);
+    expect((await authed(request(app).delete(`${D}/sign-requests/${id}`), adminToken)).status).toBe(404);
+    const row = await prisma.signatureRequest.findUnique({ where: { id } });
+    expect(row).toMatchObject({ status: "cancelled", deleted_by: admin.id });
+    expect(row.deleted_at).not.toBeNull();
+  });
+
   test('signing needs a signature first; decline needs a reason; the requester can cancel; only PDFs are accepted', async () => {
     const { res } = await makeRequest();
     const id = res.body.data.id;

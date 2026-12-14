@@ -75,7 +75,7 @@ const status = (usedPct) => (usedPct == null ? 'none' : usedPct > 100 ? 'over' :
  * The caps, daily figures and alerts of a period. Pure: everything it needs is passed in.
  * totals: the companies' revenue/profit of the period; expenses: the group-expense summary; categories: the group's categories (with cap_pct).
  */
-function buildPosition({ settings, totals, expenses, categories, from, to }) {
+function buildPosition({ settings, totals, expenses, categories, from, to, tdsProfit = 0 }) {
   const cur = totals.currency;
   if (totals.mixed_currency || (cur && cur !== 'INR')) {
     return { available: false, reason: 'The companies report in more than one currency (or not in INR), so the group figures cannot be compared with the INR group expenses.', settings, expenses: { total: expenses.total, other_currencies: expenses.other_currencies } };
@@ -106,7 +106,8 @@ function buildPosition({ settings, totals, expenses, categories, from, to }) {
     return { id: c.id, name: c.name, cap_pct: c.cap_pct, spent: amount, share_pct: base > 0 ? round2((amount / base) * 100) : null, ...u };
   });
 
-  const profitAfter = round2(totals.profit - spent);
+  // TDS the group keeps until it is deposited and counts as its own profit (marked on GST & TDS > TDS payable)
+  const profitAfter = round2(totals.profit - spent + tdsProfit);
   const daily = {
     days, revenue: perDay(totals.revenue), profit: perDay(totals.profit), expenses: perDay(spent), profit_after_expenses: perDay(profitAfter),
     profit_target: settings.daily_profit_target,
@@ -120,7 +121,7 @@ function buildPosition({ settings, totals, expenses, categories, from, to }) {
   return {
     available: true, from, to, settings,
     expenses_total: spent, other_currencies: expenses.other_currencies,
-    profit_before_expenses: round2(totals.profit), profit_after_expenses: profitAfter,
+    profit_before_expenses: round2(totals.profit), tds_profit: round2(tdsProfit), profit_after_expenses: profitAfter,
     expense_pct_of_revenue: totals.revenue > 0 ? round2((spent / totals.revenue) * 100) : null,
     expense_pct_of_profit: totals.profit > 0 ? round2((spent / totals.profit) * 100) : null,
     overall_cap: overall, category_caps, daily, alerts,
@@ -128,13 +129,31 @@ function buildPosition({ settings, totals, expenses, categories, from, to }) {
 }
 
 /** For Group Dashboard > Group Finance: expenses summary + position for the month range it shows. */
-async function forOverview(groupIds, { from, to, totals }) {
-  const [settings, summary, categories] = await Promise.all([
+async function forOverview(groupIds, { from, to, totals, monthly = [] }) {
+  const groupTax = require('../groupTax/groupTax.service'); // loaded here: it is a sibling module that also reads the group
+  const [settings, summary, categories, tdsRows] = await Promise.all([
     getSettings(groupIds),
     groupExpenses.summaryFor(groupIds, { from, to }),
     groupExpenses.readCategories(groupIds),
+    groupTax.tdsProfitByMonth(groupIds, { from, to }),
   ]);
-  return { summary, position: buildPosition({ settings, totals, expenses: summary, categories, from, to }) };
+  const tdsProfit = round2(tdsRows.reduce((a, r) => a + r.amount, 0));
+  const position = buildPosition({ settings, totals, expenses: summary, categories, from, to, tdsProfit });
+  return { summary, position, monthly: position.available ? monthlyTable({ monthly, expenses: summary, tdsRows }) : [] };
+}
+
+/** One row per month: revenue, profit before group expenses, group expenses, TDS counted as profit, and the profit after both. */
+function monthlyTable({ monthly, expenses, tdsRows }) {
+  const spent = new Map(expenses.by_month.map((m) => [m.month, m.total]));
+  const tds = new Map(tdsRows.map((r) => [r.month, r.amount]));
+  const keys = new Set([...monthly.map((m) => m.month), ...spent.keys(), ...tds.keys()]);
+  const by = new Map(monthly.map((m) => [m.month, m]));
+  return [...keys].sort().map((month) => {
+    const profit = by.get(month)?.profit || 0;
+    const group = spent.get(month) || 0;
+    const kept = tds.get(month) || 0;
+    return { month, revenue: round2(by.get(month)?.revenue || 0), profit_before: round2(profit), group_expenses: round2(group), tds_profit: round2(kept), profit_after: round2(profit - group + kept) };
+  });
 }
 
 const locView = (r) => ({ id: r.id, kind: r.kind, kind_label: KINDS[r.kind]?.label || r.kind, side: KINDS[r.kind]?.side || 'asset', name: r.name, amount: Number(r.amount), as_of: r.as_of.toISOString().slice(0, 10), notes: r.notes });
@@ -189,11 +208,12 @@ async function reconciliation(groupIds) {
     return { available: false, reason: 'The companies report in more than one currency (or not in INR), so the money check is not available.', settings, locations, kinds: KINDS };
   }
   const exp = await groupExpenses.summaryFor(groupIds, { from: overview.filters.from, to: overview.filters.to });
-  return { available: true, from: overview.filters.from, to: overview.filters.to, settings, locations, kinds: KINDS, ...reconcile({ settings, profit: t.profit, expensesTotal: exp.total, locations }) };
+  const tdsKept = (await require('../groupTax/groupTax.service').tdsProfitByMonth(groupIds, { from: overview.filters.from, to: overview.filters.to })).reduce((a, r) => a + r.amount, 0);
+  return { available: true, from: overview.filters.from, to: overview.filters.to, settings, locations, kinds: KINDS, tds_profit: round2(tdsKept), ...reconcile({ settings, profit: t.profit + tdsKept, expensesTotal: exp.total, locations }) };
 }
 
 module.exports = {
   KINDS, settingsSchema, locationSchema, locationUpdateSchema,
-  getSettings, saveSettings, forOverview, buildPosition, calendarDays,
+  getSettings, saveSettings, forOverview, buildPosition, monthlyTable, calendarDays,
   listLocations, createLocation, updateLocation, removeLocation, reconcile, reconciliation,
 };

@@ -130,6 +130,13 @@ router.post('/receivables/sync-wallet', asyncHandler(async (req, res) => {
 }));
 
 router.get('/gst', asyncHandler(async (req, res) => ok(res, await service.gst(req.user.org_group_ids, rename(gstQuery.parse(req.query))))));
+// Options: skip / resume tracking of GST and TDS payments (from a month on), and count a TDS deduction as the group's own profit.
+router.get('/tracking', asyncHandler(async (req, res) => ok(res, await service.getTracking(req.user.org_group_ids))));
+router.put('/tracking', asyncHandler(async (req, res) => ok(res, await service.saveTracking(req.user.org_group_ids, req.user.id, require('./taxOptions').settingsSchema.parse(req.body || {})))));
+router.post('/tds-profit', asyncHandler(async (req, res) => {
+  const r = await service.setProfitMark(req.user.org_group_ids, req.user.id, require('./taxOptions').markSchema.parse(req.body || {}));
+  return r.error ? fail(res, 404, 'Not found') : ok(res, r);
+}));
 router.get('/tds-payable', asyncHandler(async (req, res) => ok(res, await service.tdsPayable(req.user.org_group_ids, rename(filters.parse(req.query))))));
 
 // Challans: every deposit made with the government (GST, TDS on salaries / vendors, advance tax, PF / ESI / PT, other).

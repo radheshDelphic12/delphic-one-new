@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { EyeOff, Eye, Pencil, Plus, Trash2 } from 'lucide-react';
+import { Link } from 'react-router-dom';
 import apiClient from '../../lib/apiClient.js';
 import { useAlerts } from '../../lib/alerts/alertContext.jsx';
 import { apiErrorMessage } from '../../lib/alerts/apiErrorMessage.js';
@@ -10,11 +11,11 @@ import Drawer from '../../components/ui/Drawer.jsx';
 // Group Dashboard > Group Expenses: what the group itself spends (marketing of the whole group, group travel, the group salary withdrawal ...),
 // in categories the group admin keeps, with caps, daily targets and a money check. It is not the expense of one company.
 
-const inr = (n) => (n == null ? '-' : `₹${Number(n).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`);
+const inr = (n) => (n == null ? '-' : `${Number(n) < 0 ? '-' : ''}₹${Math.abs(Number(n)).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`);
 const label = 'block text-xs font-medium text-tertiary-600';
 const input = 'mt-1 w-full rounded-xl border border-tertiary-200 px-3 py-2 text-sm';
 const today = () => new Date().toISOString().slice(0, 10);
-const VIEWS = [['expenses', 'Expenses'], ['categories', 'Categories'], ['targets', 'Caps & daily targets'], ['money', 'Money check']];
+const VIEWS = [['expenses', 'Expenses'], ['categories', 'Categories'], ['targets', 'Caps & daily targets'], ['money', 'Money check'], ['balance', 'Balance match']];
 const CURRENCIES = ['INR', 'USD', 'AED', 'SAR', 'EUR', 'GBP'];
 
 function Tile({ k, v, hint }) {
@@ -43,6 +44,7 @@ export default function GroupExpensesTab() {
       {view === 'categories' && <CategoriesView categories={categories} reload={reload} fail={fail} onOpenCategory={(id) => { setFilters({ from: '', to: '', category_id: id, company_id: '' }); setView('expenses'); }} />}
       {view === 'targets' && <TargetsView fail={fail} />}
       {view === 'money' && <MoneyView fail={fail} />}
+      {view === 'balance' && <BalanceView fail={fail} />}
     </div>
   );
 }
@@ -229,6 +231,81 @@ function TargetsView({ fail }) {
 }
 
 const KIND_ORDER = ['bank', 'cash', 'tds_receivable', 'receivable', 'invested', 'other_asset', 'tds_payable', 'payable', 'other_liability'];
+
+// The group balance from the books (wallets, receivables, payables, GST and TDS) against the balance of the Reports, month on month.
+const PART_LINK = {
+  wallets: '/group-overview?section=cash', client_receivable: '/group-overview?section=cash', vendor_payable: '/group-overview?section=cash',
+  client_gst_receivable: '/group-overview?section=taxes', vendor_gst_payable: '/group-overview?section=taxes', government_gst_payable: '/group-overview?section=taxes',
+  vendor_tds_payable: '/group-overview?section=taxes', client_tds_receivable: '/group-overview?section=taxes',
+};
+const monthText = (m) => new Date(`${m}-01T00:00:00Z`).toLocaleDateString('en-IN', { month: 'short', year: 'numeric', timeZone: 'UTC' });
+const signed = (n) => (n == null ? '-' : `${n > 0 ? '+' : ''}${inr(n)}`);
+
+function BalanceView({ fail }) {
+  const [data, setData] = useState(null);
+  const [open, setOpen] = useState(null);
+  useEffect(() => { apiClient.get('/group-expenses/balance-match').then(({ data: res }) => setData(res.data)).catch((err) => fail(err, 'Could not load the balance match')); }, [fail]);
+  if (!data) return <p className="text-sm text-tertiary-500">Loading...</p>;
+  if (!data.available) return <p className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900" data-testid="ge-balance-unavailable">{data.reason}</p>;
+  const status = { matched: ['Both balances match', 'text-success-700'], system_higher: ['The books show more than the Reports', 'text-amber-700'], reports_higher: ['The Reports show more than the books', 'text-danger-700'], needs_opening: ['Set the opening balance to compare', 'text-amber-700'] }[data.status];
+  const series = data.reports?.available ? data.reports.by_month : [];
+  const months = [...new Set([...data.history.map((h) => h.month), ...series.map((r) => r.month)])].sort();
+  const snap = new Map(data.history.map((h) => [h.month, h]));
+  const rep = new Map(series.map((r) => [r.month, r]));
+  return (
+    <div className="space-y-4" data-testid="ge-balance">
+      <p className="text-sm text-tertiary-600">All wallets&apos; balance + client receivable - vendor payable + client GST receivable - vendor GST payable - government GST payable - vendor TDS payable + client&apos;s TDS receivable must be equal to the balance of the Reports. Receivables and payables are split into the amount without GST and the GST, so nothing is counted twice.</p>
+      <div className="grid gap-3 sm:grid-cols-3">
+        <Tile k="Balance from the books" v={inr(data.system_balance)} hint={`as of ${monthText(data.month)}`} />
+        <Tile k="Balance of the Reports" v={data.reports?.available ? inr(data.reports.balance) : '-'} hint={data.reports?.available ? `opening ${inr(data.reports.opening_balance)} + profit - group expenses + TDS counted as profit` : (data.reports?.reason || 'Set the opening month and balance on the Money check tab')} />
+        <Tile k="Difference" v={data.difference == null ? '-' : signed(data.difference)} hint={<span className={`font-medium ${status[1]}`} data-testid="ge-balance-status">{status[0]}</span>} />
+      </div>
+      <div className="overflow-x-auto rounded-2xl border border-tertiary-100 bg-white shadow-card">
+        <table className="min-w-full text-sm" data-testid="ge-balance-parts">
+          <thead className="bg-canvas-muted text-left text-xs uppercase text-tertiary-500"><tr><th className="px-3 py-2">Part of the balance</th><th className="px-3 py-2 text-right">Amount</th><th className="px-3 py-2 text-right">Change since last month</th></tr></thead>
+          <tbody>
+            {data.parts.map((p) => {
+              const prev = data.history.filter((h) => h.month < data.month).slice(-1)[0];
+              const before = prev?.parts.find((x) => x.key === p.key)?.amount;
+              return (
+                <tr key={p.key} className="border-t border-tertiary-100" data-testid="ge-balance-part">
+                  <td className="px-3 py-2">{p.sign > 0 ? '+' : '-'} {p.label}</td>
+                  <td className="px-3 py-2 text-right tabular-nums"><Link to={PART_LINK[p.key]} className="font-medium text-primary-700 hover:underline" title="Open where this comes from">{inr(p.amount)}</Link></td>
+                  <td className="px-3 py-2 text-right tabular-nums text-tertiary-600">{before == null ? '-' : signed(Math.round((p.amount - before) * 100) / 100)}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+          <tfoot className="border-t-2 border-tertiary-200 bg-canvas-muted font-semibold"><tr><td className="px-3 py-2">Balance from the books</td><td className="px-3 py-2 text-right tabular-nums">{inr(data.system_balance)}</td><td /></tr></tfoot>
+        </table>
+      </div>
+      <div className="overflow-x-auto rounded-2xl border border-tertiary-100 bg-white shadow-card">
+        <p className="border-b border-tertiary-100 px-3 py-2 text-sm font-semibold text-tertiary-900">Month on month</p>
+        <table className="min-w-full text-sm" data-testid="ge-balance-history">
+          <thead className="bg-canvas-muted text-left text-xs uppercase text-tertiary-500"><tr><th className="px-3 py-2">Month</th><th className="px-3 py-2 text-right">Balance from the books</th><th className="px-3 py-2 text-right">Change</th><th className="px-3 py-2 text-right">Balance of the Reports</th><th className="px-3 py-2 text-right">Change</th><th className="px-3 py-2 text-right">Difference</th></tr></thead>
+          <tbody>
+            {months.map((m) => {
+              const h = snap.get(m); const r = rep.get(m);
+              return (
+                <tr key={m} className="border-t border-tertiary-100" data-testid="ge-balance-month">
+                  <td className="px-3 py-2 font-medium">{h ? <button type="button" className="text-primary-700 hover:underline" onClick={() => setOpen(open === m ? null : m)} aria-expanded={open === m} data-testid="ge-balance-month-open">{monthText(m)}</button> : monthText(m)}{open === m && h && (
+                    <ul className="mt-1 space-y-0.5 text-xs font-normal text-tertiary-600">{h.parts.map((p) => <li key={p.key}>{p.label}: {inr(p.amount)}{p.change == null ? '' : ` (${signed(p.change)})`}</li>)}</ul>
+                  )}</td>
+                  <td className="px-3 py-2 text-right tabular-nums">{h ? inr(h.system_balance) : '-'}</td>
+                  <td className="px-3 py-2 text-right tabular-nums text-tertiary-600">{h?.change == null ? '-' : signed(h.change)}</td>
+                  <td className="px-3 py-2 text-right tabular-nums">{r ? inr(r.balance) : '-'}</td>
+                  <td className="px-3 py-2 text-right tabular-nums text-tertiary-600">{r ? signed(r.change) : '-'}</td>
+                  <td className="px-3 py-2 text-right tabular-nums">{h && r ? signed(Math.round((h.system_balance - r.balance) * 100) / 100) : '-'}</td>
+                </tr>
+              );
+            })}
+            {!months.length && <tr><td colSpan={6} className="px-3 py-6 text-center text-sm text-tertiary-500">The month-wise history starts today: every visit stores the balance of the current month. Set the opening month to see the Reports balance month by month.</td></tr>}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
 
 function MoneyView({ fail }) {
   const { pushSuccess } = useAlerts();

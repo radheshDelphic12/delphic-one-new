@@ -638,6 +638,71 @@ function GstPeriodRows({ p, open, onToggle, onPay, onRemove, onFile }) {
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------
+/** "Count as our profit": a TDS deduction the group keeps until it is deposited can be counted as the group's own profit, case by case. */
+function ProfitSwitch({ row, onChanged }) {
+  const { pushError, pushSuccess } = useAlerts();
+  const [busy, setBusy] = useState(false);
+  if (row.currency && row.currency !== 'INR') return <span className="text-tertiary-300">—</span>;
+  const toggle = async (on) => {
+    setBusy(true);
+    try {
+      await apiClient.post('/group-tax/tds-profit', { source_type: row.source_type, source_id: row.id, on });
+      pushSuccess(on ? 'This TDS is now counted as the group profit.' : 'This TDS is no longer counted as the group profit.', 'Saved');
+      onChanged();
+    } catch (e) { pushError(apiErrorMessage(e)); } finally { setBusy(false); }
+  };
+  return (
+    <label className="inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap text-xs text-tertiary-700">
+      <input type="checkbox" checked={row.as_profit} disabled={busy} onChange={(e) => toggle(e.target.checked)} data-testid="tds-as-profit" aria-label={`Count the TDS of ${row.vendor || row.employee} as our profit`} />
+      {row.as_profit ? 'Our profit' : 'Not counted'}
+    </label>
+  );
+}
+
+/**
+ * Track GST / TDS payments or not. Useful when the books are reconciled from the middle of a financial year: tracking can start from a month,
+ * or be switched off, and switched on again whenever needed (nothing is deleted; the skipped months only leave the payable balances).
+ */
+function TrackingCard({ kinds, onChanged }) {
+  const { pushError } = useAlerts();
+  const { data: loaded } = useTax('/tracking', {});
+  const [data, setData] = useState(null); // shown at once when changed; the server's answer replaces it
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { if (loaded) setData(loaded); }, [loaded]);
+  if (!data) return null;
+  const save = async (kind, patch) => {
+    setBusy(true);
+    setData((d) => ({ ...d, [kind]: { ...d[kind], ...patch } }));
+    try {
+      await apiClient.put('/group-tax/tracking', Object.fromEntries(Object.entries(patch).map(([k, v]) => [`${kind}_${k}`, v])));
+      onChanged();
+    } catch (e) { setData(loaded); pushError(apiErrorMessage(e)); } finally { setBusy(false); }
+  };
+  const label = { gst: 'GST', tds: 'TDS' };
+  return (
+    <div className="rounded-xl border border-tertiary-100 bg-white p-3 shadow-card" data-testid="tax-tracking">
+      <p className="text-sm font-semibold text-tertiary-900">Tracking of {kinds.map((k) => label[k]).join(' and ')} payments</p>
+      <p className="mt-0.5 text-xs text-tertiary-500">Skip what was settled before you started reconciling (for example from the middle of a financial year). Months before the start month, or all months when switched off, leave the payable balances, the challan lists and the balance match. Nothing is deleted: switch it back on to see everything again.</p>
+      <div className="mt-2 flex flex-wrap items-end gap-x-6 gap-y-2">
+        {kinds.map((k) => (
+          <div key={k} className="flex flex-wrap items-end gap-3" data-testid={`tracking-${k}`}>
+            <label className="inline-flex cursor-pointer items-center gap-2 pb-2 text-sm font-medium text-tertiary-800">
+              <input type="checkbox" checked={data[k].tracking} disabled={busy} onChange={(e) => save(k, { tracking: e.target.checked })} data-testid={`tracking-${k}-switch`} />
+              Track {label[k]}
+            </label>
+            {data[k].tracking && (
+              <label className="text-xs font-medium text-tertiary-600">Track from month <span className="font-normal text-tertiary-400">(blank = from the beginning)</span>
+                <input type="month" className={`${FIELD_INPUT} mt-1 h-9 w-44`} value={data[k].from || ''} disabled={busy} onChange={(e) => save(k, { from: e.target.value || null })} data-testid={`tracking-${k}-from`} />
+              </label>
+            )}
+            {!data[k].tracking && <span className="pb-2 text-xs font-medium text-amber-700">Not tracked: {label[k]} payments are skipped</span>}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 function TdsPayableView({ params, companies }) {
   const { data, loading, reload } = useTax('/tds-payable', params);
   const [draft, setDraft] = useState(null);
@@ -663,14 +728,14 @@ function TdsPayableView({ params, companies }) {
         <button type="button" className="btn-primary inline-flex items-center gap-1.5" data-testid="record-deposit" onClick={() => record('tds_vendor', data.inr.to_deposit)}><Plus className="h-4 w-4" /> Challan for vendor TDS</button>
       </div>
 
-      <SectionHeading title="Employees" hint="TDS taken from the salary (Payroll > Salary adjustments > TDS)" />
+      <SectionHeading title="Employees" hint="TDS taken from the salary (Payroll > Salary adjustments > TDS). Tick 'As our profit' for a deduction you count as the group's own profit until it is deposited" />
       <ChallanFilter rows={data.employee_rows} amountOf={(r) => r.tds} value={employeeFilter} onChange={setEmployeeFilter} label="TDS challan status of salaries" />
       <div className="overflow-x-auto rounded-xl border border-tertiary-100 bg-white shadow-card">
         <table className="min-w-full text-sm">
-          <thead className="bg-canvas-muted"><tr><th className={th}>Company</th><th className={th}>Employee</th><th className={th}>Month</th><th className={thr}>TDS withheld</th><th className={th}>Note</th><th className={th}>Challan</th></tr></thead>
+          <thead className="bg-canvas-muted"><tr><th className={th}>Company</th><th className={th}>Employee</th><th className={th}>Month</th><th className={thr}>TDS withheld</th><th className={th}>Note</th><th className={th}>Challan</th><th className={th}>As our profit</th></tr></thead>
           <tbody>
-            {employeeRows.map((r) => <tr key={r.id} className={`border-t border-tertiary-100 ${isLeft(r) ? PENDING_ROW : ''}`} data-testid="employee-tds-row"><td className={`${td} min-w-[9rem]`}>{r.company}</td><td className={`${td} font-medium`}>{r.employee}{r.employee_code && <span className="ml-1 text-[11px] font-normal text-tertiary-500">{r.employee_code}</span>}</td><td className={td}>{r.period}</td><td className={tdr}>{money(r.tds)}</td><td className={`${td} text-xs text-tertiary-500`}>{r.note || ''}</td><td className={tdn}><ChallanMark challan={r.challan} /></td></tr>)}
-            {!employeeRows.length && <tr><td colSpan={6} className="px-3 py-6 text-center text-sm text-tertiary-500">{data.employee_rows.length ? 'No salary TDS matches this challan filter.' : 'No salary TDS in these months.'}</td></tr>}
+            {employeeRows.map((r) => <tr key={r.id} className={`border-t border-tertiary-100 ${isLeft(r) ? PENDING_ROW : ''}`} data-testid="employee-tds-row"><td className={`${td} min-w-[9rem]`}>{r.company}</td><td className={`${td} font-medium`}>{r.employee}{r.employee_code && <span className="ml-1 text-[11px] font-normal text-tertiary-500">{r.employee_code}</span>}</td><td className={td}>{r.period}</td><td className={tdr}>{money(r.tds)}</td><td className={`${td} text-xs text-tertiary-500`}>{r.note || ''}</td><td className={tdn}><ChallanMark challan={r.challan} /></td><td className={tdn}><ProfitSwitch row={r} onChanged={reload} /></td></tr>)}
+            {!employeeRows.length && <tr><td colSpan={7} className="px-3 py-6 text-center text-sm text-tertiary-500">{data.employee_rows.length ? 'No salary TDS matches this challan filter.' : 'No salary TDS in these months.'}</td></tr>}
           </tbody>
         </table>
       </div>
@@ -679,10 +744,10 @@ function TdsPayableView({ params, companies }) {
       <ChallanFilter rows={data.rows} amountOf={(r) => (r.currency === 'INR' ? r.tds : 0)} value={vendorFilter} onChange={setVendorFilter} label="TDS challan status of vendor invoices" />
       <div className="overflow-x-auto rounded-xl border border-tertiary-100 bg-white shadow-card">
         <table className="min-w-full text-sm">
-          <thead className="bg-canvas-muted"><tr><th className={th}>Company</th><th className={th}>Vendor</th><th className={th}>Invoice</th><th className={th}>Invoice date</th><th className={th}>Period</th><th className={thr}>Base</th><th className={thr}>GST</th><th className={thr}>TDS withheld</th><th className={thr}>Adjustment</th><th className={thr}>Net payable</th><th className={th}>Challan</th></tr></thead>
+          <thead className="bg-canvas-muted"><tr><th className={th}>Company</th><th className={th}>Vendor</th><th className={th}>Invoice</th><th className={th}>Invoice date</th><th className={th}>Period</th><th className={thr}>Base</th><th className={thr}>GST</th><th className={thr}>TDS withheld</th><th className={thr}>Adjustment</th><th className={thr}>Net payable</th><th className={th}>Challan</th><th className={th}>As our profit</th></tr></thead>
           <tbody>
-            {vendorRows.map((r) => <tr key={r.id} className={`border-t border-tertiary-100 ${isLeft(r) ? PENDING_ROW : ''}`} data-testid="vendor-tds-row"><td className={`${td} min-w-[9rem]`}>{r.company}</td><td className={`${td} font-medium`}>{r.vendor}{r.project && <span className="block text-[11px] font-normal text-tertiary-500">{r.project}</span>}</td><td className={td}>{r.number || '—'}</td><td className={`${td} whitespace-nowrap`}>{r.invoice_date || '—'}</td><td className={td}>{r.period}</td><td className={tdr}>{money(r.base, r.currency)}</td><td className={tdr}>{r.gst ? money(r.gst, r.currency) : '—'}</td><td className={tdr}>{money(r.tds, r.currency)}</td><td className={tdr}>{r.adjustment ? money(r.adjustment, r.currency) : '—'}</td><td className={`${tdr} font-medium`}>{money(r.net_payable, r.currency)}</td><td className={tdn}><ChallanMark challan={r.challan} /></td></tr>)}
-            {!vendorRows.length && <tr><td colSpan={11} className="px-3 py-6 text-center text-sm text-tertiary-500">{data.rows.length ? 'No vendor invoice matches this challan filter.' : 'No vendor invoice with TDS in these months.'}</td></tr>}
+            {vendorRows.map((r) => <tr key={r.id} className={`border-t border-tertiary-100 ${isLeft(r) ? PENDING_ROW : ''}`} data-testid="vendor-tds-row"><td className={`${td} min-w-[9rem]`}>{r.company}</td><td className={`${td} font-medium`}>{r.vendor}{r.project && <span className="block text-[11px] font-normal text-tertiary-500">{r.project}</span>}</td><td className={td}>{r.number || '—'}</td><td className={`${td} whitespace-nowrap`}>{r.invoice_date || '—'}</td><td className={td}>{r.period}</td><td className={tdr}>{money(r.base, r.currency)}</td><td className={tdr}>{r.gst ? money(r.gst, r.currency) : '—'}</td><td className={tdr}>{money(r.tds, r.currency)}</td><td className={tdr}>{r.adjustment ? money(r.adjustment, r.currency) : '—'}</td><td className={`${tdr} font-medium`}>{money(r.net_payable, r.currency)}</td><td className={tdn}><ChallanMark challan={r.challan} /></td><td className={tdn}><ProfitSwitch row={r} onChanged={reload} /></td></tr>)}
+            {!vendorRows.length && <tr><td colSpan={12} className="px-3 py-6 text-center text-sm text-tertiary-500">{data.rows.length ? 'No vendor invoice matches this challan filter.' : 'No vendor invoice with TDS in these months.'}</td></tr>}
           </tbody>
         </table>
       </div>
@@ -711,6 +776,7 @@ export default function GroupTaxTab() {
   const [currency, setCurrency] = useState('');
   const [options, setOptions] = useState({ companies: [], currencies: ['INR'] });
   useEffect(() => { get('/options').then(setOptions).catch(() => {}); }, []);
+  const [trackKey, setTrackKey] = useState(0); // bumped when GST / TDS tracking changes, so the lists load again
   const [basis, setBasis] = useState('invoice'); // which date the months count: the invoice date, or the billing month (the month the invoice is for)
   const clientBasis = basis === 'billing' ? { basis } : {};
   const params = useMemo(() => ({ from, to, ...(orgId ? { org_id: orgId } : {}), ...(currency ? { currency } : {}), ...(basis === 'billing' ? { basis } : {}) }), [from, to, orgId, currency, basis]);
@@ -732,15 +798,16 @@ export default function GroupTaxTab() {
         )}
         {(view === 'invoices' || view === 'tds') && <div className="w-36"><label className={labelCls}>Currency</label><SearchableSelect ariaLabel="Currency" allowClear value={currency} onChange={setCurrency} options={options.currencies.map((c) => ({ value: c, label: c }))} placeholder="All" searchPlaceholder="Search…" /></div>}
       </div>
-      {from && to && <TaxSummary params={{ from, to, ...(orgId ? { org_id: orgId } : {}), ...clientBasis }} from={from} to={to} view={view} onOpen={setView} />}
+      {from && to && <TaxSummary params={{ from, to, ...(orgId ? { org_id: orgId } : {}), ...clientBasis }} from={from} to={to} view={view + trackKey} onOpen={setView} />}
       <div className="flex flex-wrap gap-1.5" role="tablist" aria-label="GST and TDS views">
         {SUBTABS.map((s) => <button key={s.key} type="button" role="tab" aria-selected={view === s.key} data-testid={`tax-view-${s.key}`} onClick={() => setView(s.key)} className={`rounded-lg border px-3 py-1.5 text-xs font-medium ${view === s.key ? 'border-yellow-300 bg-yellow-100 text-yellow-900 shadow-sm' : 'border-tertiary-100 bg-canvas-muted text-tertiary-600 hover:bg-tertiary-50'}`}>{s.label}</button>)}
       </div>
+      {['gst', 'vendors', 'challans'].includes(view) && <TrackingCard kinds={view === 'gst' ? ['gst'] : view === 'vendors' ? ['tds'] : ['gst', 'tds']} onChanged={() => setTrackKey((k) => k + 1)} />}
       {view === 'invoices' && <InvoicesView params={params} onOpenTds={() => setView('tds')} />}
       {view === 'tds' && <TdsView params={params} />}
-      {view === 'gst' && <GstView params={{ from, to, ...(orgId ? { org_id: orgId } : {}), ...clientBasis }} companies={options.companies} />}
-      {view === 'vendors' && <TdsPayableView params={{ from, to, ...(orgId ? { org_id: orgId } : {}), ...clientBasis }} companies={options.companies} />}
-      {view === 'challans' && <ChallansView params={{ from, to, ...(orgId ? { org_id: orgId } : {}) }} companies={options.companies} />}
+      {view === 'gst' && <GstView key={trackKey} params={{ from, to, ...(orgId ? { org_id: orgId } : {}), ...clientBasis }} companies={options.companies} />}
+      {view === 'vendors' && <TdsPayableView key={trackKey} params={{ from, to, ...(orgId ? { org_id: orgId } : {}), ...clientBasis }} companies={options.companies} />}
+      {view === 'challans' && <ChallansView key={trackKey} params={{ from, to, ...(orgId ? { org_id: orgId } : {}) }} companies={options.companies} />}
     </div>
   );
 }

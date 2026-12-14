@@ -348,6 +348,20 @@ function alertsFor(company, thresholds, nowMonth) {
   return out;
 }
 
+/** The group by month: revenue and profit of every live company added up (for the month-by-month table of Group Finance). */
+function monthRows(live) {
+  const by = new Map();
+  for (const c of live) {
+    for (const m of c.months || []) {
+      const row = by.get(m.month) || { month: m.month, revenue: 0, profit: 0 };
+      row.revenue = round2(row.revenue + (m.revenue || 0));
+      row.profit = round2(row.profit + (m.profit || 0));
+      by.set(m.month, row);
+    }
+  }
+  return [...by.values()].sort((a, b) => a.month.localeCompare(b.month));
+}
+
 async function overview(orgGroupIds, query = {}) {
   const q = overviewQuerySchema.parse(query);
   const now = currentMonth();
@@ -491,7 +505,7 @@ async function overview(orgGroupIds, query = {}) {
       granularity: 'Month is the finest period (books and asset values are monthly). Stock values use the last month of the period.',
     },
     totals,
-    group_money: await require('../groupExpenses/groupMoney.service').forOverview(orgGroupIds, { from, to, totals }),
+    group_money: await require('../groupExpenses/groupMoney.service').forOverview(orgGroupIds, { from, to, totals, monthly: monthRows(live) }),
     companies,
     trends: { revenue: trend('revenue'), expenses: trend('expenses'), profit: trend('profit'), valuation: trend('valuation'), assets: trend('asset_value') },
     contribution: { revenue: share((c) => c.totals.revenue), profit: share((c) => c.totals.profit) },
