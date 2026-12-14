@@ -2003,6 +2003,10 @@ model ExpenseClaim {
   decided_at        DateTime?
   decision_reason   String?
   reimbursed_at     DateTime?
+  // When an approved claim is due to be cleared (paid): the approval date plus the clearance policy's days (30 / 45 / 60 ...), set
+  // automatically on approval; Finance can change it. `clearance_days` is the policy length used (null when a date was picked by hand).
+  clearance_date    DateTime?             @db.Date
+  clearance_days    Int?
   created_at        DateTime              @default(now())
   // What the money was for — required when the category is "Other".
   description       String?
@@ -2259,6 +2263,7 @@ model OrgGroupMembership {
 
 model Org {
   id                           String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  expense_clearance_policy     ExpenseClearancePolicy?
   celebration_wishes           CelebrationWish[]
   org_group_id                 String    @db.Uuid
   org_group                    OrgGroup  @relation(fields: [org_group_id], references: [id])
@@ -4184,6 +4189,8 @@ model FinanceCategory {
   kind       FinanceCategoryKind
   name       String
   is_active  Boolean             @default(true)
+  // Expense categories: days from approval to clearance for this category; null = the company default (ExpenseClearancePolicy).
+  clearance_days Int?
   created_by String?             @db.Uuid
   created_at DateTime            @default(now())
   updated_at DateTime            @default(now()) @updatedAt
@@ -4194,6 +4201,18 @@ model FinanceCategory {
   @@unique([org_id, kind, name])
   @@index([org_id, kind])
   @@map("finance_categories")
+}
+
+// Reimbursement clearance policy of a company: how many days after approval an expense claim is due to be cleared, unless its
+// category says otherwise (finance_categories.clearance_days). Edited by admins under Finance > Expenses > Reimbursements.
+model ExpenseClearancePolicy {
+  org_id       String   @id @db.Uuid
+  org          Org      @relation(fields: [org_id], references: [id])
+  default_days Int      @default(30)
+  updated_by   String?  @db.Uuid
+  updated_at   DateTime @default(now()) @updatedAt
+
+  @@map("expense_clearance_policy")
 }
 
 // --- Finance: calculation locking + versioning (one system for all) --------

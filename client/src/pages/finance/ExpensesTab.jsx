@@ -17,6 +17,7 @@ import SearchableSelect from '../../components/ui/SearchableSelect.jsx';
 import FilesPanel from '../../components/FilesPanel.jsx';
 import { chargeColumns, chargeQuery } from './GroupChargesTab.jsx';
 import ReimbursementPayoutPanel from './ReimbursementPayoutPanel.jsx';
+import { ClearanceCell, ClearanceModal, ClearancePolicyPanel } from './ExpenseClearance.jsx';
 import ReimbursementProcessedPanel from './ReimbursementProcessedPanel.jsx';
 import { confirmAction } from '../../lib/confirmAction.js';
 import SectionHeading from '../../components/ui/SectionHeading.jsx';
@@ -364,6 +365,7 @@ export default function ExpensesTab() {
   // one decision each, so every claim still goes through its own step check.
   const [rejecting, setRejecting] = useState(null); // claims about to be rejected (the reason box is open)
   const [reapproving, setReapproving] = useState(null); // a rejected claim about to be approved back
+  const [clearing, setClearing] = useState(null); // an approved claim whose clearance date Finance is changing
   const [bulkBusy, setBulkBusy] = useState(false);
   const [selectedIds, setSelectedIds] = useState([]);
   useEffect(() => { setSelectedIds([]); }, [view, rows]);
@@ -430,6 +432,7 @@ export default function ExpensesTab() {
     },
     { key: 'amount', header: 'Amount', render: (row) => `${row.currency} ${Number(row.amount).toLocaleString()}` },
     { key: 'status', header: 'Status', render: (row) => <ClaimStatus row={row} /> },
+    ...(view === 'mine' || view === 'team' ? [{ key: 'clearance', header: 'Clearance date', render: (row) => <ClearanceCell claim={row} canChange={isAdmin && view === 'team'} onChange={setClearing} /> }] : []),
     {
       key: 'actions',
       header: 'Actions',
@@ -494,6 +497,7 @@ export default function ExpensesTab() {
           apiClient.get('/expenses/claims/approvals').then(({ data: q }) => setApprovalCount((q.data || []).length)).catch(() => {});
         }}
       />
+      {clearing && <ClearanceModal claim={clearing} onClose={() => setClearing(null)} onSaved={() => { setClearing(null); load(); }} />}
       <UndoReasonModal
         open={Boolean(reapproving)}
         title="Approve this claim back"
@@ -542,6 +546,7 @@ export default function ExpensesTab() {
       {view === 'processed' && <ReimbursementProcessedPanel />}
 
       {view !== 'payout' && view !== 'processed' && (<>
+      {isAdmin && view === 'team' && <ClearancePolicyPanel />}
       <div className="grid gap-3 rounded-2xl border border-tertiary-100 bg-white p-3 sm:grid-cols-2 lg:grid-cols-6">
         {(view === 'team' || view === 'approvals') && (
           <label className="block text-xs font-medium text-tertiary-600">Employee<div className="mt-1"><SearchableSelect value={filters.org_membership_id} onChange={(v) => setFilter('org_membership_id', v)} options={memberOptions} placeholder="All employees" allowClear /></div></label>

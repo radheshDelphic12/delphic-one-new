@@ -3,6 +3,7 @@ const cashHooks = require('../cashPosition/cash.hooks');
 const payments = require('../payments/payments.service');
 const { D } = require('../cashPosition/cash.calc');
 const { approverScope, canActOn, actionableWhere, nextStage } = require('../../lib/claimApprovers');
+const clearance = require('./expenses.clearance');
 
 const CLAIM_INCLUDE = {
   location: { select: { id: true, name: true } },
@@ -188,9 +189,10 @@ async function decideClaim(orgId, claimId, user, { status, reason }) {
   const now = new Date();
   const approvals = [...(Array.isArray(claim.approvals) ? claim.approvals : []), { stage, status, by: user.id, name: actor?.name || null, at: now.toISOString(), reason: reason || null, ...(scope.admin ? { admin: true } : {}) }];
   const next = status === 'approved' && !scope.admin ? nextStage(stage) : null;
+  // the final approval sets when the claim is due to be cleared, from the clearance policy (company default or the category's own days)
   const data = next
     ? { approval_stage: next, approvals }
-    : { status, approval_stage: null, approvals, decided_by: user.id, decided_at: now, decision_reason: reason };
+    : { status, approval_stage: null, approvals, decided_by: user.id, decided_at: now, decision_reason: reason, ...(status === 'approved' ? await clearance.forApproval(orgId, claim.category_id, now) : {}) };
   const updated = await prisma.expenseClaim.update({ where: { id: claimId }, data, include: CLAIM_INCLUDE });
   return { claim: updated };
 }
@@ -206,7 +208,7 @@ async function reapproveClaim(orgId, claimId, user, { reason } = {}) {
   const approvals = [...(Array.isArray(claim.approvals) ? claim.approvals : []), { stage: 'finance', status: 'approved', reapproved: true, by: user.id, name: actor?.name || null, at: now.toISOString(), reason: reason || null, admin: true }];
   const updated = await prisma.expenseClaim.update({
     where: { id: claimId },
-    data: { status: 'approved', approval_stage: null, approvals, decided_by: user.id, decided_at: now, decision_reason: null },
+    data: { status: 'approved', approval_stage: null, approvals, decided_by: user.id, decided_at: now, decision_reason: null, ...(await clearance.forApproval(orgId, claim.category_id, now)) },
     include: CLAIM_INCLUDE,
   });
   return { claim: updated };

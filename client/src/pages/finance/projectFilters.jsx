@@ -58,6 +58,29 @@ export function CategoryFilter({ rows, getCategory, value, onChange, loading }) 
   );
 }
 
+// Filter by the agreement dates of a project (its start date and end date). `mode` says what the From / To range is matched against:
+//   running - the agreement is in force at some point of the range (an open start or end counts as unbounded)
+//   starts  - the agreement starts inside the range
+//   ends    - the agreement ends inside the range
+// Once a range is given, a project without the date being asked about (no start date for "starts", no end date for "ends", no dates at
+// all for "running") is left out.
+export const AGREEMENT_DATE_MODES = [
+  { key: 'running', label: 'Running during' },
+  { key: 'starts', label: 'Starting between' },
+  { key: 'ends', label: 'Ending between' },
+];
+
+export function matchesAgreementDates(row, { mode = 'running', from = '', to = '' }) {
+  if (!from && !to) return true;
+  const start = row.agreement_start_date ? String(row.agreement_start_date).slice(0, 10) : '';
+  const end = row.agreement_end_date ? String(row.agreement_end_date).slice(0, 10) : '';
+  const inside = (day) => Boolean(day) && (!from || day >= from) && (!to || day <= to);
+  if (mode === 'starts') return inside(start);
+  if (mode === 'ends') return inside(end);
+  if (!start && !end) return false; // no dates at all: it cannot be placed in a range
+  return (!to || !start || start <= to) && (!from || !end || end >= from);
+}
+
 // Project contract tracking — see billing.service contractState.
 export const CONTRACT_STATES = [
   { key: 'not_started', label: 'Not started', tone: 'gray' },

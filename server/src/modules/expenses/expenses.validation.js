@@ -46,6 +46,17 @@ const decideClaimSchema = z
   })
   .refine((v) => v.status !== 'rejected' || (v.reason && v.reason.length >= 3), { message: 'Give a reason for the rejection (at least 3 characters)', path: ['reason'] });
 
+// The clearance policy: the company default days and, per expense category, its own days (null = follows the default).
+const DAYS = z.coerce.number().int().min(1, 'Days must be at least 1').max(365, 'Days cannot be more than 365');
+const clearancePolicySchema = z.object({
+  default_days: DAYS,
+  categories: z.array(z.object({ category_id: z.string().uuid(), clearance_days: z.preprocess((v) => (v === '' || v === undefined ? null : v), DAYS.nullable()) })).default([]),
+});
+// Finance changes the clearance date of an approved claim: days from approval, or a date.
+const claimClearanceSchema = z
+  .object({ days: DAYS.optional(), date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use a date like 2026-12-31').optional() })
+  .refine((v) => Boolean(v.days) !== Boolean(v.date), { message: 'Give either the days from approval or a date', path: ['days'] });
+
 // Approving a rejected claim back: a note is optional.
 const reapproveClaimSchema = z.object({ reason: z.string().trim().max(500).optional() });
 
@@ -111,6 +122,8 @@ module.exports = {
   updateClaimSchema,
   decideClaimSchema,
   reapproveClaimSchema,
+  clearancePolicySchema,
+  claimClearanceSchema,
   listMyClaimsQuerySchema,
   listClaimsQuerySchema,
   listApprovalsQuerySchema,

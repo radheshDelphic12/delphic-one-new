@@ -5,11 +5,14 @@ const asyncHandler = require('../../utils/asyncHandler');
 const service = require('./expenses.service');
 const payout = require('./expenses.payout');
 const processed = require('./expenses.processed');
+const clearance = require('./expenses.clearance');
 const {
   createClaimSchema,
   updateClaimSchema,
   decideClaimSchema,
   reapproveClaimSchema,
+  clearancePolicySchema,
+  claimClearanceSchema,
   listMyClaimsQuerySchema,
   listClaimsQuerySchema,
   listApprovalsQuerySchema,
@@ -79,6 +82,26 @@ router.patch(
     const body = updateClaimSchema.parse(req.body);
     const actor = { userId: req.user.id, role: req.user.role, orgMembershipId: req.user.org_membership_id, isSuperadmin: req.user.is_superadmin };
     const result = await service.updateClaim(req.user.org_id, req.params.id, actor, body);
+    if (result.error) return failFor(res, result.error);
+    return ok(res, result.claim);
+  })
+);
+
+// Clearance policy (admin): days from approval to clearance, company default and per expense category. Any approved claim gets its
+// clearance date from this when it is approved.
+router.get('/clearance-policy', authorize('admin'), asyncHandler(async (req, res) => ok(res, await clearance.getPolicy(req.user.org_id))));
+router.put(
+  '/clearance-policy',
+  authorize('admin'),
+  asyncHandler(async (req, res) => ok(res, await clearance.savePolicy(req.user.org_id, req.user.id, clearancePolicySchema.parse(req.body || {}))))
+);
+
+// Finance changes the clearance date of an approved claim (days from approval, or a date).
+router.patch(
+  '/claims/:id/clearance',
+  authorize('admin'),
+  asyncHandler(async (req, res) => {
+    const result = await clearance.setClaimClearance(req.user.org_id, req.params.id, claimClearanceSchema.parse(req.body || {}));
     if (result.error) return failFor(res, result.error);
     return ok(res, result.claim);
   })

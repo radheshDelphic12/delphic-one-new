@@ -18,7 +18,7 @@ import ProjectCostingSection from './ProjectCostingSection.jsx';
 import ContractChargesSection from '../../components/finance/ContractChargesSection.jsx';
 import { AddProjectModal } from '../people/ProjectCalendarPanel.jsx';
 import Pill from '../../components/ui/Pill.jsx';
-import { CONTRACT_FILTERS, CONTRACT_STATES, CategoryFilter, FilterPills, matchesCategory, money as moneyIn, useExchangeRates, ExchangeRatesPanel } from './projectFilters.jsx';
+import { AGREEMENT_DATE_MODES, CONTRACT_FILTERS, CONTRACT_STATES, CategoryFilter, FilterPills, matchesAgreementDates, matchesCategory, money as moneyIn, useExchangeRates, ExchangeRatesPanel } from './projectFilters.jsx';
 
 const CURRENCIES = ['INR', 'USD', 'AED', 'SAR', 'EUR', 'GBP'];
 
@@ -531,19 +531,22 @@ export default function ProjectsTab() {
   const [category, setCategory] = useState('all');
   const [contract, setContract] = useState('all');
   const [search, setSearch] = useState('');
-  // Agreement period: keeps projects whose agreement overlaps [from, to]; an open start / end counts as unbounded.
+  // Agreement dates: a range matched against the projects' start date, end date, or the time they are running (see matchesAgreementDates).
+  const [dateMode, setDateMode] = useState('running');
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
   const { rates, reload: reloadRates } = useExchangeRates();
 
   const matchesContract = (row, key) => key === 'all' || row.contract?.state === key;
+  // the pill counts follow the date filter, so a count always matches the rows it opens
+  const dated = useMemo(() => rows.filter((row) => matchesAgreementDates(row, { mode: dateMode, from, to })), [rows, dateMode, from, to]);
   const visible = useMemo(() => {
     const q = search.trim().toLowerCase();
     // Search by project name, project ID, client name or requirement.
     const matchesSearch = (row) => !q || [row.project_name, row.project_code, row.client_name, row.requirement].some((v) => String(v || '').toLowerCase().includes(q));
-    const inPeriod = (row) => (!to || !row.agreement_start_date || row.agreement_start_date.slice(0, 10) <= to) && (!from || !row.agreement_end_date || row.agreement_end_date.slice(0, 10) >= from);
+    const inPeriod = (row) => matchesAgreementDates(row, { mode: dateMode, from, to });
     return rows.filter((row) => matchesCategory(row.service_category, category) && (contract === 'all' || row.contract?.state === contract) && matchesSearch(row) && inPeriod(row));
-  }, [rows, category, contract, search, from, to]);
+  }, [rows, category, contract, search, dateMode, from, to]);
 
   // This month's CONTRACT billing of the filtered projects, in INR, from the
   // server: the fixed monthly fee, or contract hours (minimum, else benchmark)
@@ -604,11 +607,14 @@ export default function ProjectsTab() {
               <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-tertiary-400" />
               <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search project, ID or client" aria-label="Search projects" className="w-64 max-w-full rounded-xl border py-2 pl-9 pr-3 text-sm" />
             </div>
-            <label className="flex items-center gap-1 text-xs text-tertiary-600">Agreement from
-              <input type="date" value={from} max={to || undefined} onChange={(e) => setFrom(e.target.value)} className="rounded-xl border px-2 py-1.5 text-sm" />
+            <select value={dateMode} onChange={(e) => setDateMode(e.target.value)} aria-label="Match the dates against" data-testid="project-date-mode" className="rounded-xl border px-2 py-1.5 text-sm">
+              {AGREEMENT_DATE_MODES.map((m) => <option key={m.key} value={m.key}>{m.label}</option>)}
+            </select>
+            <label className="flex items-center gap-1 text-xs text-tertiary-600">from
+              <input type="date" value={from} max={to || undefined} onChange={(e) => setFrom(e.target.value)} aria-label="Agreement dates from" data-testid="project-date-from" className="rounded-xl border px-2 py-1.5 text-sm" />
             </label>
             <label className="flex items-center gap-1 text-xs text-tertiary-600">to
-              <input type="date" value={to} min={from || undefined} onChange={(e) => setTo(e.target.value)} className="rounded-xl border px-2 py-1.5 text-sm" />
+              <input type="date" value={to} min={from || undefined} onChange={(e) => setTo(e.target.value)} aria-label="Agreement dates to" data-testid="project-date-to" className="rounded-xl border px-2 py-1.5 text-sm" />
             </label>
             {(from || to) && <button type="button" className="btn-ghost text-xs" onClick={() => { setFrom(''); setTo(''); }}>Clear dates</button>}
             <button type="button" className="btn-primary inline-flex items-center gap-2" onClick={() => setAddOpen(true)}>
@@ -620,11 +626,11 @@ export default function ProjectsTab() {
           <EmptyState title="No projects yet" description="Use Add project to create the first one, then set its billing here." />
         ) : (
           <>
-            <CategoryFilter rows={rows} getCategory={(row) => row.service_category} value={category} onChange={setCategory} loading={loading} />
+            <CategoryFilter rows={dated} getCategory={(row) => row.service_category} value={category} onChange={setCategory} loading={loading} />
             <FilterPills
               label="Contract"
               options={CONTRACT_FILTERS}
-              rows={rows.filter((row) => matchesCategory(row.service_category, category))}
+              rows={dated.filter((row) => matchesCategory(row.service_category, category))}
               matches={matchesContract}
               value={contract}
               onChange={setContract}
@@ -648,7 +654,7 @@ export default function ProjectsTab() {
               </div>
             )}
             <ExchangeRatesPanel rates={rates} onSaved={() => { reloadRates(); load(); }} />
-            <DataTable columns={columns} rows={visible} loading={loading} emptyLabel={search.trim() ? 'No project matches your search.' : 'No projects in this category.'} onRowClick={setSelected} />
+            <DataTable columns={columns} rows={visible} loading={loading} emptyLabel={search.trim() ? 'No project matches your search.' : (from || to) ? 'No project matches these dates.' : 'No projects in this category.'} onRowClick={setSelected} />
           </>
         )}
       </section>

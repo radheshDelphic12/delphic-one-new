@@ -35,6 +35,7 @@ import BenchCard from './BenchCard.jsx';
 import TeamAllocationCard from './TeamAllocationCard.jsx';
 import MyWorkCard from './MyWorkCard.jsx';
 import MyTimingsCard from './MyTimingsCard.jsx';
+import MyExpensesCard from './MyExpensesCard.jsx';
 import MyTeamsCard from './MyTeamsCard.jsx';
 import CelebrationBadge from './CelebrationBadge.jsx';
 import { DashboardHero } from './HeroBanner.jsx';
@@ -440,6 +441,11 @@ export default function DashboardPage() {
           {/* everyone: your work timing and your projects' timing */}
           <motion.div {...cardMotion}>
             <MyTimingsCard />
+          </motion.div>
+
+          {/* everyone: your expense claims and when each approved one is due to be cleared */}
+          <motion.div {...cardMotion}>
+            <MyExpensesCard />
           </motion.div>
 
           {/* everyone: the projects you are on and the hours you logged, by week / month / quarter / year */}
