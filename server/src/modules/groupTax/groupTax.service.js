@@ -242,7 +242,7 @@ function totalsByCurrency(rows) {
 }
 
 async function invoices(groupIds, q) {
-  const [loaded, marks, tracking, skips] = await Promise.all([loadInvoices(groupIds, q), challanMarks(groupIds), taxOptions.getTracking(groupIds), taxOptions.gstSkipsOf(groupIds)]);
+  const [loaded, marks, tracking, skips] = await Promise.all([loadInvoices(groupIds, q), challanMarks(groupIds), taxOptions.getTracking(groupIds), taxOptions.skipsOf(groupIds, 'gst')]);
   // only rupee GST is paid by a challan; a month the group does not track is neither "in" nor "not in" a challan (gst_skipped)
   const rows = loaded.map((r) => {
     if (r.currency !== 'INR' || !(r.gst > 0)) return r;
@@ -252,18 +252,36 @@ async function invoices(groupIds, q) {
   return { rows, totals: totalsByCurrency(rows) };
 }
 
-/** Skip one sales invoice from GST challan tracking, or undo it. An invoice a challan already pays stays where it is. */
-async function setGstSkip(groupIds, user, body) {
-  const key = `${body.source_type}:${body.source_id}`;
-  if (body.on) {
-    const invoice = (await loadInvoices(groupIds, { currency: 'INR' })).find((r) => r.key === key);
-    if (!invoice) return { error: 'invoice_not_found' };
-    if (!(invoice.gst > 0)) return { error: 'no_gst' };
-    if ((await challanMarks(groupIds)).gst.has(key)) return { error: 'skip_in_challan' };
+/** The record a skip is asked for, with the amount of that tax on it (INR only: only rupee tax is paid by a challan). null when it is not in the group. */
+async function skipTarget(groupIds, tax, type, id) {
+  if (type === 'client_invoice' || type === 'group_invoice') {
+    const invoice = (await loadInvoices(groupIds, { currency: 'INR' })).find((r) => r.key === `${type}:${id}`);
+    return invoice ? { amount: invoice.gst } : null;
   }
-  await taxOptions.setGstSkip(groupIds, user.id, body);
-  await audit(user, body.on ? 'gst_invoice_skip' : 'gst_invoice_unskip', body.source_id, body.on ? 'Invoice skipped from GST challans' : 'Invoice tracked in GST challans again', { source_type: body.source_type });
-  return { ...body };
+  const { ids: orgIds } = await orgIdsOf(groupIds);
+  if (type === 'salary_tds') {
+    const a = await prisma.salaryAdjustment.findFirst({ where: { id, org_id: { in: orgIds }, kind: 'tds' }, select: { amount: true } });
+    return a ? { amount: num(a.amount) } : null;
+  }
+  const field = tax === 'gst' ? 'gst_amount' : 'tds_amount';
+  const row = type === 'vendor_purchase'
+    ? await prisma.vendorPurchase.findFirst({ where: { id, org_id: { in: orgIds } }, select: { [field]: true, currency: true } })
+    : await prisma.projectVendorInvoice.findFirst({ where: { id, org_id: { in: orgIds } }, select: { [field]: true, currency: true } });
+  return row ? { amount: row.currency === 'INR' ? num(row[field]) : 0 } : null;
+}
+
+/** Skip one record (sales or vendor GST, salary or vendor TDS) from challan tracking, or undo it. A record a challan already pays stays where it is. */
+async function setSkip(groupIds, user, body) {
+  const tax = body.tax || 'gst';
+  if (body.on) {
+    const target = await skipTarget(groupIds, tax, body.source_type, body.source_id);
+    if (!target) return { error: 'invoice_not_found' };
+    if (!(target.amount > 0)) return { error: tax === 'gst' ? 'no_gst' : 'no_tds' };
+    if ((await challanMarks(groupIds))[tax].has(`${body.source_type}:${body.source_id}`)) return { error: 'skip_in_challan' };
+  }
+  await taxOptions.setSkip(groupIds, user.id, { ...body, tax });
+  await audit(user, body.on ? `${tax}_skip` : `${tax}_unskip`, body.source_id, body.on ? `${tax.toUpperCase()} skipped from challan tracking` : `${tax.toUpperCase()} tracked in challans again`, { source_type: body.source_type });
+  return { ...body, tax };
 }
 
 async function options(groupIds) {
@@ -463,7 +481,7 @@ async function mappable(groupIds, kind, orgId) {
   const all_ = await mappableAll(groupIds, kind, orgId);
   const tracking = await taxOptions.getTracking(groupIds);
   const t = kind === 'gst' ? tracking.gst : tracking.tds;
-  const skips = kind === 'gst' ? await taxOptions.gstSkipsOf(groupIds) : new Set();
+  const skips = await taxOptions.skipsOf(groupIds, kind === 'gst' ? 'gst' : 'tds');
   return all_.filter((r) => taxOptions.tracked(t, r.year, r.month) && !skips.has(refOf(r)));
 }
 
@@ -623,7 +641,7 @@ async function challanFile(groupIds, id) {
 async function gst(groupIds, { orgId, from, to, by = 'month', basis = 'invoice' } = {}) {
   // INR invoices only; everything up to the end of the range, so the balance carries the earlier months.
   const tracking = await taxOptions.getTracking(groupIds);
-  const skips = await taxOptions.gstSkipsOf(groupIds);
+  const skips = await taxOptions.skipsOf(groupIds, 'gst');
   const rows = (await loadInvoices(groupIds, { orgId, to, currency: 'INR', allTimeUntilEnd: true, basis })).filter((r) => r.gst > 0 && taxOptions.tracked(tracking.gst, r.period_year, r.period_month) && !skips.has(r.key));
   const allPayments = await prisma.taxChallan.findMany({ where: { org_group_id: { in: groupIds }, deleted_at: null, kind: { in: ['gst', 'gst_credit'] }, ...(orgId ? { OR: [{ org_id: orgId }, { org_id: null }] } : {}) }, orderBy: { paid_on: 'asc' } });
   const payments = allPayments.filter((p) => taxOptions.tracked(tracking.gst, p.period_year, p.period_month));
@@ -667,6 +685,7 @@ async function vendorGstIn(groupIds, { orgId, from, to, basis = 'invoice' } = {}
   const { start, end } = monthRange(from, to);
   const key = (y, m) => y * 100 + m;
   const tracking = (await taxOptions.getTracking(groupIds)).gst;
+  const skips = await taxOptions.skipsOf(groupIds, 'gst');
   const inv = await prisma.projectVendorInvoice.findMany({
     where: { org_id: { in: orgIds }, gst_amount: { gt: 0 }, currency: 'INR' },
     include: { vendor_account: { select: { name: true } }, account: { select: { name: true, project_name: true } } },
@@ -679,8 +698,10 @@ async function vendorGstIn(groupIds, { orgId, from, to, basis = 'invoice' } = {}
   }).map((r) => ({
     id: r.id, source: r.is_purchase ? 'vendor_purchase' : 'vendor_invoice', company: orgName.get(r.org_id) || '', vendor: r.vendor_account?.name || '', project: r.is_purchase ? 'Purchase (no project)' : r.account?.project_name || r.account?.name || null, number: r.invoice_number,
     invoice_date: ymd(r.invoice_date), period: `${MONTH_NAMES[r.period_month - 1]} ${r.period_year}`, base: num(r.amount), gst: num(r.gst_amount),
+    skipped: skips.has(`${r.is_purchase ? 'vendor_purchase' : 'vendor_invoice'}:${r.id}`),
   }));
-  return { total: round2(rows.reduce((s, r) => s + r.gst, 0)), rows };
+  // a skipped bill stays in the list (marked) but is not counted in the total
+  return { total: round2(rows.filter((r) => !r.skipped).reduce((s, r) => s + r.gst, 0)), skipped_total: round2(rows.filter((r) => r.skipped).reduce((s, r) => s + r.gst, 0)), rows };
 }
 
 // ---- TDS withheld (employees' salary TDS, vendors) and deposited ------------------------------------------------------
@@ -712,6 +733,7 @@ async function tdsPayable(groupIds, { orgId, from, to, currency, basis = 'invoic
   const marks = await challanMarks(groupIds);
   const tracking = await taxOptions.getTracking(groupIds);
   const profitMarks = await taxOptions.marksOf(groupIds);
+  const skips = await taxOptions.skipsOf(groupIds, 'tds');
   // vendors: the TDS set on a vendor invoice
   const invAll = await prisma.projectVendorInvoice.findMany({
     where: { org_id: { in: orgIds }, tds_amount: { gt: 0 }, ...(currency ? { currency } : {}) },
@@ -728,6 +750,7 @@ async function tdsPayable(groupIds, { orgId, from, to, currency, basis = 'invoic
     base: num(r.amount), gst: num(r.gst_amount), tds: num(r.tds_amount), adjustment: num(r.adjustment_amount), net_payable: round2(num(r.amount) + num(r.gst_amount) + num(r.other_amount) - num(r.tds_amount) + num(r.adjustment_amount)), invoice_date: ymd(r.invoice_date),
     ...(r.currency === 'INR' ? { challan: marks.tds.get(`${r.is_purchase ? 'vendor_purchase' : 'vendor_invoice'}:${r.id}`) || null } : {}),
     source_type: r.is_purchase ? 'vendor_purchase' : 'vendor_invoice', as_profit: profitMarks.has(`${r.is_purchase ? 'vendor_purchase' : 'vendor_invoice'}:${r.id}`),
+    skipped: r.currency === 'INR' && skips.has(`${r.is_purchase ? 'vendor_purchase' : 'vendor_invoice'}:${r.id}`),
   }));
 
   // employees: the TDS adjustment on the month's salary
@@ -739,7 +762,7 @@ async function tdsPayable(groupIds, { orgId, from, to, currency, basis = 'invoic
   const employeeRows = adj.filter(inRange).map((a) => ({
     id: a.id, company: orgs.get(a.org_id) || '', employee: a.org_membership?.person?.name || '', employee_code: a.org_membership?.employee_code || null,
     period: `${MONTH_NAMES[a.period_month - 1]} ${a.period_year}`, period_month: a.period_month, period_year: a.period_year, tds: num(a.amount), note: a.note, challan: marks.tds.get(`salary_tds:${a.id}`) || null,
-    source_type: 'salary_tds', as_profit: profitMarks.has(`salary_tds:${a.id}`),
+    source_type: 'salary_tds', as_profit: profitMarks.has(`salary_tds:${a.id}`), skipped: skips.has(`salary_tds:${a.id}`),
   }));
 
   const deposits = (await prisma.taxChallan.findMany({ where: { org_group_id: { in: groupIds }, deleted_at: null, kind: { in: ['tds_salary', 'tds_vendor'] }, ...(orgId ? { OR: [{ org_id: orgId }, { org_id: null }] } : {}) }, orderBy: { paid_on: 'desc' } }))
@@ -750,7 +773,7 @@ async function tdsPayable(groupIds, { orgId, from, to, currency, basis = 'invoic
   };
   const depositEntries = await challanWallet.entriesOf(deposits.map((d) => d.id));
   const by = {};
-  for (const r of vendorRows) {
+  for (const r of vendorRows.filter((x) => !x.skipped)) {
     const t = (by[r.currency] ||={ currency: r.currency, vendors_invoices: 0, withheld: 0 });
     t.vendors_invoices += 1;
     t.withheld = round2(t.withheld + r.tds);
@@ -762,8 +785,10 @@ async function tdsPayable(groupIds, { orgId, from, to, currency, basis = 'invoic
     employee_rows: employeeRows,
     deposits: deposits.map((d) => serializeChallan(d, orgs, depositEntries)),
     // INR only (a deposit is made in rupees): everything withheld so far minus everything deposited
-    inr: summary(inv.filter((r) => r.currency === 'INR').reduce((s, r) => s + num(r.tds_amount), 0), 'tds_vendor'),
-    employees: summary(adj.reduce((s, a) => s + num(a.amount), 0), 'tds_salary'),
+    // a skipped record (already deposited outside the challans) is left out of what is withheld
+    inr: summary(inv.filter((r) => r.currency === 'INR' && !skips.has(`${r.is_purchase ? 'vendor_purchase' : 'vendor_invoice'}:${r.id}`)).reduce((s, r) => s + num(r.tds_amount), 0), 'tds_vendor'),
+    employees: summary(adj.filter((a) => !skips.has(`salary_tds:${a.id}`)).reduce((s, a) => s + num(a.amount), 0), 'tds_salary'),
+    skipped: { employees: round2(employeeRows.filter((r) => r.skipped).reduce((s, r) => s + r.tds, 0)), vendors: round2(vendorRows.filter((r) => r.skipped).reduce((s, r) => s + r.tds, 0)) },
   };
 }
 
@@ -788,8 +813,8 @@ async function summary(groupIds, q = {}) {
   const line = (key, label, charged, done) => ({ key, label, amount: round2(charged), deposited: round2(done), balance: round2(charged - done) });
   const lines = [
     line('gst', 'GST on invoices', gstData.totals.collected, gstData.totals.paid + gstData.totals.credits),
-    line('tds_salary', 'TDS on salaries', tds.employee_rows.reduce((s, r) => s + r.tds, 0), deposited('tds_salary')),
-    line('tds_vendor', 'TDS on vendor payments', tds.rows.filter((r) => r.currency === 'INR').reduce((s, r) => s + r.tds, 0), deposited('tds_vendor')),
+    line('tds_salary', 'TDS on salaries', tds.employee_rows.filter((r) => !r.skipped).reduce((s, r) => s + r.tds, 0), deposited('tds_salary')),
+    line('tds_vendor', 'TDS on vendor payments', tds.rows.filter((r) => r.currency === 'INR' && !r.skipped).reduce((s, r) => s + r.tds, 0), deposited('tds_vendor')),
   ];
   const sum = (k) => round2(lines.reduce((s, l) => s + l[k], 0));
   return {
@@ -1081,7 +1106,7 @@ async function setProfitMark(groupIds, userId, body) {
 }
 
 module.exports = {
-  tdsProfitByMonth, getTracking: taxOptions.getTracking, setGstSkip, saveTracking: taxOptions.saveTracking, setProfitMark,
+  tdsProfitByMonth, getTracking: taxOptions.getTracking, setSkip, saveTracking: taxOptions.saveTracking, setProfitMark,
   summary,
   syncReceivableWallets,
   receivableSetting, setReceivableSetting, receivables,

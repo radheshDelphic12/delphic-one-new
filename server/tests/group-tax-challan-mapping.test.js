@@ -172,3 +172,52 @@ describe('skip one sales invoice from GST challans', () => {
     expect((await skip(true, bill.id)).status).toBe(404);
   });
 });
+
+describe('skip vendor GST and TDS (salary and vendor) from challan tracking', () => {
+  const skip = (tax, source_type, id, on = true) => authed(request(app).post(`${base}/skip`), token).send({ tax, source_type, source_id: id, on });
+  const range = { from: '2026-09', to: '2026-09' };
+  const tds = async () => (await get('/tds-payable', range)).body.data;
+  const gst = async () => (await get('/gst', range)).body.data;
+  const total = async () => (await get('/summary', range)).body.data;
+
+  test('a skipped vendor bill stays listed, marked, but leaves the vendor GST total and the challan list', async () => {
+    expect((await gst()).vendor_gst.total).toBe(9000);
+    expect((await skip('gst', 'vendor_purchase', bill.id)).status).toBe(200);
+    const g = await gst();
+    expect(g.vendor_gst.total).toBe(0);
+    expect(g.vendor_gst.skipped_total).toBe(9000);
+    expect(g.vendor_gst.rows[0]).toMatchObject({ skipped: true });
+    const list = (await get('/challan-candidates', { kind: 'gst', period_month: 9, period_year: 2026 })).body.data.items;
+    expect(list.filter((i) => i.side === 'input')).toHaveLength(0);
+    // its TDS is a different tax: it is still tracked
+    expect((await tds()).rows[0]).toMatchObject({ skipped: false });
+    expect((await skip('gst', 'vendor_purchase', bill.id, false)).status).toBe(200);
+    expect((await gst()).vendor_gst.total).toBe(9000);
+  });
+
+  test('a skipped salary or vendor TDS leaves the withheld totals and the Total tax summary; undo brings it back', async () => {
+    const before = await total();
+    const tdsLine = (s, k) => s.lines.find((l) => l.key === k).amount;
+    expect(tdsLine(before, 'tds_salary')).toBe(2500);
+    expect(tdsLine(before, 'tds_vendor')).toBe(5000);
+    expect((await skip('tds', 'salary_tds', salary.id)).status).toBe(200);
+    expect((await skip('tds', 'vendor_purchase', bill.id)).status).toBe(200);
+    const d = await tds();
+    expect(d.employees.withheld).toBe(0);
+    expect(d.inr.withheld).toBe(0);
+    expect(d.employee_rows[0]).toMatchObject({ skipped: true });
+    expect(d.rows[0]).toMatchObject({ skipped: true });
+    const after = await total();
+    expect(tdsLine(after, 'tds_salary')).toBe(0);
+    expect(tdsLine(after, 'tds_vendor')).toBe(0);
+    expect((await skip('tds', 'salary_tds', salary.id, false)).status).toBe(200);
+    expect(tdsLine(await total(), 'tds_salary')).toBe(2500);
+  });
+
+  test('refuses a tax the record does not have, a paid record and an unknown record', async () => {
+    expect((await skip('gst', 'salary_tds', salary.id)).status).toBe(422);
+    expect((await add({ kind: 'tds_salary', amount: 2500, mappings: [{ source: 'salary_tds', id: salary.id }] })).status).toBe(201);
+    expect((await skip('tds', 'salary_tds', salary.id)).status).toBe(409);
+    expect((await skip('tds', 'vendor_invoice', sale.id)).status).toBe(404);
+  });
+});

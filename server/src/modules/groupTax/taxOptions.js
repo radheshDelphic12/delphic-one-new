@@ -14,7 +14,10 @@ const settingsSchema = z.object({
 });
 const markSchema = z.object({ source_type: z.enum(['salary_tds', 'vendor_invoice', 'vendor_purchase']), source_id: z.string().uuid(), on: z.boolean() });
 
-const skipSchema = z.object({ source_type: z.enum(['client_invoice', 'group_invoice']), source_id: z.string().uuid(), on: z.boolean() });
+// One record the group does not want tracked in challans, for one tax: sales or vendor GST, or salary or vendor TDS. A vendor bill carries both taxes, so they are skipped apart.
+const SKIP_TYPES = { gst: ['client_invoice', 'group_invoice', 'vendor_invoice', 'vendor_purchase'], tds: ['salary_tds', 'vendor_invoice', 'vendor_purchase'] };
+const skipSchema = z.object({ tax: z.enum(['gst', 'tds']).default('gst'), source_type: z.enum(['client_invoice', 'group_invoice', 'vendor_invoice', 'vendor_purchase', 'salary_tds']), source_id: z.string().uuid(), on: z.boolean() })
+  .refine((b) => SKIP_TYPES[b.tax].includes(b.source_type), { message: 'This record has no such tax to skip', path: ['source_type'] });
 
 const view = (r) => ({
   gst: { tracking: r ? r.gst_tracking : true, from: r?.gst_from || null },
@@ -50,16 +53,16 @@ async function setMark(groupIds, userId, { source_type: type, source_id: id, on 
   return { source_type: type, source_id: id, on };
 }
 
-/** `${source_type}:${id}` of the sales invoices skipped from GST challans. */
-async function gstSkipsOf(groupIds) {
-  const rows = await prisma.gstInvoiceSkip.findMany({ where: { org_group_id: { in: groupIds } }, select: { source_type: true, source_id: true } });
+/** `${source_type}:${id}` of the records skipped from challan tracking for one tax ('gst' or 'tds'). */
+async function skipsOf(groupIds, tax) {
+  const rows = await prisma.taxSkip.findMany({ where: { org_group_id: { in: groupIds }, tax }, select: { source_type: true, source_id: true } });
   return new Set(rows.map((r) => `${r.source_type}:${r.source_id}`));
 }
 
-async function setGstSkip(groupIds, userId, { source_type: type, source_id: id, on }) {
-  const key = { org_group_id_source_type_source_id: { org_group_id: groupIds[0], source_type: type, source_id: id } };
-  if (on) await prisma.gstInvoiceSkip.upsert({ where: key, update: {}, create: { org_group_id: groupIds[0], source_type: type, source_id: id, created_by: userId } });
-  else await prisma.gstInvoiceSkip.deleteMany({ where: { org_group_id: { in: groupIds }, source_type: type, source_id: id } });
+async function setSkip(groupIds, userId, { tax = 'gst', source_type: type, source_id: id, on }) {
+  const key = { org_group_id_tax_source_type_source_id: { org_group_id: groupIds[0], tax, source_type: type, source_id: id } };
+  if (on) await prisma.taxSkip.upsert({ where: key, update: {}, create: { org_group_id: groupIds[0], tax, source_type: type, source_id: id, created_by: userId } });
+  else await prisma.taxSkip.deleteMany({ where: { org_group_id: { in: groupIds }, tax, source_type: type, source_id: id } });
 }
 
-module.exports = { skipSchema, gstSkipsOf, setGstSkip, settingsSchema, markSchema, getTracking, saveTracking, tracked, marksOf, setMark };
+module.exports = { skipSchema, skipsOf, setSkip, settingsSchema, markSchema, getTracking, saveTracking, tracked, marksOf, setMark };
