@@ -17,6 +17,7 @@ const salaryEngine = require('./engines/salary.engine');
 const vendorEngine = require('./engines/vendorPayment.engine');
 const calculations = require('./calculations.service');
 const { userNames } = require('../../lib/vertical');
+const { salaryCost } = require('../../lib/salaryCost');
 const { round2, ymd, monthBounds, liveAsOf, todayIst } = require('./period');
 
 const LEGACY_KINDS = ['salary', 'vendor_payment'];
@@ -341,7 +342,7 @@ async function financialRecords(orgId, { period_year, from_month = 1, to_month =
     ]);
     const monthCounts = { locked: 0, unlocked: 0 };
     const addSalary = (line, locked) => {
-      const node = leaf(`employee:${line.org_membership_id}`, line.name, line.net, locked);
+      const node = leaf(`employee:${line.org_membership_id}`, line.name, salaryCost(line), locked);
       (line.is_it ? L.salaries.it : L.salaries.nonIt).push(node);
     };
     const addExpense = (r, amountInr, locked) => {

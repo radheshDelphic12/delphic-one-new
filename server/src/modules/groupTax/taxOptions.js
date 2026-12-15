@@ -14,6 +14,8 @@ const settingsSchema = z.object({
 });
 const markSchema = z.object({ source_type: z.enum(['salary_tds', 'vendor_invoice', 'vendor_purchase']), source_id: z.string().uuid(), on: z.boolean() });
 
+const skipSchema = z.object({ source_type: z.enum(['client_invoice', 'group_invoice']), source_id: z.string().uuid(), on: z.boolean() });
+
 const view = (r) => ({
   gst: { tracking: r ? r.gst_tracking : true, from: r?.gst_from || null },
   tds: { tracking: r ? r.tds_tracking : true, from: r?.tds_from || null },
@@ -48,4 +50,16 @@ async function setMark(groupIds, userId, { source_type: type, source_id: id, on 
   return { source_type: type, source_id: id, on };
 }
 
-module.exports = { settingsSchema, markSchema, getTracking, saveTracking, tracked, marksOf, setMark };
+/** `${source_type}:${id}` of the sales invoices skipped from GST challans. */
+async function gstSkipsOf(groupIds) {
+  const rows = await prisma.gstInvoiceSkip.findMany({ where: { org_group_id: { in: groupIds } }, select: { source_type: true, source_id: true } });
+  return new Set(rows.map((r) => `${r.source_type}:${r.source_id}`));
+}
+
+async function setGstSkip(groupIds, userId, { source_type: type, source_id: id, on }) {
+  const key = { org_group_id_source_type_source_id: { org_group_id: groupIds[0], source_type: type, source_id: id } };
+  if (on) await prisma.gstInvoiceSkip.upsert({ where: key, update: {}, create: { org_group_id: groupIds[0], source_type: type, source_id: id, created_by: userId } });
+  else await prisma.gstInvoiceSkip.deleteMany({ where: { org_group_id: { in: groupIds }, source_type: type, source_id: id } });
+}
+
+module.exports = { skipSchema, gstSkipsOf, setGstSkip, settingsSchema, markSchema, getTracking, saveTracking, tracked, marksOf, setMark };

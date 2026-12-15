@@ -161,6 +161,8 @@ async function calendar(orgId, orgMembershipId, { year, month }) {
       work_place: place,
       // a stored row is a request; the default needs no decision and counts as approved
       place_status: row ? row.status : 'approved',
+      // only a request still waiting for a decision can be deleted by the person who made it
+      place_request_id: row && row.status === 'pending' ? row.id : null,
       place_is_default: !row || row.status !== 'approved',
       requested_place: row && row.status !== 'approved' ? row.work_place : null,
       place_reason: row?.reason || null,
@@ -283,6 +285,22 @@ async function decidePlace(orgId, user, id, { approve, reason }) {
     data: { status: approve ? 'approved' : 'rejected', decided_by: user.id, decided_at: new Date(), decision_reason: reason || null },
   });
   return { row: updated };
+}
+
+// Delete a request that was made by mistake, while it is still waiting for a decision. Only the person it is for, or an admin.
+// `all_pending` also drops that person's other pending requests (a date range applied by mistake is one row per day).
+// An approved or rejected request is a decision on record and stays.
+async function withdrawPlace(orgId, user, id, { all_pending: allPending } = {}) {
+  const row = await prisma.workPlaceDay.findFirst({ where: { id, org_id: orgId }, select: { id: true, status: true, org_membership_id: true } });
+  if (!row) return { error: 'not_found' };
+  if (user.role !== 'admin' && row.org_membership_id !== user.org_membership_id) return { error: 'forbidden' };
+  if (row.status !== 'pending') return { error: 'already_decided' };
+  // the status is part of the delete, so a request approved in the meantime is never removed
+  const { count } = await prisma.workPlaceDay.deleteMany({
+    where: { org_id: orgId, org_membership_id: row.org_membership_id, status: 'pending', ...(allPending ? {} : { id }) },
+  });
+  if (!count) return { error: 'already_decided' };
+  return { count };
 }
 
 // ---- Monthly register: every employee x every day, in one response -------------------------------------------------------
@@ -626,4 +644,4 @@ async function teamStatus(orgId, user, { date, scope = 'team' } = {}) {
   return { date: selected, today, week, scope: everyone ? 'all' : 'team', can_see_all: isAdmin, team_name: members.find((m) => m.id === me.id)?.team?.name || null, summary, people };
 }
 
-module.exports = { memberMonth, employmentState, people, calendar, register, teamStatus, setOffice, officeHistory, requestPlace, pendingPlaces, decidePlace };
+module.exports = { memberMonth, employmentState, people, calendar, register, teamStatus, setOffice, officeHistory, requestPlace, pendingPlaces, decidePlace, withdrawPlace };

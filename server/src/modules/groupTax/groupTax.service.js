@@ -242,13 +242,28 @@ function totalsByCurrency(rows) {
 }
 
 async function invoices(groupIds, q) {
-  const [loaded, marks, tracking] = await Promise.all([loadInvoices(groupIds, q), challanMarks(groupIds), taxOptions.getTracking(groupIds)]);
+  const [loaded, marks, tracking, skips] = await Promise.all([loadInvoices(groupIds, q), challanMarks(groupIds), taxOptions.getTracking(groupIds), taxOptions.gstSkipsOf(groupIds)]);
   // only rupee GST is paid by a challan; a month the group does not track is neither "in" nor "not in" a challan (gst_skipped)
   const rows = loaded.map((r) => {
     if (r.currency !== 'INR' || !(r.gst > 0)) return r;
-    return taxOptions.tracked(tracking.gst, r.period_year, r.period_month) ? { ...r, gst_challan: marks.gst.get(r.key) || null } : { ...r, gst_skipped: true };
+    if (!taxOptions.tracked(tracking.gst, r.period_year, r.period_month)) return { ...r, gst_skipped: true };
+    return skips.has(r.key) ? { ...r, gst_skipped: 'invoice' } : { ...r, gst_challan: marks.gst.get(r.key) || null };
   });
   return { rows, totals: totalsByCurrency(rows) };
+}
+
+/** Skip one sales invoice from GST challan tracking, or undo it. An invoice a challan already pays stays where it is. */
+async function setGstSkip(groupIds, user, body) {
+  const key = `${body.source_type}:${body.source_id}`;
+  if (body.on) {
+    const invoice = (await loadInvoices(groupIds, { currency: 'INR' })).find((r) => r.key === key);
+    if (!invoice) return { error: 'invoice_not_found' };
+    if (!(invoice.gst > 0)) return { error: 'no_gst' };
+    if ((await challanMarks(groupIds)).gst.has(key)) return { error: 'skip_in_challan' };
+  }
+  await taxOptions.setGstSkip(groupIds, user.id, body);
+  await audit(user, body.on ? 'gst_invoice_skip' : 'gst_invoice_unskip', body.source_id, body.on ? 'Invoice skipped from GST challans' : 'Invoice tracked in GST challans again', { source_type: body.source_type });
+  return { ...body };
 }
 
 async function options(groupIds) {
@@ -448,7 +463,8 @@ async function mappable(groupIds, kind, orgId) {
   const all_ = await mappableAll(groupIds, kind, orgId);
   const tracking = await taxOptions.getTracking(groupIds);
   const t = kind === 'gst' ? tracking.gst : tracking.tds;
-  return all_.filter((r) => taxOptions.tracked(t, r.year, r.month));
+  const skips = kind === 'gst' ? await taxOptions.gstSkipsOf(groupIds) : new Set();
+  return all_.filter((r) => taxOptions.tracked(t, r.year, r.month) && !skips.has(refOf(r)));
 }
 
 async function mappableAll(groupIds, kind, orgId) {
@@ -607,7 +623,8 @@ async function challanFile(groupIds, id) {
 async function gst(groupIds, { orgId, from, to, by = 'month', basis = 'invoice' } = {}) {
   // INR invoices only; everything up to the end of the range, so the balance carries the earlier months.
   const tracking = await taxOptions.getTracking(groupIds);
-  const rows = (await loadInvoices(groupIds, { orgId, to, currency: 'INR', allTimeUntilEnd: true, basis })).filter((r) => r.gst > 0 && taxOptions.tracked(tracking.gst, r.period_year, r.period_month));
+  const skips = await taxOptions.gstSkipsOf(groupIds);
+  const rows = (await loadInvoices(groupIds, { orgId, to, currency: 'INR', allTimeUntilEnd: true, basis })).filter((r) => r.gst > 0 && taxOptions.tracked(tracking.gst, r.period_year, r.period_month) && !skips.has(r.key));
   const allPayments = await prisma.taxChallan.findMany({ where: { org_group_id: { in: groupIds }, deleted_at: null, kind: { in: ['gst', 'gst_credit'] }, ...(orgId ? { OR: [{ org_id: orgId }, { org_id: null }] } : {}) }, orderBy: { paid_on: 'asc' } });
   const payments = allPayments.filter((p) => taxOptions.tracked(tracking.gst, p.period_year, p.period_month));
   const marks = await challanMarks(groupIds);
@@ -1064,7 +1081,7 @@ async function setProfitMark(groupIds, userId, body) {
 }
 
 module.exports = {
-  tdsProfitByMonth, getTracking: taxOptions.getTracking, saveTracking: taxOptions.saveTracking, setProfitMark,
+  tdsProfitByMonth, getTracking: taxOptions.getTracking, setGstSkip, saveTracking: taxOptions.saveTracking, setProfitMark,
   summary,
   syncReceivableWallets,
   receivableSetting, setReceivableSetting, receivables,

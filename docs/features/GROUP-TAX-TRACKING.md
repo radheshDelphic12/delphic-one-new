@@ -73,3 +73,7 @@ challan from the GST or TDS screen and from the Challans tab is the same thing. 
 - **TDS counted as our profit**: on TDS payable each salary / vendor TDS row has an "As our profit" tick (INR only). A ticked deduction is added to the group profit
   after group expenses of its month (Group Finance month-wise table, daily figures, Money check, Balance match). Case by case, so a TDS deposited only at year end can be
   counted or not as needed. Table `tds_profit_marks`; API `POST /group-tax/tds-profit { source_type, source_id, on }`.
+
+## Skipping one sales invoice
+
+Group Dashboard > GST & TDS > Invoices & tax: **Skip** next to "Not in a challan" marks an invoice whose GST was already paid. It shows **Skipped** (with **Undo**), leaves the challan form and the GST payable balance, and is listed under the "Skipped" filter. An invoice that a challan already pays cannot be skipped. Stored in `gst_invoice_skips`; `POST /group-tax/gst-skip`.

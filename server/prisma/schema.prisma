@@ -11330,6 +11330,20 @@ model TdsProfitMark {
   @@map("tds_profit_marks")
 }
 
+// Group Dashboard > GST & TDS: a sales invoice skipped from GST challan tracking (settled outside the app). It leaves the challan list and the
+// GST payable balance until the skip is undone. Marking and un-marking is one row.
+model GstInvoiceSkip {
+  id           String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  org_group_id String   @db.Uuid
+  source_type  String // client_invoice | group_invoice
+  source_id    String   @db.Uuid
+  created_by   String?  @db.Uuid
+  created_at   DateTime @default(now())
+
+  @@unique([org_group_id, source_type, source_id])
+  @@map("gst_invoice_skips")
+}
+
 // Group Expenses > Balance match: what the group balance was made of, saved once for every month (month-on-month changes).
 model GroupBalanceSnapshot {
   id             String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid

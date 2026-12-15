@@ -25,6 +25,7 @@ const monthsAgo = (n) => {
   return d.toISOString().slice(0, 7);
 };
 const salaries = (n) => `${n ?? '…'} ${n === 1 ? 'salary' : 'salaries'}`;
+const withTds = (tds) => (tds > 0 ? ` · includes TDS ${inr(tds)}` : '');
 const today = () => new Date().toISOString().slice(0, 10);
 
 function PaymentForm({ row, saving, onSubmit, onCancel }) {
@@ -50,7 +51,8 @@ function PaymentForm({ row, saving, onSubmit, onCancel }) {
       }}
       className="space-y-3"
     >
-      <p className="text-sm text-tertiary-600"><span className="font-medium text-tertiary-900">{row.employee}</span> · {monthLabel(row.month)} · payable {inr(row.payable)}</p>
+      <p className="text-sm text-tertiary-600"><span className="font-medium text-tertiary-900">{row.employee}</span> · {monthLabel(row.month)} · net payable {inr(row.payable)}</p>
+      {row.tds > 0 && <p className="rounded-xl bg-tertiary-50 px-3 py-2 text-xs text-tertiary-600" data-testid="salary-tds-note">TDS {inr(row.tds)} is tracked with this salary, so the total is {inr(row.total)}. Enter below only the amount paid to the employee.</p>}
       <div className="flex gap-4 text-sm">
         <label className="inline-flex items-center gap-2"><input type="radio" name="pay-status" checked={paid} onChange={() => setV((c) => ({ ...c, status: 'paid' }))} /> Paid</label>
         <label className="inline-flex items-center gap-2"><input type="radio" name="pay-status" checked={!paid} onChange={() => setV((c) => ({ ...c, status: 'not_paid' }))} /> Not paid</label>
@@ -58,7 +60,7 @@ function PaymentForm({ row, saving, onSubmit, onCancel }) {
       {paid ? (
         <div className="grid gap-3 sm:grid-cols-2">
           <label className={labelCls}>Paid on<input type="date" required max={today()} className={inputCls} value={v.paid_on} onChange={set('paid_on')} /></label>
-          <label className={labelCls}>Amount paid<input type="number" required min="0" step="0.01" className={inputCls} value={v.amount_paid} onChange={set('amount_paid')} /></label>
+          <label className={labelCls}>{row.tds > 0 ? 'Amount paid to employee' : 'Amount paid'}<input type="number" required min="0" step="0.01" className={inputCls} value={v.amount_paid} onChange={set('amount_paid')} /></label>
           <label className={labelCls}>Payment mode
             <select className={inputCls} value={v.payment_mode} onChange={set('payment_mode')}>{MODES.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
           </label>
@@ -133,10 +135,21 @@ export default function SalaryPaymentsTab({ filters }) {
   const columns = [
     { key: 'month', header: 'Month', render: (r) => <span className="whitespace-nowrap font-medium">{monthLabel(r.month)}</span> },
     { key: 'employee', header: 'Employee', render: (r) => <span><span className="font-medium text-tertiary-900">{r.employee}</span><span className="block text-xs text-tertiary-500">{[r.employee_code, r.department].filter(Boolean).join(' · ')}</span></span> },
-    { key: 'payable', header: 'Salary payable', render: (r) => <span className="tabular-nums">{inr(r.payable)}</span> },
+    { key: 'payable', header: 'Net payable', render: (r) => <span className="tabular-nums">{inr(r.payable)}</span> },
+    { key: 'tds', header: 'TDS', render: (r) => (r.tds > 0 ? <span className="tabular-nums">{inr(r.tds)}</span> : '—') },
+    { key: 'total', header: 'Salary amount', render: (r) => <span className="font-medium tabular-nums">{inr(r.total)}</span> },
     { key: 'status', header: 'Status', render: (r) => <span className="whitespace-nowrap"><Pill tone={r.status === 'paid' ? 'green' : 'amber'}>{r.status === 'paid' ? 'Paid' : 'Not paid'}</Pill></span> },
     { key: 'paid_on', header: 'Paid on', render: (r) => <span className="whitespace-nowrap">{r.payment?.paid_on || '—'}</span> },
-    { key: 'amount', header: 'Amount paid', render: (r) => (r.payment ? <span className="tabular-nums">{inr(r.payment.amount_paid)}</span> : '—') },
+    {
+      key: 'amount',
+      header: 'Amount paid',
+      render: (r) => (r.payment ? (
+        <span className="whitespace-nowrap tabular-nums" data-testid="salary-amount-paid">
+          {inr(r.payment.amount_paid + r.tds)}
+          {r.tds > 0 && <span className="block text-xs text-tertiary-500">{inr(r.payment.amount_paid)} paid + {inr(r.tds)} TDS</span>}
+        </span>
+      ) : '—'),
+    },
     { key: 'mode', header: 'Mode', render: (r) => (r.payment?.payment_mode ? MODE_LABEL[r.payment.payment_mode] : '—') },
     { key: 'txn', header: 'Transaction ID', render: (r) => (r.payment?.transaction_id ? <span title={r.payment.bank_name || undefined}>{r.payment.transaction_id}</span> : '—') },
     { key: 'actions', header: '', render: (r) => <button type="button" className="btn-ghost inline-flex items-center gap-1 whitespace-nowrap text-xs" onClick={() => setEdit(r)}><Pencil className="h-3.5 w-3.5" />{r.status === 'paid' ? 'Edit' : 'Mark paid'}</button> },
@@ -157,9 +170,9 @@ export default function SalaryPaymentsTab({ filters }) {
       </div>
 
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-        <KpiCard label="Salary payable" value={inr(t?.payable)} hint={`${salaries(t?.salaries)} in the selected months`} icon={Banknote} theme="blue" />
-        <KpiCard label="Paid" value={inr(t?.paid_amount)} hint={`${salaries(t?.paid_count)} paid`} icon={CheckCircle2} theme="green" />
-        <KpiCard label="Not paid" value={inr(t?.not_paid_amount)} hint={`${salaries(t?.not_paid_count)} pending`} icon={Clock3} theme="orange" />
+        <KpiCard label="Salary payable" value={inr(t?.payable)} hint={`${salaries(t?.salaries)} in the selected months${withTds(t?.tds)}`} icon={Banknote} theme="blue" />
+        <KpiCard label="Paid" value={inr(t?.paid_amount)} hint={`${salaries(t?.paid_count)} paid${withTds(t?.paid_tds)}`} icon={CheckCircle2} theme="green" />
+        <KpiCard label="Not paid" value={inr(t?.not_paid_amount)} hint={`${salaries(t?.not_paid_count)} pending${withTds(t?.not_paid_tds)}`} icon={Clock3} theme="orange" />
       </div>
 
       {data?.by_month?.length > 1 && (
@@ -185,7 +198,7 @@ export default function SalaryPaymentsTab({ filters }) {
       <div className={loading && data ? 'opacity-60' : ''} aria-busy={loading}>
         <DataTable columns={columns} rows={data?.rows || []} loading={loading && !data} emptyLabel="No salaries match these filters" />
       </div>
-      <p className="text-xs text-tertiary-500">Salary payable is the final payable salary of the month (locked figures where the salary is locked). Employees without a salary structure are not listed.</p>
+      <p className="text-xs text-tertiary-500">Salary amount is the net salary payable to the employee plus the TDS deducted for the month (locked figures where the salary is locked). TDS comes from the TDS salary adjustment of that month. Employees without a salary structure are not listed.</p>
 
       <Modal open={Boolean(edit)} onClose={() => setEdit(null)} title={edit?.status === 'paid' ? 'Edit payment details' : 'Mark salary paid'}>
         {edit && <PaymentForm key={edit.id} row={edit} saving={saving} onSubmit={save} onCancel={() => setEdit(null)} />}
