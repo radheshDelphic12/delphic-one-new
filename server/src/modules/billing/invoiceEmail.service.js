@@ -142,7 +142,7 @@ async function preview(orgId, user, invoiceId, mode = 'invoice') {
 }
 
 /** Queues ONE email to every recipient (CC on it) with the invoice PDF attached; a draft is marked sent in the same step when asked to. */
-async function send(orgId, user, invoiceId, { mode = 'invoice', to, cc, subject, message, signature, salutation, cc_me, mark_sent, next_followup_date, save_default }) {
+async function send(orgId, user, invoiceId, { mode = 'invoice', to, cc, subject, message, signature, salutation, mark_sent, next_followup_date, save_default }) {
   const got = await load(orgId, invoiceId, mode);
   if (got.error) return got;
   const invoice = got.invoice;
@@ -155,7 +155,7 @@ async function send(orgId, user, invoiceId, { mode = 'invoice', to, cc, subject,
   const recipients = toClean.people;
   if (!recipients.length) return { error: 'no_recipients' };
   if (recipients.length > MAX_RECIPIENTS) return { error: 'too_many_recipients', max: MAX_RECIPIENTS };
-  const ccClean = cleanRecipients([...(cc || []), ...(cc_me && user.email ? [user.email] : [])], nameOf);
+  const ccClean = cleanRecipients([...(cc || []), ...(user.email ? [user.email] : [])], nameOf);
   if (ccClean.error) return ccClean;
   const toSet = new Set(recipients.map((r) => r.email));
   const ccPeople = ccClean.people.filter((p) => !toSet.has(p.email));
@@ -315,7 +315,7 @@ async function sendMany(orgId, user, { ids, format = 'separate', to, cc, subject
   const recipients = toClean.people;
   if (!recipients.length) return { error: 'no_recipients' };
   if (recipients.length > MAX_RECIPIENTS) return { error: 'too_many_recipients', max: MAX_RECIPIENTS };
-  const ccClean = cleanRecipients(cc || [], nameOf);
+  const ccClean = cleanRecipients([...(cc || []), ...(user.email ? [user.email] : [])], nameOf);
   if (ccClean.error) return ccClean;
   const ccPeople = ccClean.people.filter((p) => !recipients.some((r) => r.email === p.email));
   if (ccPeople.length > MAX_CC) return { error: 'too_many_cc', max: MAX_CC };

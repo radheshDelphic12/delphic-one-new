@@ -203,9 +203,17 @@ export default function AiInterviewPage() {
   const needScreen = Boolean(view?.require_screen_share);
   const speakingRef = useRef(false);
   useEffect(() => { speakingRef.current = listening; }, [listening]);
+  // a notice shown the moment a problem is seen, before it counts as a warning (the candidate can correct it at once)
+  const proctorNotice = useCallback((type) => {
+    const text = `${PROCTOR_TEXT[type]} (This is a reminder; if it goes on it counts as a warning.)`;
+    setWarning(text);
+    setTimeout(() => setWarning((w) => (w === text ? '' : w)), 8000); // the reminder goes away by itself; a counted warning stays
+  }, []);
   const proctorWarn = useCallback(async (type) => {
     const res = await report(type);
-    if (!res || res.ended) return;
+    if (res?.ended) return;
+    // the warning is always shown, even when the server could not be reached to count it: it is still recorded when it can
+    if (!res) { setWarning(`${PROCTOR_TEXT[type]} This is recorded and the team will review the recording.`); return; }
     const max = res.max_proctor_warnings;
     const n = res.proctor_warnings;
     setWarning(max > 0 ? `${PROCTOR_TEXT[type]} Warning ${Math.min(n, max)} of ${max}${n >= max ? ' - this is the final warning: the next one ends the interview' : ''}.` : `${PROCTOR_TEXT[type]} Warning ${n}. This is recorded and the team will review the recording.`);
@@ -330,10 +338,10 @@ export default function AiInterviewPage() {
     let face = null;
     let cancelled = false;
     const paused = () => document.hidden || (needScreen && !screenRef.current?.getVideoTracks().some((t) => t.readyState === 'live'));
-    createFaceMonitor({ stream: streamRef.current, onEvent: proctorWarn, isPaused: paused }).then((m) => { if (cancelled) m?.stop(); else { face = m; if (!m) report('monitor_unavailable'); } }); // no monitor: the team is told the face watching was off
+    createFaceMonitor({ stream: streamRef.current, onEvent: proctorWarn, onNotice: proctorNotice, isPaused: paused }).then((m) => { if (cancelled) m?.stop(); else { face = m; if (!m) report('monitor_unavailable'); } }); // no monitor: the team is told the face watching was off
     const noise = createNoiseMonitor({ stream: streamRef.current, onEvent: proctorWarn, isCandidateSpeaking: () => speakingRef.current || busyRef.current, isPaused: paused });
     return () => { cancelled = true; face?.stop(); noise?.stop(); };
-  }, [active, proctoring, cameraReady, needScreen, proctorWarn, report]);
+  }, [active, proctoring, cameraReady, needScreen, proctorWarn, proctorNotice, report]);
   // an interview reopened without recording still needs the camera for the watching
   useEffect(() => {
     if (view?.status !== 'started' || !view.proctoring || view.recording_on || streamRef.current) return;

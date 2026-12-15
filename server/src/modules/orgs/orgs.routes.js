@@ -222,6 +222,31 @@ router.post(
 );
 
 // Edit a location; is_default: true makes it THE default (the flag moves).
+// Settings > Company: our team addresses that are always copied (CC) on emails sent to clients, vendors and candidates.
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+router.get(
+  '/current/email-cc',
+  requireOrgMembership,
+  authorize('admin'),
+  asyncHandler(async (req, res) => ok(res, { emails: (await prisma.org.findUnique({ where: { id: req.user.org_id }, select: { email_team_cc: true } })).email_team_cc }))
+);
+router.put(
+  '/current/email-cc',
+  requireOrgMembership,
+  authorize('admin'),
+  asyncHandler(async (req, res) => {
+    const raw = Array.isArray(req.body?.emails) ? req.body.emails : null;
+    if (!raw) return fail(res, 422, 'Send the list of email addresses');
+    const emails = [...new Set(raw.map((e) => String(e || '').trim().toLowerCase()).filter(Boolean))];
+    const bad = emails.find((e) => !EMAIL_RE.test(e));
+    if (bad) return fail(res, 422, `"${bad}" is not a valid email address`);
+    if (emails.length > 15) return fail(res, 422, 'At most 15 addresses');
+    await prisma.org.update({ where: { id: req.user.org_id }, data: { email_team_cc: emails } });
+    await prisma.auditLog.create({ data: { org_id: req.user.org_id, actor_id: req.user.id, action: 'email_team_cc_set', entity_type: 'org', entity_id: req.user.org_id, reason: 'Settings > Company', snapshot: { emails } } });
+    return ok(res, { emails });
+  })
+);
+
 // Settings > Company: the open workspace's logo (shown in the sidebar, the workspace menu and letters). Its Admin (and a Super Admin, who is
 // Admin of every group company) sets it: a PNG / JPEG / WebP image of up to ~65 KB, sent as a data URL; null removes it.
 const LOGO_RE = /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/;

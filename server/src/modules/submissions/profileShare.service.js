@@ -197,7 +197,7 @@ async function attachmentFile(orgId, user, submissionId, { document_id } = {}) {
 }
 
 /** Validates the resume again, then queues ONE email to everyone with the resume attached (a copy: the outbox deletes its file once sent). */
-async function send(orgId, user, submissionId, { to, cc, subject, message, signature, salutation, cc_me, attach_document_id }) {
+async function send(orgId, user, submissionId, { to, cc, subject, message, signature, salutation, attach_document_id }) {
   const sub = await loadSubmission(orgId, submissionId);
   if (!sub) return { error: 'not_found' };
   if (!mayShare(user, sub)) return { error: 'not_yours' };
@@ -217,7 +217,7 @@ async function send(orgId, user, submissionId, { to, cc, subject, message, signa
   if (!recipients.length) return { error: 'no_recipients' };
   if (recipients.length > MAX_RECIPIENTS) return { error: 'too_many_recipients', max: MAX_RECIPIENTS };
   // CC: whoever was picked, plus the sender when asked (older callers); an address already in To is not repeated
-  const ccClean = cleanRecipients([...(cc || []), ...(cc_me && user.email ? [user.email] : [])], nameOf);
+  const ccClean = cleanRecipients([...(cc || []), ...(user.email ? [user.email] : [])], nameOf);
   if (ccClean.error) return ccClean;
   const toSet = new Set(recipients.map((r) => r.email));
   const ccPeople = ccClean.people.filter((p) => !toSet.has(p.email));

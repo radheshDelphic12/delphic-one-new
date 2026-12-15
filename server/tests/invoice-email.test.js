@@ -140,6 +140,25 @@ describe('Email invoice to the customer', () => {
     expect(log.snapshot).toMatchObject({ marked_sent: false, mark_error: 'mark_sent_failed' });
   });
 
+  test('our team list is always in CC, even when the sender unticks everyone; internal mails are left alone', async () => {
+    const team = await authed(request(app).put('/api/v1/orgs/current/email-cc'), ctx.adminToken).send({ emails: ['Founder@Delphic.test', 'accounts@delphic.test', 'founder@delphic.test'] });
+    expect(team.status).toBe(200);
+    expect(team.body.data.emails).toEqual(['founder@delphic.test', 'accounts@delphic.test']);
+    expect((await authed(request(app).put('/api/v1/orgs/current/email-cc'), ctx.adminToken).send({ emails: ['not-an-address'] })).status).toBe(422);
+    expect((await authed(request(app).put('/api/v1/orgs/current/email-cc'), ctx.empToken).send({ emails: [] })).status).toBe(403);
+
+    expect((await post({ to: ['meera@miicare.test'], mark_sent: false })).status).toBe(200);
+    const row = await prisma.emailOutbox.findFirst({ where: { kind: 'invoice_email' } });
+    expect(row.cc_email.split(', ').sort()).toEqual(['accounts@delphic.test', ctx.adminUser.email, 'founder@delphic.test'].sort());
+    // a team member who is also a recipient is not copied twice
+    await prisma.emailOutbox.deleteMany({});
+    await post({ to: ['meera@miicare.test', 'accounts@delphic.test'], mark_sent: false });
+    expect((await prisma.emailOutbox.findFirst({ where: { kind: 'invoice_email' } })).cc_email.split(', ')).not.toContain('accounts@delphic.test');
+    // a mail to our own staff does not get the team list
+    await outbox.enqueue(prisma, { orgId: ctx.org.id, kind: 'leave_applied', to: { email: 'hr@delphic.test' }, subject: 'Leave', text: 'x' });
+    expect((await prisma.emailOutbox.findFirst({ where: { kind: 'leave_applied' } })).cc_email).toBeNull();
+  });
+
   test('the preview keeps our side in CC: the sender and the customer account owner', async () => {
     const d = (await get()).body.data;
     expect(d.cc_suggestions).toEqual([{ email: ctx.adminUser.email, name: 'Finance Admin', role: 'You' }]); // the admin owns the account too: listed once
@@ -163,9 +182,9 @@ describe('Email invoice to the customer', () => {
     expect(res.status).toBe(200);
     expect(res.body.data).toMatchObject({ queued: 1, followup_logged: true });
     const row = await prisma.emailOutbox.findFirst({ where: { kind: 'invoice_reminder' } });
-    expect(row).toMatchObject({ to_email: 'meera@miicare.test, raj@miicare.test', cc_email: 'ca@outside.test', attachment_name: 'MII-2026-08.pdf' });
+    expect(row).toMatchObject({ to_email: 'meera@miicare.test, raj@miicare.test', cc_email: `ca@outside.test, ${ctx.adminUser.email}`, attachment_name: 'MII-2026-08.pdf' }); // the sender is always in CC
     const fu = await prisma.invoiceFollowup.findFirst({ where: { invoice_id: invoice.id } });
-    expect(fu.note).toBe('Payment reminder emailed to meera@miicare.test, raj@miicare.test (cc ca@outside.test)');
+    expect(fu.note).toBe(`Payment reminder emailed to meera@miicare.test, raj@miicare.test (cc ca@outside.test, ${ctx.adminUser.email})`);
     // the next follow-up date is kept unless a new one is chosen
     expect((await prisma.clientInvoice.findUnique({ where: { id: invoice.id } })).next_followup_date.toISOString().slice(0, 10)).toBe('2026-12-20');
     await remind({ to: ['meera@miicare.test'], next_followup_date: '2026-12-27' });

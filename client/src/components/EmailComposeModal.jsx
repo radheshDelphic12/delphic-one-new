@@ -63,7 +63,7 @@ export default function EmailComposeModal({ open, onClose, title, previewUrl, se
         const defaults = (d.default_to || []).filter((e) => (d.contacts || []).some((c) => c.email === e));
         setToPicked(defaults.length ? defaults : d.contacts?.length ? [d.contacts[0].email] : []);
         setCcPicked([]);
-        setCcInternal((d.cc_suggestions || []).map((p) => p.email));
+        setCcInternal((d.cc_suggestions || []).map((p) => p.email)); // always sent: the server adds them too
         // an invoice that is still a draft offers to be marked sent in the same step (on by default)
         setExtra(d.mark_sent_offered !== undefined ? { ...(initialExtra || {}), mark_sent: Boolean(d.mark_sent_offered) } : (initialExtra || {}));
       })
@@ -89,7 +89,7 @@ export default function EmailComposeModal({ open, onClose, title, previewUrl, se
   const toggle = (setter) => (email) => setter((list) => (list.includes(email) ? list.filter((e) => e !== email) : [...list, email]));
   const toggleTo = toggle(setToPicked);
   const toggleCc = toggle(setCcPicked);
-  const toggleInternal = toggle(setCcInternal);
+ 
   function addDraft() {
     const email = draft.trim().toLowerCase();
     if (!EMAIL.test(email)) { pushError('Type a valid email address', 'Not valid'); return; }
@@ -172,12 +172,12 @@ export default function EmailComposeModal({ open, onClose, title, previewUrl, se
 
           {data.cc_suggestions?.length > 0 && (
             <div>
-              <p className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-tertiary-500">Kept in CC (our side)</p>
+              <p className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-tertiary-500">Always in CC (our side)</p>
               <ul className="space-y-1">
                 {data.cc_suggestions.map((p) => (
                   <li key={p.email}>
                     <label className="flex cursor-pointer items-center gap-2.5 rounded-lg border border-tertiary-100 px-3 py-2 hover:bg-tertiary-50/60">
-                      <input type="checkbox" checked={ccInternal.includes(p.email)} onChange={() => toggleInternal(p.email)} data-testid="cc-internal" />
+                      <input type="checkbox" checked disabled readOnly title="Our team is always kept in the loop" data-testid="cc-internal" />
                       <span className="min-w-0 flex-1"><span className="font-medium text-tertiary-900">{p.name || p.email}</span>{p.name && <span className="ml-2 text-xs text-tertiary-500">{p.email}</span>}</span>
                       <span className="shrink-0 rounded-full bg-tertiary-100 px-2 py-0.5 text-[11px] text-tertiary-600">{p.role}</span>
                     </label>

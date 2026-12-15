@@ -45,12 +45,28 @@ function defaultHtml({ subject, text, kind }) {
 // one mail thread; an address in To is not repeated in Cc.
 const people = (v) => (Array.isArray(v) ? v : v ? [v] : []).filter((p) => p?.email);
 
+// Mails that go outside the company (to a client, vendor or candidate). Our team list (Settings > Company) is always in CC on these, whoever
+// sends them and whatever the sender ticked: the team stays in the loop.
+const EXTERNAL_KINDS = new Set(['invoice_email', 'invoice_reminder', 'profile_shared', 'vendor_requirements', 'timesheet_email', 'letter_signed', 'fnf_documents', 'vendor_invoice', 'vendor_payment', 'candidate_feedback']);
+
+async function teamCc(client, orgId, kind) {
+  if (!orgId || !EXTERNAL_KINDS.has(kind)) return [];
+  const org = await client.org.findUnique({ where: { id: orgId }, select: { email_team_cc: true } }).catch(() => null);
+  return (org?.email_team_cc || []).map((email) => ({ email }));
+}
+
 async function enqueue(client, { orgId = null, kind, to, cc, subject, text, html, ics, attachment, attachments }) {
   try {
     const toList = people(to);
     if (!toList.length) return null;
     const toSet = new Set(toList.map((p) => p.email.toLowerCase()));
-    const ccList = people(cc).filter((p) => !toSet.has(p.email.toLowerCase()));
+    const seen = new Set();
+    const ccList = [...people(cc), ...(await teamCc(client, orgId, kind))].filter((p) => {
+      const e = p.email.toLowerCase();
+      if (toSet.has(e) || seen.has(e)) return false;
+      seen.add(e);
+      return true;
+    });
     return await client.emailOutbox.create({
       data: {
         org_id: orgId,

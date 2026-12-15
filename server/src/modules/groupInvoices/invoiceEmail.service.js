@@ -113,7 +113,7 @@ async function send(groupIds, user, id, { to, cc, subject, message, signature, s
   const recipients = toClean.people;
   if (!recipients.length) return { error: 'no_recipients' };
   if (recipients.length > MAX_RECIPIENTS) return { error: 'too_many_recipients' };
-  const ccClean = cleanRecipients(cc || [], nameOf);
+  const ccClean = cleanRecipients([...(cc || []), ...(user.email ? [user.email] : [])], nameOf);
   if (ccClean.error) return ccClean;
   const ccPeople = ccClean.people.filter((p) => !recipients.some((r) => r.email === p.email));
   if (ccPeople.length > MAX_CC) return { error: 'too_many_cc' };
@@ -211,7 +211,7 @@ async function sendMany(groupIds, user, { ids, format = 'separate', to, cc, subj
   const recipients = toClean.people;
   if (!recipients.length) return { error: 'no_recipients' };
   if (recipients.length > MAX_RECIPIENTS) return { error: 'too_many_recipients' };
-  const ccClean = cleanRecipients(cc || [], nameOf);
+  const ccClean = cleanRecipients([...(cc || []), ...(user.email ? [user.email] : [])], nameOf);
   if (ccClean.error) return ccClean;
   const ccPeople = ccClean.people.filter((p) => !recipients.some((r) => r.email === p.email));
   if (ccPeople.length > MAX_CC) return { error: 'too_many_cc' };

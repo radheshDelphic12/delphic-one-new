@@ -17,11 +17,15 @@ export const PROCTOR_TEXT = {
 const FACE = {
   tickMs: 400,
   settleMs: 4000, // nothing is judged in the first seconds after the camera starts
-  holdMs: { no_face: 4000, multiple_faces: 3000, eyes_away: 3000, looking_down: 4000 },
-  cooldownMs: 15000, // one episode is one warning; a problem that goes on gives the next warning only after this long
-  gazeSide: 0.45, // average eye-look score to the side (0..1)
-  gazeDown: 0.5, // average eye-look-down score (a webcam above the screen makes normal reading look slightly down)
-  yawDeg: 25, // head turned this far to a side
+  holdMs: { no_face: 3000, multiple_faces: 2500, eyes_away: 2000, looking_down: 3000 },
+  // the candidate is told at once (a notice that is not counted), the warning that counts follows if it goes on
+  noticeMs: { no_face: 1200, multiple_faces: 1000, eyes_away: 1000, looking_down: 1500 },
+  cooldownMs: 10000, // one episode is one warning; a problem that goes on gives the next warning only after this long
+  gazeSide: 0.3, // average eye-look score to the side (0..1): a look at a second screen or a phone beside the camera
+  gazeDown: 0.4, // average eye-look-down score (a webcam above the screen makes normal reading look slightly down)
+  yawDeg: 18, // head turned this far to a side
+  pitchDeg: 22, // head tilted this far up or down (a phone or notes in the lap)
+  graceMs: 700, // a blink or one bad frame does not restart the clock
 };
 
 const avg = (...n) => n.reduce((a, b) => a + b, 0) / n.length;
@@ -33,11 +37,18 @@ function yawOf(matrix) {
   return Math.abs((Math.atan2(m[8], m[10]) * 180) / Math.PI);
 }
 
+/** Head tilt up or down (degrees, sign ignored) from the same matrix. */
+function pitchOf(matrix) {
+  if (!matrix?.data || matrix.data.length < 16) return 0;
+  const m = matrix.data;
+  return Math.abs((Math.atan2(-m[9], Math.hypot(m[8], m[10])) * 180) / Math.PI);
+}
+
 /**
  * Watches the camera. `onEvent(type)` is called once per episode. Resolves to { stop() } or null when the model could not be loaded (the
  * interview then carries on without face watching, and the recording still shows the candidate).
  */
-export async function createFaceMonitor({ stream, onEvent, isPaused = () => false }) {
+export async function createFaceMonitor({ stream, onEvent, onNotice = () => {}, isPaused = () => false }) {
   const videoTrack = stream?.getVideoTracks?.()[0];
   if (!videoTrack) return null;
   let landmarker = null;
@@ -61,19 +72,28 @@ export async function createFaceMonitor({ stream, onEvent, isPaused = () => fals
   const startedAt = Date.now();
   const since = {}; // type -> when the condition began
   const lastFired = {}; // type -> when it last gave a warning
+  const lastSeen = {}; // type -> when the condition was last true
+  const noticed = {}; // type -> the notice for this episode was already shown
   const track = (type, on, now) => {
-    if (!on) { since[type] = null; return; }
+    if (!on) {
+      // a short gap (a blink, one missed frame) does not end the episode
+      if (since[type] && now - (lastSeen[type] || 0) > FACE.graceMs) { since[type] = null; noticed[type] = false; }
+      return;
+    }
+    lastSeen[type] = now;
     since[type] = since[type] || now;
+    if (!noticed[type] && now - since[type] >= FACE.noticeMs[type]) { noticed[type] = true; onNotice(type); }
     if (now - since[type] >= FACE.holdMs[type] && now - (lastFired[type] || 0) >= FACE.cooldownMs) {
       lastFired[type] = now;
       since[type] = null;
+      noticed[type] = false;
       onEvent(type);
     }
   };
 
   const timer = setInterval(() => {
     const now = Date.now();
-    if (isPaused() || video.readyState < 2 || videoTrack.readyState !== 'live') { Object.keys(since).forEach((k) => { since[k] = null; }); return; }
+    if (isPaused() || video.readyState < 2 || videoTrack.readyState !== 'live') { Object.keys(since).forEach((k) => { since[k] = null; noticed[k] = false; }); return; }
     if (now - startedAt < FACE.settleMs) return;
     let result;
     try { result = landmarker.detectForVideo(video, performance.now()); } catch { return; }
@@ -85,7 +105,8 @@ export async function createFaceMonitor({ stream, onEvent, isPaused = () => fals
       const right = avg(scores.eyeLookInLeft || 0, scores.eyeLookOutRight || 0);
       const left = avg(scores.eyeLookOutLeft || 0, scores.eyeLookInRight || 0);
       const down = avg(scores.eyeLookDownLeft || 0, scores.eyeLookDownRight || 0);
-      const away = Math.max(left, right) > FACE.gazeSide || yawOf(result.facialTransformationMatrixes?.[0]) > FACE.yawDeg;
+      const matrix = result.facialTransformationMatrixes?.[0];
+      const away = Math.max(left, right) > FACE.gazeSide || yawOf(matrix) > FACE.yawDeg || pitchOf(matrix) > FACE.pitchDeg;
       track('eyes_away', away, now);
       track('looking_down', down > FACE.gazeDown && !away, now);
     } else {

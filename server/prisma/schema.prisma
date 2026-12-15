@@ -2270,6 +2270,8 @@ model Org {
   name                         String
   slug                         String    @unique
   logo_url                     String?
+  // Our own team addresses copied (CC) on every email to a client, vendor or candidate (Settings > Company).
+  email_team_cc                String[]  @default([])
   timezone                     String    @default("Asia/Kolkata")
   default_currency             Currency  @default(INR)
   status                       OrgStatus @default(active)

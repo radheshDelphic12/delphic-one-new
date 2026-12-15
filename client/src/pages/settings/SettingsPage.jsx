@@ -20,6 +20,7 @@ import ReportingSection from '../../components/ReportingSection.jsx';
 import ResignationCard from '../../components/resignation/ResignationCard.jsx';
 import ResignationsTab from './ResignationsTab.jsx';
 import CompanyLogoTab from './CompanyLogoTab.jsx';
+import EmailTeamCcCard from './EmailTeamCcCard.jsx';
 import SectionTabs from '../../components/ui/SectionTabs.jsx';
 
 const BASE_TABS = [
@@ -350,7 +351,7 @@ export default function SettingsPage() {
       {active === 'deleted' && canSeeDeleted && <div className="space-y-8"><DeletedRecordsPanel /><RecycleBinPanel /></div>}
       {active === 'roles' && canManageRoles && <RolesPermissionsPanel />}
       {active === 'permissions' && canManagePermissions && <PermissionsPanel />}
-      {active === 'company' && isAdminUser(user) && <CompanyLogoTab />}
+      {active === 'company' && isAdminUser(user) && <div className="space-y-6"><CompanyLogoTab /><EmailTeamCcCard /></div>}
     </div>
   );
 }

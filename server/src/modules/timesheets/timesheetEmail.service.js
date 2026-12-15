@@ -109,7 +109,7 @@ async function send(orgId, user, q, { to, cc, subject, message, signature, salut
   const recipients = toClean.people;
   if (!recipients.length) return { error: 'no_recipients' };
   if (recipients.length > MAX_RECIPIENTS) return { error: 'too_many_recipients', max: MAX_RECIPIENTS };
-  const ccClean = cleanRecipients(cc || [], nameOf);
+  const ccClean = cleanRecipients([...(cc || []), ...(user.email ? [user.email] : [])], nameOf);
   if (ccClean.error) return ccClean;
   const toSet = new Set(recipients.map((r) => r.email));
   const ccPeople = ccClean.people.filter((p) => !toSet.has(p.email));

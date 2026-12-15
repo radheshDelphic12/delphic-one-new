@@ -194,3 +194,17 @@ every download).
 - No copy of the pictures is stored: once the recording is deleted (retention days) a new download has none. Download the PDF before then to keep them.
 - Needs `ffmpeg` on the server (added to `Dockerfile` and `server/Dockerfile`; locally put it on the PATH or set `FFMPEG_PATH`). Without it the report is still made, without pictures.
 - The candidate consent text now says a few screenshots may be included in the report.
+
+## Watching the candidate: when the reminder and the warning come (2026-12-15)
+
+Face watching (client/src/lib/aiProctor.js) was too forgiving: candidates could look at a second screen or a phone and get no message. Now:
+
+| Problem | Reminder shown after | Counted as a warning after |
+|---|---|---|
+| Eyes or head turned away (eyes to the side 0.30, head turned 18 degrees, head tilted 22 degrees) | 1 s | 2 s |
+| Looking down for long (eyes down 0.40) | 1.5 s | 3 s |
+| No face | 1.2 s | 3 s |
+| A second person | 1 s | 2.5 s |
+
+The reminder is not counted: it shows at once so the candidate can correct it, and goes away by itself after 8 s. A blink or one missed frame (under 0.7 s) does not restart the clock.
+The warning is always shown, even when the server could not be reached to count it. A warning is one per episode, then at least 10 s before the next.
