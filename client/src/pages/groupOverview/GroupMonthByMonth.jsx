@@ -11,6 +11,8 @@ const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', '
 const monthLabel = (m) => `${MONTHS[Number(m.slice(5, 7)) - 1]} ${m.slice(2, 4)}`;
 const STATUS_FILL = { over: '#c8473e', near: '#d49a2c', ok: '#1f6f50', none: '#9aa8a0' };
 const STATUS_TEXT = { over: 'bg-danger-50 font-semibold text-danger-700', near: 'bg-amber-50 text-amber-800', ok: 'text-tertiary-800', none: 'text-tertiary-400' };
+// The actual share of the cap's base (revenue or profit) the group expenses took: shown for every month and the whole period, with or without a cap.
+const sharePct = (spent, base) => (base > 0 ? Math.round((spent / base) * 1000) / 10 : null);
 const pctText = (p) => (p == null ? '-' : `${p > 0 ? '+' : ''}${p}%`);
 
 function Change({ pct }) {
@@ -45,6 +47,8 @@ export default function GroupMonthByMonth({ caps }) {
   const trend = months.map((m) => ({ name: monthLabel(m.month), Revenue: m.revenue, 'Profit before expenses': m.profit_before, 'Profit after expenses': m.profit_after }));
   const use = months.map((m) => ({ name: monthLabel(m.month), used: m.overall?.used_pct ?? null, shown: Math.min(m.overall?.used_pct ?? 0, 250), status: m.overall?.status || 'none', spent: m.group_expenses, limit: m.overall?.limit_amount }));
   const single = months.length < 2;
+  const sum = (k) => Math.round(months.reduce((s, m) => s + (m[k] || 0), 0) * 100) / 100;
+  const total = { revenue: sum('revenue'), profit_before: sum('profit_before'), group_expenses: sum('group_expenses'), profit_after: sum('profit_after'), base: sum('base') };
   const anyCaps = overallOn || categories.length > 0;
 
   return (
@@ -147,6 +151,7 @@ export default function GroupMonthByMonth({ caps }) {
                 <th className="px-3 py-2.5 text-right font-semibold">Profit before expenses</th>
                 <th className="px-3 py-2.5 text-right font-semibold">Change</th>
                 <th className="px-3 py-2.5 text-right font-semibold">Group expenses</th>
+                <th className="px-3 py-2.5 text-right font-semibold" title={`Group expenses as a share of the month's ${basis}`}>Expenses % of {basis}</th>
                 {overallOn && <th className="px-3 py-2.5 text-right font-semibold">Cap used</th>}
                 <th className="px-4 py-2.5 text-right font-semibold">Profit after expenses</th>
               </tr>
@@ -160,11 +165,23 @@ export default function GroupMonthByMonth({ caps }) {
                   <td className={`px-3 py-2 text-right tabular-nums ${m.profit_before < 0 ? 'text-rose-700' : ''}`}>{money(m.profit_before)}</td>
                   <td className="px-3 py-2 text-right"><Change pct={m.profit_change_pct} /></td>
                   <td className="px-3 py-2 text-right tabular-nums">{money(m.group_expenses)}</td>
+                  <td className="px-3 py-2 text-right tabular-nums" data-testid="month-expense-pct">{sharePct(m.group_expenses, m.base) == null ? '-' : `${sharePct(m.group_expenses, m.base)}%`}</td>
                   {overallOn && <td className={`px-3 py-2 text-right tabular-nums ${m.overall?.status === 'over' ? 'font-semibold text-danger-700' : ''}`}>{m.overall?.used_pct == null ? '-' : `${m.overall.used_pct}%`}</td>}
                   <td className={`px-4 py-2 text-right font-semibold tabular-nums ${m.profit_after < 0 ? 'text-rose-700' : 'text-tertiary-900'}`}>{money(m.profit_after)}</td>
                 </tr>
               ))}
             </tbody>
+            <tfoot className="border-t-2 border-tertiary-200 bg-tertiary-50 font-semibold" data-testid="month-total-row">
+              <tr>
+                <td className="px-4 py-2">All {months.length} {months.length === 1 ? 'month' : 'months'}</td>
+                <td className="px-3 py-2 text-right tabular-nums">{money(total.revenue)}</td><td />
+                <td className="px-3 py-2 text-right tabular-nums">{money(total.profit_before)}</td><td />
+                <td className="px-3 py-2 text-right tabular-nums">{money(total.group_expenses)}</td>
+                <td className="px-3 py-2 text-right tabular-nums" data-testid="period-expense-pct">{sharePct(total.group_expenses, total.base) == null ? '-' : `${sharePct(total.group_expenses, total.base)}%`}</td>
+                {overallOn && <td className="px-3 py-2 text-right tabular-nums">{period.overall.used_pct == null ? '-' : `${period.overall.used_pct}%`}</td>}
+                <td className="px-4 py-2 text-right tabular-nums">{money(total.profit_after)}</td>
+              </tr>
+            </tfoot>
           </table>
         </div>
       </div>

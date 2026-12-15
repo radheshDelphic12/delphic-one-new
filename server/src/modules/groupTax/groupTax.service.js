@@ -901,12 +901,14 @@ async function vendorPayables(groupIds, { orgId, from, to }, toInr) {
     prisma.vendorPurchase.findMany({ where: { org_id: { in: orgIds }, status: 'active' } }),
   ]);
   const out = { billed: 0, gst: 0, gst_to_pay: 0, tds: 0, paid: 0, to_pay: 0, bills: 0, unpaid_bills: 0 };
+  const items = []; // what is still to pay, per vendor and month (project bills) or per purchase: the records behind to_pay
   // project invoices: grouped by company + vendor + month, because the payment is made per vendor per month
   const groups = new Map();
   for (const r of invoices) {
     if (!inRange(r.period_year, r.period_month)) continue;
     const k = `${r.org_id}|${r.vendor_account_id}|${r.period_year}-${r.period_month}|${r.currency}`;
-    const g = groups.get(k) || { currency: r.currency, payable: 0, paid: 0, count: 0, gst: 0 };
+    const g = groups.get(k) || { currency: r.currency, payable: 0, paid: 0, count: 0, gst: 0, org_id: r.org_id, vendor_id: r.vendor_account_id, period: `${MONTH_NAMES[r.period_month - 1]} ${r.period_year}`, numbers: [] };
+    if (r.invoice_number) g.numbers.push(r.invoice_number);
     g.gst += num(r.gst_amount);
     g.payable += num(r.amount) + num(r.gst_amount) + num(r.other_amount) - num(r.tds_amount) + num(r.adjustment_amount);
     g.count += 1;
@@ -928,6 +930,7 @@ async function vendorPayables(groupIds, { orgId, from, to }, toInr) {
     out.to_pay += toInr(pending, g.currency);
     // the part of what is still to pay that is GST (in proportion)
     if (g.payable > 0) out.gst_to_pay += toInr(g.gst * (pending / g.payable), g.currency);
+    if (pending > 0.005) items.push({ org_id: g.org_id, vendor_id: g.vendor_id, period: g.period, ref: g.numbers.join(', ') || null, kind: 'project_bills', currency: g.currency, payable: round2(g.payable), paid: round2(g.paid), pending: round2(pending), gst: g.payable > 0 ? round2(g.gst * (pending / g.payable)) : 0 });
   }
   for (const r of purchases) {
     if (!inRange(r.period_year, r.period_month)) continue;
@@ -942,8 +945,12 @@ async function vendorPayables(groupIds, { orgId, from, to }, toInr) {
     out.paid += toInr(Math.min(paid, Math.max(payable, 0)), r.currency);
     out.to_pay += toInr(pending, r.currency);
     if (payable > 0) out.gst_to_pay += toInr(num(r.gst_amount) * (pending / payable), r.currency);
+    if (pending > 0.005) items.push({ org_id: r.org_id, vendor_id: r.vendor_account_id, period: `${MONTH_NAMES[r.period_month - 1]} ${r.period_year}`, ref: r.bill_number || null, kind: 'purchase', currency: r.currency, payable: round2(payable), paid: round2(paid), pending: round2(pending), gst: payable > 0 ? round2(num(r.gst_amount) * (pending / payable)) : 0 });
   }
   for (const k of ['billed', 'gst', 'gst_to_pay', 'tds', 'paid', 'to_pay']) out[k] = round2(out[k]);
+  const names = new Map((await prisma.account.findMany({ where: { id: { in: [...new Set(items.map((i) => i.vendor_id).filter(Boolean))] } }, select: { id: true, name: true } })).map((a) => [a.id, a.name]));
+  const orgNames = new Map((await prisma.org.findMany({ where: { id: { in: orgIds } }, select: { id: true, name: true } })).map((o) => [o.id, o.name]));
+  out.items = items.map((i) => ({ ...i, vendor: names.get(i.vendor_id) || '', company: orgNames.get(i.org_id) || '' }));
   return out;
 }
 
@@ -978,7 +985,7 @@ async function receivables(groupIds, { orgId, currency, from, to, rates } = {}) 
   // company's finance set (Finance > exchange rates). A currency with no rate anywhere is listed but left out of the INR total.
   const custom = parseRates(rates);
   const saved = new Map();
-  for (const id of new Set(list.map((r) => r.org_id))) saved.set(id, await exchangeRates.inrRates(id));
+  for (const id of new Set([...list.map((r) => r.org_id), ...(await orgIdsOf(onIds, orgId)).ids])) saved.set(id, await exchangeRates.inrRates(id));
   const byCur = new Map();
   for (const r of list) {
     if (!(r.pending > 0)) continue;
@@ -1018,6 +1025,17 @@ async function receivables(groupIds, { orgId, currency, from, to, rates } = {}) 
     to_claim: sumInr(tdsTotals, (t) => t.outstanding),
     yet_to_deduct: sumInr(tdsTotals, (t) => t.yet_to_deduct),
   };
+  // wallets in every currency (a USD or AED wallet counts at the same rates; one with no rate is listed, not added)
+  // every active wallet: those under a bank account and those not mapped to one yet
+  const heldBy = {};
+  // a wallet named Receivable only mirrors the invoices still to collect: it is not money in hand (counting it would count the invoices twice)
+  for (const o of position.funds || []) for (const w of o.wallets.filter((x) => String(x.name).toLowerCase() !== 'receivable')) heldBy[w.currency] = (heldBy[w.currency] || 0) + (Number(w.balance) || 0);
+  const walletsByCurrency = Object.entries(heldBy).map(([cur, amount]) => {
+    const rate = rateOfCurrency(cur);
+    return { currency: cur, amount: round2(Number(amount) || 0), rate, amount_inr: rate === null ? 0 : round2((Number(amount) || 0) * rate) };
+  }).filter((w) => w.amount !== 0).sort((a, b) => (a.currency === 'INR' ? -1 : b.currency === 'INR' ? 1 : a.currency.localeCompare(b.currency)));
+  const rateTable = Object.fromEntries([...new Set([...list.map((r) => r.currency), ...walletsByCurrency.map((w) => w.currency)])].map((cur) => [cur, rateOfCurrency(cur)]));
+  const inHandAllInr = round2(walletsByCurrency.reduce((s, w) => s + w.amount_inr, 0));
   const gstBalance = { collected: round2(Number(gstView.totals?.collected || 0)), deposited: round2(Number(gstView.totals?.paid || 0) + Number(gstView.totals?.credits || 0)), to_deposit: round2(gstToDeposit) };
   // What we still owe vendors (after the TDS we withhold) comes off the overall balance, like the GST and TDS still to deposit.
   const vendors = await vendorPayables(onIds, { orgId, from: since, to: to || undefined }, toInrAll);
@@ -1037,6 +1055,9 @@ async function receivables(groupIds, { orgId, currency, from, to, rates } = {}) 
     funds: {
       currency: 'INR',
       in_hand: round2(inHand),
+      in_hand_all_inr: inHandAllInr, // wallets of every currency, foreign ones converted
+      in_hand_by_currency: walletsByCurrency,
+      rates: rateTable, // INR per 1 unit; null = no rate known
       to_collect: pendingInr, // INR invoices only
       to_collect_all_inr: allInr, // every currency, foreign ones converted
       to_collect_by_currency: toCollectByCurrency,

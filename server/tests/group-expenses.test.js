@@ -118,8 +118,26 @@ describe('monthly profit table and balance match (pure)', () => {
     const r = balance.systemParts({ wallets: 1000, clientPending: 600, clientGst: 100, vendorToPay: 300, vendorGst: 50, governmentGst: 70, vendorTds: 30, clientTds: 20 });
     // 1000 + (600-100) - (300-50) + 100 - 50 - 70 - 30 + 20
     expect(r.total).toBe(1220);
-    expect(r.parts.map((x) => x.key)).toEqual(['wallets', 'client_receivable', 'vendor_payable', 'client_gst_receivable', 'vendor_gst_payable', 'government_gst_payable', 'vendor_tds_payable', 'client_tds_receivable']);
+    expect(r.parts.map((x) => x.key)).toEqual(['wallets', 'client_receivable', 'vendor_payable', 'client_gst_receivable', 'vendor_gst_payable', 'government_gst_payable', 'vendor_tds_payable', 'salary_tds_payable', 'client_tds_receivable']);
     expect(r.parts.find((x) => x.key === 'client_receivable').amount).toBe(500);
+  });
+
+  test('salary TDS withheld and not yet deposited is a payable of the books, like the vendor TDS', () => {
+    const r = balance.systemParts({ wallets: 1000, clientPending: 0, clientGst: 0, vendorToPay: 0, vendorGst: 0, governmentGst: 0, vendorTds: 30, salaryTds: 200, clientTds: 0 });
+    expect(r.total).toBe(770);
+    expect(r.parts.find((x) => x.key === 'salary_tds_payable')).toMatchObject({ sign: -1, amount: 200 });
+  });
+
+  test('the opening date starts the balance mid-month: that month counts pro rata from the day, the 1st counts the whole month', () => {
+    const rows = [{ month: '2026-11', revenue: 3000, profit_before: 3000, group_expenses: 600, tds_profit: 0, profit_after: 2400 }, { month: '2026-12', revenue: 100, profit_before: 100, group_expenses: 0, tds_profit: 0, profit_after: 100 }];
+    // 16 Nov: 15 of 30 days left = half of November
+    const half = money.fromOpeningDate(rows, '2026-11-16');
+    expect(half[0]).toMatchObject({ month: '2026-11', profit_before: 1500, group_expenses: 300, profit_after: 1200, prorated: 50 });
+    expect(half[1]).toEqual(rows[1]);
+    expect(money.fromOpeningDate(rows, '2026-11-01')).toEqual(rows);
+    // earlier months are left out
+    expect(money.fromOpeningDate(rows, '2026-12-01').map((r) => r.month)).toEqual(['2026-12']);
+    expect(money.fromOpeningDate(rows, null)).toBe(rows);
   });
 
   test('reports balance month by month from the opening balance, and the match status', () => {
@@ -182,6 +200,11 @@ describe('group expenses API', () => {
     // settings + Group Finance carries the group money
     expect((await m('put', '/settings').send({ cap_pct: 10, daily_expense_limit: 500, opening_month: '2026-11', opening_balance: 50000 })).body.data).toMatchObject({ cap_pct: 10, opening_balance: 50000 });
     expect((await m('put', '/settings').send({ cap_pct: 140 })).status).toBe(422);
+    // the start is a date; an old client sending only a month means the 1st of it
+    expect((await m('get', '/settings')).body.data).toMatchObject({ opening_month: '2026-11', opening_date: '2026-11-01' });
+    expect((await m('put', '/settings').send({ opening_date: '2026-11-16' })).body.data).toMatchObject({ opening_month: '2026-11', opening_date: '2026-11-16' });
+    expect((await m('put', '/settings').send({ opening_date: 'soon' })).status).toBe(422);
+    expect((await m('put', '/settings').send({ opening_month: '2026-11' })).body.data).toMatchObject({ opening_date: '2026-11-01' });
     const groupFinance = require('../src/modules/superDashboard/groupFinance.service');
     const ov = await groupFinance.overview([group.id], { from: '2026-11', to: '2026-11' });
     expect(ov.group_money.summary.total).toBe(25000);
@@ -203,6 +226,8 @@ describe('group expenses API', () => {
     expect((await m('get', '/locations')).body.data.locations).toHaveLength(2);
     // the monthly table and the balance match
     expect(Array.isArray(ov.group_money.monthly)).toBe(true);
+    expect((await m('get', '/balance-match/records').query({ part: 'wallets' })).status).toBe(409); // receivables are off
+    expect((await m('get', '/balance-match/records').query({ part: 'nonsense' })).status).toBe(404);
     expect((await m('get', '/balance-match')).status).toBe(200);
     expect((await m('get', '/balance-match')).body.data).toMatchObject({ available: false });
     expect(await prisma.groupBalanceSnapshot.count()).toBe(0);

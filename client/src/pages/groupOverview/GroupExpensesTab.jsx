@@ -236,14 +236,52 @@ const KIND_ORDER = ['bank', 'cash', 'tds_receivable', 'receivable', 'invested', 
 const PART_LINK = {
   wallets: '/group-overview?section=cash', client_receivable: '/group-overview?section=cash', vendor_payable: '/group-overview?section=cash',
   client_gst_receivable: '/group-overview?section=taxes', vendor_gst_payable: '/group-overview?section=taxes', government_gst_payable: '/group-overview?section=taxes',
-  vendor_tds_payable: '/group-overview?section=taxes', client_tds_receivable: '/group-overview?section=taxes',
+  vendor_tds_payable: '/group-overview?section=taxes', salary_tds_payable: '/group-overview?section=taxes', client_tds_receivable: '/group-overview?section=taxes',
 };
 const monthText = (m) => new Date(`${m}-01T00:00:00Z`).toLocaleDateString('en-IN', { month: 'short', year: 'numeric', timeZone: 'UTC' });
 const signed = (n) => (n == null ? '-' : `${n > 0 ? '+' : ''}${inr(n)}`);
 
+/** The records behind one line of the balance: wallets, invoices, bills, GST months or TDS entries, each in its own currency and in INR. */
+function PartRecords({ part, onClose, fail }) {
+  const [data, setData] = useState(null);
+  useEffect(() => {
+    if (!part) { setData(null); return; }
+    apiClient.get('/group-expenses/balance-match/records', { params: { part: part.key } }).then(({ data: res }) => setData(res.data)).catch((err) => { fail(err, 'Could not load the records'); onClose(); });
+  }, [part]); // eslint-disable-line react-hooks/exhaustive-deps
+  const money = (n, cur) => (cur === 'INR' ? inr(n) : `${cur} ${Number(n).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`);
+  return (
+    <Drawer open={Boolean(part)} title={part ? part.label : ''} onClose={onClose} size="lg" tone="edit" footer={<button type="button" className="btn-secondary" onClick={onClose}>Close</button>}>
+      {!data ? <p className="text-sm text-tertiary-500">Loading...</p> : (
+        <div className="space-y-3" data-testid="ge-part-records">
+          {data.note && <p className="text-sm text-tertiary-600">{data.note}</p>}
+          {data.missing_rate.length > 0 && <p className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900" data-testid="ge-part-missing-rate">No exchange rate is saved for {data.missing_rate.join(', ')}, so those amounts are listed but not added. Add the rate in Finance &gt; exchange rates.</p>}
+          <div className="overflow-x-auto rounded-xl border border-tertiary-100">
+            <table className="min-w-full text-sm">
+              <thead className="bg-canvas-muted text-left text-xs uppercase text-tertiary-500"><tr><th className="px-3 py-2">Record</th><th className="px-3 py-2">Month</th><th className="px-3 py-2 text-right">Amount</th><th className="px-3 py-2 text-right">In ₹</th></tr></thead>
+              <tbody>
+                {data.rows.map((r, i) => (
+                  <tr key={i} className="border-t border-tertiary-100" data-testid="ge-part-row">
+                    <td className="px-3 py-2"><span className="font-medium text-tertiary-900">{r.party || '-'}</span>{r.ref && <span className="ml-1 text-xs text-tertiary-500">{r.ref}</span>}<span className="block text-xs text-tertiary-500">{[r.company, r.note].filter(Boolean).join(' · ')}</span></td>
+                    <td className="whitespace-nowrap px-3 py-2 text-tertiary-600">{r.period || '-'}</td>
+                    <td className="whitespace-nowrap px-3 py-2 text-right tabular-nums">{money(r.amount, r.currency)}{r.currency !== 'INR' && <span className="block text-xs text-tertiary-500">{r.rate === null ? 'no rate' : `at ₹${r.rate}`}</span>}</td>
+                    <td className="whitespace-nowrap px-3 py-2 text-right tabular-nums">{r.missing_rate ? '-' : inr(r.amount_inr)}</td>
+                  </tr>
+                ))}
+                {!data.rows.length && <tr><td colSpan={4} className="px-3 py-6 text-center text-sm text-tertiary-500">Nothing here: this line is ₹0.</td></tr>}
+              </tbody>
+              <tfoot className="border-t-2 border-tertiary-200 bg-canvas-muted font-semibold"><tr><td className="px-3 py-2" colSpan={3}>Total</td><td className="px-3 py-2 text-right tabular-nums" data-testid="ge-part-total">{inr(data.total)}</td></tr></tfoot>
+            </table>
+          </div>
+        </div>
+      )}
+    </Drawer>
+  );
+}
+
 function BalanceView({ fail }) {
   const [data, setData] = useState(null);
   const [open, setOpen] = useState(null);
+  const [records, setRecords] = useState(null); // the line whose records are open
   useEffect(() => { apiClient.get('/group-expenses/balance-match').then(({ data: res }) => setData(res.data)).catch((err) => fail(err, 'Could not load the balance match')); }, [fail]);
   if (!data) return <p className="text-sm text-tertiary-500">Loading...</p>;
   if (!data.available) return <p className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900" data-testid="ge-balance-unavailable">{data.reason}</p>;
@@ -254,12 +292,14 @@ function BalanceView({ fail }) {
   const rep = new Map(series.map((r) => [r.month, r]));
   return (
     <div className="space-y-4" data-testid="ge-balance">
-      <p className="text-sm text-tertiary-600">All wallets&apos; balance + client receivable - vendor payable + client GST receivable - vendor GST payable - government GST payable - vendor TDS payable + client&apos;s TDS receivable must be equal to the balance of the Reports. Receivables and payables are split into the amount without GST and the GST, so nothing is counted twice.</p>
+      <p className="text-sm text-tertiary-600">All wallets&apos; balance + client receivable - vendor payable + client GST receivable - vendor GST payable - government GST payable - vendor TDS payable - salary TDS payable + client&apos;s TDS receivable must be equal to the balance of the Reports. Receivables and payables are split into the amount without GST and the GST, so nothing is counted twice.</p>
       <div className="grid gap-3 sm:grid-cols-3">
-        <Tile k="Balance from the books" v={inr(data.system_balance)} hint={`as of ${monthText(data.month)}`} />
-        <Tile k="Balance of the Reports" v={data.reports?.available ? inr(data.reports.balance) : '-'} hint={data.reports?.available ? `opening ${inr(data.reports.opening_balance)} + profit - group expenses + TDS counted as profit` : (data.reports?.reason || 'Set the opening month and balance on the Money check tab')} />
+        <Tile k="Balance from the books" v={inr(data.system_balance)} hint={`as of ${monthText(data.month)} · every currency in ₹`} />
+        <Tile k="Balance of the Reports" v={data.reports?.available ? inr(data.reports.balance) : '-'} hint={data.reports?.available ? `opening ${inr(data.reports.opening_balance)} on ${data.reports.since} + profit - group expenses + TDS counted as profit` : (data.reports?.reason || 'Set the start date and balance on the Money check tab')} />
         <Tile k="Difference" v={data.difference == null ? '-' : signed(data.difference)} hint={<span className={`font-medium ${status[1]}`} data-testid="ge-balance-status">{status[0]}</span>} />
       </div>
+      {data.currencies?.missing_rate?.length > 0 && <p className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900" data-testid="ge-balance-missing-rate">No exchange rate is saved for {data.currencies.missing_rate.join(', ')}: the money and invoices in that currency are not added yet. Add the rate in Finance &gt; exchange rates. Open any amount below to see the records.</p>}
+      {(data.currencies?.wallets || []).some((w) => w.currency !== 'INR') && <p className="text-xs text-tertiary-500" data-testid="ge-balance-currencies">Other currencies are counted in ₹ at the saved rate: {data.currencies.wallets.filter((w) => w.currency !== 'INR').map((w) => `${w.currency} ${w.amount.toLocaleString('en-IN')} wallet${w.rate === null ? ' (no rate)' : ` at ₹${w.rate}`}`).join(', ')}{data.currencies.clients.filter((c) => c.currency !== 'INR').length ? `; client invoices: ${data.currencies.clients.filter((c) => c.currency !== 'INR').map((c) => `${c.currency} ${c.pending.toLocaleString('en-IN')}`).join(', ')}` : ''}.</p>}
       <div className="overflow-x-auto rounded-2xl border border-tertiary-100 bg-white shadow-card">
         <table className="min-w-full text-sm" data-testid="ge-balance-parts">
           <thead className="bg-canvas-muted text-left text-xs uppercase text-tertiary-500"><tr><th className="px-3 py-2">Part of the balance</th><th className="px-3 py-2 text-right">Amount</th><th className="px-3 py-2 text-right">Change since last month</th></tr></thead>
@@ -270,7 +310,7 @@ function BalanceView({ fail }) {
               return (
                 <tr key={p.key} className="border-t border-tertiary-100" data-testid="ge-balance-part">
                   <td className="px-3 py-2">{p.sign > 0 ? '+' : '-'} {p.label}</td>
-                  <td className="px-3 py-2 text-right tabular-nums"><Link to={PART_LINK[p.key]} className="font-medium text-primary-700 hover:underline" title="Open where this comes from">{inr(p.amount)}</Link></td>
+                  <td className="px-3 py-2 text-right tabular-nums"><button type="button" className="font-medium text-primary-700 hover:underline" title="See the records behind this amount" onClick={() => setRecords(p)} data-testid="ge-part-open">{inr(p.amount)}</button><Link to={PART_LINK[p.key]} className="ml-2 text-xs text-tertiary-500 hover:underline" title="Open the screen this comes from">open screen</Link></td>
                   <td className="px-3 py-2 text-right tabular-nums text-tertiary-600">{before == null ? '-' : signed(Math.round((p.amount - before) * 100) / 100)}</td>
                 </tr>
               );
@@ -299,10 +339,11 @@ function BalanceView({ fail }) {
                 </tr>
               );
             })}
-            {!months.length && <tr><td colSpan={6} className="px-3 py-6 text-center text-sm text-tertiary-500">The month-wise history starts today: every visit stores the balance of the current month. Set the opening month to see the Reports balance month by month.</td></tr>}
+            {!months.length && <tr><td colSpan={6} className="px-3 py-6 text-center text-sm text-tertiary-500">The month-wise history starts today: every visit stores the balance of the current month. Set the start date on the Money check tab to see the Reports balance month by month.</td></tr>}
           </tbody>
         </table>
       </div>
+      <PartRecords part={records} onClose={() => setRecords(null)} fail={fail} />
     </div>
   );
 }
@@ -310,14 +351,14 @@ function BalanceView({ fail }) {
 function MoneyView({ fail }) {
   const { pushSuccess } = useAlerts();
   const [rec, setRec] = useState(null);
-  const [opening, setOpening] = useState({ opening_month: '', opening_balance: '' });
+  const [opening, setOpening] = useState({ opening_date: '', opening_balance: '' });
   const [editing, setEditing] = useState(null);
   const formFilled = useRef(false); // the opening fields are filled from the server once, so a late reload never wipes what is being typed
-  const load = useCallback(() => apiClient.get('/group-expenses/reconciliation').then(({ data }) => { setRec(data.data); if (!formFilled.current) { formFilled.current = true; setOpening({ opening_month: data.data.settings.opening_month || '', opening_balance: data.data.settings.opening_balance ?? '' }); } }).catch((err) => fail(err, 'Could not load the money check')), [fail]);
+  const load = useCallback(() => apiClient.get('/group-expenses/reconciliation').then(({ data }) => { setRec(data.data); if (!formFilled.current) { formFilled.current = true; setOpening({ opening_date: data.data.settings.opening_date || '', opening_balance: data.data.settings.opening_balance ?? '' }); } }).catch((err) => fail(err, 'Could not load the money check')), [fail]);
   useEffect(() => { load(); }, [load]);
   async function saveOpening(e) {
     e.preventDefault();
-    try { await apiClient.put('/group-expenses/settings', { opening_month: opening.opening_month || null, opening_balance: Number(opening.opening_balance) || 0 }); pushSuccess('Saved'); load(); } catch (err) { fail(err, 'Could not save'); }
+    try { await apiClient.put('/group-expenses/settings', { opening_date: opening.opening_date || null, opening_balance: Number(opening.opening_balance) || 0 }); pushSuccess('Saved'); load(); } catch (err) { fail(err, 'Could not save'); }
   }
   async function remove(l) {
     if (!await confirmAction(`Remove "${l.name}"?`)) return;
@@ -328,13 +369,13 @@ function MoneyView({ fail }) {
   const statusText = { matched: ['Everything is accounted for', 'text-success-700'], unexplained_short: ['Money that cannot be found', 'text-danger-700'], unexplained_extra: ['More money than the books explain', 'text-amber-700'] };
   return (
     <div className="space-y-4" data-testid="ge-money">
-      <p className="text-sm text-tertiary-600">Where is the group&apos;s money? Start from the balance at the beginning of a month, add the group profit and take away the group expenses: that is what the group should hold. Then list where it sits: bank, TDS to get back, money to receive, less what the group still owes. The difference is money that is lost, leaking or not yet recorded.</p>
+      <p className="text-sm text-tertiary-600">Where is the group&apos;s money? Start from the balance on a date (at the start of that day), add the group profit from that day on (the first month counts only the days from it) and take away the group expenses: that is what the group should hold. Then list where it sits: bank, TDS to get back, money to receive, less what the group still owes. The difference is money that is lost, leaking or not yet recorded.</p>
       <form onSubmit={saveOpening} className="flex flex-wrap items-end gap-2 rounded-2xl border border-tertiary-100 bg-white p-4 shadow-card">
-        <label className={label}>Start from month<input type="month" className="mt-1 block rounded-xl border border-tertiary-200 px-3 py-2 text-sm" value={opening.opening_month} onChange={(e) => setOpening((o) => ({ ...o, opening_month: e.target.value }))} data-testid="ge-open-month" /></label>
-        <label className={label}>Group balance at the start (₹)<input type="number" step="0.01" className="mt-1 block w-48 rounded-xl border border-tertiary-200 px-3 py-2 text-sm" value={opening.opening_balance} onChange={(e) => setOpening((o) => ({ ...o, opening_balance: e.target.value }))} data-testid="ge-open-balance" /></label>
+        <label className={label}>Balance made on (date)<input type="date" className="mt-1 block rounded-xl border border-tertiary-200 px-3 py-2 text-sm" value={opening.opening_date} onChange={(e) => setOpening((o) => ({ ...o, opening_date: e.target.value }))} data-testid="ge-open-date" /></label>
+        <label className={label}>Group balance on that date (₹)<input type="number" step="0.01" className="mt-1 block w-48 rounded-xl border border-tertiary-200 px-3 py-2 text-sm" value={opening.opening_balance} onChange={(e) => setOpening((o) => ({ ...o, opening_balance: e.target.value }))} data-testid="ge-open-balance" /></label>
         <button type="submit" className="btn-secondary" data-testid="ge-open-save">Save</button>
       </form>
-      {rec.needs_opening && <p className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">Pick the month to start from, and the balance the group had then.</p>}
+      {rec.needs_opening && <p className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">Pick the date the balance was made on, and the balance the group had then.</p>}
       {rec.available === false && <p className="rounded-xl border border-tertiary-200 bg-white px-3 py-2 text-sm text-tertiary-600">{rec.reason}</p>}
       {rec.available && (
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4" data-testid="ge-recon">

@@ -34,6 +34,7 @@ const settingsSchema = z.object({
   daily_profit_target: money.optional(),
   daily_expense_limit: money.optional(),
   opening_month: z.preprocess((v) => (v === '' ? null : v), z.string().regex(MONTH, 'Pick the month').nullable()).optional(),
+  opening_date: z.preprocess((v) => (v === '' ? null : v), z.string().regex(DAY, 'Pick the date').nullable()).optional(),
   opening_balance: z.preprocess((v) => (v === '' || v == null ? 0 : Number(v)), z.number().min(-1e12).max(1e12)).optional(),
 });
 const locationSchema = z.object({
@@ -48,7 +49,8 @@ const locationUpdateSchema = locationSchema.partial();
 const settingsView = (r) => ({
   cap_pct: num(r?.cap_pct), cap_basis: r?.cap_basis || 'revenue',
   daily_profit_target: num(r?.daily_profit_target), daily_expense_limit: num(r?.daily_expense_limit),
-  opening_month: r?.opening_month || null, opening_balance: num(r?.opening_balance) || 0,
+  opening_date: r?.opening_date || (r?.opening_month ? `${r.opening_month}-01` : null),
+  opening_month: r?.opening_date ? r.opening_date.slice(0, 7) : r?.opening_month || null, opening_balance: num(r?.opening_balance) || 0,
 });
 
 async function getSettings(groupIds) {
@@ -57,7 +59,10 @@ async function getSettings(groupIds) {
 
 async function saveSettings(groupIds, actorId, input) {
   const data = {};
-  for (const k of ['cap_pct', 'cap_basis', 'daily_profit_target', 'daily_expense_limit', 'opening_month', 'opening_balance']) if (input[k] !== undefined) data[k] = input[k];
+  for (const k of ['cap_pct', 'cap_basis', 'daily_profit_target', 'daily_expense_limit', 'opening_month', 'opening_date', 'opening_balance']) if (input[k] !== undefined) data[k] = input[k];
+  // the date wins: the month is always the month of the date; an old client sending only a month means the 1st of it
+  if (input.opening_date !== undefined) data.opening_month = input.opening_date ? input.opening_date.slice(0, 7) : null;
+  else if (input.opening_month !== undefined) data.opening_date = input.opening_month ? `${input.opening_month}-01` : null;
   const row = await prisma.groupExpenseSettings.upsert({ where: { org_group_id: groupIds[0] }, update: { ...data, updated_by: actorId }, create: { ...data, org_group_id: groupIds[0], updated_by: actorId } });
   return settingsView(row);
 }
@@ -230,6 +235,24 @@ async function removeLocation(groupIds, actorId, id) {
   return { removed: true };
 }
 
+/**
+ * The monthly rows from the opening date on. The opening balance is true at the START of the opening date, so a date inside a month counts
+ * that month's figures only for the days from it on (pro rata: the books are monthly). The 1st of a month counts the whole month. Pure.
+ */
+function fromOpeningDate(rows, openingDate) {
+  if (!openingDate) return rows;
+  const [y, m, d] = openingDate.split('-').map(Number);
+  const first = openingDate.slice(0, 7);
+  const days = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  const share = (days - d + 1) / days;
+  return rows.filter((r) => r.month >= first).map((r) => {
+    if (r.month !== first || share >= 1) return r;
+    const cut = { ...r, prorated: round2(share * 100) };
+    for (const k of ['revenue', 'profit', 'profit_before', 'group_expenses', 'tds_profit', 'profit_after']) if (typeof r[k] === 'number') cut[k] = round2(r[k] * share);
+    return cut;
+  });
+}
+
 /** What the group should hold against where the money is. Pure. */
 function reconcile({ settings, profit, expensesTotal, locations }) {
   const expected = round2(settings.opening_balance + profit - expensesTotal);
@@ -249,7 +272,7 @@ function reconcile({ settings, profit, expensesTotal, locations }) {
 async function reconciliation(groupIds) {
   const settings = await getSettings(groupIds);
   const locations = await listLocations(groupIds);
-  if (!settings.opening_month) return { needs_opening: true, settings, locations, kinds: KINDS };
+  if (!settings.opening_date) return { needs_opening: true, settings, locations, kinds: KINDS };
   const groupFinance = require('../superDashboard/groupFinance.service'); // loaded here: it needs this module for its own overview
   const now = new Intl.DateTimeFormat('en-CA', { timeZone: process.env.APP_TIMEZONE || 'Asia/Kolkata', year: 'numeric', month: '2-digit' }).format(new Date());
   const overview = await groupFinance.overview(groupIds, { from: settings.opening_month, to: now });
@@ -257,13 +280,15 @@ async function reconciliation(groupIds) {
   if (t.mixed_currency || (t.currency && t.currency !== 'INR')) {
     return { available: false, reason: 'The companies report in more than one currency (or not in INR), so the money check is not available.', settings, locations, kinds: KINDS };
   }
-  const exp = await groupExpenses.summaryFor(groupIds, { from: overview.filters.from, to: overview.filters.to });
-  const tdsKept = (await require('../groupTax/groupTax.service').tdsProfitByMonth(groupIds, { from: overview.filters.from, to: overview.filters.to })).reduce((a, r) => a + r.amount, 0);
-  return { available: true, from: overview.filters.from, to: overview.filters.to, settings, locations, kinds: KINDS, tds_profit: round2(tdsKept), ...reconcile({ settings, profit: t.profit + tdsKept, expensesTotal: exp.total, locations }) };
+  // month by month (profit before group expenses, group expenses, TDS counted as profit), cut at the opening date
+  const rows = fromOpeningDate(overview.group_money?.monthly || [], settings.opening_date);
+  const sum = (k) => rows.reduce((a, r) => a + (r[k] || 0), 0);
+  const tdsKept = sum('tds_profit');
+  return { available: true, from: overview.filters.from, to: overview.filters.to, since: settings.opening_date, settings, locations, kinds: KINDS, tds_profit: round2(tdsKept), ...reconcile({ settings, profit: sum('profit_before') + tdsKept, expensesTotal: sum('group_expenses'), locations }) };
 }
 
 module.exports = {
   KINDS, settingsSchema, locationSchema, locationUpdateSchema,
   getSettings, saveSettings, forOverview, buildPosition, monthlyTable, monthlyCaps, capUse, calendarDays,
-  listLocations, createLocation, updateLocation, removeLocation, reconcile, reconciliation,
+  listLocations, createLocation, updateLocation, removeLocation, reconcile, reconciliation, fromOpeningDate,
 };

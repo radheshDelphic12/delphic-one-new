@@ -18,6 +18,8 @@ const problem = (res, r) => {
     category_not_found: [422, 'Choose a category of this group'],
     category_hidden: [422, 'This category is hidden. Show it again or choose another'],
     company_not_in_group: [422, 'Choose a company of this group'],
+    unknown_part: [404, 'Unknown line of the balance'],
+    receivables_off: [409, 'Switch Receivables on first (Group Dashboard > Book Keeping > Receivables)'],
   };
   const [s, m] = map[r.error] || [400, 'Bad request'];
   return fail(res, s, m);
@@ -41,6 +43,10 @@ router.get('/settings', asyncHandler(async (req, res) => ok(res, await money.get
 router.put('/settings', asyncHandler(async (req, res) => ok(res, await money.saveSettings(req.user.org_group_ids, req.user.id, money.settingsSchema.parse(req.body || {})))));
 
 router.get('/balance-match', asyncHandler(async (req, res) => ok(res, await require('./groupBalance.service').balanceMatch(req.user.org_group_ids))));
+router.get('/balance-match/records', asyncHandler(async (req, res) => {
+  const r = await require('./groupBalance.service').balanceRecords(req.user.org_group_ids, z.string().max(60).parse(req.query.part));
+  return r.error ? problem(res, r) : ok(res, r);
+}));
 router.get('/reconciliation', asyncHandler(async (req, res) => ok(res, await money.reconciliation(req.user.org_group_ids))));
 router.get('/locations', asyncHandler(async (req, res) => ok(res, { kinds: money.KINDS, locations: await money.listLocations(req.user.org_group_ids) })));
 router.post('/locations', asyncHandler(async (req, res) => created(res, (await money.createLocation(req.user.org_group_ids, req.user.id, money.locationSchema.parse(req.body || {}))).location)));

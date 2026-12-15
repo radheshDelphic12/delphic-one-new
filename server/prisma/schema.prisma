@@ -11276,6 +11276,8 @@ model GroupExpenseSettings {
   daily_expense_limit  Decimal? @db.Decimal(16, 2)
   // Money check: the group balance at the start of opening_month, from which profit and expenses are added.
   opening_month        String?
+  // The day the opening balance is true (YYYY-MM-DD); opening_month is its month. A date inside a month counts that month pro rata from that day.
+  opening_date         String?
   opening_balance      Decimal  @default(0) @db.Decimal(16, 2)
   updated_by           String?  @db.Uuid
   updated_at           DateTime @default(now()) @updatedAt
