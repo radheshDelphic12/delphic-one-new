@@ -18,6 +18,9 @@ const problem = (res, r) => {
     category_not_found: [422, 'Choose a category of this group'],
     category_hidden: [422, 'This category is hidden. Show it again or choose another'],
     company_not_in_group: [422, 'Choose a company of this group'],
+    wallet_not_allowed: [403, 'That wallet does not belong to this group'],
+    wallet_inactive: [409, 'That wallet is switched off'],
+    wallet_currency: [422, "The wallet's currency is not the currency of this expense"],
     unknown_part: [404, 'Unknown line of the balance'],
     receivables_off: [409, 'Switch Receivables on first (Group Dashboard > Book Keeping > Receivables)'],
   };
@@ -59,6 +62,7 @@ router.delete('/locations/:id', asyncHandler(async (req, res) => {
   return x.error ? problem(res, x) : ok(res, x);
 }));
 
+router.get('/wallets', asyncHandler(async (req, res) => ok(res, await service.expenseWallet.wallets(req.user.org_group_ids, req.query.currency ? z.string().max(5).parse(req.query.currency) : undefined))));
 router.get('/', asyncHandler(async (req, res) => ok(res, await service.list(req.user.org_group_ids, req.user.id, service.listSchema.parse(req.query)))));
 router.post('/', asyncHandler(async (req, res) => {
   const r = await service.create(req.user.org_group_ids, req.user.id, service.expenseSchema.parse(req.body || {}));

@@ -256,13 +256,22 @@ function WalletRow({ w, currency, checked, onToggle, onOpen, indent = true }) {
   );
 }
 
+/** Hidden wallets are left out of the lists unless asked for; their balance is in the totals either way. */
+function HiddenToggle({ count, shown, onChange }) {
+  if (!count) return null;
+  return <label className="inline-flex items-center gap-1.5 text-xs text-tertiary-600"><input type="checkbox" checked={shown} onChange={(e) => onChange(e.target.checked)} data-testid="show-hidden-wallets" />Show {count} hidden wallet{count === 1 ? '' : 's'}</label>;
+}
+
 function BankView({ position, selected, toggle, setOpenWallet, setOpenAccount }) {
   const [collapsed, setCollapsed] = useState({});
+  const [showHidden, setShowHidden] = useState(false);
+  const hiddenCount = [...position.entities.flatMap((e) => e.accounts.flatMap((a) => a.wallets)), ...(position.unmapped_wallets || [])].filter((w) => w.hidden).length;
   const unmapped = position.unmapped_wallets || [];
   if (!position.entities.length && !unmapped.length) return <EmptyState icon={Landmark} title="No bank accounts yet" description="Add bank accounts and wallets under Setup, then map each wallet to its bank account." />;
   const low = position.below_minimum || [];
   return (
     <div className="space-y-4">
+      <HiddenToggle count={hiddenCount} shown={showHidden} onChange={setShowHidden} />
       {low.length > 0 && (
         <div className="rounded-2xl border border-danger-200 bg-danger-50 p-3 text-sm text-danger-800" role="alert" data-testid="below-minimum-banner">
           <p className="font-semibold">{low.length} bank account{low.length === 1 ? ' is' : 's are'} below the minimum balance</p>
@@ -291,7 +300,7 @@ function BankView({ position, selected, toggle, setOpenWallet, setOpenAccount })
                   <td className="p-2 text-right font-semibold"><span className={a.below_minimum ? 'text-danger-700' : ''}><Money value={a.shown_balance} currency={a.currency} /></span>{a.shown_balance !== a.balance && <p className="text-xs font-normal text-tertiary-500">of {formatMoney(a.balance, a.currency)}</p>}{a.below_minimum && <p className="text-xs font-semibold text-danger-700">Below minimum {formatMoney(a.minimum_balance, a.currency)} · short by {formatMoney(a.shortfall, a.currency)}</p>}</td>
                 </tr>
                 {a.warnings.length > 0 && <tr><td /><td colSpan={4} className="px-2 pb-1 text-xs text-warning-700">⚠ {a.warnings.join(' · ')}</td></tr>}
-                {!collapsed[a.id] && a.wallets.map((w) => (
+                {!collapsed[a.id] && a.wallets.filter((w) => showHidden || !w.hidden).map((w) => (
                   <WalletRow key={w.id} w={w} currency={a.currency} checked={selected.has(walletKey(w.id)) || selected.has(accountKey(a.id))} onToggle={() => toggle(walletKey(w.id))} onOpen={() => setOpenWallet(w.id)} />
                 ))}
               </FragmentRows>
@@ -306,7 +315,7 @@ function BankView({ position, selected, toggle, setOpenWallet, setOpenAccount })
             <Totals totals={position.unmapped_totals} />
           </header>
           <table className="min-w-full text-sm"><tbody>
-            {unmapped.map((w) => <WalletRow key={w.id} w={w} currency={w.currency} checked={selected.has(walletKey(w.id))} onToggle={() => toggle(walletKey(w.id))} onOpen={() => setOpenWallet(w.id)} indent={false} />)}
+            {unmapped.filter((w) => showHidden || !w.hidden).map((w) => <WalletRow key={w.id} w={w} currency={w.currency} checked={selected.has(walletKey(w.id))} onToggle={() => toggle(walletKey(w.id))} onOpen={() => setOpenWallet(w.id)} indent={false} />)}
           </tbody></table>
         </section>
       )}
@@ -316,9 +325,12 @@ function BankView({ position, selected, toggle, setOpenWallet, setOpenAccount })
 const FragmentRows = ({ children }) => <>{children}</>;
 
 function FundView({ position, selected, toggle, setOpenWallet }) {
+  const [showHidden, setShowHidden] = useState(false);
+  const hiddenCount = position.funds.flatMap((f) => f.wallets).filter((w) => w.hidden).length;
   if (!position.funds.length) return <EmptyState icon={WalletIcon} title="No wallets yet" description="Wallets appear here once a bank account is set up." />;
   return (
     <div className="space-y-4">
+      <HiddenToggle count={hiddenCount} shown={showHidden} onChange={setShowHidden} />
       {position.funds.map((f) => (
         <section key={f.key} className="rounded-2xl border border-tertiary-100 bg-white shadow-card">
           <header className="flex flex-wrap items-center justify-between gap-2 border-b border-tertiary-100 p-3">
@@ -326,7 +338,7 @@ function FundView({ position, selected, toggle, setOpenWallet }) {
             <Totals totals={f.totals} />
           </header>
           <table className="min-w-full text-sm"><tbody>
-            {f.wallets.map((w) => (
+            {f.wallets.filter((w) => showHidden || !w.hidden).map((w) => (
               <tr key={w.id} className="border-t border-tertiary-100 first:border-t-0 hover:bg-tertiary-50/50">
                 <td className="p-2 pl-3"><input type="checkbox" aria-label={`Select ${w.name}`} checked={selected.has(walletKey(w.id))} onChange={() => toggle(walletKey(w.id))} /></td>
                 <td className="p-2"><button type="button" className="text-left font-medium text-primary-700 hover:underline" onClick={() => setOpenWallet(w.id)}>{w.name}</button><p className="text-xs text-tertiary-500">{[w.bank_account_name, w.legal_entity_name].filter(Boolean).join(' · ')}</p></td>
@@ -767,7 +779,7 @@ function SetupView({ options, position, onChanged }) {
         <ul className="divide-y divide-tertiary-100 text-sm">
           {wallets.map((w) => (
             <li key={w.id} className="flex flex-wrap items-center gap-2 py-2">
-              <span className="min-w-0 flex-1"><span className="font-medium text-tertiary-900">{w.name}</span> {!w.active && <Pill tone="gray">Switched off</Pill>} <span className="text-xs text-tertiary-500">{w.owner_name} · opening {formatMoney(w.opening_balance, w.currency)}</span></span>
+              <span className="min-w-0 flex-1"><span className="font-medium text-tertiary-900">{w.name}</span> {!w.active && <Pill tone="gray">Switched off</Pill>} {w.hidden && <Pill tone="gray">Hidden</Pill>} <span className="text-xs text-tertiary-500">{w.owner_name} · opening {formatMoney(w.opening_balance, w.currency)}</span></span>
               <label className="text-xs text-tertiary-500">Bank account
                 <select className="ml-1 rounded-lg border border-tertiary-200 px-2 py-1 text-xs" value={w.bank_account_id || ''} onChange={(e) => run(() => apiClient.patch(`/group-cash/wallets/${w.id}`, { bank_account_id: e.target.value || null }), e.target.value ? 'Wallet mapped to the bank account' : 'Wallet un-mapped', 'Could not map')}>
                   <option value="">Not mapped</option>
@@ -777,6 +789,7 @@ function SetupView({ options, position, onChanged }) {
               <Money value={w.balance} currency={w.currency} />
               <button type="button" className="rounded p-1 text-tertiary-400 hover:text-primary-600" title="Edit" onClick={() => setEditWallet({ id: w.id, name: w.name, opening_balance: w.opening_balance, purpose: w.purpose, owner: w.owner_org_id ? `org:${w.owner_org_id}` : w.owner_legal_entity_id ? `entity:${w.owner_legal_entity_id}` : '' })}><Pencil className="h-4 w-4" /></button>
               <button type="button" className="rounded p-1 text-tertiary-400 hover:text-danger-600" title="Delete" onClick={() => remove(`wallets/${w.id}`, w.name)}><Trash2 className="h-4 w-4" /></button>
+              <button type="button" className="text-xs text-tertiary-600 hover:underline" title={w.hidden ? 'Show this wallet in the pickers and lists again' : 'Hide this wallet from the pickers and lists (its balance still counts)'} data-testid="wallet-hide-toggle" onClick={() => run(() => apiClient.patch(`/group-cash/wallets/${w.id}`, { hidden: !w.hidden }), w.hidden ? 'Wallet is shown again' : 'Wallet hidden', 'Could not change')}>{w.hidden ? 'Show' : 'Hide'}</button>
               {w.purpose !== 'unallocated' && (w.active
                 ? <button type="button" className="text-xs text-danger-600 hover:underline" onClick={() => run(() => apiClient.patch(`/group-cash/wallets/${w.id}`, { active: false }), 'Wallet switched off', 'Could not switch off')}>Switch off</button>
                 : <button type="button" className="text-xs text-primary-700 hover:underline" onClick={() => run(() => apiClient.patch(`/group-cash/wallets/${w.id}`, { active: true }), 'Wallet switched on', 'Could not switch on')}>Switch on</button>)}

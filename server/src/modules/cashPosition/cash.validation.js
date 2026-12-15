@@ -74,6 +74,7 @@ const walletUpdate = z.object({
   purpose: z.enum(WALLET_PURPOSES),
   opening_balance: signedAmount,
   active: z.boolean(),
+  hidden: z.boolean(),
 }).partial();
 
 const txBody = z.object({

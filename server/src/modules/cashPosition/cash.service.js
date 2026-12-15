@@ -56,6 +56,7 @@ function walletView(w, net) {
     name: w.name,
     purpose: w.purpose,
     active: w.active,
+    hidden: Boolean(w.hidden),
     bank_account_id: w.bank_account_id,
     currency: w.currency,
     bank_account_name: w.bank_account?.name || null,
@@ -416,7 +417,7 @@ async function options(groupIds) {
     prisma.legalEntity.findMany({ where: { org_group_id: { in: groupIds } }, select: { id: true, name: true, workspace_id: true, active: true }, orderBy: { name: 'asc' } }),
     prisma.org.findMany({ where: { org_group_id: { in: groupIds }, status: 'active' }, select: { id: true, name: true }, orderBy: { name: 'asc' } }),
     prisma.bankAccount.findMany({ where: { active: true, ...grp(groupIds) }, select: { id: true, name: true, type: true, currency: true, legal_entity_id: true, declared_opening_balance: true, minimum_balance: true, opening_date: true, payment_instructions: true }, orderBy: { name: 'asc' } }),
-    prisma.wallet.findMany({ where: { active: true, ...grp(groupIds) }, include: walletInclude, orderBy: { name: 'asc' } }),
+    prisma.wallet.findMany({ where: { active: true, hidden: false, ...grp(groupIds) }, include: walletInclude, orderBy: { name: 'asc' } }),
     require('../groupInvoices/invoices.service').linkTargets(groupIds),
   ]);
   return {
@@ -707,7 +708,7 @@ async function listAudit(groupIds, { entity_type, entity_id, limit = 50 } = {}) 
 
 /** A workspace admin sees only the wallets their workspace owns: the parent account's name, never its total or other owners' wallets. */
 async function myWallets(orgId) {
-  const wallets = await prisma.wallet.findMany({ where: { owner_org_id: orgId, active: true }, include: walletInclude, orderBy: { name: 'asc' } });
+  const wallets = await prisma.wallet.findMany({ where: { owner_org_id: orgId, active: true, hidden: false }, include: walletInclude, orderBy: { name: 'asc' } });
   const net = await netByWallet(prisma, wallets.map((w) => w.id));
   return wallets.map((w) => ({ ...walletView(w, net.get(w.id)), bank_account_name: w.bank_account?.name || null, legal_entity_name: w.bank_account?.legal_entity?.name || null, bank_account_type: w.bank_account?.type || null }));
 }
@@ -722,7 +723,7 @@ async function paymentWallets(orgId, { allInGroup = false, groupIds = [] } = {})
   const org = await prisma.org.findUnique({ where: { id: orgId }, select: { org_group_id: true } });
   if (!org) return own;
   const groups = [...new Set([org.org_group_id, ...groupIds])];
-  const others = await prisma.wallet.findMany({ where: { org_group_id: { in: groups }, active: true, id: { notIn: own.map((w) => w.id) } }, include: walletInclude, orderBy: { name: 'asc' } });
+  const others = await prisma.wallet.findMany({ where: { org_group_id: { in: groups }, active: true, hidden: false, id: { notIn: own.map((w) => w.id) } }, include: walletInclude, orderBy: { name: 'asc' } });
   const net = await netByWallet(prisma, others.map((w) => w.id));
   return [...own, ...others.map((w) => ({ ...walletView(w, net.get(w.id)), bank_account_name: w.bank_account?.name || null, legal_entity_name: w.bank_account?.legal_entity?.name || null, bank_account_type: w.bank_account?.type || null, own: false }))];
 }

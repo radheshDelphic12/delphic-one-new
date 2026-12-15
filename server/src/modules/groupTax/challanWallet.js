@@ -12,7 +12,7 @@ const totalPaid = (c) => Math.round((Number(c.amount) + Number(c.interest_amount
 /** INR wallets of the groups a challan can be paid from. */
 async function wallets(groupIds) {
   const rows = await prisma.wallet.findMany({
-    where: { org_group_id: { in: groupIds }, active: true, currency: 'INR' },
+    where: { org_group_id: { in: groupIds }, active: true, hidden: false, currency: 'INR' },
     select: { id: true, name: true, bank_account: { select: { name: true } } },
     orderBy: { name: 'asc' },
   });

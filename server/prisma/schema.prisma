@@ -8403,6 +8403,8 @@ model Wallet {
   name                  String
   opening_balance       Decimal      @default(0) @db.Decimal(16, 2)
   active                Boolean      @default(true)
+  // Hidden: left out of the payment pickers and the default lists; the balance still counts.
+  hidden                Boolean      @default(false)
   created_by            String?      @db.Uuid
   created_at            DateTime     @default(now())
   updated_at            DateTime     @default(now()) @updatedAt

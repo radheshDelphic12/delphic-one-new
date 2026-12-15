@@ -1,5 +1,7 @@
 const { z } = require('zod');
 const prisma = require('../../config/db');
+const expenseWallet = require('./groupExpenseWallet');
+const { MODES } = require('../cashPosition/cash.calc');
 
 // Group Dashboard > Group Expenses: what the group itself spends (rent of the group office, legal fees, group travel, ...), as opposed to the
 // expenses of one company. Categories are the group admin's own: added, renamed, hidden. The summary (by category and by month) is also
@@ -15,6 +17,8 @@ const optText = (max) => z.preprocess((v) => (v === undefined ? undefined : v ==
 const cap = z.preprocess((v) => (v === '' || v === undefined ? undefined : v === null ? null : Number(v)), z.number().min(0, 'A cap is 0 to 100 percent').max(100, 'A cap is 0 to 100 percent').nullable().optional());
 const categorySchema = z.object({ name: z.string().trim().min(1, 'Name the category').max(60), cap_pct: cap });
 const categoryUpdateSchema = z.object({ name: z.string().trim().min(1).max(60).optional(), active: z.boolean().optional(), cap_pct: cap });
+// Paid from a wallet of Book Keeping: one 'out' entry of that wallet, kept in step with the expense. On an edit: leave it out = unchanged, null = no wallet.
+const walletPayment = z.object({ wallet_id: uuid, mode: z.enum(MODES), date: z.string().regex(DAY).optional() });
 const expenseSchema = z.object({
   org_group_id: uuid.optional(),
   category_id: uuid,
@@ -25,6 +29,7 @@ const expenseSchema = z.object({
   vendor_name: optText(120),
   company_id: z.string().uuid().nullable().optional(),
   notes: optText(2000),
+  wallet_payment: walletPayment.nullable().optional(),
 });
 const expenseUpdateSchema = expenseSchema.partial().omit({ org_group_id: true });
 const listSchema = z.object({
@@ -114,7 +119,8 @@ async function companyNames(groupIds) {
   return new Map(orgs.map((o) => [o.id, o.name]));
 }
 
-const view = (e, names) => ({
+const view = (e, names, entry = null) => ({
+  paid_from: entry ? { wallet_id: entry.wallet_id, name: entry.wallet.name, mode: entry.mode } : null,
   id: e.id, category: { id: e.category.id, name: e.category.name, active: e.category.active }, expense_date: ymd(e.expense_date), title: e.title, amount: Number(e.amount), currency: e.currency,
   vendor_name: e.vendor_name, company: e.company_id ? { id: e.company_id, name: names.get(e.company_id) || 'Company' } : null, notes: e.notes, created_at: e.created_at,
 });
@@ -160,8 +166,9 @@ async function list(groupIds, actorId, q) {
   await ensureCategories(groupIds[0], actorId);
   const { b, rows } = await fetchRows(groupIds, q);
   const names = await companyNames(groupIds);
+  const entries = await expenseWallet.entriesOf(rows.slice(0, 2000).map((e) => e.id));
   // the list shows the newest 2000; the summary counts all of them
-  return { from: b.from, to: b.to, companies: [...names].map(([id, name]) => ({ id, name })).sort((x, y) => x.name.localeCompare(y.name)), expenses: rows.slice(0, 2000).map((e) => view(e, names)), truncated: rows.length > 2000, summary: summarise(rows) };
+  return { from: b.from, to: b.to, companies: [...names].map(([id, name]) => ({ id, name })).sort((x, y) => x.name.localeCompare(y.name)), expenses: rows.slice(0, 2000).map((e) => view(e, names, entries.get(e.id))), truncated: rows.length > 2000, summary: summarise(rows) };
 }
 
 /** For Group Dashboard > Group Finance: the same summary for the month range it shows. */
@@ -185,14 +192,24 @@ async function checkRefs(groupIds, input, { categoryMustBeActive, currentCategor
 
 async function one(groupIds, id) {
   const e = await prisma.groupExpense.findFirst({ where: { id, org_group_id: { in: groupIds }, deleted_at: null }, include: { category: true } });
-  return e ? view(e, await companyNames(groupIds)) : null;
+  return e ? view(e, await companyNames(groupIds), (await expenseWallet.entriesOf([id])).get(id)) : null;
 }
 
 async function create(groupIds, actorId, input) {
   const problem = await checkRefs(groupIds, input, { categoryMustBeActive: true });
   if (problem) return { error: problem };
-  const { org_group_id: wanted, expense_date, ...rest } = input;
-  const row = await prisma.groupExpense.create({ data: { ...rest, expense_date: asDate(expense_date), org_group_id: groupOf(groupIds, wanted), created_by: actorId, updated_by: actorId } });
+  const { org_group_id: wanted, expense_date, wallet_payment: payment, ...rest } = input;
+  let wallet = null;
+  if (payment) {
+    const allowed = await expenseWallet.check(groupIds, payment.wallet_id, rest.currency);
+    if (allowed.error) return { error: allowed.error };
+    wallet = allowed.wallet;
+  }
+  const row = await prisma.$transaction(async (tx) => {
+    const created = await tx.groupExpense.create({ data: { ...rest, expense_date: asDate(expense_date), org_group_id: groupOf(groupIds, wanted), created_by: actorId, updated_by: actorId }, include: { category: true } });
+    if (wallet) await expenseWallet.sync(tx, { userId: actorId, expense: created, categoryName: created.category.name, choice: payment, wallet });
+    return created;
+  });
   return { expense: await one(groupIds, row.id) };
 }
 
@@ -201,19 +218,33 @@ async function update(groupIds, actorId, id, input) {
   if (!current) return { error: 'not_found' };
   const problem = await checkRefs(groupIds, input, { categoryMustBeActive: true, currentCategoryId: current.category_id });
   if (problem) return { error: problem };
-  const { expense_date, ...rest } = input;
-  await prisma.groupExpense.update({ where: { id }, data: { ...rest, ...(expense_date ? { expense_date: asDate(expense_date) } : {}), updated_by: actorId } });
+  const { expense_date, wallet_payment: payment, ...rest } = input;
+  const existing = (await expenseWallet.entriesOf([id])).get(id);
+  let wallet = null;
+  if (payment) {
+    const allowed = await expenseWallet.check(groupIds, payment.wallet_id, rest.currency || current.currency);
+    if (allowed.error) return { error: allowed.error };
+    wallet = allowed.wallet;
+  } else if (existing && rest.currency && rest.currency !== current.currency) return { error: 'wallet_currency' }; // the entry is in the wallet's currency
+  await prisma.$transaction(async (tx) => {
+    const saved = await tx.groupExpense.update({ where: { id }, data: { ...rest, ...(expense_date ? { expense_date: asDate(expense_date) } : {}), updated_by: actorId }, include: { category: true } });
+    // the wallet entry follows the expense (amount, date, text); a new wallet, or none, when it was sent
+    await expenseWallet.sync(tx, { userId: actorId, expense: saved, categoryName: saved.category.name, existing, choice: payment, wallet });
+  });
   return { expense: await one(groupIds, id) };
 }
 
 async function remove(groupIds, actorId, id) {
   const current = await prisma.groupExpense.findFirst({ where: { id, org_group_id: { in: groupIds }, deleted_at: null }, select: { id: true } });
   if (!current) return { error: 'not_found' };
-  await prisma.groupExpense.update({ where: { id }, data: { deleted_at: new Date(), deleted_by: actorId } });
+  await prisma.$transaction(async (tx) => {
+    await tx.groupExpense.update({ where: { id }, data: { deleted_at: new Date(), deleted_by: actorId } });
+    await expenseWallet.unlink(tx, actorId, id); // the wallet gets the money back
+  });
   return { removed: true };
 }
 
 module.exports = {
   categorySchema, categoryUpdateSchema, expenseSchema, expenseUpdateSchema, listSchema,
-  listCategories, readCategories, createCategory, updateCategory, removeCategory, list, summaryFor, create, update, remove, bounds, summarise, DEFAULT_CATEGORIES,
+  expenseWallet, listCategories, readCategories, createCategory, updateCategory, removeCategory, list, summaryFor, create, update, remove, bounds, summarise, DEFAULT_CATEGORIES,
 };

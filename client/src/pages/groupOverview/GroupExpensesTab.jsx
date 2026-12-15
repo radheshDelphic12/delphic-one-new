@@ -17,6 +17,7 @@ const input = 'mt-1 w-full rounded-xl border border-tertiary-200 px-3 py-2 text-
 const today = () => new Date().toISOString().slice(0, 10);
 const VIEWS = [['expenses', 'Expenses'], ['categories', 'Categories'], ['targets', 'Caps & daily targets'], ['money', 'Money check'], ['balance', 'Balance match']];
 const CURRENCIES = ['INR', 'USD', 'AED', 'SAR', 'EUR', 'GBP'];
+const PAY_MODES = [['neft', 'NEFT'], ['upi', 'UPI'], ['imps', 'IMPS'], ['rtgs', 'RTGS'], ['cheque', 'Cheque'], ['cash', 'Cash'], ['swift', 'SWIFT'], ['other', 'Other']];
 
 function Tile({ k, v, hint }) {
   return <div className="rounded-2xl border border-tertiary-100 bg-white p-3 shadow-card"><p className="text-xs text-tertiary-500">{k}</p><p className="font-heading text-xl font-semibold tabular-nums">{v}</p>{hint && <p className="text-[11px] text-tertiary-500">{hint}</p>}</div>;
@@ -88,13 +89,14 @@ function ExpensesView({ data, categories, filters, setFilters, reload, fail }) {
       <div className="overflow-x-auto rounded-2xl border border-tertiary-100 bg-white shadow-card">
         {!data ? <p className="p-4 text-sm text-tertiary-500">Loading...</p> : data.expenses.length === 0 ? <p className="p-6 text-center text-sm text-tertiary-500">No group expenses in this period. Use &quot;Add expense&quot; for the first one.</p> : (
           <table className="min-w-full text-sm">
-            <thead className="bg-canvas-muted text-left text-xs uppercase text-tertiary-500"><tr><th className="px-3 py-2">Date</th><th className="px-3 py-2">Category</th><th className="px-3 py-2">What for</th><th className="px-3 py-2">Company</th><th className="px-3 py-2 text-right">Amount</th><th /></tr></thead>
+            <thead className="bg-canvas-muted text-left text-xs uppercase text-tertiary-500"><tr><th className="px-3 py-2">Date</th><th className="px-3 py-2">Category</th><th className="px-3 py-2">What for</th><th className="px-3 py-2">Company</th><th className="px-3 py-2">Paid from</th><th className="px-3 py-2 text-right">Amount</th><th /></tr></thead>
             <tbody>{data.expenses.map((e) => (
               <tr key={e.id} className="border-t border-tertiary-100" data-testid="ge-row">
                 <td className="whitespace-nowrap px-3 py-2 text-xs">{e.expense_date}</td>
                 <td className="px-3 py-2 text-xs">{e.category.name}</td>
                 <td className="px-3 py-2"><span className="font-medium text-tertiary-900">{e.title}</span>{(e.vendor_name || e.notes) && <span className="block text-[11px] text-tertiary-500">{[e.vendor_name, e.notes].filter(Boolean).join(' · ')}</span>}</td>
                 <td className="px-3 py-2 text-xs">{e.company ? e.company.name : 'Group'}</td>
+                <td className="px-3 py-2 text-xs" data-testid="ge-paid-from">{e.paid_from ? <>{e.paid_from.name}<span className="block text-[11px] text-tertiary-500">{e.paid_from.mode.toUpperCase()}</span></> : <span className="text-tertiary-400">No wallet</span>}</td>
                 <td className="whitespace-nowrap px-3 py-2 text-right tabular-nums">{e.currency === 'INR' ? inr(e.amount) : `${e.currency} ${e.amount.toLocaleString('en-IN')}`}</td>
                 <td className="px-3 py-2"><span className="flex justify-end gap-1">
                   <button type="button" aria-label={`Edit ${e.title}`} className="rounded-lg p-1.5 text-tertiary-400 hover:bg-primary-50 hover:text-primary-700" onClick={() => setEditing(e)}><Pencil className="h-3.5 w-3.5" /></button>
@@ -114,17 +116,24 @@ function ExpensesView({ data, categories, filters, setFilters, reload, fail }) {
 function ExpenseDrawer({ expense, categories, companies, onClose, onSaved, fail }) {
   const { pushSuccess } = useAlerts();
   const open = expense !== null;
-  const blank = useMemo(() => ({ category_id: '', expense_date: today(), title: '', amount: '', currency: 'INR', vendor_name: '', company_id: '', notes: '' }), []);
+  const blank = useMemo(() => ({ category_id: '', expense_date: today(), title: '', amount: '', currency: 'INR', vendor_name: '', company_id: '', notes: '', wallet_id: '', mode: 'neft' }), []);
   const [v, setV] = useState(blank);
+  const [wallets, setWallets] = useState([]); // the wallets this expense can be paid from (its currency)
   useEffect(() => {
     if (!open) return;
-    setV(expense.id ? { ...blank, category_id: expense.category.id, expense_date: expense.expense_date, title: expense.title, amount: expense.amount, currency: expense.currency, vendor_name: expense.vendor_name || '', company_id: expense.company?.id || '', notes: expense.notes || '' } : blank);
+    setV(expense.id ? { ...blank, category_id: expense.category.id, expense_date: expense.expense_date, title: expense.title, amount: expense.amount, currency: expense.currency, vendor_name: expense.vendor_name || '', company_id: expense.company?.id || '', notes: expense.notes || '', wallet_id: expense.paid_from?.wallet_id || '', mode: expense.paid_from?.mode || 'neft' } : blank);
   }, [open, expense, blank]);
+  useEffect(() => {
+    if (!open) return;
+    apiClient.get('/group-expenses/wallets', { params: { currency: v.currency } }).then(({ data }) => setWallets(data.data)).catch(() => setWallets([]));
+  }, [open, v.currency]);
   const set = (k) => (e) => setV((c) => ({ ...c, [k]: e.target.value }));
   const choices = categories.filter((c) => c.active || c.id === v.category_id);
   async function save(e) {
     e.preventDefault();
-    const body = { ...v, amount: Number(v.amount), vendor_name: v.vendor_name || null, company_id: v.company_id || null, notes: v.notes || null };
+    const { wallet_id: walletId, mode, ...fields } = v;
+    // a wallet picked = this expense is paid from it (an entry in that wallet); none = no wallet (an earlier wallet entry is removed)
+    const body = { ...fields, amount: Number(v.amount), vendor_name: v.vendor_name || null, company_id: v.company_id || null, notes: v.notes || null, wallet_payment: walletId ? { wallet_id: walletId, mode } : null };
     try {
       if (expense.id) await apiClient.patch(`/group-expenses/${expense.id}`, body); else await apiClient.post('/group-expenses', body);
       pushSuccess('Expense saved'); onSaved();
@@ -140,6 +149,9 @@ function ExpenseDrawer({ expense, categories, companies, onClose, onSaved, fail 
         <label className={label}>Currency<select className={input} value={v.currency} onChange={set('currency')}>{CURRENCIES.map((c) => <option key={c}>{c}</option>)}</select></label>
         <label className={label}>Paid to (optional)<input className={input} value={v.vendor_name} onChange={set('vendor_name')} /></label>
         <label className={label}>Paid through a company (optional)<select className={input} value={v.company_id} onChange={set('company_id')}><option value="">The group itself</option>{companies.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></label>
+        <label className={label}>Paid from wallet<select className={input} value={v.wallet_id} onChange={set('wallet_id')} data-testid="ge-wallet"><option value="">No wallet (not tracked in Book Keeping)</option>{wallets.map((w) => <option key={w.id} value={w.id}>{w.name}{w.bank_account_name ? ` · ${w.bank_account_name}` : ''}</option>)}{v.wallet_id && !wallets.some((w) => w.id === v.wallet_id) && <option value={v.wallet_id}>Current wallet</option>}</select></label>
+        <label className={label}>How it was paid<select className={input} value={v.mode} onChange={set('mode')} disabled={!v.wallet_id} data-testid="ge-wallet-mode">{PAY_MODES.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></label>
+        <p className="text-xs text-tertiary-500 sm:col-span-2">With a wallet, the amount leaves that wallet in Book Keeping on the expense date, and follows any edit or delete of this expense. Only wallets in {v.currency} are listed.</p>
         <label className={`${label} sm:col-span-2`}>Notes<textarea rows={3} className={input} value={v.notes} onChange={set('notes')} /></label>
         <p className="text-xs text-tertiary-500 sm:col-span-2">A group expense counts once, as the group&apos;s own spending, and is never added to a company&apos;s expenses.</p>
       </form>

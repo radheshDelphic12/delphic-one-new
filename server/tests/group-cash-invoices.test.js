@@ -321,7 +321,7 @@ describe('group cash: email an invoice', () => {
     expect(sent.status).toBe(200);
     const mails = await prisma.emailOutbox.findMany({ where: { kind: 'invoice_email' } });
     expect(mails).toHaveLength(1);
-    expect(mails[0]).toMatchObject({ to_email: 'priya@acme.example', cc_email: 'accounts@delphic.example' });
+    expect(mails[0]).toMatchObject({ to_email: 'priya@acme.example', cc_email: `accounts@delphic.example, ${user.email}` }); // the sender is always in CC
     expect(mails[0].attachment_name).toMatch(/\.pdf$/);
     expect(d(await get(`/invoices/${inv.id}/email`)).history).toHaveLength(1);
     expect((await prisma.account.findUnique({ where: { id: account.id } })).invoice_email_defaults).toEqual([{ email: 'priya@acme.example', name: 'Priya' }]);
