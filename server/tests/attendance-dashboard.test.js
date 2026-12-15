@@ -173,6 +173,32 @@ describe('attendance dashboard', () => {
     expect((await post('/place', remote.token, { org_membership_id: emp.membership.id, date: '2026-11-12', work_place: 'home' })).status).toBe(403);
   });
 
+  test('a pending work-from-home request can be deleted by its owner or an admin; a decided one cannot', async () => {
+    const ctx = await seed();
+    const emp = await ctx.person('Mistake');
+    const other = await ctx.person('Someone');
+    const ask = (date) => post('/place', emp.token, { date, work_place: 'home' });
+    const day = async (date) => (await get('/calendar?year=2026&month=11', emp.token)).body.data.days.find((d) => d.date === date);
+
+    const first = (await ask('2026-11-10')).body.data.row.id;
+    expect((await day('2026-11-10')).place_request_id).toBe(first);
+    // someone else cannot delete it
+    expect((await post(`/place/${first}/withdraw`, other.token, {})).status).toBe(403);
+    expect((await post(`/place/${first}/withdraw`, emp.token, {})).body.data.count).toBe(1);
+    expect(await day('2026-11-10')).toMatchObject({ work_place: 'office', place_status: 'approved', requested_place: null, place_request_id: null });
+    expect((await post(`/place/${first}/withdraw`, emp.token, {})).status).toBe(404);
+
+    // all pending at once; a rejected one stays
+    const rejected = (await ask('2026-11-11')).body.data.row.id;
+    await post(`/place/${rejected}/decide`, ctx.admin, { approve: false });
+    const a = (await ask('2026-11-12')).body.data.row.id;
+    await ask('2026-11-13');
+    expect((await post(`/place/${rejected}/withdraw`, emp.token, {})).status).toBe(409);
+    expect((await post(`/place/${a}/withdraw`, ctx.admin, { all_pending: true })).body.data.count).toBe(2);
+    expect((await get('/place/pending', ctx.admin)).body.data).toHaveLength(0);
+    expect(await day('2026-11-11')).toMatchObject({ place_status: 'rejected', place_request_id: null });
+  });
+
   test('project calendar: lists projects, shows hours + tasks + leave per day, hides unassigned projects from others', async () => {
     const ctx = await seed();
     const dev = await ctx.person('Dev');

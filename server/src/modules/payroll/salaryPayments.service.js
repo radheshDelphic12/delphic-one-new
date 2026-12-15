@@ -1,6 +1,7 @@
 const prisma = require('../../config/db');
 const live = require('../calculations/live.service');
 const cashHooks = require('../cashPosition/cash.hooks');
+const { salaryCost } = require('../../lib/salaryCost');
 
 const MONTH_CONCURRENCY = 3;
 const MAX_MONTHS = 24;
@@ -63,6 +64,10 @@ async function dashboard(orgId, q, now = new Date()) {
         employee_code: l.employee_code || null,
         department: l.department || null,
         payable: round2(l.net),
+        // TDS is kept back from the employee and deposited with the government, so the month's salary amount is net + TDS.
+        // `payable` and the payment's amount_paid stay the money that goes to the employee (it is what a wallet pays out).
+        tds: round2(l.adjustments?.tds || 0),
+        total: salaryCost(l),
         figures: m.source === 'locked' || l.source === 'locked' ? 'locked' : 'live',
         status: pay ? 'paid' : 'not_paid',
         payment: paymentOut(pay),
@@ -74,13 +79,19 @@ async function dashboard(orgId, q, now = new Date()) {
   const totalsOf = (list) => {
     const paid = list.filter((r) => r.status === 'paid');
     const unpaid = list.filter((r) => r.status === 'not_paid');
+    const sum = (rows, value) => round2(rows.reduce((s, r) => s + value(r), 0));
     return {
       salaries: list.length,
-      payable: round2(list.reduce((s, r) => s + r.payable, 0)),
+      payable: sum(list, (r) => r.total),
+      net_payable: sum(list, (r) => r.payable),
+      tds: sum(list, (r) => r.tds),
       paid_count: paid.length,
-      paid_amount: round2(paid.reduce((s, r) => s + (r.payment?.amount_paid ?? r.payable), 0)),
+      // what reached the employees plus the TDS kept back from those salaries
+      paid_amount: sum(paid, (r) => (r.payment?.amount_paid ?? r.payable) + r.tds),
+      paid_tds: sum(paid, (r) => r.tds),
       not_paid_count: unpaid.length,
-      not_paid_amount: round2(unpaid.reduce((s, r) => s + r.payable, 0)),
+      not_paid_amount: sum(unpaid, (r) => r.total),
+      not_paid_tds: sum(unpaid, (r) => r.tds),
     };
   };
   const by_month = [...keys].reverse().map((key) => ({ month: key, ...totalsOf(rows.filter((r) => r.month === key)) }));

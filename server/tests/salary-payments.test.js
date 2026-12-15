@@ -42,6 +42,50 @@ async function seed() {
 }
 
 describe('salary payment status', () => {
+  test('profit counts a salary before TDS: live, and from a locked record without locking again', async () => {
+    const records = require('../src/modules/calculations/records.service');
+    const ctx = await seed();
+    const asha = await ctx.person('Asha Cost');
+    await prisma.salaryAdjustment.create({ data: { org_id: ctx.org.id, org_membership_id: asha.membership.id, period_month: 9, period_year: 2026, kind: 'tds', amount: 2200, created_by: ctx.adminUser.id } });
+    const row = (await get(ctx.adminToken, { from: '2026-09', to: '2026-09' })).body.data.rows.find((r) => r.employee === 'Asha Cost');
+    const month = { period_year: 2026, from_month: 9, to_month: 9 };
+
+    const live = await records.financialRecords(ctx.org.id, { ...month, state: 'all' });
+    expect(live.totals.salaries).toBe(row.payable + 2200);
+    expect(live.totals.profit).toBe(-(row.payable + 2200));
+    const engine = await authed(request(app).get('/api/v1/analytics/financial-month'), ctx.adminToken).query({ period_month: 9, period_year: 2026 });
+    expect(engine.body.data.totals.salaries).toBe(row.payable + 2200);
+
+    // a resource's cost on a project (the per-resource profit) is before TDS too
+    const project = await prisma.account.create({ data: { org_id: ctx.org.id, name: 'Cost Co', project_name: 'Cost Project', type: 'client', stage: 'active', is_project: true, owner_id: ctx.adminUser.id, origin_owner_id: ctx.adminUser.id } });
+    await prisma.projectMemberAssignment.create({ data: { org_id: ctx.org.id, account_id: project.id, org_membership_id: asha.membership.id, created_by: ctx.adminUser.id } });
+    const resources = await authed(request(app).get('/api/v1/analytics/resource-revenue'), ctx.adminToken).query({ period_month: 9, period_year: 2026 });
+    const mine = resources.body.data.lines.filter((l) => l.org_membership_id === asha.membership.id);
+    expect(mine.reduce((s, l) => s + l.cost, 0)).toBeCloseTo(row.payable + 2200, 1);
+
+    const lock = await authed(request(app).post('/api/v1/calculations/lock'), ctx.adminToken).send({ kind: 'salary_employee', scope_key: asha.membership.id, period_month: 9, period_year: 2026 });
+    expect(lock.status).toBeLessThan(300);
+    const locked = await records.financialRecords(ctx.org.id, { ...month, state: 'locked' });
+    expect(locked.totals.salaries).toBe(row.payable + 2200);
+  });
+
+  test('TDS is part of the salary amount: totals are net + TDS, the payment stays the net paid to the employee', async () => {
+    const ctx = await seed();
+    const asha = await ctx.person('Asha Tds');
+    await prisma.salaryAdjustment.create({ data: { org_id: ctx.org.id, org_membership_id: asha.membership.id, period_month: 9, period_year: 2026, kind: 'tds', amount: 2200, created_by: ctx.adminUser.id } });
+    const q = { from: '2026-09', to: '2026-09' };
+
+    const before = (await get(ctx.adminToken, q)).body.data;
+    const row = before.rows[0];
+    expect(row).toMatchObject({ tds: 2200, total: row.payable + 2200 });
+    expect(before.totals).toMatchObject({ payable: row.total, net_payable: row.payable, tds: 2200, not_paid_amount: row.total });
+
+    const paid = await put(ctx.adminToken, { org_membership_id: asha.membership.id, period_month: 9, period_year: 2026, status: 'paid', paid_on: '2026-09-30' });
+    expect(paid.body.data.amount_paid).toBe(row.payable);
+    const after = (await get(ctx.adminToken, q)).body.data;
+    expect(after.totals).toMatchObject({ paid_amount: row.total, paid_tds: 2200, not_paid_amount: 0 });
+  });
+
   test('a salary starts as not paid; marking it paid keeps the transaction details; the dashboard filters by status', async () => {
     const ctx = await seed();
     const asha = await ctx.person('Asha Paid');

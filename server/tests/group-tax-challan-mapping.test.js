@@ -142,3 +142,33 @@ describe('which records a challan already pays', () => {
     expect(now.billTds).not.toBeNull();
   });
 });
+
+describe('skip one sales invoice from GST challans', () => {
+  const skip = (on, id = sale.id) => authed(request(app).post(`${base}/gst-skip`), token).send({ source_type: 'client_invoice', source_id: id, on });
+  const candidates = async () => (await get('/challan-candidates', { kind: 'gst', period_month: 9, period_year: 2026 })).body.data.items.filter((i) => i.side === 'output');
+  const row = async () => (await get('/invoices', { from: '2026-09', to: '2026-09' })).body.data.rows.find((r) => r.id === sale.id);
+  const collected = async () => (await get('/gst', { from: '2026-09', to: '2026-09' })).body.data.totals.collected;
+
+  test('a skipped invoice leaves the challan list and the GST payable balance until the skip is undone', async () => {
+    expect(await candidates()).toHaveLength(1);
+    expect(await collected()).toBe(18000);
+
+    expect((await skip(true)).status).toBe(200);
+    expect(await row()).toMatchObject({ gst_skipped: 'invoice' });
+    expect((await row()).gst_challan).toBeUndefined();
+    expect(await candidates()).toHaveLength(0);
+    expect(await collected()).toBe(0);
+    expect((await add({ kind: 'gst', amount: 9000, mappings: [{ source: 'client_invoice', id: sale.id }] })).status).toBe(422);
+
+    expect((await skip(false)).status).toBe(200);
+    expect(await row()).toMatchObject({ gst_challan: null });
+    expect(await candidates()).toHaveLength(1);
+    expect(await collected()).toBe(18000);
+  });
+
+  test('an invoice a challan already pays cannot be skipped; an unknown invoice is refused', async () => {
+    expect((await add({ kind: 'gst', amount: 18000, mappings: [{ source: 'client_invoice', id: sale.id }] })).status).toBe(201);
+    expect((await skip(true)).status).toBe(409);
+    expect((await skip(true, bill.id)).status).toBe(404);
+  });
+});

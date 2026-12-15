@@ -169,6 +169,15 @@ router.post(
   })
 );
 
+router.post(
+  '/place/:id/withdraw',
+  asyncHandler(async (req, res) => {
+    const result = await service.withdrawPlace(req.user.org_id, req.user, req.params.id, v.withdrawPlaceSchema.parse(req.body || {}));
+    if (result.error) return failFor(res, result.error);
+    return ok(res, result);
+  })
+);
+
 // Project Calendar: the projects the caller may open, and one project's month as a calendar.
 router.get('/projects', asyncHandler(async (req, res) => ok(res, await projectCalendar.listProjects(req.user.org_id, req.user, v.monthQuery.parse(req.query)))));
 router.get(

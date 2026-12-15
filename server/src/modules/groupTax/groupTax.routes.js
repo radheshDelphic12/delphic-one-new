@@ -87,6 +87,8 @@ const MESSAGES = {
   invoice_not_found: [404, 'Invoice not found'],
   no_tds: [422, 'That invoice has no TDS recorded on it'],
   not_found: [404, 'Not found'],
+  no_gst: [422, 'That invoice has no GST on it'],
+  skip_in_challan: [409, 'A challan already pays this invoice. Remove it from the challan first'],
   receivables_off: [409, 'Receivables are switched off for this group (Setup)'],
   party_not_found: [422, 'One of the chosen employees / vendors is not part of this group'],
   mapping_kind: [422, 'Only a GST payment or a TDS challan can be mapped to invoices or salaries'],
@@ -133,6 +135,10 @@ router.get('/gst', asyncHandler(async (req, res) => ok(res, await service.gst(re
 // Options: skip / resume tracking of GST and TDS payments (from a month on), and count a TDS deduction as the group's own profit.
 router.get('/tracking', asyncHandler(async (req, res) => ok(res, await service.getTracking(req.user.org_group_ids))));
 router.put('/tracking', asyncHandler(async (req, res) => ok(res, await service.saveTracking(req.user.org_group_ids, req.user.id, require('./taxOptions').settingsSchema.parse(req.body || {})))));
+router.post('/gst-skip', asyncHandler(async (req, res) => {
+  const result = await service.setGstSkip(req.user.org_group_ids, req.user, require('./taxOptions').skipSchema.parse(req.body || {}));
+  return result.error ? problem(res, result) : ok(res, result);
+}));
 router.post('/tds-profit', asyncHandler(async (req, res) => {
   const r = await service.setProfitMark(req.user.org_group_ids, req.user.id, require('./taxOptions').markSchema.parse(req.body || {}));
   return r.error ? fail(res, 404, 'Not found') : ok(res, r);

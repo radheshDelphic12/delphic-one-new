@@ -6,7 +6,7 @@ import { adminFor, allowed } from '../../lib/access.js';
 import { useAlerts } from '../../lib/alerts/alertContext.jsx';
 import { apiErrorMessage } from '../../lib/alerts/apiErrorMessage.js';
 import AttendanceRegister from './AttendanceRegister.jsx';
-import { promptAction } from '../../lib/confirmAction.js';
+import { confirmAction, promptAction } from '../../lib/confirmAction.js';
 
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -103,7 +103,7 @@ function lastApplyDate() {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
-function DayPanel({ day, member, canAct, onApply }) {
+function DayPanel({ day, member, canAct, onApply, onWithdraw, pendingCount }) {
   const [reason, setReason] = useState('');
   const [until, setUntil] = useState('');
   useEffect(() => { setReason(''); setUntil(''); }, [day?.date]);
@@ -124,7 +124,14 @@ function DayPanel({ day, member, canAct, onApply }) {
         {day.requested_place && <><dt>Request</dt><dd className="text-tertiary-900">{PLACE_LABEL[day.requested_place]} · {day.place_status}{day.place_decision_reason ? ` · ${day.place_decision_reason}` : ''}</dd></>}
         {day.attendance_note && <><dt>Note</dt><dd className="text-tertiary-900">{day.attendance_note}</dd></>}
       </dl>
-      {canAct && !remote && day.day_type === 'working' && (
+      {canAct && day.place_request_id && (
+        <div className="space-y-1 rounded-xl border border-amber-200 bg-amber-50/60 p-2">
+          <p className="text-xs text-tertiary-600">Applied by mistake? You can delete this request until it is approved or rejected.</p>
+          <button type="button" className="btn-secondary w-full text-xs" data-testid="withdraw-place" onClick={() => onWithdraw(day, false)}>Delete request for this day</button>
+          {pendingCount > 1 && <button type="button" className="btn-ghost w-full text-xs" data-testid="withdraw-place-all" onClick={() => onWithdraw(day, true)}>Delete all pending requests</button>}
+        </div>
+      )}
+      {canAct && !day.place_request_id && !remote && day.day_type === 'working' && (
         <div className="space-y-1 rounded-xl bg-tertiary-50 p-2">
           <input className="w-full rounded-lg border px-2 py-1 text-xs" placeholder="Reason (optional)" value={reason} maxLength={500} onChange={(e) => setReason(e.target.value)} />
           <label className="block text-xs text-tertiary-600">Until (optional, to apply for several days)
@@ -141,11 +148,11 @@ function DayPanel({ day, member, canAct, onApply }) {
   );
 }
 
-function PendingPlaces({ onDecided }) {
+function PendingPlaces({ onDecided, reloadKey }) {
   const { pushError, pushSuccess } = useAlerts();
   const [rows, setRows] = useState([]);
   const load = useCallback(() => apiClient.get('/attendance-dashboard/place/pending').then(({ data }) => setRows(data.data || [])).catch(() => setRows([])), []);
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => { load(); }, [load, reloadKey]);
   if (!rows.length) return null;
   const decide = async (row, approve) => {
     try {
@@ -361,6 +368,21 @@ export default function AttendanceDashboard() {
   const cells = useMemo(() => (data ? [...Array(data.days[0]?.weekday || 0).fill(null), ...data.days] : []), [data]);
   const canAct = Boolean(data) && (isAdmin || data.member.is_self);
 
+  async function withdraw(day, allPending) {
+    const what = allPending
+      ? 'Delete every pending work from home / office request of this person?'
+      : `Delete the ${PLACE_LABEL[day.requested_place].toLowerCase()} request for ${day.date}?`;
+    if (!(await confirmAction(what))) return;
+    try {
+      const { data: res } = await apiClient.post(`/attendance-dashboard/place/${day.place_request_id}/withdraw`, { all_pending: allPending });
+      pushSuccess(res.data.count > 1 ? `${res.data.count} requests deleted` : 'Request deleted');
+      refresh();
+    } catch (err) {
+      pushError(apiErrorMessage(err, 'Could not delete the request'), 'Something went wrong');
+      refresh();
+    }
+  }
+
   async function apply(date, workPlace, reason, orgMembershipId, until) {
     try {
       const { data: res } = await apiClient.post('/attendance-dashboard/place', { org_membership_id: orgMembershipId, date, work_place: workPlace, ...(until && until > date ? { to_date: until } : {}), ...(reason ? { reason } : {}) });
@@ -421,7 +443,7 @@ export default function AttendanceDashboard() {
         </div>
       </div>
 
-      <PendingPlaces onDecided={refresh} />
+      <PendingPlaces onDecided={refresh} reloadKey={reloadKey} />
 
       {view === 'register' && list && list.length > 1 ? (
         <AttendanceRegister year={year} month={month} status={status} workMode={workMode} locationId={locationId} canEdit={canEditDays} onOpenPerson={(id) => { setMemberId(id); setView('person'); }} />
@@ -451,7 +473,7 @@ export default function AttendanceDashboard() {
             </div>
           </div>
           <aside className="space-y-4 rounded-2xl border border-tertiary-100 bg-white p-4 shadow-card">
-            <DayPanel day={selected} member={data.member} canAct={canAct} onApply={apply} />
+            <DayPanel day={selected} member={data.member} canAct={canAct} onApply={apply} onWithdraw={withdraw} pendingCount={data.days.filter((d) => d.place_request_id).length} />
             <div>
               <h4 className="text-xs font-semibold uppercase tracking-wide text-tertiary-500">Leave balance · {MONTHS[month - 1]}</h4>
               <LeaveBalance rows={data.leave_balances} />

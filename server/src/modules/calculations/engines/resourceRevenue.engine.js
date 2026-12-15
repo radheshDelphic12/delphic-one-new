@@ -26,6 +26,7 @@ const vendorEngine = require('./vendorPayment.engine');
 const billingEngine = require('./billing.engine');
 const exchangeRates = require('../../billing/exchangeRates.service');
 const { round2, monthBounds } = require('../period');
+const { salaryCost } = require('../../../lib/salaryCost');
 const { overlaps, periodShares, byMembership } = require('../../../lib/allocations');
 
 // `billingMonth(account)` returns the project's month (locked snapshot or
@@ -134,7 +135,7 @@ async function computeResourceRevenue(orgId, { period_month, period_year, asOf =
       line.worker_type = line.worker_type || 'full_time_employee';
       const share = shareOf.get(`${line.org_membership_id}|${line.project.id}`) ?? 0;
       line.allocation_percent = round2(share * 100);
-      line.cost = round2((asOf ? s.earned_to_date : s.net) * share);
+      line.cost = round2((asOf ? s.earned_to_date : salaryCost(s)) * share);
       line.cost_basis = 'attendance_salary';
       line.per_day_salary = s.per_day;
       line.paid_days = s.breakdown.paid_days;

@@ -60,4 +60,6 @@ const workSiteSchema = z.object({
 const workSitePatchSchema = workSiteSchema.partial();
 const decidePlaceSchema = z.object({ approve: z.boolean(), reason: z.string().trim().max(500).optional() });
 
-module.exports = { monthQuery, peopleQuery, calendarQuery, teamStatusQuery, setOfficeSchema, requestPlaceSchema, decidePlaceSchema, workLocationSchema, cancelWorkLocationSchema, workSiteSchema, workSitePatchSchema };
+const withdrawPlaceSchema = z.object({ all_pending: z.boolean().optional() });
+
+module.exports = { withdrawPlaceSchema, monthQuery, peopleQuery, calendarQuery, teamStatusQuery, setOfficeSchema, requestPlaceSchema, decidePlaceSchema, workLocationSchema, cancelWorkLocationSchema, workSiteSchema, workSitePatchSchema };

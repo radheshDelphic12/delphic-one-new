@@ -21,6 +21,7 @@ const exchangeRates = require('../../billing/exchangeRates.service');
 const contractsService = require('../../contracts/contracts.service');
 const billingEngine = require('./billing.engine');
 const { round2, monthBounds } = require('../period');
+const { salaryCost } = require('../../../lib/salaryCost');
 
 function node(key, label, children = [], extra = {}) {
   const amount = round2(children.reduce((s, c) => s + c.amount, 0));
@@ -110,8 +111,8 @@ async function computeFinancialMonth(orgId, { period_month, period_year }, resol
   sources.push({ kind: 'salary', scope_key: 'org', locked: salary.locked, version: salary.version || null });
   const salaryLines = salary.raw.lines || [];
   const salariesNode = node('salaries', 'Salaries', [
-    leaf('it_salaries', 'IT Salaries', salaryLines.filter((l) => l.is_it).reduce((s, l) => s + l.net, 0), { headcount: salaryLines.filter((l) => l.is_it).length }),
-    leaf('non_it_salaries', 'Non-IT Salaries', salaryLines.filter((l) => !l.is_it).reduce((s, l) => s + l.net, 0), { headcount: salaryLines.filter((l) => !l.is_it).length }),
+    leaf('it_salaries', 'IT Salaries', salaryLines.filter((l) => l.is_it).reduce((s, l) => s + salaryCost(l), 0), { headcount: salaryLines.filter((l) => l.is_it).length }),
+    leaf('non_it_salaries', 'Non-IT Salaries', salaryLines.filter((l) => !l.is_it).reduce((s, l) => s + salaryCost(l), 0), { headcount: salaryLines.filter((l) => !l.is_it).length }),
   ], { locked: salary.locked, version: salary.version || null });
 
   // --- Expenses ---

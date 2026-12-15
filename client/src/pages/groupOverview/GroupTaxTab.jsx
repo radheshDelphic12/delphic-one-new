@@ -76,10 +76,15 @@ const PENDING_ROW = 'bg-amber-50/70';
 const isLeft = (r, key = 'challan') => r[key] === null;
 const challanName = (c) => c.number || `paid ${c.paid_on}`;
 
-function ChallanMark({ challan, skipped = false }) {
+const linkCls = 'ml-2 text-xs font-medium text-primary-700 hover:underline disabled:opacity-50';
+
+// `onSkip(true | false)` is given where one invoice can be skipped from GST challans; its click must not open the row.
+function ChallanMark({ challan, skipped = false, onSkip, busy }) {
+  const link = (on, text, testId) => (onSkip ? <button type="button" className={linkCls} disabled={busy} data-testid={testId} onClick={(e) => { e.stopPropagation(); onSkip(on); }}>{text}</button> : null);
+  if (skipped === 'invoice') return <span className="whitespace-nowrap" data-testid="challan-skipped" title="Skipped: the GST of this invoice was already paid, so it is not tracked in a challan"><Pill tone="gray">Skipped · already paid</Pill>{link(false, 'Undo', 'gst-unskip')}</span>;
   if (skipped) return <span data-testid="challan-skipped" title="GST tracking is skipped for this month (GST & TDS > tracking options)"><Pill tone="gray">Not tracked</Pill></span>;
   if (challan === undefined) return <span className="text-tertiary-300">—</span>;
-  if (!challan) return <span data-testid="challan-left"><Pill tone="amber">Not in a challan</Pill></span>;
+  if (!challan) return <span className="whitespace-nowrap" data-testid="challan-left"><Pill tone="amber">Not in a challan</Pill>{link(true, 'Skip', 'gst-skip')}</span>;
   return <span data-testid="challan-done" title={`Challan ${challanName(challan)}, paid on ${challan.paid_on}`}><Pill tone="green">In challan {challanName(challan)}</Pill></span>;
 }
 
@@ -88,16 +93,20 @@ function ChallanFilter({ rows, amountOf, value, onChange, label, markKey = 'chal
   const marked = rows.filter((r) => r[markKey] !== undefined);
   const left = marked.filter((r) => !r[markKey]);
   const done = marked.filter((r) => r[markKey]);
+  const skipped = rows.filter((r) => r.gst_skipped === 'invoice'); // only invoice lists have these
   const sum = (list) => money(list.reduce((s, r) => s + amountOf(r), 0));
   return (
     <div className="flex flex-wrap gap-1.5" role="tablist" aria-label={label}>
-      {[['all', `All (${rows.length})`], ['left', `Not in a challan (${left.length}) · ${sum(left)}`], ['done', `In a challan (${done.length}) · ${sum(done)}`]].map(([k, l]) => (
+      {[['all', `All (${rows.length})`], ['left', `Not in a challan (${left.length}) · ${sum(left)}`], ['done', `In a challan (${done.length}) · ${sum(done)}`], ...(skipped.length || value === 'skipped' ? [['skipped', `Skipped (${skipped.length}) · ${sum(skipped)}`]] : [])].map(([k, l]) => (
         <button key={k} type="button" role="tab" aria-selected={value === k} data-testid={`challan-filter-${k}`} onClick={() => onChange(k)} className={`rounded-lg border px-3 py-1.5 text-xs font-medium ${value === k ? 'border-yellow-300 bg-yellow-100 text-yellow-900' : k === 'left' && left.length ? 'border-amber-200 bg-amber-50 text-amber-800' : 'border-tertiary-100 bg-canvas-muted text-tertiary-600 hover:bg-tertiary-50'}`}>{l}</button>
       ))}
     </div>
   );
 }
-const byChallan = (rows, filter, markKey = 'challan') => (filter === 'all' ? rows : rows.filter((r) => (filter === 'left' ? isLeft(r, markKey) : Boolean(r[markKey]))));
+const byChallan = (rows, filter, markKey = 'challan') => (filter === 'all' ? rows : rows.filter((r) => {
+  if (filter === 'skipped') return r.gst_skipped === 'invoice';
+  return filter === 'left' ? isLeft(r, markKey) : Boolean(r[markKey]);
+}));
 
 const monthLabel = (ym) => `${MONTHS[Number(ym.slice(5, 7)) - 1]} ${ym.slice(0, 4)}`;
 
@@ -126,8 +135,10 @@ function TaxSummary({ params, from, to, view, onOpen }) {
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------
-function InvoicesView({ params, onOpenTds }) {
-  const { data, loading } = useTax('/invoices', params);
+function InvoicesView({ params, onOpenTds, onChanged }) {
+  const { data, loading, reload } = useTax('/invoices', params);
+  const { pushError, pushSuccess } = useAlerts();
+  const [skipping, setSkipping] = useState(null);
   const [open, setOpen] = useState(null);
   const [challanFilter, setChallanFilter] = useState('all');
   if (loading && !data) return <Skeleton className="h-48 w-full" />;
@@ -135,6 +146,16 @@ function InvoicesView({ params, onOpenTds }) {
   const shown = byChallan(data.rows, challanFilter, 'gst_challan');
   const inr = data.totals.find((t) => t.currency === 'INR');
   const others = data.totals.filter((t) => t.currency !== 'INR');
+  const skip = async (r, on) => {
+    if (on && !(await confirmAction(`Skip invoice ${r.number || ''} because its GST of ${money(r.gst)} is already paid? It leaves the challan list and the GST payable balance. You can undo this.`))) return;
+    setSkipping(r.key);
+    try {
+      await apiClient.post('/group-tax/gst-skip', { source_type: r.kind, source_id: r.id, on });
+      pushSuccess(on ? 'Invoice marked as skipped (GST already paid).' : 'Invoice is tracked in GST challans again.', 'Saved');
+      await reload();
+      onChanged();
+    } catch (e) { pushError(apiErrorMessage(e)); } finally { setSkipping(null); }
+  };
   return (
     <div className="space-y-4" data-testid="tax-invoices">
       <Tiles>
@@ -176,7 +197,7 @@ function InvoicesView({ params, onOpenTds }) {
                 <td className={tdr}>{r.tds ? money(-r.tds, r.currency) : '—'}</td>
                 <td className={`${tdr} font-medium`}>{money(r.total, r.currency)}{r.pending > 0 && r.pending < r.total && <span className="block text-[11px] font-normal text-amber-700" data-testid="tax-row-unpaid">{money(r.pending, r.currency)} unpaid</span>}</td>
                 <td className={tdn}><span className="flex flex-wrap gap-1"><Pill tone={TAX_BADGE[r.tax_mode][0]}>{TAX_BADGE[r.tax_mode][1]}</Pill><Pill tone={(INV_STATUS[r.status] || INV_STATUS.sent)[0]}>{(INV_STATUS[r.status] || INV_STATUS.sent)[1]}</Pill></span></td>
-                <td className={tdn}><ChallanMark challan={r.gst_challan} skipped={r.gst_skipped} /></td>
+                <td className={tdn}><ChallanMark challan={r.gst_challan} skipped={r.gst_skipped} onSkip={(on) => skip(r, on)} busy={skipping === r.key} /></td>
               </tr>
             ))}
             {!shown.length && <tr><td colSpan={9} className="px-3 py-8 text-center text-sm text-tertiary-500">{data.rows.length ? 'No invoice matches this challan filter.' : 'No invoices in these months.'}</td></tr>}
@@ -780,6 +801,7 @@ export default function GroupTaxTab() {
   const [trackKey, setTrackKey] = useState(0); // bumped when GST / TDS tracking changes, so the lists load again
   const [basis, setBasis] = useState('invoice'); // which date the months count: the invoice date, or the billing month (the month the invoice is for)
   const clientBasis = basis === 'billing' ? { basis } : {};
+  const [skipKey, setSkipKey] = useState(0); // bumped when one invoice is skipped, so the total tax table counts again
   const params = useMemo(() => ({ from, to, ...(orgId ? { org_id: orgId } : {}), ...(currency ? { currency } : {}), ...(basis === 'billing' ? { basis } : {}) }), [from, to, orgId, currency, basis]);
 
   return (
@@ -799,12 +821,12 @@ export default function GroupTaxTab() {
         )}
         {(view === 'invoices' || view === 'tds') && <div className="w-36"><label className={labelCls}>Currency</label><SearchableSelect ariaLabel="Currency" allowClear value={currency} onChange={setCurrency} options={options.currencies.map((c) => ({ value: c, label: c }))} placeholder="All" searchPlaceholder="Search…" /></div>}
       </div>
-      {from && to && <TaxSummary params={{ from, to, ...(orgId ? { org_id: orgId } : {}), ...clientBasis }} from={from} to={to} view={view + trackKey} onOpen={setView} />}
+      {from && to && <TaxSummary params={{ from, to, ...(orgId ? { org_id: orgId } : {}), ...clientBasis }} from={from} to={to} view={`${view}-${trackKey}-${skipKey}`} onOpen={setView} />}
       <div className="flex flex-wrap gap-1.5" role="tablist" aria-label="GST and TDS views">
         {SUBTABS.map((s) => <button key={s.key} type="button" role="tab" aria-selected={view === s.key} data-testid={`tax-view-${s.key}`} onClick={() => setView(s.key)} className={`rounded-lg border px-3 py-1.5 text-xs font-medium ${view === s.key ? 'border-yellow-300 bg-yellow-100 text-yellow-900 shadow-sm' : 'border-tertiary-100 bg-canvas-muted text-tertiary-600 hover:bg-tertiary-50'}`}>{s.label}</button>)}
       </div>
       {['invoices', 'gst', 'vendors', 'challans'].includes(view) && <TrackingCard kinds={view === 'vendors' ? ['tds'] : view === 'challans' ? ['gst', 'tds'] : ['gst']} onChanged={() => setTrackKey((k) => k + 1)} />}
-      {view === 'invoices' && <InvoicesView key={trackKey} params={params} onOpenTds={() => setView('tds')} />}
+      {view === 'invoices' && <InvoicesView key={trackKey} params={params} onOpenTds={() => setView('tds')} onChanged={() => setSkipKey((k) => k + 1)} />}
       {view === 'tds' && <TdsView params={params} />}
       {view === 'gst' && <GstView key={trackKey} params={{ from, to, ...(orgId ? { org_id: orgId } : {}), ...clientBasis }} companies={options.companies} />}
       {view === 'vendors' && <TdsPayableView key={trackKey} params={{ from, to, ...(orgId ? { org_id: orgId } : {}), ...clientBasis }} companies={options.companies} />}
