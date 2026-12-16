@@ -10,6 +10,7 @@ const lwdExit = require('./lwdExit');
 const incrementReminders = require('./incrementReminders');
 const benchCountdown = require('./benchCountdown');
 const pmDueSoon = require('./pmDueSoon');
+const escalations = require('./escalations');
 const aiInterviewRecordings = require('./aiInterviewRecordings');
 const saasCounter = require('./saasCounter');
 const celebrationWishCleanup = require('./celebrationWishCleanup');
@@ -35,9 +36,10 @@ function startJobs() {
   tasks.push(benchCountdown.schedule());
   tasks.push(celebrationWishCleanup.schedule());
   tasks.push(pmDueSoon.schedule());
+  tasks.push(escalations.schedule());
   tasks.push(aiInterviewRecordings.schedule());
   tasks.push(saasCounter.schedule()); // inert unless SAAS_COUNTER_ENABLED=true
-  logger.info('jobs_started', { count: tasks.length, jobs: ['interviewReminders', 'profitabilityCompute', 'payrollDraft', 'emailOutbox', 'timesheetWeeklyLock', 'autoAttendance', 'websiteSync', 'lwdExit', 'incrementReminders', 'benchCountdown', 'celebrationWishCleanup','pmDueSoon', 'aiInterviewRecordings', 'saasCounter'] });
+  logger.info('jobs_started', { count: tasks.length, jobs: ['interviewReminders', 'profitabilityCompute', 'payrollDraft', 'emailOutbox', 'timesheetWeeklyLock', 'autoAttendance', 'websiteSync', 'lwdExit', 'incrementReminders', 'benchCountdown', 'celebrationWishCleanup','pmDueSoon', 'escalations', 'aiInterviewRecordings', 'saasCounter'] });
   return tasks;
 }
 

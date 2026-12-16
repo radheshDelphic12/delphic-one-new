@@ -1,0 +1,79 @@
+/** Office (group) expense requests: only listed people file them, with a document; the group superadmin approves (one group expense) or rejects. */
+const { app, prisma, request, cleanDatabase, createUser, createOrg, createOrgMembership, loginAs, authed } = require('./helpers');
+
+afterAll(async () => { await prisma.$disconnect(); });
+
+test('request, approve, reject, cancel and who is allowed', async () => {
+  await cleanDatabase();
+  await prisma.$executeRawUnsafe('TRUNCATE TABLE group_expenses, group_expense_categories, group_expense_requests, group_expense_requesters CASCADE');
+  const group = await prisma.orgGroup.create({ data: { name: 'Req Group' } });
+  const alpha = await createOrg({ name: 'Alpha Req', slug: 'alpha-req', org_group_id: group.id });
+  const sup = await createUser({ role: 'admin', withOrg: false });
+  await prisma.user.update({ where: { id: sup.id }, data: { is_group_superadmin: true } });
+  await prisma.orgGroupMembership.create({ data: { user_id: sup.id, org_group_id: group.id } });
+  await createOrgMembership(sup.id, alpha.id, { role: 'admin' });
+  const officeAdmin = await createUser({ role: 'employee', withOrg: false });
+  const other = await createUser({ role: 'employee', withOrg: false });
+  for (const u of [officeAdmin, other]) await createOrgMembership(u.id, alpha.id, { role: 'employee' });
+  const [S, A, O] = [(await loginAs(sup)).access_token, (await loginAs(officeAdmin)).access_token, (await loginAs(other)).access_token];
+  const url = '/api/v1/group-expenses/requests';
+  const get = (p, t) => authed(request(app).get(`${url}${p}`), t);
+  const post = (p, t, body) => authed(request(app).post(`${url}${p}`), t).send(body);
+  const file = (t, fields, attach = true) => {
+    const r = authed(request(app).post(url), t);
+    for (const [k, v] of Object.entries(fields)) r.field(k, String(v));
+    return attach ? r.attach('files', Buffer.from('%PDF-1.4 bill'), 'bill.pdf') : r;
+  };
+
+  // nobody but the superadmin until the email is added
+  expect((await get('/access', A)).body.data).toMatchObject({ allowed: false, approver: false });
+  expect((await get('/options', A)).status).toBe(403);
+  expect((await post('/people', A, { email: officeAdmin.email })).status).toBe(403);
+  expect((await post('/people', S, { email: 'nobody@nowhere.test' })).status).toBe(422);
+  expect((await post('/people', S, { email: officeAdmin.email.toUpperCase() })).status).toBe(201);
+  expect((await get('/access', A)).body.data).toMatchObject({ allowed: true, approver: false });
+  expect((await get('/access', O)).body.data.allowed).toBe(false);
+
+  const opts = (await get('/options', A)).body.data;
+  const category = opts.categories.find((c) => c.name === 'Office & rent');
+  const bill = { category_id: category.id, expense_date: '2026-12-10', title: 'Electricity bill', amount: 4200, currency: 'INR', company_id: alpha.id };
+  expect((await file(O, bill)).status).toBe(403);
+  expect((await file(A, bill, false)).status).toBe(422); // a document is required
+  expect((await file(A, { ...bill, amount: 0 })).status).toBe(422);
+  const made = await file(A, bill);
+  expect(made.status).toBe(201);
+  const id = made.body.data.request.id;
+  expect(made.body.data.request.files).toEqual([{ index: 0, name: 'bill.pdf' }]);
+  expect(await prisma.groupExpense.count()).toBe(0); // nothing counts until approved
+
+  // the listed person cannot approve, see everyone's, or reach the group expenses themselves
+  expect((await post(`/${id}/decide`, A, { status: 'approved' })).status).toBe(403);
+  expect((await get('?scope=all', A)).status).toBe(403);
+  expect((await authed(request(app).get('/api/v1/group-expenses'), A)).status).toBe(403);
+  expect((await get(`/${id}/files/0`, A)).status).toBe(200);
+  expect((await get(`/${id}/files/0`, S)).status).toBe(200);
+  expect((await get(`/${id}/files/0`, O)).status).toBe(404);
+
+  expect((await get('/access', S)).body.data).toMatchObject({ approver: true, pending: 1 });
+  const done = await post(`/${id}/decide`, S, { status: 'approved' });
+  expect(done.body.data.request.status).toBe('approved');
+  expect((await post(`/${id}/decide`, S, { status: 'approved' })).status).toBe(409);
+  const list = (await authed(request(app).get('/api/v1/group-expenses?from=2026-12&to=2026-12'), S)).body.data;
+  expect(list.expenses).toHaveLength(1);
+  expect(list.expenses[0]).toMatchObject({ title: 'Electricity bill', amount: 4200, request: { id, files: [{ index: 0, name: 'bill.pdf' }] } });
+
+  // rejection needs a reason and creates nothing; the requester can cancel a pending one
+  const second = (await file(A, { ...bill, title: 'Water' })).body.data.request.id;
+  expect((await post(`/${second}/decide`, S, { status: 'rejected' })).status).toBe(422);
+  expect((await post(`/${second}/decide`, S, { status: 'rejected', reason: 'Already paid' })).body.data.request).toMatchObject({ status: 'rejected', decision_reason: 'Already paid' });
+  const third = (await file(A, { ...bill, title: 'Internet' })).body.data.request.id;
+  expect((await post(`/${third}/cancel`, O, {})).status).toBe(409);
+  expect((await post(`/${third}/cancel`, A, {})).status).toBe(200);
+  expect(await prisma.groupExpense.count()).toBe(1);
+
+  // taken off the list again
+  const person = (await get('/people', S)).body.data.people[0];
+  await authed(request(app).delete(`${url}/people/${person.id}`), S);
+  expect((await get('/access', A)).body.data.allowed).toBe(false);
+  expect((await file(A, bill)).status).toBe(403);
+});

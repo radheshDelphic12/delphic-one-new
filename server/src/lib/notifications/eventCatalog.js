@@ -42,6 +42,10 @@ const ROLE_EVENT_MATRIX = {
   candidate_closed: { roles: ['recruiter', 'sales', 'bda', 'admin'], defaultInApp: true },
   // The AI interview a recruiter sent has a result (to the sender and the admins).
   ai_interview_completed: { roles: ['recruiter', 'sales', 'admin'], defaultInApp: true, defaultEmail: true },
+  // escalations send their own mail (one thread to everyone), so these are bell-only
+  escalation_raised: { roles: TIMESHEET_ROLES, defaultInApp: true },
+  escalation_updated: { roles: TIMESHEET_ROLES, defaultInApp: true },
+  escalation_overdue: { roles: TIMESHEET_ROLES, defaultInApp: true },
   pm_ticket_assigned: { roles: TIMESHEET_ROLES, defaultInApp: true },
   pm_ticket_status_changed: { roles: TIMESHEET_ROLES, defaultInApp: true },
   pm_ticket_commented: { roles: TIMESHEET_ROLES, defaultInApp: true },
@@ -97,6 +101,9 @@ const NOTIFICATION_LABELS = {
   candidate_offer: ['Offer sent', 'An offer is sent to a candidate.'],
   ai_interview_completed: ['AI interview result', 'A candidate finishes the AI interview you sent, with the score and outcome.'],
   candidate_closed: ['Ticket closed', 'A candidate ticket is closed (BGV cleared, candidate joined).'],
+  escalation_raised: ['Escalation raised', 'An escalation that concerns you is raised.'],
+  escalation_updated: ['Escalation update', 'Something changes on an escalation that concerns you.'],
+  escalation_overdue: ['Escalation overdue', 'An escalation passes its response or resolve time.'],
   pm_ticket_assigned: ['Project ticket assigned', 'A project ticket is assigned to you.'],
   pm_ticket_status_changed: ['Project ticket status changed', 'The status of a project ticket you raised or work on changes.'],
   pm_ticket_commented: ['Project ticket comment', 'Someone comments on a project ticket you raised or work on.'],
@@ -289,6 +296,10 @@ function renderNotification(type, ctx = {}) {
         `${actorPrefix(ctx)}commented on #${ctx.ticketNumber} "${truncate(ctx.ticketTitle)}" (${ctx.projectCode})${ctx.comment ? `: ${truncate(ctx.comment)}` : '.'}`,
         'pm_ticket', ctx.ticketId, ctx
       );
+    case 'escalation_raised':
+    case 'escalation_updated':
+    case 'escalation_overdue':
+      return envelope(`[${ctx.priority}] ${ctx.escalationCode}: ${truncate(ctx.escalationTitle)}`, ctx.headline, 'escalation', ctx.escalationId, ctx);
     case 'pm_ticket_due_soon':
       return envelope(
         'Project ticket due soon',

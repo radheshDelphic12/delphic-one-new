@@ -6,6 +6,7 @@ import apiClient from '../../lib/apiClient.js';
 import { useAuth } from '../../lib/authContext.jsx';
 import { allowed, isAdminUser } from '../../lib/access.js';
 import ExpensesTab from './ExpensesTab.jsx';
+import OfficeExpenseRequests from './OfficeExpenseRequests.jsx';
 import ProjectsTab from './ProjectsTab.jsx';
 import GroupChargesTab from './GroupChargesTab.jsx';
 import MonthProjectsTab from './MonthProjectsTab.jsx';
@@ -71,6 +72,13 @@ export default function FinanceHubPage() {
   // Claims waiting for this person's decision: shown as a badge in the Expenses menu, and decides whether a non-admin approver sees Approvals.
   const [approvalCount, setApprovalCount] = useState(0);
   const view = params.get('view');
+  // office (group) expense requests are only for the people the group admin listed by email
+  const [officeAllowed, setOfficeAllowed] = useState(null);
+  useEffect(() => {
+    let live = true;
+    apiClient.get('/group-expenses/requests/access').then(({ data }) => { if (live) setOfficeAllowed(Boolean(data.data.allowed)); }).catch(() => { if (live) setOfficeAllowed(false); });
+    return () => { live = false; };
+  }, []);
   useEffect(() => {
     let live = true;
     apiClient.get('/expenses/claims/approvals').then(({ data }) => { if (live) setApprovalCount((data.data || []).length); }).catch(() => { if (live) setApprovalCount(0); });
@@ -79,6 +87,7 @@ export default function FinanceHubPage() {
   // Hover menu on the tabs that have sub-pages. These replace the in-page sub-tab strips, so every sub-page stays reachable.
   const expenseViews = [
     { key: 'mine', label: 'My claims', icon: Receipt, description: 'Expenses you have submitted and where each one stands' },
+    ...(officeAllowed ? [{ key: 'office', label: 'Office expense request', icon: Banknote, description: 'Electricity, internet, supplies and other office costs, approved into group expenses' }] : []),
     ...(isAdmin || approvalCount > 0 ? [{ key: 'approvals', label: 'Approvals', icon: CheckCircle2, badge: approvalCount || null, description: 'Claims waiting for your decision' }] : []),
     ...(isAdmin ? [
       { key: 'team', label: 'Reimbursements', icon: Wallet, description: "Approve and reimburse every employee's claims" },
@@ -101,7 +110,7 @@ export default function FinanceHubPage() {
     <div className={`space-y-4 ${modern ? 'ta-modern' : ''}`}>
       <HubTabs tabs={tabsWithMenu} value={section} onSelect={(key) => setParams({ section: key })} activeChild={activeChildKey} onSelectChild={(key, child) => setParams({ section: key, view: child })} modern={modern} />
       {tabs.length > 1 && activeTab && TAB_HELP[section] && !SELF_HEADED.has(section) && <SectionHeading icon={activeTab.icon} title={activeTab.label} description={TAB_HELP[section]} />}
-      {section === 'expenses' && has('expenses') && <ExpensesTab />}
+      {section === 'expenses' && has('expenses') && (view === 'office' && officeAllowed !== false ? <OfficeExpenseRequests /> : <ExpensesTab />)}
       {section === 'projects' && has('projects') && <ProjectsTab />}
       {section === 'month-view' && has('month-view') && <MonthProjectsTab />}
       {section === 'invoicing' && has('invoicing') && <InvoicingSection />}

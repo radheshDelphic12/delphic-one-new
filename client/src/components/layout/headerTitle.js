@@ -140,6 +140,7 @@ export function headerTitleForPath(pathname, user) {
   if (pathname.startsWith('/calendar')) return 'Calendar';
   if (pathname.startsWith('/notifications')) return 'Notifications';
   if (pathname.startsWith('/settings')) return 'Settings';
+  if (pathname.startsWith('/escalations')) return 'Escalations';
   if (pathname.startsWith('/reports')) return 'Reports';
   if (pathname === '/group-overview/settings') return 'Group Settings';
   if (pathname.startsWith('/group-overview')) return 'Group Dashboard';
@@ -184,6 +185,7 @@ export function headerSubtitleForPath(pathname, user) {
   if (pathname.startsWith('/calendar')) return 'Your interviews and client meetings by day, week, month or agenda.';
   if (pathname.startsWith('/notifications')) return 'Assignments, interviews, and stage changes across your work.';
   if (pathname.startsWith('/settings')) return 'Your profile, password, notifications, and account history.';
+  if (pathname.startsWith('/escalations')) return 'What needs immediate attention: who has it and by when.';
   if (pathname.startsWith('/reports')) return 'Pick filters and export Excel or PDF.';
   if (pathname === '/group-overview/settings') return 'Your account, the companies in the group and the dashboard alert thresholds.';
   if (pathname.startsWith('/group-overview')) {

@@ -1,0 +1,163 @@
+const fs = require('fs');
+const { z } = require('zod');
+const prisma = require('../../config/db');
+const expenses = require('./groupExpenses.service');
+
+// Office (group) expense requests: electricity, internet, office supplies and the like are not an employee's reimbursement. The people the group
+// superadmin lists by email file them here with their documents; a group superadmin approves (the group expense is created, once) or rejects.
+
+const optText = (max) => z.preprocess((v) => (v == null || String(v).trim() === '' ? null : String(v).trim()), z.string().max(max).nullable());
+const requestSchema = z.object({
+  category_id: z.string().uuid('Choose a category'),
+  expense_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Pick the date of the expense'),
+  title: z.string().trim().min(1, 'Say what it was for').max(150),
+  amount: z.preprocess((v) => (v === '' || v == null ? undefined : Number(v)), z.number({ required_error: 'Enter the amount' }).positive('Enter the amount').max(1e12)),
+  currency: z.enum(['INR', 'USD', 'AED', 'SAR', 'EUR', 'GBP']).default('INR'),
+  vendor_name: optText(120),
+  company_id: z.preprocess((v) => (v === '' || v == null ? null : v), z.string().uuid().nullable()),
+  notes: optText(2000),
+});
+const decideSchema = z.object({
+  status: z.enum(['approved', 'rejected']),
+  reason: optText(500),
+  category_id: z.string().uuid().optional(),
+  wallet_payment: expenses.expenseSchema.shape.wallet_payment,
+}).refine((v) => v.status === 'approved' || v.reason, { message: 'Say why it is rejected', path: ['reason'] });
+const personSchema = z.object({ email: z.string().trim().toLowerCase().email('Enter a valid email').max(200) });
+
+/** { approverGroups, requestGroups }: the groups this person approves for, and the groups they may file a request in. */
+async function accessOf(user) {
+  const me = await prisma.user.findUnique({ where: { id: user.id }, select: { email: true, is_group_superadmin: true } });
+  const approverGroups = me?.is_group_superadmin ? (await prisma.orgGroupMembership.findMany({ where: { user_id: user.id }, select: { org_group_id: true } })).map((m) => m.org_group_id) : [];
+  const org = user.org_id ? await prisma.org.findUnique({ where: { id: user.org_id }, select: { org_group_id: true } }) : null;
+  const listed = org?.org_group_id && me?.email
+    ? await prisma.groupExpenseRequester.findFirst({ where: { org_group_id: org.org_group_id, email: me.email.toLowerCase() }, select: { id: true } })
+    : null;
+  const own = org?.org_group_id && (listed || approverGroups.includes(org.org_group_id)) ? [org.org_group_id] : [];
+  return { approverGroups, requestGroups: own.length ? own : approverGroups.slice(0, 1) };
+}
+
+async function access(user) {
+  const a = await accessOf(user);
+  const approver = a.approverGroups.length > 0;
+  return {
+    allowed: a.requestGroups.length > 0,
+    approver,
+    pending: approver ? await prisma.groupExpenseRequest.count({ where: { org_group_id: { in: a.approverGroups }, status: 'pending' } }) : 0,
+  };
+}
+
+/** What the request form offers: the group's active categories and companies. */
+async function options(user) {
+  const { requestGroups } = await accessOf(user);
+  if (!requestGroups.length) return { error: 'not_allowed' };
+  const categories = (await expenses.listCategories([requestGroups[0]], user.id)).filter((c) => c.active).map((c) => ({ id: c.id, name: c.name }));
+  const companies = await prisma.org.findMany({ where: { org_group_id: requestGroups[0] }, select: { id: true, name: true }, orderBy: { name: 'asc' } });
+  return { categories, companies };
+}
+
+async function views(rows) {
+  const users = await prisma.user.findMany({ where: { id: { in: [...new Set(rows.flatMap((r) => [r.requested_by, r.decided_by]).filter(Boolean))] } }, select: { id: true, name: true, email: true } });
+  const cats = await prisma.groupExpenseCategory.findMany({ where: { id: { in: [...new Set(rows.map((r) => r.category_id))] } }, select: { id: true, name: true } });
+  const orgs = await prisma.org.findMany({ where: { id: { in: [...new Set(rows.map((r) => r.company_id).filter(Boolean))] } }, select: { id: true, name: true } });
+  const by = (list) => new Map(list.map((x) => [x.id, x]));
+  const [u, c, o] = [by(users), by(cats), by(orgs)];
+  return rows.map((r) => ({
+    id: r.id, status: r.status, title: r.title, amount: Number(r.amount), currency: r.currency, expense_date: r.expense_date.toISOString().slice(0, 10),
+    category: c.get(r.category_id) || { id: r.category_id, name: 'Category' }, company: r.company_id ? o.get(r.company_id) || null : null,
+    vendor_name: r.vendor_name, notes: r.notes, files: (r.files || []).map((f, i) => ({ index: i, name: f.name })),
+    requested_by: { id: r.requested_by, name: u.get(r.requested_by)?.name || '', email: u.get(r.requested_by)?.email || '' },
+    decided_by_name: r.decided_by ? u.get(r.decided_by)?.name || '' : null, decided_at: r.decided_at, decision_reason: r.decision_reason, created_at: r.created_at,
+  }));
+}
+
+/** scope 'all' (approvers): every request of their groups; otherwise the person's own. */
+async function list(user, scope) {
+  const a = await accessOf(user);
+  if (scope === 'all' && !a.approverGroups.length) return { error: 'not_allowed' };
+  const where = scope === 'all' ? { org_group_id: { in: a.approverGroups } } : { requested_by: user.id };
+  const rows = await prisma.groupExpenseRequest.findMany({ where, orderBy: { created_at: 'desc' }, take: 500 });
+  return { requests: await views(rows) };
+}
+
+const dropFiles = (files) => (files || []).forEach((f) => fs.promises.unlink(f.path).catch(() => {}));
+
+async function create(user, input, files) {
+  const stored = files.map((f) => ({ path: f.path, name: f.originalname, mime: f.mimetype, size: f.size }));
+  const refuse = (error) => { dropFiles(stored); return { error }; };
+  const { requestGroups } = await accessOf(user);
+  if (!requestGroups.length) return refuse('not_allowed');
+  if (!stored.length) return { error: 'document_required' };
+  const groupId = requestGroups[0];
+  const category = await prisma.groupExpenseCategory.findFirst({ where: { id: input.category_id, org_group_id: groupId, active: true }, select: { id: true } });
+  if (!category) return refuse('category_not_found');
+  if (input.company_id && !(await prisma.org.findFirst({ where: { id: input.company_id, org_group_id: groupId }, select: { id: true } }))) return refuse('company_not_in_group');
+  const row = await prisma.groupExpenseRequest.create({ data: { ...input, expense_date: new Date(`${input.expense_date}T00:00:00Z`), org_group_id: groupId, requested_by: user.id, files: stored } });
+  return { request: (await views([row]))[0] };
+}
+
+async function cancel(user, id) {
+  const { count } = await prisma.groupExpenseRequest.updateMany({ where: { id, requested_by: user.id, status: 'pending' }, data: { status: 'cancelled' } });
+  return count ? { cancelled: true } : { error: 'not_pending' };
+}
+
+async function decide(user, id, input) {
+  const { approverGroups } = await accessOf(user);
+  if (!approverGroups.length) return { error: 'not_allowed' };
+  const row = await prisma.groupExpenseRequest.findFirst({ where: { id, org_group_id: { in: approverGroups } } });
+  if (!row) return { error: 'not_found' };
+  // taken first, so two people deciding at once never create the expense twice
+  const taken = await prisma.groupExpenseRequest.updateMany({ where: { id, status: 'pending' }, data: { status: input.status, decided_by: user.id, decided_at: new Date(), decision_reason: input.reason } });
+  if (!taken.count) return { error: 'not_pending' };
+  if (input.status === 'approved') {
+    const back = () => prisma.groupExpenseRequest.update({ where: { id }, data: { status: 'pending', decided_by: null, decided_at: null, decision_reason: null } });
+    let result;
+    try {
+      result = await expenses.create([row.org_group_id], user.id, {
+        category_id: input.category_id || row.category_id, expense_date: row.expense_date.toISOString().slice(0, 10), title: row.title, amount: Number(row.amount), currency: row.currency,
+        vendor_name: row.vendor_name, company_id: row.company_id, notes: row.notes, wallet_payment: input.wallet_payment || undefined,
+      });
+    } catch (e) { await back(); throw e; }
+    if (result.error) { await back(); return { error: result.error }; }
+    await prisma.groupExpenseRequest.update({ where: { id }, data: { expense_id: result.expense.id, ...(input.category_id ? { category_id: input.category_id } : {}) } });
+  }
+  return { request: (await views([await prisma.groupExpenseRequest.findUnique({ where: { id } })]))[0] };
+}
+
+async function fileOf(user, id, index) {
+  const a = await accessOf(user);
+  const row = await prisma.groupExpenseRequest.findFirst({ where: { id, OR: [{ requested_by: user.id }, { org_group_id: { in: a.approverGroups } }] }, select: { files: true } });
+  const f = row?.files?.[index];
+  return f && fs.existsSync(f.path) ? { file: f } : { error: 'not_found' };
+}
+
+// ---- who may file requests (approvers manage the list) -----------------------------------------------------------------
+
+async function people(user) {
+  const { approverGroups } = await accessOf(user);
+  if (!approverGroups.length) return { error: 'not_allowed' };
+  const rows = await prisma.groupExpenseRequester.findMany({ where: { org_group_id: { in: approverGroups } }, orderBy: { email: 'asc' } });
+  const users = await prisma.user.findMany({ where: { email: { in: rows.map((r) => r.email), mode: 'insensitive' } }, select: { email: true, name: true } });
+  const names = new Map(users.map((x) => [x.email.toLowerCase(), x.name]));
+  return { people: rows.map((r) => ({ id: r.id, email: r.email, name: names.get(r.email) || null })) };
+}
+
+async function addPerson(user, { email }) {
+  const { approverGroups, requestGroups } = await accessOf(user);
+  if (!approverGroups.length) return { error: 'not_allowed' };
+  const groupId = approverGroups.includes(requestGroups[0]) ? requestGroups[0] : approverGroups[0];
+  // the email must be the login of someone working in a company of this group, so a typing mistake is caught at once
+  const known = await prisma.user.findFirst({ where: { email: { equals: email, mode: 'insensitive' }, org_memberships: { some: { org: { org_group_id: groupId } } } }, select: { id: true } });
+  if (!known) return { error: 'unknown_email' };
+  await prisma.groupExpenseRequester.upsert({ where: { org_group_id_email: { org_group_id: groupId, email } }, update: {}, create: { org_group_id: groupId, email, created_by: user.id } });
+  return people(user);
+}
+
+async function removePerson(user, id) {
+  const { approverGroups } = await accessOf(user);
+  if (!approverGroups.length) return { error: 'not_allowed' };
+  await prisma.groupExpenseRequester.deleteMany({ where: { id, org_group_id: { in: approverGroups } } });
+  return people(user);
+}
+
+module.exports = { requestSchema, decideSchema, personSchema, access, options, list, create, cancel, decide, fileOf, people, addPerson, removePerson, dropFiles };

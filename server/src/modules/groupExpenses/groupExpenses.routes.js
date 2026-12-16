@@ -8,6 +8,8 @@ const money = require('./groupMoney.service');
 
 // Group Dashboard > Group Expenses (group superadmin): /api/v1/group-expenses
 const router = express.Router();
+// Office expense requests come first: listed people (not only the group superadmin) may use them, the service checks who.
+router.use('/requests', authenticate, require('./groupExpenseRequests.routes'));
 router.use(authenticate, authorizeGroupSuperadmin);
 const uuid = z.string().uuid();
 const problem = (res, r) => {

@@ -27,6 +27,7 @@ import {
   UserX,
   ClipboardList,
   KanbanSquare,
+  Siren,
   DatabaseBackup,
 } from 'lucide-react';
 
@@ -75,6 +76,8 @@ export const NAV_ITEMS = [
   { to: '/portfolio', label: 'Company P&L', icon: LineChart, module: 'portfolio' },
   // Project Management (Delphic Global): projects with their own tickets; every member sees the projects they belong to.
   { to: '/pm', label: 'Project Management', icon: KanbanSquare, masterOnly: true },
+  // Escalations: urgent items with a priority and an owner; shown only where it is switched on (or to the admin who can switch it on).
+  { to: '/escalations', label: 'Escalations', icon: Siren, escalations: true },
   { to: '/reports', label: 'Reports', icon: BarChart3, capability: 'viewReports', masterOnly: true },
   { to: '/website', label: 'Website', icon: Globe, capability: 'manageWebsite', need: ['website.view', 'website.update'], masterOnly: true, masterStrict: true },
   { to: '/group-overview', label: 'Group Overview', icon: Network, groupSuperadminOnly: true },
@@ -92,7 +95,7 @@ export const DB_SNAPSHOTS_NAV_ITEM = { to: '/dbviewer/', label: 'Database snapsh
 const NAV_SECTION_BY_PATH = {
   '/accounts': 'Recruitment', '/pipeline': 'Recruitment', '/requirements': 'Recruitment', '/hiring-setup': 'Recruitment',
   '/profiles': 'Recruitment', '/submissions': 'Recruitment', '/rejected-candidates': 'Recruitment',
-  '/calendar': 'Workspace', '/sign-documents': 'Workspace', '/offices': 'Workspace', '/internal-jobs': 'Workspace', '/speak-up': 'Workspace',
+  '/calendar': 'Workspace', '/sign-documents': 'Workspace', '/offices': 'Workspace', '/internal-jobs': 'Workspace', '/speak-up': 'Workspace', '/escalations': 'Workspace',
   '/interview-feedback': 'Workspace', '/employee-feedback': 'Workspace',
   '/people': 'People & Finance', '/attendance': 'People & Finance', '/finance': 'People & Finance', '/payroll': 'People & Finance',
   '/analytics': 'People & Finance', '/financials': 'People & Finance',

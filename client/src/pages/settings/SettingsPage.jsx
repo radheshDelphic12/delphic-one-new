@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { Activity, Bell, Briefcase, Building2, Image, IdCard, KeyRound, LogOut, Mail, Pencil, Phone, ShieldCheck, Trash2, UserMinus, UserRound } from 'lucide-react';
+import { Activity, Bell, Briefcase, Building2, Image, IdCard, KeyRound, LogOut, Mail, MailPlus, Pencil, Phone, ShieldCheck, Trash2, UserMinus, UserRound } from 'lucide-react';
 import apiClient from '../../lib/apiClient.js';
 import { useAuth } from '../../lib/authContext.jsx';
 import { useAlerts } from '../../lib/alerts/alertContext.jsx';
@@ -19,6 +19,7 @@ import PersonalDetailsSection from '../../components/PersonalDetailsSection.jsx'
 import ReportingSection from '../../components/ReportingSection.jsx';
 import ResignationCard from '../../components/resignation/ResignationCard.jsx';
 import ResignationsTab from './ResignationsTab.jsx';
+import EmployeeEmailsTab from './EmployeeEmailsTab.jsx';
 import CompanyLogoTab from './CompanyLogoTab.jsx';
 import EmailTeamCcCard from './EmailTeamCcCard.jsx';
 import SectionTabs from '../../components/ui/SectionTabs.jsx';
@@ -33,6 +34,7 @@ const BASE_TABS = [
 ];
 
 const RESIGNATIONS_TAB = { key: 'resignations', label: 'Resignations', icon: UserMinus };
+const EMPLOYEE_EMAILS_TAB = { key: 'employee-emails', label: 'Onboarding & exit emails', icon: MailPlus };
 const DELETED_TAB = { key: 'deleted', label: 'Deleted records', icon: Trash2 };
 const ROLES_TAB = { key: 'roles', label: 'Roles & permissions', icon: KeyRound };
 const PERMISSIONS_TAB = { key: 'permissions', label: 'Permissions', icon: KeyRound };
@@ -322,12 +324,13 @@ export default function SettingsPage() {
   const showResignations = !hideDetails && (canHrResign || hasTeamResignations);
   const TABS = useMemo(() => {
     const base = hideDetails ? BASE_TABS.filter((t) => t.key !== 'details') : showResignations ? [...BASE_TABS, RESIGNATIONS_TAB] : BASE_TABS;
-    const withDeleted = canSeeDeleted ? [...base, DELETED_TAB] : base;
+    const withMails = !hideDetails && canHrResign ? [...base, EMPLOYEE_EMAILS_TAB] : base;
+    const withDeleted = canSeeDeleted ? [...withMails, DELETED_TAB] : withMails;
     const withRoles = canManageRoles ? [...withDeleted, ROLES_TAB] : withDeleted;
     const withPerms = canManagePermissions ? [...withRoles, PERMISSIONS_TAB] : withRoles;
     // Company (logo): the workspace's Admin and the Super Admin
     return isAdminUser(user) ? [...withPerms, COMPANY_TAB] : withPerms;
-  }, [canSeeDeleted, canManageRoles, canManagePermissions, hideDetails, showResignations, user]
+  }, [canSeeDeleted, canManageRoles, canManagePermissions, hideDetails, showResignations, canHrResign, user]
   );
   const active = useMemo(
     () => (TABS.some((t) => t.key === requested) ? requested : 'account'),
@@ -348,6 +351,7 @@ export default function SettingsPage() {
       {active === 'notifications' && <NotificationPreferencesPage />}
       {active === 'activity' && <ActivityTab />}
       {active === 'resignations' && showResignations && <ResignationsTab showTeam={hasTeamResignations} canHr={canHrResign} isAdmin={isAdminUser(user)} />}
+      {active === 'employee-emails' && canHrResign && !hideDetails && <EmployeeEmailsTab />}
       {active === 'deleted' && canSeeDeleted && <div className="space-y-8"><DeletedRecordsPanel /><RecycleBinPanel /></div>}
       {active === 'roles' && canManageRoles && <RolesPermissionsPanel />}
       {active === 'permissions' && canManagePermissions && <PermissionsPanel />}

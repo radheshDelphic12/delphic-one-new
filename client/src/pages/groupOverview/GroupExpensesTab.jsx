@@ -7,6 +7,7 @@ import { apiErrorMessage } from '../../lib/alerts/apiErrorMessage.js';
 import { confirmAction } from '../../lib/confirmAction.js';
 import useSavedState from '../../lib/useSavedState.js';
 import Drawer from '../../components/ui/Drawer.jsx';
+import OfficeExpenseRequests, { RequestFiles } from '../finance/OfficeExpenseRequests.jsx';
 
 // Group Dashboard > Group Expenses: what the group itself spends (marketing of the whole group, group travel, the group salary withdrawal ...),
 // in categories the group admin keeps, with caps, daily targets and a money check. It is not the expense of one company.
@@ -15,7 +16,7 @@ const inr = (n) => (n == null ? '-' : `${Number(n) < 0 ? '-' : ''}₹${Math.abs(
 const label = 'block text-xs font-medium text-tertiary-600';
 const input = 'mt-1 w-full rounded-xl border border-tertiary-200 px-3 py-2 text-sm';
 const today = () => new Date().toISOString().slice(0, 10);
-const VIEWS = [['expenses', 'Expenses'], ['categories', 'Categories'], ['targets', 'Caps & daily targets'], ['money', 'Money check'], ['balance', 'Balance match']];
+const VIEWS = [['expenses', 'Expenses'], ['requests', 'Requests'], ['categories', 'Categories'], ['targets', 'Caps & daily targets'], ['money', 'Money check'], ['balance', 'Balance match']];
 const CURRENCIES = ['INR', 'USD', 'AED', 'SAR', 'EUR', 'GBP'];
 const PAY_MODES = [['neft', 'NEFT'], ['upi', 'UPI'], ['imps', 'IMPS'], ['rtgs', 'RTGS'], ['cheque', 'Cheque'], ['cash', 'Cash'], ['swift', 'SWIFT'], ['other', 'Other']];
 
@@ -29,19 +30,23 @@ export default function GroupExpensesTab() {
   const [filters, setFilters] = useSavedState('groupExpenses.filters', { from: '', to: '', category_id: '', company_id: '' });
   const [data, setData] = useState(null);
   const [categories, setCategories] = useState([]);
+  const [pending, setPending] = useState(0); // office expense requests waiting for a decision
   const fail = useCallback((err, what) => pushError(apiErrorMessage(err, what), 'Something went wrong'), [pushError]);
   const loadCategories = useCallback(() => apiClient.get('/group-expenses/categories').then(({ data: res }) => setCategories(res.data)).catch((err) => fail(err, 'Could not load the categories')), [fail]);
   const loadList = useCallback(() => apiClient.get('/group-expenses', { params: Object.fromEntries(Object.entries(filters).filter(([, v]) => v)) }).then(({ data: res }) => setData(res.data)).catch((err) => { setData({ expenses: [], summary: null, companies: [] }); fail(err, 'Could not load the expenses'); }), [filters, fail]);
   useEffect(() => { loadCategories(); }, [loadCategories]);
   useEffect(() => { loadList(); }, [loadList]);
+  const loadPending = useCallback(() => apiClient.get('/group-expenses/requests/access').then(({ data: res }) => setPending(res.data.pending)).catch(() => {}), []);
+  useEffect(() => { loadPending(); }, [loadPending]);
   const reload = () => { loadCategories(); loadList(); };
 
   return (
     <div className="space-y-4" data-testid="group-expenses">
       <div className="flex flex-wrap gap-1.5" role="tablist" aria-label="Group expenses sections">
-        {VIEWS.map(([k, l]) => <button key={k} type="button" role="tab" aria-selected={view === k} onClick={() => setView(k)} data-testid={`ge-view-${k}`} className={`rounded-full border px-3 py-1 text-sm ${view === k ? 'border-primary-300 bg-primary-50 font-medium text-primary-800' : 'border-tertiary-200 text-tertiary-700 hover:bg-tertiary-50'}`}>{l}</button>)}
+        {VIEWS.map(([k, l]) => <button key={k} type="button" role="tab" aria-selected={view === k} onClick={() => setView(k)} data-testid={`ge-view-${k}`} className={`rounded-full border px-3 py-1 text-sm ${view === k ? 'border-primary-300 bg-primary-50 font-medium text-primary-800' : 'border-tertiary-200 text-tertiary-700 hover:bg-tertiary-50'}`}>{l}{k === 'requests' && pending > 0 && <span className="ml-1.5 rounded-full bg-amber-500 px-1.5 text-[11px] font-semibold text-white" data-testid="ge-pending">{pending}</span>}</button>)}
       </div>
       {view === 'expenses' && <ExpensesView data={data} categories={categories} filters={filters} setFilters={setFilters} reload={reload} fail={fail} />}
+      {view === 'requests' && <OfficeExpenseRequests approver onChanged={() => { loadPending(); loadList(); }} />}
       {view === 'categories' && <CategoriesView categories={categories} reload={reload} fail={fail} onOpenCategory={(id) => { setFilters({ from: '', to: '', category_id: id, company_id: '' }); setView('expenses'); }} />}
       {view === 'targets' && <TargetsView fail={fail} />}
       {view === 'money' && <MoneyView fail={fail} />}
@@ -94,7 +99,7 @@ function ExpensesView({ data, categories, filters, setFilters, reload, fail }) {
               <tr key={e.id} className="border-t border-tertiary-100" data-testid="ge-row">
                 <td className="whitespace-nowrap px-3 py-2 text-xs">{e.expense_date}</td>
                 <td className="px-3 py-2 text-xs">{e.category.name}</td>
-                <td className="px-3 py-2"><span className="font-medium text-tertiary-900">{e.title}</span>{(e.vendor_name || e.notes) && <span className="block text-[11px] text-tertiary-500">{[e.vendor_name, e.notes].filter(Boolean).join(' · ')}</span>}</td>
+                <td className="px-3 py-2"><span className="font-medium text-tertiary-900">{e.title}</span>{(e.vendor_name || e.notes) && <span className="block text-[11px] text-tertiary-500">{[e.vendor_name, e.notes].filter(Boolean).join(' · ')}</span>}{e.request && <RequestFiles requestId={e.request.id} files={e.request.files} />}</td>
                 <td className="px-3 py-2 text-xs">{e.company ? e.company.name : 'Group'}</td>
                 <td className="px-3 py-2 text-xs" data-testid="ge-paid-from">{e.paid_from ? <>{e.paid_from.name}<span className="block text-[11px] text-tertiary-500">{e.paid_from.mode.toUpperCase()}</span></> : <span className="text-tertiary-400">No wallet</span>}</td>
                 <td className="whitespace-nowrap px-3 py-2 text-right tabular-nums">{e.currency === 'INR' ? inr(e.amount) : `${e.currency} ${e.amount.toLocaleString('en-IN')}`}</td>

@@ -60,6 +60,7 @@ const LeadsPage = lazyPage(() => import('../pages/leads/LeadsPage.jsx'));
 const ContractsPage = lazyPage(() => import('../pages/contracts/ContractsPage.jsx'));
 const ProjectsHubPage = lazyPage(() => import('../pages/projects/ProjectsHubPage.jsx'));
 const ProjectDetailPage = lazyPage(() => import('../pages/projects/ProjectDetailPage.jsx'));
+const EscalationsPage = lazyPage(() => import('../pages/escalations/EscalationsPage.jsx'));
 const PmProjectsPage = lazyPage(() => import('../pages/pm/PmProjectsPage.jsx'));
 const PmProjectDetailPage = lazyPage(() => import('../pages/pm/PmProjectDetailPage.jsx'));
 const ZephyrHomePage = lazyPage(() => import('../pages/zephyr/ZephyrHomePage.jsx'));
@@ -629,6 +630,7 @@ export default function App() {
         <Route path="contracts" element={<RequireModule module="contracts" capability="viewContracts"><ContractsPage /></RequireModule>} />
         <Route path="projects" element={<RequireModule module="projects" capability="viewProjects"><ProjectsHubPage /></RequireModule>} />
         <Route path="projects/:id" element={<RequireModule module="projects" capability="viewProjects"><ProjectDetailPage /></RequireModule>} />
+        <Route path="escalations" element={<EscalationsPage />} />
         <Route path="pm" element={<RequireMasterWorkspace><PmProjectsPage /></RequireMasterWorkspace>} />
         <Route path="pm/projects/:id" element={<RequireMasterWorkspace><PmProjectDetailPage /></RequireMasterWorkspace>} />
         <Route

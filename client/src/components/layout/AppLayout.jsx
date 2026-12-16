@@ -19,6 +19,7 @@ import ThemeSwitch from './ThemeSwitch.jsx';
 import { headerSubtitleForPath, headerTitleForPath } from './headerTitle.js';
 import { DB_SNAPSHOTS_NAV_ITEM, NAV_ITEMS, navSectionOf } from './navItems.js';
 import { useSpeakUpSummary } from '../../pages/speakup/speakUp.js';
+import { useEscalationSummary } from '../../lib/escalations.js';
 import { isProductWorkspace } from '../../lib/productWorkspace.js';
 import Drawer from '../ui/Drawer.jsx';
 import WorkspaceSwitcher from './WorkspaceSwitcher.jsx';
@@ -138,6 +139,7 @@ export default function AppLayout() {
   const { interviewUnread } = useNotifications();
   const isContractor = user?.worker_type === 'contractor';
   const speakUp = useSpeakUpSummary(isProductWorkspace(user) && !isContractor, user?.active_org?.id);
+  const escalations = useEscalationSummary(Boolean(user?.active_org) && !isContractor, user?.active_org?.id);
   const hasDocuments = allowed(user, 'documents.view', isAdminUser(user)) || allowed(user, 'documents.sign', isAdminUser(user));
   const signDocuments = useSignDocuments(Boolean(user) && !isContractor && !hasDocuments, user?.active_org?.id);
   const isZephyr = isZephyrOrg(user);
@@ -200,6 +202,7 @@ export default function AppLayout() {
         // masterStrict: Delphic's own (our website), never a customer's
         if (item.masterOnly && !isProductWorkspace(user, item.masterStrict)) return false;
         if (item.speakUp && !(speakUp && (speakUp.enabled || speakUp.can_manage))) return false;
+        if (item.escalations && !(escalations && (escalations.enabled || escalations.can_manage))) return false;
         if (item.signDocuments && !signDocuments) return false;
         if (item.module && !user?.active_org?.enabled_modules?.includes(item.module)) return false;
         // A company on permissions: a menu item shows only when the person holds View on that module (no empty pages).
@@ -208,7 +211,7 @@ export default function AppLayout() {
       });
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps -- can is derived from user.role
-    [user?.role, user?.access, speakUp, signDocuments, user?.department?.name, user?.active_org?.enabled_modules, user?.active_org?.is_master_workspace, user?.active_org?.is_customer_workspace, isGroupSuperadmin, isContractor, isZephyr, zxMe, isGulati, gxMe, isAcconcy, axMe, isFoundation, fxMe, isZklyrera, zkMe, isValterra, vtMe, isNovarex, nxMe, isDelphicOne, doxMe]
+    [user?.role, user?.access, speakUp, escalations, signDocuments, user?.department?.name, user?.active_org?.enabled_modules, user?.active_org?.is_master_workspace, user?.active_org?.is_customer_workspace, isGroupSuperadmin, isContractor, isZephyr, zxMe, isGulati, gxMe, isAcconcy, axMe, isFoundation, fxMe, isZklyrera, zkMe, isValterra, vtMe, isNovarex, nxMe, isDelphicOne, doxMe]
   );
 
   // The group superadmin always has the Group Dashboard pinned at the top, inside every company workspace.
@@ -218,12 +221,14 @@ export default function AppLayout() {
       const viewer = [...(user?.is_superadmin && !isContractor ? [DB_SNAPSHOTS_NAV_ITEM] : []), ...(platformAdmin && !isContractor ? [PLATFORM_NAV_ITEM] : [])];
       // customer plan: menu entries of modules without days are hidden (empty list for every company that is not a customer)
       const unlocked = (item) => !lockedMenu.some((p) => item.to === p || item.to.startsWith(`${p}/`));
-      if (!isGroupSuperadmin || isContractor) return [...navBase.filter(unlocked), ...viewer];
+      // a company with its own menu (Zephyr, Gulati, ...) gets Escalations added once it is on there (or for its admin, to switch it on)
+      const withEscalations = (list) => (escalations && (escalations.enabled || escalations.can_manage) && !list.some((i) => i.to === '/escalations') ? [...list, ...NAV_ITEMS.filter((i) => i.escalations)] : list);
+      if (!isGroupSuperadmin || isContractor) return [...withEscalations(navBase.filter(unlocked)), ...viewer];
       // In group view the sidebar is the group's, not whichever company happens to be active underneath.
       if (isGroupPath) return [GROUP_NAV_ITEM, { to: '/group-overview/settings', label: 'Settings', icon: Settings }, ...viewer];
-      return [GROUP_NAV_ITEM, ...navBase.filter((item) => item.to !== '/group-overview'), ...viewer];
+      return [GROUP_NAV_ITEM, ...withEscalations(navBase.filter((item) => item.to !== '/group-overview')), ...viewer];
     },
-    [navBase, isGroupSuperadmin, isContractor, isGroupPath, user?.is_superadmin, platformAdmin, lockedMenu]
+    [navBase, isGroupSuperadmin, isContractor, isGroupPath, user?.is_superadmin, platformAdmin, lockedMenu, escalations]
   );
 
   const showNavSections = !isGroupPath && new Set(navItems.map((item) => navSectionOf(item.to)).filter(Boolean)).size > 1;

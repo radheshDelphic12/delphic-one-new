@@ -119,7 +119,15 @@ async function companyNames(groupIds) {
   return new Map(orgs.map((o) => [o.id, o.name]));
 }
 
-const view = (e, names, entry = null) => ({
+/** The request (documents, who asked) behind each expense that came from an office expense request. */
+async function requestsOf(ids) {
+  if (!ids.length) return new Map();
+  const rows = await prisma.groupExpenseRequest.findMany({ where: { expense_id: { in: ids } }, select: { id: true, expense_id: true, files: true } });
+  return new Map(rows.map((r) => [r.expense_id, { id: r.id, files: (r.files || []).map((f, i) => ({ index: i, name: f.name })) }]));
+}
+
+const view = (e, names, entry = null, request = null) => ({
+  request,
   paid_from: entry ? { wallet_id: entry.wallet_id, name: entry.wallet.name, mode: entry.mode } : null,
   id: e.id, category: { id: e.category.id, name: e.category.name, active: e.category.active }, expense_date: ymd(e.expense_date), title: e.title, amount: Number(e.amount), currency: e.currency,
   vendor_name: e.vendor_name, company: e.company_id ? { id: e.company_id, name: names.get(e.company_id) || 'Company' } : null, notes: e.notes, created_at: e.created_at,
@@ -167,8 +175,9 @@ async function list(groupIds, actorId, q) {
   const { b, rows } = await fetchRows(groupIds, q);
   const names = await companyNames(groupIds);
   const entries = await expenseWallet.entriesOf(rows.slice(0, 2000).map((e) => e.id));
+  const requests = await requestsOf(rows.slice(0, 2000).map((e) => e.id));
   // the list shows the newest 2000; the summary counts all of them
-  return { from: b.from, to: b.to, companies: [...names].map(([id, name]) => ({ id, name })).sort((x, y) => x.name.localeCompare(y.name)), expenses: rows.slice(0, 2000).map((e) => view(e, names, entries.get(e.id))), truncated: rows.length > 2000, summary: summarise(rows) };
+  return { from: b.from, to: b.to, companies: [...names].map(([id, name]) => ({ id, name })).sort((x, y) => x.name.localeCompare(y.name)), expenses: rows.slice(0, 2000).map((e) => view(e, names, entries.get(e.id), requests.get(e.id))), truncated: rows.length > 2000, summary: summarise(rows) };
 }
 
 /** For Group Dashboard > Group Finance: the same summary for the month range it shows. */
@@ -192,7 +201,7 @@ async function checkRefs(groupIds, input, { categoryMustBeActive, currentCategor
 
 async function one(groupIds, id) {
   const e = await prisma.groupExpense.findFirst({ where: { id, org_group_id: { in: groupIds }, deleted_at: null }, include: { category: true } });
-  return e ? view(e, await companyNames(groupIds), (await expenseWallet.entriesOf([id])).get(id)) : null;
+  return e ? view(e, await companyNames(groupIds), (await expenseWallet.entriesOf([id])).get(id), (await requestsOf([id])).get(id)) : null;
 }
 
 async function create(groupIds, actorId, input) {

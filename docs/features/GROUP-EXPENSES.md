@@ -45,3 +45,11 @@ Server: `monthlyCaps()` in `groupMoney.service.js` builds it from the monthly ta
 
 ## Tests
 `server/tests/group-expenses.test.js` (pure position + API), `client/src/lib/earningRate.test.mjs`.
+
+## Office expense requests (added 2026-12-16)
+Office costs (electricity, internet, supplies ...) are not an employee reimbursement. The group superadmin lists people by login email
+(Group Dashboard > Group Expenses > **Requests** > "Who can request office expenses"). Those people get **Finance > Expenses > Office expense request**:
+title, group category, amount, date, company, and at least one document (up to 5). Nothing counts until a group superadmin **approves** it (optionally paid
+from a wallet), which creates one group expense carrying the documents; **reject** needs a reason; the requester can cancel while it waits.
+API `/group-expenses/requests` (access, options, list, create, cancel, decide, files, people). Tables `group_expense_requests`,
+`group_expense_requesters` (migration 20261231560000). Tests `server/tests/group-expense-requests.test.js`. No email / in-app notification yet: approvers see a count on the Requests tab.

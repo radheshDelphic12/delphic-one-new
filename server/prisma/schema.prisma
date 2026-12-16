@@ -386,6 +386,9 @@ enum NotificationType {
   vendor_candidate_submitted
   asset_ticket_raised
   asset_ticket_updated
+  escalation_raised
+  escalation_updated
+  escalation_overdue
 }
 
 enum NotificationEntityType {
@@ -399,6 +402,7 @@ enum NotificationEntityType {
   whistle_case
   vendor_submission
   asset_ticket
+  escalation
 }
 
 enum HistoryEntityType {
@@ -2319,6 +2323,8 @@ model Org {
   resignation_enabled          Boolean   @default(true)
   resignation_notice_days      Int       @default(30)
   resignation_manager_required Boolean   @default(true)
+  // Onboarding & Exit Emails: the planned FnF date is the last working day plus this many days.
+  fnf_days_after_lwd           Int       @default(45)
   // Hiring: how many assessment tests can be sent for one submission (0 = no limit).
   assessment_max_attempts      Int       @default(3)
   // Hiring: e-mail the test link to the candidate (off by default; the recruiter copies the link instead).
@@ -11363,4 +11369,165 @@ model GroupBalanceSnapshot {
 
   @@unique([org_group_id, month])
   @@map("group_balance_snapshots")
+}
+
+// Escalations: anything that needs immediate attention, with a priority, an owner, time limits and emails.
+// Company / person / record ids are plain uuids on purpose (no relations to the shared models), like Project Management.
+model EscalationSetting {
+  org_id     String   @id @db.Uuid
+  // null = the default: on for the master workspace, off elsewhere.
+  enabled    Boolean?
+  it_team    String[] @default([]) @db.Uuid // org membership ids
+  management String[] @default([]) @db.Uuid // org membership ids, besides the admins
+  priorities Json     @default("{}") // per priority overrides of the built-in time limits and recipients
+  categories String[] @default([])
+  seq        Int      @default(0)
+  updated_at DateTime @default(now()) @updatedAt
+
+  @@map("escalation_settings")
+}
+
+model Escalation {
+  id               String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  org_id           String    @db.Uuid
+  number           Int
+  title            String
+  description      String
+  impact           String?
+  priority         String
+  category         String
+  status           String    @default("open") // open | acknowledged | in_progress | resolved | closed
+  link_type        String    @default("general") // general | project | pm_project | pm_ticket | requirement | client
+  link_id          String?   @db.Uuid
+  link_label       String?
+  raised_by        String    @db.Uuid // user id
+  owner_id         String?   @db.Uuid // user id
+  extra_user_ids   String[]  @default([]) @db.Uuid
+  // The subject of every mail about this escalation, so they stay in one thread.
+  subject          String
+  ack_due_at       DateTime
+  resolve_due_at   DateTime
+  acknowledged_at  DateTime?
+  resolved_at      DateTime?
+  closed_at        DateTime?
+  resolution       String?
+  root_cause       String?
+  prevention       String?
+  escalation_level Int       @default(0)
+  resolve_alert_at DateTime?
+  last_update_at   DateTime  @default(now())
+  last_reminded_at DateTime?
+  created_at       DateTime  @default(now())
+  updated_at       DateTime  @default(now()) @updatedAt
+  // Deleted records are hidden everywhere but kept, so the trail is not lost.
+  deleted_at       DateTime?
+  deleted_by       String?   @db.Uuid
+
+  events      EscalationEvent[]
+  attachments EscalationAttachment[]
+
+  @@unique([org_id, number])
+  @@index([org_id, status])
+  @@map("escalations")
+}
+
+model EscalationEvent {
+  id            String     @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  org_id        String     @db.Uuid
+  escalation_id String     @db.Uuid
+  escalation    Escalation @relation(fields: [escalation_id], references: [id], onDelete: Cascade)
+  actor_id      String?    @db.Uuid // null = the system (time limit passed)
+  action        String
+  note          String?
+  created_at    DateTime   @default(now())
+
+  @@index([escalation_id, created_at])
+  @@map("escalation_events")
+}
+
+model EscalationAttachment {
+  id            String     @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  org_id        String     @db.Uuid
+  escalation_id String     @db.Uuid
+  escalation    Escalation @relation(fields: [escalation_id], references: [id], onDelete: Cascade)
+  name          String
+  path          String
+  uploaded_by   String     @db.Uuid
+  created_at    DateTime   @default(now())
+
+  @@index([escalation_id])
+  @@map("escalation_attachments")
+}
+
+// An office (group) expense asked for by an allowed person, with documents. Approval creates the GroupExpense (expense_id).
+model GroupExpenseRequest {
+  id              String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  org_group_id    String    @db.Uuid
+  requested_by    String    @db.Uuid
+  category_id     String    @db.Uuid
+  expense_date    DateTime  @db.Date
+  title           String
+  amount          Decimal   @db.Decimal(16, 2)
+  currency        Currency  @default(INR)
+  vendor_name     String?
+  company_id      String?   @db.Uuid
+  notes           String?
+  files           Json      @default("[]")
+  status          String    @default("pending") // pending | approved | rejected | cancelled
+  decided_by      String?   @db.Uuid
+  decided_at      DateTime?
+  decision_reason String?
+  expense_id      String?   @db.Uuid
+  created_at      DateTime  @default(now())
+  updated_at      DateTime  @default(now()) @updatedAt
+
+  @@index([org_group_id, status])
+  @@index([requested_by])
+  @@index([expense_id])
+  @@map("group_expense_requests")
+}
+
+// The people (by login email) who may file office expense requests in a group.
+model GroupExpenseRequester {
+  id           String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  org_group_id String   @db.Uuid
+  email        String
+  created_by   String?  @db.Uuid
+  created_at   DateTime @default(now())
+
+  @@unique([org_group_id, email])
+  @@map("group_expense_requesters")
+}
+
+// Employee Onboarding & Exit Emails: a company's own wording per kind (onboarding | offboarding | fnf); no row = the built-in text.
+model EmployeeEmailTemplate {
+  id         String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  org_id     String   @db.Uuid
+  kind       String
+  subject    String
+  body       String
+  updated_by String?  @db.Uuid
+  updated_at DateTime @default(now()) @updatedAt
+
+  @@unique([org_id, kind])
+  @@map("employee_email_templates")
+}
+
+// What HR actually sent to whom. Nothing is sent without a person pressing Send.
+model EmployeeEmailLog {
+  id                String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  org_id            String    @db.Uuid
+  org_membership_id String    @db.Uuid
+  kind              String
+  to_email          String
+  cc_email          String?
+  subject           String
+  body              String
+  fnf_date          DateTime? @db.Date
+  outbox_id         String?   @db.Uuid
+  sent_by           String?   @db.Uuid
+  created_at        DateTime  @default(now())
+
+  @@index([org_id, org_membership_id])
+  @@map("employee_email_logs")
 }

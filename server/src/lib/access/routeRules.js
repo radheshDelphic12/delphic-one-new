@@ -67,6 +67,7 @@ const RULES = [
 
   [/^\/attendance\/(me|shifts)$/, { GET: 'open', '*': 'hr_settings.update' }],
   [/^\/attendance\/shifts\/[^/]+$/, 'hr_settings.update'],
+  [/^\/employee-emails(\/|$)/, 'people.update'], // onboarding / exit emails are HR work
   [/^\/resignations\/(mine|team|settings)$/, { GET: 'open', '*': 'admin' }],
   [/^\/resignations\/[^/]+\/(withdraw|manager-review)$/, 'open'],
   [/^\/resignations\/?$/, { POST: 'open', '*': 'people.update' }],
@@ -182,6 +183,7 @@ const RULES = [
   [/^\/group-directory(\/|$)/, 'admin'], // group superadmin (the route checks)
   [/^\/month-locks(\/|$)/, 'admin'], // Group Dashboard > Month lock: group superadmin (the route checks)
   [/^\/group-marketing(\/|$)/, 'admin'], // group superadmin (the route checks)
+  [/^\/group-expenses\/requests(\/|$)/, 'open'], // the route lets in the listed requesters and the group superadmin
   [/^\/group-expenses(\/|$)/, 'admin'], // group superadmin (the route checks)
   [/^\/seating(\/|$)/, { GET: ['people.view', 'hr_settings.view', 'hr_settings.update'], '*': 'hr_settings.update' }], // People > Seating
   [/^\/meeting-rooms\/bookings(\/|$)/, 'open'], // everyone books; cancelling is the booker's or HR's (the service checks)
@@ -194,6 +196,7 @@ const RULES = [
   [/^\/deployments(\/|$)/, 'open'],
   // Project Management (Delphic Global only): the route limits it to the master workspace; admin / project lead / member rights are per record.
   [/^\/pm(\/|$)/, 'open'],
+  [/^\/escalations(\/|$)/, 'open'], // the route checks the company switch and, per record, who may act
   [/^\/pm-guest(\/|$)/, 'open'], // bearer-token share link (no login); the route checks the token's scope
   // Tracking a company payment in a wallet (POST /payments/track): open here, and the route itself lets in the Admin, the group admin,
   // people holding a finance / billing / payroll permission, and a company workspace's admin / manager / finance role (payments.routes.js).

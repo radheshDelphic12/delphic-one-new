@@ -7,6 +7,10 @@ import Modal from '../../components/ui/Modal.jsx';
 import Drawer from '../../components/ui/Drawer.jsx';
 import Pill from '../../components/ui/Pill.jsx';
 import SalutationField, { salutationPayload } from '../../components/SalutationField.jsx';
+import EmployeeEmailDialog from '../../components/EmployeeEmailDialog.jsx';
+import { useAuth } from '../../lib/authContext.jsx';
+import { isAdminUser } from '../../lib/access.js';
+import { userCan } from '../../lib/permissions.js';
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const inputCls = 'mt-1 block w-full rounded-xl border border-tertiary-200 px-3 py-2 text-sm';
@@ -212,6 +216,10 @@ export function FnfTab() {
   const [editing, setEditing] = useState(null);
   const [statementFor, setStatementFor] = useState(null);
   const [saving, setSaving] = useState(false);
+  const [mail, setMail] = useState(null);
+  const closeMail = useCallback(() => setMail(null), []);
+  const { user } = useAuth();
+  const canMail = isAdminUser(user) || userCan(user, 'people.update');
 
   const load = useCallback(() => {
     setLoading(true);
@@ -246,6 +254,7 @@ export function FnfTab() {
     { key: 'act', header: '', render: (r) => (
       <span className="flex gap-1.5">
         <button type="button" className="btn-secondary px-3 py-1 text-xs" onClick={() => setEditing(r)}>Update</button>
+        {canMail && <button type="button" className="btn-secondary px-3 py-1 text-xs" data-testid="fnf-date-mail" onClick={() => setMail({ org_membership_id: r.org_membership_id, name: r.name, kind: 'fnf' })}>FnF date email</button>}
         <button type="button" className="btn-primary px-3 py-1 text-xs" data-testid="fnf-statement-open" onClick={() => setStatementFor(r)}>Statement &amp; documents</button>
       </span>
     ) },
@@ -263,6 +272,7 @@ export function FnfTab() {
         </label>
       </div>
       <DataTable columns={columns} rows={rows.map((r) => ({ ...r, id: r.org_membership_id }))} loading={loading} emptyLabel="Nobody has left yet." />
+      <EmployeeEmailDialog target={mail} onClose={closeMail} />
       <FnfStatementDrawer row={statementFor} onClose={() => setStatementFor(null)} onChanged={load} />
       <Modal open={Boolean(editing)} title={editing ? `FnF: ${editing.name}` : ''} onClose={() => setEditing(null)}>
         {editing && <FnfForm key={editing.org_membership_id} row={editing} saving={saving} onSubmit={save} onCancel={() => setEditing(null)} />}

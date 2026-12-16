@@ -3,6 +3,7 @@ import apiClient from '../../lib/apiClient.js';
 import { useAlerts } from '../../lib/alerts/alertContext.jsx';
 import { apiErrorMessage } from '../../lib/alerts/apiErrorMessage.js';
 import Modal from '../../components/ui/Modal.jsx';
+import EmployeeEmailDialog from '../../components/EmployeeEmailDialog.jsx';
 import { ConfirmDialog, REASON_LABEL, STATUS_LABEL, StatusPill, todayYmd } from '../../components/resignation/resignationShared.jsx';
 
 const box = 'overflow-hidden rounded-2xl border border-tertiary-100 bg-white shadow-card';
@@ -110,7 +111,7 @@ function ManagerCard({ r, onChanged }) {
 
 // ---- HR
 
-function HrCard({ r, onChanged }) {
+function HrCard({ r, onChanged, onMail }) {
   const { pushError, pushSuccess } = useAlerts();
   const [dialog, setDialog] = useState(null); // 'approve' | 'reject' | 'fnf'
   const [lwd, setLwd] = useState(r.proposed_lwd || '');
@@ -126,6 +127,8 @@ function HrCard({ r, onChanged }) {
       await apiClient.post(`/resignations/${r.id}/${path}`, body);
       pushSuccess(doneMessage);
       setDialog(null);
+      // approved: offer the offboarding email straight away (HR still has to press Send)
+      if (path === 'approve') onMail(r, 'offboarding');
       await onChanged();
     } catch (err) {
       pushError(apiErrorMessage(err, 'Could not complete the action'), 'Something went wrong');
@@ -151,6 +154,8 @@ function HrCard({ r, onChanged }) {
         {canAct && <button type="button" className="btn-primary" onClick={() => { setLwd(r.proposed_lwd || ''); setDialog('approve'); }}>Approve and set last working day</button>}
         {canAct && <button type="button" className="btn-secondary" onClick={() => setDialog('reject')}>Reject</button>}
         {r.status === 'approved' && !r.fnf_started_at && <button type="button" className="btn-primary" onClick={() => setDialog('fnf')}>Move to F&F</button>}
+        {r.status === 'approved' && <button type="button" className="btn-secondary" onClick={() => onMail(r, 'offboarding')}>Offboarding email</button>}
+        {r.status === 'approved' && <button type="button" className="btn-secondary" onClick={() => onMail(r, 'fnf')}>FnF date email</button>}
       </div>
 
       <Modal
@@ -253,6 +258,9 @@ export default function ResignationsTab({ showTeam, canHr, isAdmin }) {
   const [all, setAll] = useState(null);
   const [settings, setSettings] = useState(null);
   const [filter, setFilter] = useState('open');
+  const [mail, setMail] = useState(null);
+  const openMail = useCallback((r, kind) => setMail({ org_membership_id: r.org_membership_id, name: r.employee, kind }), []);
+  const closeMail = useCallback(() => setMail(null), []);
 
   const load = useCallback(async () => {
     try {
@@ -303,9 +311,10 @@ export default function ResignationsTab({ showTeam, canHr, isAdmin }) {
               {Object.entries(STATUS_LABEL).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
             </select>
           </div>
-          {shown.length === 0 ? <p className="text-sm text-tertiary-400">Nothing here.</p> : shown.map((r) => <HrCard key={`${r.id}-${r.status}`} r={r} onChanged={load} />)}
+          {shown.length === 0 ? <p className="text-sm text-tertiary-400">Nothing here.</p> : shown.map((r) => <HrCard key={`${r.id}-${r.status}`} r={r} onChanged={load} onMail={openMail} />)}
         </section>
       )}
+      <EmployeeEmailDialog target={mail} onClose={closeMail} />
     </div>
   );
 }
