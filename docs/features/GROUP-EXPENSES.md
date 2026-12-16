@@ -24,7 +24,7 @@ profit/valuation. The optional "paid through a company" field is informational.
 - Group Finance > Group earning: a **Month-wise profit, before and after group expenses** table (revenue, profit before, group expenses, TDS counted as profit, profit after, with a total). It follows the period picked on the card.
 - Group Expenses > **Balance match**: all wallets + client receivable - vendor payable + client GST receivable - vendor GST payable - government GST payable - vendor TDS payable + client's TDS receivable must equal the **Reports balance** (opening balance + group profit from the opening month - group expenses + TDS counted as profit). Client / vendor receivable and payable are split into the part without GST and the GST so nothing counts twice. Every amount links to where it comes from.
 - Month on month: each visit stores the books side of the current month (`group_balance_snapshots`), so the history of the books side starts from the first visit; the Reports balance is computed for every month from the opening month.
-- Needs Book Keeping > Receivables switched on, an opening month and balance (Money check tab), and INR-only companies. Salary TDS payable is not part of the formula (only vendor TDS), as specified.
+- Needs Book Keeping > Receivables switched on, an opening month and balance (Money check tab), and INR-only companies. Salary TDS payable is part of the formula (changed 2026-12-15, see below).
 - API: `GET /group-expenses/balance-match`. Migration 20261231480000.
 
 ## Caps month by month (added 2026-12-14)
@@ -33,8 +33,13 @@ A cap is a share (%) of revenue or profit, so one month can be over it while the
 
 Server: `monthlyCaps()` in `groupMoney.service.js` builds it from the monthly table and `by_category_month` (INR, from `summarise()`), returned as `group_money.month_caps`. A month or category over its cap while the whole period is not adds a `month_cap_over` warning naming the months. Tests: "caps month by month" in `server/tests/group-expenses.test.js`.
 
+## Start date, currencies, clickable lines and wallets (added 2026-12-15)
+- The money check starts from a **date** (`group_expense_settings.opening_date`), not a month; the first month is pro-rated. Migration 20261231520000.
+- Balance match counts every currency (USD, AED and others are converted at the saved rates and listed separately), includes salary TDS payable, and every line opens its records (`GET /group-expenses/balance-match/records?part=`). Wallets named "Receivable" are left out.
+- Month by month shows the actual group expense as a % of revenue / profit for each month and the whole period.
+- A group expense can be **paid from a wallet**; the wallet entry follows edits and deletion (`groupExpenseWallet.js`, `GET /group-expenses/wallets`). Wallets can be **hidden** from pickers and lists (`wallets.hidden`, migration 20261231540000).
+
 ## Not built yet
-- Link of a group expense to a Book Keeping wallet (a payment popup that debits a wallet).
 - TDS receivable/payable taken from GST & TDS automatically for the money check (today they are typed in under "Where the money sits").
 - Monthly/yearly targets (only daily today).
 

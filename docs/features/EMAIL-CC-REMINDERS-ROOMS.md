@@ -34,3 +34,7 @@
 - The person who booked, or HR (`hr_settings.update` / admin), can cancel. "My upcoming bookings" is listed below the timeline.
 - HR adds and edits rooms (name, seats, floor, facilities) and can switch a room off. A room with meetings still to come cannot be deleted.
 - Tests: `meeting-rooms`, `seating`, `timesheet-email`, `profile-share-email`, `invoice-email`, `graph-mail`.
+
+## Team always in CC (added 2026-12-15)
+
+Settings > Company holds a team CC list (`orgs.email_team_cc`, `GET/PUT /orgs/current/email-cc`, admin). `lib/email/outbox.js` adds it to every mail going to a client, vendor or candidate. The sender is also forced into CC on invoice, shared profile and timesheet mails.

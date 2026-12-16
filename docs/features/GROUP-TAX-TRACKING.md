@@ -77,3 +77,7 @@ challan from the GST or TDS screen and from the Challans tab is the same thing. 
 ## Skipping one sales invoice
 
 Group Dashboard > GST & TDS > Invoices & tax: **Skip** next to "Not in a challan" marks an invoice whose GST was already paid. It shows **Skipped** (with **Undo**), leaves the challan form and the GST payable balance, and is listed under the "Skipped" filter. An invoice that a challan already pays cannot be skipped. Stored in `gst_invoice_skips`; `POST /group-tax/gst-skip`.
+
+## Skipping vendor GST and TDS records (added 2026-12-15)
+
+The same **Skip / Undo** also works for vendor GST (vendor invoices and purchases), salary TDS and vendor TDS. Skipped records leave the challan form and every total (TDS payable, GST payable, total tax) and can be filtered. Stored in `tax_skips` (migration 20261231510000); `POST /group-tax/skip` (`/gst-skip` still works).
