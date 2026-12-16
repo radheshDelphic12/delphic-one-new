@@ -733,6 +733,9 @@ async function report(q, user) {
       completed_at: a.completed_at,
     };
   });
+  // The requirement picker: every requirement in the period, whatever else is filtered, so a chosen one can always be changed back.
+  const requirementOptions = [...new Map(rows.filter((r) => r.requirement_id).map((r) => [r.requirement_id, { id: r.requirement_id, title: r.requirement_title, client_name: r.client_name }])).values()]
+    .sort((a, b) => String(a.title).localeCompare(String(b.title)));
   if (q.requirement_id) rows = rows.filter((r) => r.requirement_id === q.requirement_id);
   if (q.client_id) rows = rows.filter((r) => r.client_id === q.client_id);
   if (q.status) rows = rows.filter((r) => r.view_status === q.status);
@@ -779,6 +782,7 @@ async function report(q, user) {
     by_requirement: [...byReq.values()]
       .map(({ scoreSum, scoreN, ...g }) => ({ ...g, average_score: scoreN ? Math.round((scoreSum / scoreN) * 10) / 10 : null }))
       .sort((a, b) => b.sent - a.sent),
+    requirement_options: requirementOptions,
     rows,
   };
 }

@@ -1201,6 +1201,13 @@ describe('Reports > AI interviews (dashboard data)', () => {
     expect((await report('?status=nonsense')).status).toBe(422);
     expect((await request(app).get('/api/v1/ai-interviews/report')).status).toBe(401);
   });
+
+  test('a chosen requirement never empties the requirement picker', async () => {
+    await invite();
+    const other = (await report('?requirement_id=00000000-0000-4000-8000-000000000000')).body.data;
+    expect(other.rows).toHaveLength(0);
+    expect(other.requirement_options.map((r) => r.id)).toEqual([requirementId]);
+  });
 });
 
 describe('Reports > AI interviews: submission status, filters and submit / reject from a row', () => {

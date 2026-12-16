@@ -84,7 +84,6 @@ export default function AiInterviewReport() {
   const [attempted, setAttempted] = useSavedState('reports.aiInterviews.attempted', false); // every link that was sent is listed; tick to see only those who started
   const [q, setQ] = useSavedState('reports.aiInterviews.q', '');
   const [data, setData] = useState(null);
-  const [requirements, setRequirements] = useState([]);
 
   const params = useMemo(
     () => ({
@@ -103,14 +102,15 @@ export default function AiInterviewReport() {
         const res = await apiClient.get('/ai-interviews/report', { params });
         if (!live) return;
         setData(res.data.data);
-        // The requirement picker lists every requirement that has an AI interview in the period, not just the one chosen.
-        if (!requirementId) setRequirements(res.data.data.by_requirement.filter((r) => r.requirement_id).map((r) => ({ id: r.requirement_id, title: `${r.requirement_title}${r.client_name ? ` · ${r.client_name}` : ''}` })));
       } catch (e) {
         if (live) pushError(apiErrorMessage(e, 'Could not load the AI interview report'), 'Report failed');
       }
     }, 250);
     return () => { live = false; clearTimeout(t); };
-  }, [params, requirementId, reloadKey, pushError]);
+  }, [params, reloadKey, pushError]);
+
+  // Every requirement that has an AI interview in the period, not just the one chosen.
+  const requirements = data?.requirement_options || [];
 
   const s = data?.summary;
   const pick = (key, value) => () => {
@@ -173,7 +173,7 @@ export default function AiInterviewReport() {
       <div className="flex flex-wrap items-end gap-3 rounded-2xl border border-tertiary-100 bg-white p-3 shadow-card">
         <label className="text-xs font-medium text-tertiary-600">Sent from<input type="date" className={`${field} mt-1 block`} value={from} max={to || undefined} onChange={(e) => setFrom(e.target.value)} /></label>
         <label className="text-xs font-medium text-tertiary-600">Sent to<input type="date" className={`${field} mt-1 block`} value={to} min={from || undefined} onChange={(e) => setTo(e.target.value)} /></label>
-        <label className="text-xs font-medium text-tertiary-600">Requirement<select className={`${field} mt-1 block w-64`} value={requirementId} onChange={(e) => setRequirementId(e.target.value)}><option value="">All requirements</option>{requirements.map((r) => <option key={r.id} value={r.id}>{r.title}</option>)}</select></label>
+        <label className="text-xs font-medium text-tertiary-600">Requirement<select className={`${field} mt-1 block w-64`} value={requirementId} onChange={(e) => setRequirementId(e.target.value)}><option value="">All requirements</option>{requirements.map((r) => <option key={r.id} value={r.id}>{r.title}{r.client_name ? ` · ${r.client_name}` : ''}</option>)}{data && requirementId && !requirements.some((r) => r.id === requirementId) && <option value={requirementId}>Saved requirement (nothing in this period)</option>}</select></label>
         <label className="text-xs font-medium text-tertiary-600">Interview status<select className={`${field} mt-1 block`} value={status} onChange={(e) => setStatus(e.target.value)}><option value="">All</option>{Object.entries(STATUS).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}</select></label>
         <label className="text-xs font-medium text-tertiary-600">Submission status<select className={`${field} mt-1 block`} aria-label="Submission status" value={submissionStage} onChange={(e) => setSubmissionStage(e.target.value)}><option value="">All</option>{SUBMISSION_STATUS_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}</select></label>
         <label className="text-xs font-medium text-tertiary-600">Result<select className={`${field} mt-1 block`} value={outcome} onChange={(e) => setOutcome(e.target.value)}><option value="">All</option>{Object.entries(OUTCOME).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}<option value="none">No result yet</option></select></label>
