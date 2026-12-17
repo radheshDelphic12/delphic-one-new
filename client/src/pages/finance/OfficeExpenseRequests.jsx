@@ -9,7 +9,7 @@ import Pill from '../../components/ui/Pill.jsx';
 
 // Office (group) expense requests: electricity, internet, office supplies and the like. Listed people file them with the bill here
 // (Finance > Expenses > Office expense request); the group superadmin approves them in Group Dashboard > Group Expenses > Requests,
-// and an approved request becomes a group expense. Not for an employee's own reimbursement.
+// and an approved request becomes a Group Charge of the requester's company (Finance > Group Charges). Not for an employee's own reimbursement.
 
 const BASE = '/group-expenses/requests';
 const CURRENCIES = ['INR', 'USD', 'AED', 'SAR', 'EUR', 'GBP'];
@@ -96,7 +96,7 @@ function ApproveDrawer({ request, onClose, onDone }) {
     setBusy(true);
     try {
       await apiClient.post(`${BASE}/${request.id}/decide`, { status: 'approved', ...(walletId ? { wallet_payment: { wallet_id: walletId, mode } } : {}) });
-      pushSuccess('Approved and added to group expenses.', 'Approved'); onDone(); onClose();
+      pushSuccess('Approved and added to the company\'s Group Charges.', 'Approved'); onDone(); onClose();
     } catch (err) { pushError(apiErrorMessage(err), 'Could not approve'); } finally { setBusy(false); }
   }
   return (

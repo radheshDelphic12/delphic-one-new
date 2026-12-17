@@ -11478,12 +11478,16 @@ model GroupExpenseRequest {
   decided_at      DateTime?
   decision_reason String?
   expense_id      String?   @db.Uuid
+  // the requester's company, and the Group Charge (Finance) an approval created
+  org_id          String?   @db.Uuid
+  charge_id       String?   @db.Uuid
   created_at      DateTime  @default(now())
   updated_at      DateTime  @default(now()) @updatedAt
 
   @@index([org_group_id, status])
   @@index([requested_by])
   @@index([expense_id])
+  @@index([charge_id])
   @@map("group_expense_requests")
 }
 

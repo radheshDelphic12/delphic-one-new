@@ -35,6 +35,7 @@ const ERRORS = {
   unknown_email: [422, 'No one in this group signs in with that email'],
   wallet_not_allowed: [403, 'That wallet does not belong to this group'],
   wallet_inactive: [409, 'That wallet is switched off'],
+  company_not_found: [422, 'The requester has no company to book this charge to'],
   wallet_currency: [422, "The wallet's currency is not the currency of this expense"],
 };
 const send = (res, r, fn = ok) => (r.error ? fail(res, ...(ERRORS[r.error] || [400, 'Bad request'])) : fn(res, r));

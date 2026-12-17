@@ -1138,7 +1138,7 @@ router.delete(
   requireOrgMembership,
   authorizeSuperadmin,
   asyncHandler(async (req, res) => {
-    const result = await service.deleteGroupCharge(req.user.org_id, req.params.id);
+    const result = await service.deleteGroupCharge(req.user.org_id, req.params.id, req.user.id);
     if (result.error) return failFor(res, result.error);
     return ok(res, { deleted: true });
   })

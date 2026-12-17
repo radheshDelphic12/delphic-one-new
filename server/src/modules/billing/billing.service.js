@@ -313,10 +313,14 @@ async function updateGroupCharge(orgId, editorUserId, chargeId, { payment_date, 
 }
 
 // Superadmin delete of a group charge entered by mistake (this company's only).
-async function deleteGroupCharge(orgId, chargeId) {
+async function deleteGroupCharge(orgId, chargeId, userId) {
   const charge = await prisma.groupBillingCharge.findFirst({ where: { id: chargeId, org_id: orgId }, select: { id: true } });
   if (!charge) return { error: 'not_found' };
-  await prisma.groupBillingCharge.delete({ where: { id: charge.id } });
+  await prisma.$transaction(async (tx) => {
+    // a charge paid from a wallet (an approved office expense request) gives the money back
+    if (userId) await require('../cashPosition/cash.hooks').unlink(tx, userId, 'group_charge', charge.id);
+    await tx.groupBillingCharge.delete({ where: { id: charge.id } });
+  });
   return { deleted: true };
 }
 

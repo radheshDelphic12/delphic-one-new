@@ -11,6 +11,7 @@ const KINDS = {
   vendor_payment: { direction: 'out', label: 'Vendor payment' },
   expense: { direction: 'out', label: 'Expense reimbursement' },
   salary_run: { direction: 'out', label: 'Salary' },
+  group_charge: { direction: 'out', label: 'Group charge' },
 };
 
 const walletPaymentSchema = z.object({

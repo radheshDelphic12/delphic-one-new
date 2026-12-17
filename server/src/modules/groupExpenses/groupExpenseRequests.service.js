@@ -1,7 +1,7 @@
 const fs = require('fs');
 const { z } = require('zod');
 const prisma = require('../../config/db');
-const expenses = require('./groupExpenses.service');
+const cashHooks = require('../cashPosition/cash.hooks');
 const financeCategories = require('../financeCategories/financeCategories.service');
 
 // Office (group) expense requests: electricity, internet, office supplies and the like are not an employee's reimbursement. The people the group
@@ -21,8 +21,7 @@ const requestSchema = z.object({
 const decideSchema = z.object({
   status: z.enum(['approved', 'rejected']),
   reason: optText(500),
-  category_id: z.string().uuid().optional(),
-  wallet_payment: expenses.expenseSchema.shape.wallet_payment,
+  wallet_payment: cashHooks.walletPaymentSchema.optional(),
 }).refine((v) => v.status === 'approved' || v.reason, { message: 'Say why it is rejected', path: ['reason'] });
 const personSchema = z.object({ email: z.string().trim().toLowerCase().email('Enter a valid email').max(200) });
 
@@ -59,7 +58,7 @@ async function options(user) {
 
 async function views(rows) {
   const users = await prisma.user.findMany({ where: { id: { in: [...new Set(rows.flatMap((r) => [r.requested_by, r.decided_by]).filter(Boolean))] } }, select: { id: true, name: true, email: true } });
-  const cats = await prisma.groupExpenseCategory.findMany({ where: { id: { in: [...new Set(rows.map((r) => r.category_id))] } }, select: { id: true, name: true } });
+  const cats = await prisma.financeCategory.findMany({ where: { id: { in: [...new Set(rows.map((r) => r.category_id))] } }, select: { id: true, name: true } });
   const orgs = await prisma.org.findMany({ where: { id: { in: [...new Set(rows.map((r) => r.company_id).filter(Boolean))] } }, select: { id: true, name: true } });
   const by = (list) => new Map(list.map((x) => [x.id, x]));
   const [u, c, o] = [by(users), by(cats), by(orgs)];
@@ -83,22 +82,6 @@ async function list(user, scope) {
 
 const dropFiles = (files) => (files || []).forEach((f) => fs.promises.unlink(f.path).catch(() => {}));
 
-/**
- * The request names a Group Charge category (Finance > Categories). A group expense is filed under the group's own category list, so the one
- * with the same name is used, and made (no cap of its own) the first time that name is needed.
- */
-async function groupCategoryFor(user, groupId, financeCategoryId) {
-  const chosen = user.org_id ? await prisma.financeCategory.findFirst({ where: { id: financeCategoryId, org_id: user.org_id, kind: 'group_charge', is_active: true }, select: { name: true } }) : null;
-  if (!chosen) return null;
-  const find = () => prisma.groupExpenseCategory.findFirst({ where: { org_group_id: groupId, name: { equals: chosen.name, mode: 'insensitive' } } });
-  let found = await find();
-  if (!found) {
-    try { found = await prisma.groupExpenseCategory.create({ data: { org_group_id: groupId, name: chosen.name, created_by: user.id } }); } catch (e) { found = await find(); if (!found) throw e; }
-  }
-  if (!found.active) await prisma.groupExpenseCategory.update({ where: { id: found.id }, data: { active: true } });
-  return found;
-}
-
 async function create(user, input, files) {
   const stored = files.map((f) => ({ path: f.path, name: f.originalname, mime: f.mimetype, size: f.size }));
   const refuse = (error) => { dropFiles(stored); return { error }; };
@@ -106,16 +89,42 @@ async function create(user, input, files) {
   if (!requestGroups.length) return refuse('not_allowed');
   if (!stored.length) return { error: 'document_required' };
   const groupId = requestGroups[0];
-  const category = await groupCategoryFor(user, groupId, input.category_id);
+  // the request names a Group Charge category (Finance > Categories) of the requester's own company
+  const category = user.org_id ? await prisma.financeCategory.findFirst({ where: { id: input.category_id, org_id: user.org_id, kind: 'group_charge', is_active: true }, select: { id: true } }) : null;
   if (!category) return refuse('category_not_found');
   if (input.company_id && !(await prisma.org.findFirst({ where: { id: input.company_id, org_group_id: groupId }, select: { id: true } }))) return refuse('company_not_in_group');
-  const row = await prisma.groupExpenseRequest.create({ data: { ...input, category_id: category.id, expense_date: new Date(`${input.expense_date}T00:00:00Z`), org_group_id: groupId, requested_by: user.id, files: stored } });
+  const row = await prisma.groupExpenseRequest.create({ data: { ...input, org_id: user.org_id, expense_date: new Date(`${input.expense_date}T00:00:00Z`), org_group_id: groupId, requested_by: user.id, files: stored } });
   return { request: (await views([row]))[0] };
 }
 
 async function cancel(user, id) {
   const { count } = await prisma.groupExpenseRequest.updateMany({ where: { id, requested_by: user.id, status: 'pending' }, data: { status: 'cancelled' } });
   return count ? { cancelled: true } : { error: 'not_pending' };
+}
+
+/**
+ * An approved request is a Group Charge of the requester's company (Finance > Group Charges), where the company's own office costs are kept; it is
+ * not a Group Dashboard group expense. The charge carries the Finance category chosen on the request; paid from a wallet when the approver says so.
+ */
+async function chargeFor(user, row, input) {
+  const orgId = row.org_id || (await prisma.user.findUnique({ where: { id: row.requested_by }, select: { org_id: true } }))?.org_id;
+  if (!orgId) return { error: 'company_not_found' };
+  const date = row.expense_date.toISOString().slice(0, 10);
+  const category = await prisma.financeCategory.findFirst({ where: { id: row.category_id, org_id: orgId }, select: { id: true, name: true } });
+  const note = [row.title, row.vendor_name ? `Vendor: ${row.vendor_name}` : null, row.notes].filter(Boolean).join(' | ');
+  const amount = Number(row.amount);
+  const paid = await cashHooks.prepare({ orgId, user, kind: 'group_charge', record: { id: row.id, created_at: new Date(), currency: row.currency, amount, date, party: row.vendor_name || row.title, category: category?.name }, walletPayment: input.wallet_payment });
+  if (paid.error) return { error: paid.error };
+  const org = await prisma.org.findUnique({ where: { id: orgId }, select: { org_group_id: true } });
+  const charge = await prisma.$transaction(async (tx) => {
+    const made = await tx.groupBillingCharge.create({ data: {
+      org_group_id: org.org_group_id, org_id: orgId, period_month: Number(date.slice(5, 7)), period_year: Number(date.slice(0, 4)), payment_date: row.expense_date,
+      kind: category?.name || 'Office expense', category_id: category?.id || null, notes: note, amount, currency: row.currency, raised_by: user.id,
+    } });
+    await paid.post(tx, { id: made.id });
+    return made;
+  });
+  return { id: charge.id, orgId };
 }
 
 async function decide(user, id, input) {
@@ -128,15 +137,10 @@ async function decide(user, id, input) {
   if (!taken.count) return { error: 'not_pending' };
   if (input.status === 'approved') {
     const back = () => prisma.groupExpenseRequest.update({ where: { id }, data: { status: 'pending', decided_by: null, decided_at: null, decision_reason: null } });
-    let result;
-    try {
-      result = await expenses.create([row.org_group_id], user.id, {
-        category_id: input.category_id || row.category_id, expense_date: row.expense_date.toISOString().slice(0, 10), title: row.title, amount: Number(row.amount), currency: row.currency,
-        vendor_name: row.vendor_name, company_id: row.company_id, notes: row.notes, wallet_payment: input.wallet_payment || undefined,
-      });
-    } catch (e) { await back(); throw e; }
-    if (result.error) { await back(); return { error: result.error }; }
-    await prisma.groupExpenseRequest.update({ where: { id }, data: { expense_id: result.expense.id, ...(input.category_id ? { category_id: input.category_id } : {}) } });
+    let charge;
+    try { charge = await chargeFor(user, row, input); } catch (e) { await back(); throw e; }
+    if (charge.error) { await back(); return { error: charge.error }; }
+    await prisma.groupExpenseRequest.update({ where: { id }, data: { org_id: charge.orgId, charge_id: charge.id } });
   }
   return { request: (await views([await prisma.groupExpenseRequest.findUnique({ where: { id } })]))[0] };
 }
