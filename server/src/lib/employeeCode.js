@@ -7,7 +7,8 @@ const CODE_PATTERN = /^E(\d+)$/;
 
 async function nextEmployeeCode(db, orgId) {
   const rows = await db.orgMembership.findMany({
-    where: { org_id: orgId, employee_code: { startsWith: 'E' } },
+    // deleted people included (an explicit deleted_at keeps the soft-delete filter out): their codes still hold the unique index
+    where: { org_id: orgId, employee_code: { startsWith: 'E' }, OR: [{ deleted_at: null }, { deleted_at: { not: null } }] },
     select: { employee_code: true },
   });
   const max = rows.reduce((highest, { employee_code: code }) => {
