@@ -35,7 +35,10 @@ test('request, approve, reject, cancel and who is allowed', async () => {
   expect((await get('/access', O)).body.data.allowed).toBe(false);
 
   const opts = (await get('/options', A)).body.data;
-  const category = opts.categories.find((c) => c.name === 'Office & rent');
+  // the form offers the Group Charge categories (Finance > Categories), not the group's own expense categories
+  expect(opts.categories.map((c) => c.name)).toEqual(expect.arrayContaining(['Electricity', 'Internet']));
+  expect(opts.categories.map((c) => c.name)).not.toContain('Office & rent');
+  const category = opts.categories.find((c) => c.name === 'Electricity');
   const bill = { category_id: category.id, expense_date: '2026-12-10', title: 'Electricity bill', amount: 4200, currency: 'INR', company_id: alpha.id };
   expect((await file(O, bill)).status).toBe(403);
   expect((await file(A, bill, false)).status).toBe(422); // a document is required
@@ -45,6 +48,11 @@ test('request, approve, reject, cancel and who is allowed', async () => {
   const id = made.body.data.request.id;
   expect(made.body.data.request.files).toEqual([{ index: 0, name: 'bill.pdf' }]);
   expect(await prisma.groupExpense.count()).toBe(0); // nothing counts until approved
+  // a deactivated Group Charge category is no longer offered or accepted
+  const retired = opts.categories.find((c) => c.name === 'Internet');
+  await prisma.financeCategory.update({ where: { id: retired.id }, data: { is_active: false } });
+  expect((await get('/options', A)).body.data.categories.map((c) => c.name)).not.toContain('Internet');
+  expect((await file(A, { ...bill, category_id: retired.id })).status).toBe(422);
 
   // the listed person cannot approve, see everyone's, or reach the group expenses themselves
   expect((await post(`/${id}/decide`, A, { status: 'approved' })).status).toBe(403);
@@ -61,6 +69,11 @@ test('request, approve, reject, cancel and who is allowed', async () => {
   const list = (await authed(request(app).get('/api/v1/group-expenses?from=2026-12&to=2026-12'), S)).body.data;
   expect(list.expenses).toHaveLength(1);
   expect(list.expenses[0]).toMatchObject({ title: 'Electricity bill', amount: 4200, request: { id, files: [{ index: 0, name: 'bill.pdf' }] } });
+  // filed under the group's category of the same name, made once and without a cap
+  const groupCategories = await prisma.groupExpenseCategory.findMany({ where: { org_group_id: group.id, name: 'Electricity' } });
+  expect(groupCategories).toHaveLength(1);
+  expect(groupCategories[0].cap_pct).toBeNull();
+  expect(list.expenses[0].category.name).toBe('Electricity');
 
   // rejection needs a reason and creates nothing; the requester can cancel a pending one
   const second = (await file(A, { ...bill, title: 'Water' })).body.data.request.id;

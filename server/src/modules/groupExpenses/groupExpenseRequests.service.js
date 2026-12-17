@@ -2,6 +2,7 @@ const fs = require('fs');
 const { z } = require('zod');
 const prisma = require('../../config/db');
 const expenses = require('./groupExpenses.service');
+const financeCategories = require('../financeCategories/financeCategories.service');
 
 // Office (group) expense requests: electricity, internet, office supplies and the like are not an employee's reimbursement. The people the group
 // superadmin lists by email file them here with their documents; a group superadmin approves (the group expense is created, once) or rejects.
@@ -47,11 +48,11 @@ async function access(user) {
   };
 }
 
-/** What the request form offers: the group's active categories and companies. */
+/** What the request form offers: the active Group Charge categories (Finance > Categories) of the company the person works in, and the group's companies. */
 async function options(user) {
   const { requestGroups } = await accessOf(user);
   if (!requestGroups.length) return { error: 'not_allowed' };
-  const categories = (await expenses.listCategories([requestGroups[0]], user.id)).filter((c) => c.active).map((c) => ({ id: c.id, name: c.name }));
+  const categories = user.org_id ? (await financeCategories.list(user.org_id, { kind: 'group_charge' })).map((c) => ({ id: c.id, name: c.name })) : [];
   const companies = await prisma.org.findMany({ where: { org_group_id: requestGroups[0] }, select: { id: true, name: true }, orderBy: { name: 'asc' } });
   return { categories, companies };
 }
@@ -82,6 +83,22 @@ async function list(user, scope) {
 
 const dropFiles = (files) => (files || []).forEach((f) => fs.promises.unlink(f.path).catch(() => {}));
 
+/**
+ * The request names a Group Charge category (Finance > Categories). A group expense is filed under the group's own category list, so the one
+ * with the same name is used, and made (no cap of its own) the first time that name is needed.
+ */
+async function groupCategoryFor(user, groupId, financeCategoryId) {
+  const chosen = user.org_id ? await prisma.financeCategory.findFirst({ where: { id: financeCategoryId, org_id: user.org_id, kind: 'group_charge', is_active: true }, select: { name: true } }) : null;
+  if (!chosen) return null;
+  const find = () => prisma.groupExpenseCategory.findFirst({ where: { org_group_id: groupId, name: { equals: chosen.name, mode: 'insensitive' } } });
+  let found = await find();
+  if (!found) {
+    try { found = await prisma.groupExpenseCategory.create({ data: { org_group_id: groupId, name: chosen.name, created_by: user.id } }); } catch (e) { found = await find(); if (!found) throw e; }
+  }
+  if (!found.active) await prisma.groupExpenseCategory.update({ where: { id: found.id }, data: { active: true } });
+  return found;
+}
+
 async function create(user, input, files) {
   const stored = files.map((f) => ({ path: f.path, name: f.originalname, mime: f.mimetype, size: f.size }));
   const refuse = (error) => { dropFiles(stored); return { error }; };
@@ -89,10 +106,10 @@ async function create(user, input, files) {
   if (!requestGroups.length) return refuse('not_allowed');
   if (!stored.length) return { error: 'document_required' };
   const groupId = requestGroups[0];
-  const category = await prisma.groupExpenseCategory.findFirst({ where: { id: input.category_id, org_group_id: groupId, active: true }, select: { id: true } });
+  const category = await groupCategoryFor(user, groupId, input.category_id);
   if (!category) return refuse('category_not_found');
   if (input.company_id && !(await prisma.org.findFirst({ where: { id: input.company_id, org_group_id: groupId }, select: { id: true } }))) return refuse('company_not_in_group');
-  const row = await prisma.groupExpenseRequest.create({ data: { ...input, expense_date: new Date(`${input.expense_date}T00:00:00Z`), org_group_id: groupId, requested_by: user.id, files: stored } });
+  const row = await prisma.groupExpenseRequest.create({ data: { ...input, category_id: category.id, expense_date: new Date(`${input.expense_date}T00:00:00Z`), org_group_id: groupId, requested_by: user.id, files: stored } });
   return { request: (await views([row]))[0] };
 }
 

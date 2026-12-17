@@ -29,7 +29,7 @@ const ERRORS = {
   not_found: [404, 'Not found'],
   not_pending: [409, 'This request has already been decided or cancelled'],
   document_required: [422, 'Attach the bill or another document'],
-  category_not_found: [422, 'Choose a category of this group'],
+  category_not_found: [422, 'Choose a category from the list'],
   category_hidden: [422, 'This category is hidden. Choose another'],
   company_not_in_group: [422, 'Choose a company of this group'],
   unknown_email: [422, 'No one in this group signs in with that email'],

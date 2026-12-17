@@ -49,7 +49,8 @@ Server: `monthlyCaps()` in `groupMoney.service.js` builds it from the monthly ta
 ## Office expense requests (added 2026-12-16)
 Office costs (electricity, internet, supplies ...) are not an employee reimbursement. The group superadmin lists people by login email
 (Group Dashboard > Group Expenses > **Requests** > "Who can request office expenses"). Those people get **Finance > Expenses > Office expense request**:
-title, group category, amount, date, company, and at least one document (up to 5). Nothing counts until a group superadmin **approves** it (optionally paid
+title, category, amount, date, company, and at least one document (up to 5). Nothing counts until a group superadmin **approves** it (optionally paid
 from a wallet), which creates one group expense carrying the documents; **reject** needs a reason; the requester can cancel while it waits.
 API `/group-expenses/requests` (access, options, list, create, cancel, decide, files, people). Tables `group_expense_requests`,
 `group_expense_requesters` (migration 20261231560000). Tests `server/tests/group-expense-requests.test.js`. No email / in-app notification yet: approvers see a count on the Requests tab.
+**Categories (changed 2026-12-17):** the form offers the company's active **Group Charge categories** (Finance > Categories, the same list as Group Charges). On approval the expense is filed under the group's category of the same name, which is created (no cap) the first time that name is used, and re-activated if it had been switched off.
