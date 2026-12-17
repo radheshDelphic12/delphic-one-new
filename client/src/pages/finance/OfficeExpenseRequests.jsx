@@ -166,6 +166,11 @@ export default function OfficeExpenseRequests({ approver = false, onChanged }) {
     if (!await confirmAction(`Cancel the request “${r.title}”?`)) return;
     try { await apiClient.post(`${BASE}/${r.id}/cancel`, {}); changed(); } catch (err) { fail(err); }
   }
+  async function remove(r) {
+    const note = r.status === 'approved' ? ' It is approved, so its Group Charge in Finance (and any wallet entry) is removed too.' : '';
+    if (!await confirmAction(`Delete the request “${r.title}”?${note} This cannot be undone.`)) return;
+    try { await apiClient.delete(`${BASE}/${r.id}`); changed(); } catch (err) { fail(err); }
+  }
   if (!rows) return <p className="text-sm text-tertiary-500">Loading...</p>;
   const count = (k) => (k === 'all' ? rows.length : rows.filter((r) => r.status === k).length);
   const shown = filter === 'all' ? rows : rows.filter((r) => r.status === filter);
@@ -193,6 +198,7 @@ export default function OfficeExpenseRequests({ approver = false, onChanged }) {
                 <td className="whitespace-nowrap px-3 py-2 text-right">
                   {r.status === 'pending' && approver && <span className="inline-flex gap-2"><button type="button" className="btn-primary !px-3 !py-1 text-xs" onClick={() => setApproving(r)} data-testid="ge-request-approve">Approve</button><button type="button" className="btn-secondary !px-3 !py-1 text-xs" onClick={() => reject(r)} data-testid="ge-request-reject">Reject</button></span>}
                   {r.status === 'pending' && !approver && <button type="button" className="text-xs font-medium text-danger-600 hover:underline" onClick={() => cancel(r)} data-testid="ge-request-cancel">Cancel</button>}
+                  {(approver || r.status !== 'approved') && <button type="button" className="ml-3 inline-flex items-center gap-1 text-xs font-medium text-danger-600 hover:underline" onClick={() => remove(r)} data-testid="ge-request-delete"><Trash2 className="h-3 w-3" aria-hidden="true" />Delete</button>}
                 </td>
               </tr>
             ))}

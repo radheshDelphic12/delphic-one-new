@@ -103,6 +103,25 @@ async function cancel(user, id) {
 }
 
 /**
+ * Deletes a request and its documents. The person who filed it may delete it until it is approved; a group superadmin (approver) may delete any
+ * request of their group, and deleting an approved one also removes the Group Charge it created (and its wallet entry).
+ */
+async function remove(user, id) {
+  const { approverGroups } = await accessOf(user);
+  const row = await prisma.groupExpenseRequest.findFirst({ where: { id, OR: [{ requested_by: user.id, status: { not: 'approved' } }, { org_group_id: { in: approverGroups } }] } });
+  if (!row) return { error: 'not_found' };
+  await prisma.$transaction(async (tx) => {
+    if (row.charge_id) {
+      await cashHooks.unlink(tx, user.id, 'group_charge', row.charge_id);
+      await tx.groupBillingCharge.deleteMany({ where: { id: row.charge_id } });
+    }
+    await tx.groupExpenseRequest.delete({ where: { id } });
+  });
+  dropFiles(row.files);
+  return { removed: true };
+}
+
+/**
  * An approved request is a Group Charge of the requester's company (Finance > Group Charges), where the company's own office costs are kept; it is
  * not a Group Dashboard group expense. The charge carries the Finance category chosen on the request; paid from a wallet when the approver says so.
  */
@@ -181,4 +200,4 @@ async function removePerson(user, id) {
   return people(user);
 }
 
-module.exports = { requestSchema, decideSchema, personSchema, access, options, list, create, cancel, decide, fileOf, people, addPerson, removePerson, dropFiles };
+module.exports = { requestSchema, decideSchema, personSchema, access, options, list, create, cancel, remove, decide, fileOf, people, addPerson, removePerson, dropFiles };

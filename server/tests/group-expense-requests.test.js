@@ -87,7 +87,18 @@ test('request, approve, reject, cancel and who is allowed', async () => {
   const third = (await file(A, { ...bill, title: 'Internet' })).body.data.request.id;
   expect((await post(`/${third}/cancel`, O, {})).status).toBe(409);
   expect((await post(`/${third}/cancel`, A, {})).status).toBe(200);
-  expect(await prisma.groupBillingCharge.count({ where: { org_id: alpha.id } })).toBe(1); // only the approved one
+  expect(await prisma.groupBillingCharge.count({ where: { org_id: alpha.id } })).toBe(1); // only the approved one (before it is deleted below)
+
+  // delete: the requester may delete a request that is not approved; only the approver may delete an approved one (its Group Charge goes too)
+  const del = (rid, t) => authed(request(app).delete(`${url}/${rid}`), t);
+  const mistake = (await file(A, { ...bill, title: 'Mistake' })).body.data.request.id;
+  expect((await del(mistake, O)).status).toBe(404); // not theirs
+  expect((await del(mistake, A)).status).toBe(200);
+  expect(await prisma.groupExpenseRequest.count({ where: { id: mistake } })).toBe(0);
+  expect((await del(id, A)).status).toBe(404); // approved: the requester cannot
+  expect((await del(id, S)).status).toBe(200);
+  expect(await prisma.groupBillingCharge.count({ where: { org_id: alpha.id } })).toBe(0);
+  expect(await prisma.groupExpenseRequest.count({ where: { id } })).toBe(0);
 
   // taken off the list again
   const person = (await get('/people', S)).body.data.people[0];

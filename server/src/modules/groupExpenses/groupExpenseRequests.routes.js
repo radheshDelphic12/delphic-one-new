@@ -53,6 +53,7 @@ router.post('/', takeFiles, asyncHandler(async (req, res) => {
   return send(res, await service.create(req.user, parsed.data, files), created);
 }));
 router.post('/:id/cancel', asyncHandler(async (req, res) => send(res, await service.cancel(req.user, uuid.parse(req.params.id)))));
+router.delete('/:id', asyncHandler(async (req, res) => send(res, await service.remove(req.user, uuid.parse(req.params.id)))));
 router.post('/:id/decide', asyncHandler(async (req, res) => send(res, await service.decide(req.user, uuid.parse(req.params.id), service.decideSchema.parse(req.body || {})))));
 router.get('/:id/files/:index', asyncHandler(async (req, res) => {
   const r = await service.fileOf(req.user, uuid.parse(req.params.id), z.coerce.number().int().min(0).max(4).parse(req.params.index));
