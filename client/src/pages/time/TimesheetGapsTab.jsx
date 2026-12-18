@@ -11,6 +11,7 @@ const WD = ['S', 'M', 'T', 'W', 'T', 'F', 'S'];
 const CELL = {
   logged: 'bg-success-50 text-success-800',
   gap: 'bg-danger-100 text-danger-700 font-semibold',
+  covered: 'bg-primary-50 text-primary-700 italic',
   leave: 'bg-sky-50 text-sky-700',
   off: 'bg-tertiary-50 text-tertiary-300',
   future: 'text-tertiary-300',
@@ -19,7 +20,7 @@ const CELL = {
 
 /**
  * Time & Attendance > Timesheet gaps: the whole month in one table. One row per person and project they are allocated to, one column
- * per day: the hours logged, or a red mark on a working day when nothing was logged on that project. Rows with the most gaps come first.
+ * per day: the hours logged, or a red mark on a working day when nobody logged anything on that project (hours logged by someone else on the project show in blue). Rows with the most gaps come first.
  */
 export default function TimesheetGapsTab() {
   const { pushError } = useAlerts();
@@ -48,7 +49,7 @@ export default function TimesheetGapsTab() {
       <div className="flex flex-wrap items-end justify-between gap-3 rounded-2xl border border-tertiary-100 bg-white p-4 shadow-card">
         <div>
           <h2 className="flex items-center gap-2 font-heading text-xl font-semibold text-tertiary-900"><CalendarX2 className="h-5 w-5" /> Timesheet gaps</h2>
-          <p className="mt-1 text-sm text-tertiary-500">The whole month at once: for each person and project, the hours logged each day. A red mark is a working day (no holiday, no full-day leave) inside the allocation with nothing logged on that project.</p>
+          <p className="mt-1 text-sm text-tertiary-500">The whole month at once: for each person and project, the hours logged each day. A red mark is a working day (no holiday, no full-day leave) inside the allocation with nothing logged on that project by anyone. Hours logged on the project by someone else show in blue and are not a gap.</p>
         </div>
         <div className="flex flex-wrap items-end gap-2">
           <label className="text-xs font-medium text-tertiary-600">Month
@@ -68,7 +69,7 @@ export default function TimesheetGapsTab() {
       </div>
       {s && <p className="text-sm text-tertiary-700">{s.with_gaps} of {s.rows} person-project rows have gaps · {s.gap_days} missing days in all</p>}
       <div className="flex flex-wrap gap-3 text-[11px] text-tertiary-600">
-        {[['logged', '8 = hours logged'], ['gap', '✕ = not logged'], ['leave', 'L = leave'], ['off', 'day off / holiday'], ['not_allocated', '– = not on the project']].map(([k, l]) => <span key={k} className="inline-flex items-center gap-1"><span className={`inline-block h-3 w-3 rounded border border-tertiary-200 ${CELL[k]}`} />{l}</span>)}
+        {[['logged', '8 = hours logged'], ['covered', '8 = logged by someone else on the project'], ['gap', '✕ = not logged by anyone'], ['leave', 'L = leave'], ['off', 'day off / holiday'], ['not_allocated', '– = not on the project']].map(([k, l]) => <span key={k} className="inline-flex items-center gap-1"><span className={`inline-block h-3 w-3 rounded border border-tertiary-200 ${CELL[k]}`} />{l}</span>)}
       </div>
       <div className="overflow-auto rounded-2xl border border-tertiary-100 bg-white shadow-card" style={{ maxHeight: 'calc(100dvh - 22rem)' }}>
         {!data ? <p className="p-4 text-sm text-tertiary-500">Loading...</p> : rows.length === 0 ? <p className="p-6 text-center text-sm text-tertiary-500">{onlyGaps ? 'No gaps this month.' : 'No project allocations this month.'}</p> : (
@@ -89,8 +90,8 @@ export default function TimesheetGapsTab() {
                   <td className={`border-b px-2 py-1 text-right font-semibold ${r.gap_count ? 'text-danger-700' : 'text-success-700'}`}>{r.gap_count}</td>
                   {data.dates.map((d) => {
                     const c = r.days[d.date];
-                    const text = c.state === 'logged' ? c.hours : c.state === 'gap' ? '✕' : c.state === 'leave' ? 'L' : c.state === 'not_allocated' ? '–' : '';
-                    return <td key={d.date} title={`${d.date}: ${c.state.replace('_', ' ')}${c.hours ? `, ${c.hours}h` : ''}`} className={`h-7 w-7 min-w-[1.75rem] border-b border-l border-tertiary-50 text-center ${CELL[c.state] || ''}`}>{text}</td>;
+                    const text = c.state === 'logged' ? c.hours : c.state === 'covered' ? c.others_hours : c.state === 'gap' ? '✕' : c.state === 'leave' ? 'L' : c.state === 'not_allocated' ? '–' : '';
+                    return <td key={d.date} title={c.state === 'covered' ? `${d.date}: not logged by them; logged on this project by ${c.others.map((o) => `${o.name} (${o.hours}h)`).join(', ')}` : `${d.date}: ${c.state.replace('_', ' ')}${c.hours ? `, ${c.hours}h` : ''}`} className={`h-7 w-7 min-w-[1.75rem] border-b border-l border-tertiary-50 text-center ${CELL[c.state] || ''}`}>{text}</td>;
                   })}
                 </tr>
               ))}

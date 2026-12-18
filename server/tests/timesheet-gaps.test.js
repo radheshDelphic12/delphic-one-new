@@ -45,3 +45,18 @@ test('logged days show their hours, working days with nothing logged on the proj
   const mine = (await authed(request(app).get('/api/v1/timesheets/missing-matrix'), (await loginAs(other)).access_token).query({ year: 2026, month: 8 })).body.data;
   expect(mine.rows).toHaveLength(0);
 });
+
+test('a day on which someone else logged on the project is covered, not a gap (a manager is allocated, the team logs)', async () => {
+  const mgr = await createUser({ role: 'employee', name: 'Manager Vee', withOrg: false });
+  const mm = await createOrgMembership(mgr.id, org.id, { role: 'employee' });
+  const dev = await createUser({ role: 'employee', name: 'Dev Aisha', withOrg: false });
+  const dm = await createOrgMembership(dev.id, org.id, { role: 'employee' });
+  const proj = await prisma.account.create({ data: { org_id: org.id, type: 'client', name: 'Proj C', is_project: true, stage: 'active', owner_id: admin.id, origin_owner_id: admin.id } });
+  await prisma.projectMemberAssignment.create({ data: { org_id: org.id, account_id: proj.id, org_membership_id: mm.id, created_by: admin.id } });
+  // Aisha is not allocated at all, but logs on the project on the 3rd and 4th
+  for (const d of ['2026-08-03', '2026-08-04']) await prisma.timesheetEntry.create({ data: { org_id: org.id, org_membership_id: dm.id, account_id: proj.id, date: new Date(`${d}T00:00:00Z`), hours: 8 } });
+  const row = (await authed(request(app).get('/api/v1/timesheets/missing-matrix'), adminToken).query({ year: 2026, month: 8 })).body.data.rows.find((r) => r.name === 'Manager Vee');
+  expect(row.days['2026-08-03']).toMatchObject({ state: 'covered', hours: 0, others_hours: 8, others: [{ name: 'Dev Aisha', hours: 8 }] });
+  expect(row.gap_days).not.toContain('2026-08-03');
+  expect(row.days['2026-08-05'].state).toBe('gap'); // nobody logged that day
+});
