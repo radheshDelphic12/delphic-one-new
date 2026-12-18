@@ -21,6 +21,8 @@ const ERRORS = {
   not_pending: [409, 'This candidate has already been decided'],
   email_taken: [409, 'That email already has a vendor portal login'],
   reason_required: [422, 'Give a reason'],
+  bank_incomplete: [422, 'Enter the account holder, bank name, account number and the IFSC (or SWIFT) code'],
+  bank_unchanged: [422, 'These are the bank details we already have'],
   bad_link: [422, 'Pick an invoice of the same vendor'],
   bad_reset_link: [400, 'This reset link is not valid any more. Ask for a new one'],
 };
@@ -72,6 +74,9 @@ portal.post('/submissions/:id/withdraw', asyncHandler(async (req, res) => {
   const r = await service.withdrawSubmission(req.vendorUser, uuid.parse(req.params.id));
   return r.error ? problem(res, r) : ok(res, { withdrawn: true });
 }));
+portal.get('/bank-details', asyncHandler(async (req, res) => { const r = await service.portalBank(req.vendorUser); return r.error ? problem(res, r) : ok(res, r); }));
+portal.put('/bank-details', asyncHandler(async (req, res) => { const r = await service.submitBank(req.vendorUser, req.body); return r.error ? problem(res, r) : ok(res, { sent: true }); }));
+portal.delete('/bank-details/pending', asyncHandler(async (req, res) => { const r = await service.withdrawBank(req.vendorUser); return r.error ? problem(res, r) : ok(res, { withdrawn: true }); }));
 portal.get('/resources', asyncHandler(async (req, res) => ok(res, await service.portalResources(req.vendorUser))));
 portal.get('/invoices', asyncHandler(async (req, res) => ok(res, await service.portalInvoices(req.vendorUser))));
 portal.post('/invoices', upload.single('file'), asyncHandler(async (req, res) => {
@@ -99,7 +104,15 @@ const mayReview = asyncHandler(async (req, res, next) => {
 });
 
 admin.get('/vendors/:id', mayView, asyncHandler(async (req, res) => {
-  const r = await service.vendorOverview(req.user.org_id, uuid.parse(req.params.id));
+  const r = await service.vendorOverview(req.user.org_id, uuid.parse(req.params.id), { fullBank: permitted(req.user, 'vendor_portal.manage') });
+  return r.error ? problem(res, r) : ok(res, r);
+}));
+admin.post('/bank-requests/:id/approve', mayManage, asyncHandler(async (req, res) => {
+  const r = await service.approveBank(req.user.org_id, req.user.id, uuid.parse(req.params.id));
+  return r.error ? problem(res, r) : ok(res, r);
+}));
+admin.post('/bank-requests/:id/reject', mayManage, asyncHandler(async (req, res) => {
+  const r = await service.rejectBank(req.user.org_id, req.user.id, uuid.parse(req.params.id), service.decisionNote.parse(req.body || {}).note);
   return r.error ? problem(res, r) : ok(res, r);
 }));
 admin.post('/vendors/:id/users', mayManage, asyncHandler(async (req, res) => {

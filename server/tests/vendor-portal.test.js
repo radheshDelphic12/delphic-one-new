@@ -15,7 +15,7 @@ const apost = (path, body, token = adminToken) => authed(request(app).post(`${A}
 
 beforeEach(async () => {
   await cleanDatabase();
-  await prisma.$executeRawUnsafe('TRUNCATE TABLE vendor_portal_users, vendor_requirement_shares, vendor_submissions, vendor_portal_invoices');
+  await prisma.$executeRawUnsafe('TRUNCATE TABLE vendor_portal_users, vendor_requirement_shares, vendor_submissions, vendor_portal_invoices, vendor_bank_change_requests');
   admin = await createUser({ role: 'admin', name: 'Diksha Admin' });
   ({ access_token: adminToken } = await loginAs(admin));
   org = await prisma.org.findUnique({ where: { id: (await prisma.orgMembership.findFirst({ where: { person_id: admin.id } })).org_id } });
@@ -333,5 +333,81 @@ describe('forgot password', () => {
     const fresh = tokenOf(await lastMail());
     await prisma.vendorPortalUser.updateMany({ where: { email: 'vee@vendor.test' }, data: { active: false } });
     expect((await request(app).post(`${P}/reset-password`).send({ token: fresh, password: 'NewVendor@1234' })).status).toBe(400);
+  });
+});
+
+describe('bank details', () => {
+  const put = (body, token = vendorToken) => bearer(request(app).put(`${P}/bank-details`), token).send(body);
+  const good = { holder: 'Vendor One Pvt Ltd', bank_name: 'HDFC Bank', account_number: '5010 0123 4567 89', ifsc: 'hdfc0001234', branch: 'Indore' };
+
+  test('the vendor sends bank details, they wait for approval, and only then reach the vendor account', async () => {
+    const first = await pget('/bank-details');
+    expect(first.body.data).toMatchObject({ pending: null, rejected: null });
+    expect(first.body.data.current.has_account_number).toBe(false);
+
+    // checked before sending
+    expect((await put({ holder: 'X' })).status).toBe(422);
+    expect((await put({ ...good, ifsc: 'bad' })).status).toBe(422);
+    expect((await put({ ...good, account_number: '12' })).status).toBe(422);
+    expect((await put(good, adminToken)).status).toBe(401);
+
+    expect((await put(good)).status).toBe(200);
+    // waiting: the account is untouched, the vendor sees the request with the number masked
+    expect((await prisma.account.findUnique({ where: { id: vendor.id } })).vendor_bank_account_number).toBeNull();
+    const waiting = (await pget('/bank-details')).body.data;
+    expect(waiting.pending).toMatchObject({ holder: 'Vendor One Pvt Ltd', ifsc: 'HDFC0001234', account_number: '••••••••••6789' });
+    // sending again replaces the waiting one (still one pending)
+    expect((await put({ ...good, branch: 'Vijay Nagar' })).status).toBe(200);
+    expect(await prisma.vendorBankChangeRequest.count({ where: { status: 'pending' } })).toBe(1);
+
+    // the point of contact is told; the company card shows it, the number in full only to someone who may approve
+    expect(await prisma.notification.count({ where: { user_id: poc.id, type: 'vendor_bank_details_submitted' } })).toBeGreaterThan(0);
+    const card = (await aget(`/vendors/${vendor.id}`)).body.data.bank_request;
+    expect(card).toMatchObject({ number_changed: true });
+    expect(card.details.account_number).toBe('50100123456789');
+    expect(card.details.branch).toBe('Vijay Nagar');
+
+    // a request needs a reason to be turned down; the vendor sees the reason and can send again
+    expect((await apost(`/bank-requests/${card.id}/reject`, {})).status).toBe(422);
+    expect((await apost(`/bank-requests/${card.id}/reject`, { note: 'Cancelled cheque does not match' })).status).toBe(200);
+    expect((await pget('/bank-details')).body.data.rejected.note).toBe('Cancelled cheque does not match');
+    expect((await apost(`/bank-requests/${card.id}/approve`)).status).toBe(409);
+    expect((await prisma.account.findUnique({ where: { id: vendor.id } })).vendor_bank_account_number).toBeNull();
+
+    // send again and approve: now they are the vendor account's bank details
+    expect((await put(good)).status).toBe(200);
+    const id = (await aget(`/vendors/${vendor.id}`)).body.data.bank_request.id;
+    expect((await apost(`/bank-requests/${id}/approve`)).status).toBe(200);
+    const acc = await prisma.account.findUnique({ where: { id: vendor.id } });
+    expect(acc).toMatchObject({ vendor_bank_holder: 'Vendor One Pvt Ltd', vendor_bank_name: 'HDFC Bank', vendor_bank_account_number: '50100123456789', vendor_bank_ifsc: 'HDFC0001234', vendor_bank_branch: 'Indore' });
+    const after = (await pget('/bank-details')).body.data;
+    expect(after.pending).toBeNull();
+    expect(after.rejected).toBeNull();
+    expect(after.current).toMatchObject({ ifsc: 'HDFC0001234', has_account_number: true, account_number: '••••••••••6789' });
+    expect((await aget(`/vendors/${vendor.id}`)).body.data.bank_request).toBeNull();
+
+    // the same details again are refused; a change without retyping the number keeps the one on file
+    expect((await put(good)).status).toBe(422);
+    expect((await put({ ...good, account_number: '', bank_name: 'ICICI Bank', ifsc: 'ICIC0000001' })).status).toBe(200);
+    const id2 = (await aget(`/vendors/${vendor.id}`)).body.data.bank_request.id;
+    await apost(`/bank-requests/${id2}/approve`);
+    expect(await prisma.account.findUnique({ where: { id: vendor.id } })).toMatchObject({ vendor_bank_name: 'ICICI Bank', vendor_bank_account_number: '50100123456789' });
+
+    // withdrawing a waiting request
+    expect((await put({ ...good, bank_name: 'Axis Bank', ifsc: 'UTIB0000001' })).status).toBe(200);
+    expect((await bearer(request(app).delete(`${P}/bank-details/pending`), vendorToken)).status).toBe(200);
+    expect((await pget('/bank-details')).body.data.pending).toBeNull();
+  });
+
+  test('a vendor cannot approve, and one vendor never sees another vendor\'s details', async () => {
+    expect((await put(good)).status).toBe(200);
+    const id = (await aget(`/vendors/${vendor.id}`)).body.data.bank_request.id;
+    expect((await bearer(request(app).post(`${A}/bank-requests/${id}/approve`), vendorToken)).status).toBe(401);
+    const other = await prisma.account.create({ data: { org_id: org.id, type: 'vendor', name: 'Vendor Two', stage: 'active', owner_id: poc.id, origin_owner_id: poc.id, vendor_bank_holder: 'Two Ltd' } });
+    await apost(`/vendors/${other.id}/users`, { name: 'Tee', email: 'tee@vendor.test', password: 'Vendor@1234' });
+    const t2 = (await request(app).post(`${P}/login`).send({ email: 'tee@vendor.test', password: 'Vendor@1234' })).body.data.token;
+    const mine = (await pget('/bank-details', t2)).body.data;
+    expect(mine.pending).toBeNull();
+    expect(mine.current.holder).toBe('Two Ltd');
   });
 });

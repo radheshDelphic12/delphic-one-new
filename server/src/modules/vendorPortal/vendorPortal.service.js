@@ -266,12 +266,138 @@ const userSchema = z.object({
 });
 const userPatchSchema = z.object({ name: z.string().trim().min(1).max(120).optional(), active: z.boolean().optional(), password: z.string().min(8).max(100).optional() });
 
+// ---------------------------------------------------------------------------------------------------------------------------
+// Bank details: the vendor sends them, the company approves them, then they are the vendor account's bank details (what Finance pays to).
+
+const bankField = (max, pattern, message, normalise = (v) => v) => z.preprocess(
+  (v) => (typeof v === 'string' ? (v.trim() === '' ? null : normalise(v.replace(/[ \t]+/g, ' ').trim())) : v),
+  (pattern ? z.string().regex(pattern, message) : z.string()).max(max).nullable().optional()
+);
+const bankSchema = z.object({
+  holder: bankField(120),
+  bank_name: bankField(120),
+  branch: bankField(120),
+  account_number: bankField(34, /^[A-Za-z0-9]{5,34}$/, 'Account number: 5 to 34 letters or digits', (v) => v.replace(/[\s-]/g, '')),
+  ifsc: bankField(11, /^[A-Z]{4}0[A-Z0-9]{6}$/, 'IFSC: 4 letters, a zero, then 6 letters or digits (for example HDFC0001234)', (v) => v.toUpperCase()),
+  swift: bankField(11, /^[A-Z]{4}[A-Z]{2}[A-Z0-9]{2}([A-Z0-9]{3})?$/, 'SWIFT / BIC: 8 or 11 characters (for example HDFCINBB)', (v) => v.toUpperCase()),
+  upi_id: bankField(80, /^[A-Za-z0-9._-]{2,}@[A-Za-z0-9]{2,}$/, 'UPI ID looks like name@bank'),
+});
+const BANK_COLUMNS = { holder: 'vendor_bank_holder', bank_name: 'vendor_bank_name', account_number: 'vendor_bank_account_number', ifsc: 'vendor_bank_ifsc', branch: 'vendor_bank_branch', swift: 'vendor_bank_swift', upi_id: 'vendor_upi_id' };
+const maskNumber = (v) => (v ? `${'•'.repeat(Math.max(0, v.length - 4))}${v.slice(-4)}` : null);
+const bankView = (r, full) => ({
+  holder: r.holder ?? null, bank_name: r.bank_name ?? null, branch: r.branch ?? null, ifsc: r.ifsc ?? null, swift: r.swift ?? null, upi_id: r.upi_id ?? null,
+  account_number: full ? r.account_number ?? null : maskNumber(r.account_number), has_account_number: Boolean(r.account_number),
+});
+const currentBank = (a) => ({ holder: a.vendor_bank_holder, bank_name: a.vendor_bank_name, account_number: a.vendor_bank_account_number, ifsc: a.vendor_bank_ifsc, branch: a.vendor_bank_branch, swift: a.vendor_bank_swift, upi_id: a.vendor_upi_id });
+const BANK_SELECT = Object.fromEntries(['id', 'name', 'owner_id', ...Object.values(BANK_COLUMNS)].map((k) => [k, true]));
+
+/** What the vendor sees on its Bank details tab: the details on file (number masked), a request waiting for approval, and the last one turned down. */
+async function portalBank(u) {
+  const account = await prisma.account.findFirst({ where: { id: u.vendor_account_id, org_id: u.org_id, type: 'vendor' }, select: BANK_SELECT });
+  if (!account) return { error: 'not_found' };
+  const [pending, rejected] = await Promise.all([
+    prisma.vendorBankChangeRequest.findFirst({ where: { vendor_account_id: u.vendor_account_id, status: 'pending' } }),
+    prisma.vendorBankChangeRequest.findFirst({ where: { vendor_account_id: u.vendor_account_id, status: 'rejected' }, orderBy: { reviewed_at: 'desc' } }),
+  ]);
+  const latestApproved = await prisma.vendorBankChangeRequest.findFirst({ where: { vendor_account_id: u.vendor_account_id, status: 'approved' }, orderBy: { reviewed_at: 'desc' }, select: { reviewed_at: true } });
+  return {
+    current: bankView(currentBank(account), false),
+    approved_at: latestApproved?.reviewed_at || null,
+    pending: pending ? { ...bankView(pending, false), sent_at: pending.created_at } : null,
+    // shown only while it is newer than what is on file and nothing new is waiting
+    rejected: !pending && rejected && (!latestApproved || rejected.reviewed_at > latestApproved.reviewed_at) ? { note: rejected.decision_note, at: rejected.reviewed_at } : null,
+  };
+}
+
+/** The vendor sends (or replaces its waiting) bank details. A blank account number keeps the one on file. */
+async function submitBank(u, raw) {
+  const input = bankSchema.parse(raw || {});
+  const account = await prisma.account.findFirst({ where: { id: u.vendor_account_id, org_id: u.org_id, type: 'vendor' }, select: BANK_SELECT });
+  if (!account) return { error: 'not_found' };
+  const number = input.account_number || account.vendor_bank_account_number || null;
+  if (!input.holder || !input.bank_name || !number) return { error: 'bank_incomplete' };
+  if (!input.ifsc && !input.swift) return { error: 'bank_incomplete' };
+  const data = { holder: input.holder, bank_name: input.bank_name, branch: input.branch ?? null, ifsc: input.ifsc ?? null, swift: input.swift ?? null, upi_id: input.upi_id ?? null, account_number: input.account_number ?? null };
+  const same = Object.entries(BANK_COLUMNS).every(([k, col]) => (k === 'account_number' ? number : data[k] ?? null) === (account[col] ?? null));
+  if (same) return { error: 'bank_unchanged' };
+  const existing = await prisma.vendorBankChangeRequest.findFirst({ where: { vendor_account_id: u.vendor_account_id, status: 'pending' } });
+  const row = existing
+    ? await prisma.vendorBankChangeRequest.update({ where: { id: existing.id }, data: { ...data, requested_by: u.id } })
+    : await prisma.vendorBankChangeRequest.create({ data: { ...data, org_id: u.org_id, vendor_account_id: u.vendor_account_id, requested_by: u.id } });
+  await notifyBankRequest(u, account, row);
+  return { request: row };
+}
+
+async function withdrawBank(u) {
+  const r = await prisma.vendorBankChangeRequest.updateMany({ where: { vendor_account_id: u.vendor_account_id, org_id: u.org_id, status: 'pending' }, data: { status: 'withdrawn' } });
+  return r.count ? { ok: true } : { error: 'not_found' };
+}
+
+/** Tell the vendor's point of contact (the admins when it has none) that new bank details wait for approval. Never fails the request. */
+async function notifyBankRequest(u, account, row) {
+  try {
+    let userIds = account.owner_id ? [account.owner_id] : [];
+    if (!userIds.length) userIds = (await prisma.orgMembership.findMany({ where: { org_id: u.org_id, role: 'admin', deleted_at: null }, select: { person_id: true } })).map((m) => m.person_id);
+    userIds = [...new Set(userIds)];
+    if (!userIds.length) return;
+    await prisma.notification.createMany({
+      data: userIds.map((user_id) => ({
+        user_id, type: 'vendor_bank_details_submitted', title: 'Vendor bank details to approve', org_id: u.org_id,
+        body: `${account.name} sent new bank details. Check and approve them on the vendor's page (Vendor portal card) before payments use them.`,
+        entity_type: 'vendor_bank_change_request', entity_id: row.id, metadata: { vendor_account_id: u.vendor_account_id },
+      })),
+    });
+  } catch (err) {
+    require('../../config/logger').warn('vendor_bank_notify_failed', { err: err.message });
+  }
+}
+
+/** The waiting request of a vendor for its portal card in the company app; the full account number only for those who may approve it. */
+async function pendingBankFor(orgId, vendorId, full) {
+  const r = await prisma.vendorBankChangeRequest.findFirst({ where: { org_id: orgId, vendor_account_id: vendorId, status: 'pending' } });
+  if (!r) return null;
+  const [account, by] = await Promise.all([
+    prisma.account.findFirst({ where: { id: vendorId, org_id: orgId }, select: BANK_SELECT }),
+    r.requested_by ? prisma.vendorPortalUser.findUnique({ where: { id: r.requested_by }, select: { name: true, email: true } }) : null,
+  ]);
+  const cur = currentBank(account || {});
+  const next = { ...r, account_number: r.account_number || cur.account_number };
+  return { id: r.id, sent_at: r.created_at, sent_by: by ? `${by.name} (${by.email})` : null, details: bankView(next, full), current: bankView(cur, false), number_changed: Boolean(r.account_number) };
+}
+
+const decisionNote = z.object({ note: z.string().trim().max(500).optional() });
+
+/** Approve: the details become the vendor account's bank details (what Finance pays to). The change is in the audit log, without the account number. */
+async function approveBank(orgId, actorId, id) {
+  const r = await prisma.vendorBankChangeRequest.findFirst({ where: { id, org_id: orgId } });
+  if (!r) return { error: 'not_found' };
+  if (r.status !== 'pending') return { error: 'not_pending' };
+  const data = {};
+  for (const [k, col] of Object.entries(BANK_COLUMNS)) if (k !== 'account_number') data[col] = r[k] ?? null;
+  if (r.account_number) data.vendor_bank_account_number = r.account_number;
+  await prisma.$transaction([
+    prisma.account.update({ where: { id: r.vendor_account_id }, data }),
+    prisma.vendorBankChangeRequest.update({ where: { id }, data: { status: 'approved', reviewed_by: actorId, reviewed_at: new Date() } }),
+    prisma.auditLog.create({ data: { org_id: orgId, actor_id: actorId, action: 'vendor_bank_details_approved', entity_type: 'account', entity_id: r.vendor_account_id, reason: 'Approved the bank details sent from the vendor portal', snapshot: { number_changed: Boolean(r.account_number) } } }),
+  ]);
+  return { ok: true };
+}
+
+async function rejectBank(orgId, actorId, id, note) {
+  const r = await prisma.vendorBankChangeRequest.findFirst({ where: { id, org_id: orgId } });
+  if (!r) return { error: 'not_found' };
+  if (r.status !== 'pending') return { error: 'not_pending' };
+  if (!note) return { error: 'reason_required' };
+  await prisma.vendorBankChangeRequest.update({ where: { id }, data: { status: 'rejected', decision_note: note, reviewed_by: actorId, reviewed_at: new Date() } });
+  return { ok: true };
+}
+
 async function vendorAccount(orgId, id) {
   return prisma.account.findFirst({ where: { id, org_id: orgId, type: 'vendor' }, select: { id: true, name: true, owner_id: true } });
 }
 
 /** One vendor's portal card: its logins, and its resources with BOTH rates (the vendor's, and what we bill the client). */
-async function vendorOverview(orgId, vendorId) {
+async function vendorOverview(orgId, vendorId, { fullBank = false } = {}) {
   const account = await vendorAccount(orgId, vendorId);
   if (!account) return { error: 'not_found' };
   const users = await prisma.vendorPortalUser.findMany({ where: { org_id: orgId, vendor_account_id: vendorId }, orderBy: { created_at: 'asc' } });
@@ -294,6 +420,7 @@ async function vendorOverview(orgId, vendorId) {
   return {
     vendor: { id: account.id, name: account.name },
     users: users.map((x) => ({ id: x.id, name: x.name, email: x.email, active: x.active, last_login_at: x.last_login_at })),
+    bank_request: await pendingBankFor(orgId, vendorId, fullBank),
     resources,
   };
 }
@@ -548,6 +675,7 @@ async function adminInvoiceFile(orgId, id) {
 module.exports = {
   forgotSchema, forgotPassword, resetSchema, resetPassword, loginSchema, login, userFromToken, me, portalRequirements, submissionSchema, createSubmission, portalSubmissions, withdrawSubmission,
   portalResources, invoiceSchema, createInvoice, portalInvoices, portalInvoiceFile,
+  portalBank, submitBank, withdrawBank, approveBank, rejectBank, decisionNote,
   userSchema, userPatchSchema, vendorOverview, addUser, updateUser, requirementShares, setRequirementShares,
   adminSubmissions, pendingCount, submissionOwner, decisionSchema, approve, reject, submissionCv,
   adminInvoices, reviewSchema, reviewInvoice, adminInvoiceFile, linkableInvoices, uploadsForInvoices,

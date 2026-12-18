@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import axios from 'axios';
-import { Briefcase, FileText, LogOut, Plus, Receipt, Users, X } from 'lucide-react';
+import { Briefcase, FileText, Landmark, LogOut, Plus, Receipt, Users, X } from 'lucide-react';
 
 // The vendor portal: its own page and sign-in for a vendor's people. Deliberately outside the company login and layout: it uses a bare axios
 // instance and its own token (localStorage key below), so a company token and a vendor token can never be mixed up.
@@ -8,7 +8,7 @@ const TOKEN_KEY = 'vendor_portal_token';
 const readToken = () => { try { return localStorage.getItem(TOKEN_KEY) || ''; } catch { return ''; } };
 const saveToken = (t) => { try { if (t) localStorage.setItem(TOKEN_KEY, t); else localStorage.removeItem(TOKEN_KEY); } catch { /* private window */ } };
 const api = (token) => axios.create({ baseURL: '/api/v1/vendor-portal', headers: token ? { Authorization: `Bearer ${token}` } : {} });
-const errText = (e) => e?.response?.data?.error?.message || e?.response?.data?.message || (e?.response?.status === 422 ? 'Please check the details and try again' : 'Something went wrong. Please try again.');
+const errText = (e) => e?.response?.data?.errors?.[0]?.message || e?.response?.data?.error?.message || e?.response?.data?.message || (e?.response?.status === 422 ? 'Please check the details and try again' : 'Something went wrong. Please try again.');
 const money = (n, c = 'INR') => (n == null ? '-' : `${c} ${Number(n).toLocaleString('en-IN')}`);
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const STATUS = {
@@ -189,6 +189,86 @@ function ResourcesTab({ client }) {
   );
 }
 
+const BANK_FIELDS = [
+  ['holder', 'Account holder name', 'Name as printed on the bank account or cheque'],
+  ['bank_name', 'Bank name'],
+  ['account_number', 'Account number'],
+  ['ifsc', 'IFSC code', 'For an Indian bank, for example HDFC0001234'],
+  ['swift', 'SWIFT / BIC code', 'For a bank outside India (optional if you gave an IFSC)'],
+  ['branch', 'Branch'],
+  ['upi_id', 'UPI ID (optional)', 'For example name@bank'],
+];
+const fmtDate = (d) => (d ? new Date(d).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }) : '');
+
+/** The vendor's bank account. What is sent waits for our approval; payments use only the approved details. */
+function BankTab({ client }) {
+  const [data, setData] = useState(null); const [form, setForm] = useState(null); const [busy, setBusy] = useState(false); const [error, setError] = useState('');
+  const load = useCallback(() => client.get('/bank-details').then((r) => setData(r.data.data)).catch(() => setData({ current: {}, pending: null, rejected: null })), [client]);
+  useEffect(() => { load(); }, [load]);
+  if (!data) return <p className="text-sm text-slate-500">Loading...</p>;
+  const shown = data.pending || data.current;
+  const has = Boolean(data.current.holder || data.current.bank_name || data.current.has_account_number);
+  const open = () => { setError(''); setForm(Object.fromEntries(BANK_FIELDS.map(([k]) => [k, k === 'account_number' ? '' : shown[k] || '']))); };
+  const set = (k) => (e) => setForm((p) => ({ ...p, [k]: e.target.value }));
+  async function submit(e) {
+    e.preventDefault(); setBusy(true); setError('');
+    try { await client.put('/bank-details', form); setForm(null); load(); } catch (err) { setError(errText(err)); } finally { setBusy(false); }
+  }
+  async function withdraw() {
+    setBusy(true);
+    try { await client.delete('/bank-details/pending'); load(); } catch (err) { setError(errText(err)); } finally { setBusy(false); }
+  }
+  const rows = BANK_FIELDS.map(([k, label]) => [k, label, k === 'account_number' ? shown.account_number : shown[k]]);
+  return (
+    <div className="space-y-4" data-testid="vp-bank">
+      {data.pending && (
+        <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900" data-testid="vp-bank-pending">
+          <p className="font-medium">Waiting for our approval</p>
+          <p className="mt-0.5 text-xs">You sent these details on {fmtDate(data.pending.sent_at)}. Payments use the approved details until we approve these.</p>
+          <button type="button" className="mt-2 rounded-lg border border-amber-300 bg-white px-2.5 py-1 text-xs font-medium hover:bg-amber-100" disabled={busy} onClick={withdraw}>Withdraw</button>
+        </div>
+      )}
+      {data.rejected && (
+        <div className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-sm text-rose-800" role="status" data-testid="vp-bank-rejected">
+          <p className="font-medium">We could not accept the last details you sent</p>
+          <p className="mt-0.5 text-xs">{data.rejected.note}</p>
+        </div>
+      )}
+      <section className="rounded-xl border border-slate-200 bg-white p-4">
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <div>
+            <h3 className="font-semibold text-slate-900">Bank details</h3>
+            <p className="text-xs text-slate-500">{data.pending ? 'Shown below: what you sent.' : has ? `Payments are made to this account${data.approved_at ? ` (approved ${fmtDate(data.approved_at)})` : ''}.` : 'We do not have your bank details yet. Add them so that we can pay you.'}</p>
+          </div>
+          {!form && <button type="button" className={btnCls} onClick={open} data-testid="vp-bank-edit">{has || data.pending ? 'Update' : 'Add bank details'}</button>}
+        </div>
+        {!form && (has || data.pending) && (
+          <dl className="mt-3 grid gap-x-6 gap-y-2 text-sm sm:grid-cols-2">
+            {rows.map(([k, label, v]) => (<div key={k}><dt className="text-xs text-slate-500">{label}</dt><dd className="font-medium text-slate-900">{v || <span className="font-normal text-slate-400">Not added</span>}</dd></div>))}
+          </dl>
+        )}
+        {form && (
+          <form onSubmit={submit} className="mt-3" data-testid="vp-bank-form">
+            <div className="grid gap-3 sm:grid-cols-2">
+              {BANK_FIELDS.map(([k, label, hint]) => (
+                <Field key={k} label={label} hint={k === 'account_number' && has ? 'Leave blank to keep the account number we have' : hint}>
+                  <input className={inputCls} value={form[k]} onChange={set(k)} autoComplete="off" data-testid={`vp-bank-${k}`} />
+                </Field>
+              ))}
+            </div>
+            {error && <p className="mt-2 text-sm text-rose-700" role="alert">{error}</p>}
+            <p className="mt-3 text-xs text-slate-500">Our team checks the details before they are used for payments.</p>
+            <div className="mt-3 flex justify-end gap-2">
+              <button type="button" className="rounded-lg border border-slate-300 px-3.5 py-2 text-sm text-slate-700 hover:bg-slate-50" onClick={() => setForm(null)} disabled={busy}>Cancel</button>
+              <button type="submit" className={btnCls} disabled={busy} data-testid="vp-bank-save">{busy ? 'Sending...' : 'Send for approval'}</button>
+            </div>
+          </form>
+        )}
+      </section>
+    </div>
+  );
+}
+
 function InvoicesTab({ client, token }) {
   const now = new Date();
   const [rows, setRows] = useState(null); const [error, setError] = useState(''); const [busy, setBusy] = useState(false);
@@ -243,7 +323,7 @@ export default function VendorPortalPage() {
   }, [token, client]);
   if (!token) return <Login onDone={setToken} />;
   if (!me) return <div className="flex min-h-screen items-center justify-center text-sm text-slate-500">Loading...</div>;
-  const tabs = [['requirements', 'Open requirements', Briefcase], ['submissions', 'My candidates', Users], ['resources', 'My resources', FileText], ['invoices', 'Invoices', Receipt]];
+  const tabs = [['requirements', 'Open requirements', Briefcase], ['submissions', 'My candidates', Users], ['resources', 'My resources', FileText], ['invoices', 'Invoices', Receipt], ['bank', 'Bank details', Landmark]];
   return (
     <div className="min-h-screen bg-slate-50" data-testid="vendor-portal">
       <header className="border-b border-slate-200 bg-white"><div className="mx-auto flex max-w-5xl items-center justify-between px-4 py-3"><div><div className="text-sm text-slate-500">Vendor portal</div><div className="font-semibold text-slate-900">{me.vendor.name}</div></div>
@@ -254,6 +334,7 @@ export default function VendorPortalPage() {
         {tab === 'submissions' && <SubmissionsTab client={client} refreshKey={bump} />}
         {tab === 'resources' && <ResourcesTab client={client} />}
         {tab === 'invoices' && <InvoicesTab client={client} token={token} />}
+        {tab === 'bank' && <BankTab client={client} />}
       </main>
     </div>
   );

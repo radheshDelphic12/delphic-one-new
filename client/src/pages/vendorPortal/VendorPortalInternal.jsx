@@ -22,6 +22,36 @@ async function saveBlob(path, name) {
   const url = URL.createObjectURL(data); const a = document.createElement('a'); a.href = url; a.download = name; a.click(); URL.revokeObjectURL(url);
 }
 
+const BANK_ROWS = [['holder', 'Account holder'], ['bank_name', 'Bank'], ['account_number', 'Account number'], ['ifsc', 'IFSC'], ['swift', 'SWIFT'], ['branch', 'Branch'], ['upi_id', 'UPI ID']];
+
+/** Bank details the vendor sent from the portal: shown next to what is on file, to approve or turn down (with a reason the vendor sees). */
+function BankRequest({ request, onDone }) {
+  const { pushError, pushSuccess } = useAlerts();
+  const [busy, setBusy] = useState(false);
+  async function decide(kind) {
+    let body = {};
+    if (kind === 'reject') { const note = await promptAction('Why can the details not be accepted? The vendor sees this.', ''); if (!note) return; body = { note }; }
+    setBusy(true);
+    try { await apiClient.post(`${A}/bank-requests/${request.id}/${kind}`, body); pushSuccess(kind === 'approve' ? 'Bank details approved. Payments to this vendor now use them.' : 'Bank details turned down'); onDone(); } catch (err) { pushError(apiErrorMessage(err, 'Could not save the decision')); } finally { setBusy(false); }
+  }
+  return (
+    <div className="mt-4 rounded-xl border border-amber-200 bg-amber-50/60 p-3" data-testid="vp-bank-request">
+      <p className="text-sm font-semibold text-tertiary-900">New bank details to approve</p>
+      <p className="text-xs text-tertiary-500">Sent {new Date(request.sent_at).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })}{request.sent_by ? ` by ${request.sent_by}` : ''}. Payments keep using the details on file until you approve.</p>
+      <div className="mt-2 overflow-x-auto"><table className="min-w-full text-sm"><thead className="text-left text-xs text-tertiary-500"><tr><th className="py-1 pr-3">Field</th><th className="py-1 pr-3">On file now</th><th className="py-1">Sent</th></tr></thead>
+        <tbody>{BANK_ROWS.map(([k, l]) => {
+          const was = request.current[k] || ''; const now = request.details[k] || '';
+          const changed = (k === 'account_number' ? request.number_changed : was !== now);
+          return (<tr key={k} className="border-t border-amber-100"><td className="py-1 pr-3 text-tertiary-600">{l}</td><td className="py-1 pr-3 text-tertiary-700">{was || '-'}</td><td className={`py-1 ${changed ? 'font-semibold text-tertiary-900' : 'text-tertiary-700'}`}>{now || '-'}{changed && <span className="ml-1.5 rounded bg-amber-100 px-1 text-[10px] font-medium uppercase text-amber-800">changed</span>}</td></tr>);
+        })}</tbody></table></div>
+      <div className="mt-2 flex justify-end gap-2">
+        <button type="button" className="btn-secondary text-xs" disabled={busy} onClick={() => decide('reject')} data-testid="vp-bank-reject"><X className="h-3.5 w-3.5" /> Turn down</button>
+        <button type="button" className="btn-primary text-xs" disabled={busy} onClick={() => decide('approve')} data-testid="vp-bank-approve"><Check className="h-3.5 w-3.5" /> Approve</button>
+      </div>
+    </div>
+  );
+}
+
 /** On a vendor account: who can sign in to the portal, and the vendor's resources with both rates. */
 export function VendorPortalCard({ accountId }) {
   const { pushError, pushSuccess } = useAlerts();
@@ -52,6 +82,7 @@ export function VendorPortalCard({ accountId }) {
           </div>
         ))}
       </div>
+      {data.bank_request && <BankRequest request={data.bank_request} onDone={load} />}
       <h4 className="mt-4 text-xs font-semibold uppercase tracking-wide text-tertiary-500">Resources placed with us</h4>
       {data.resources.length === 0 ? <p className="mt-1 text-xs text-tertiary-500">None yet.</p> : (
         <div className="mt-1 overflow-x-auto"><table className="min-w-full text-sm" data-testid="vp-resources-table"><thead className="text-left text-xs text-tertiary-500"><tr><th className="py-1 pr-3">Resource</th><th className="py-1 pr-3">Vendor rate (we pay)</th><th className="py-1">Client billing rate (we charge)</th></tr></thead>

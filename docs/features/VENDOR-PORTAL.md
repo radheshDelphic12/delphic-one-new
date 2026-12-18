@@ -38,3 +38,8 @@ Related, in Finance: Vendor Invoices has a Collection filter (Overdue / Follow-u
 Linking an approved profile directly to a pipeline submission.
 
 Tests: `server/tests/vendor-portal.test.js` (15).
+
+## Bank details (added 2026-12-18)
+- Portal tab **Bank details**: the vendor sees what is on file (account number masked) and sends new details (holder, bank, account number, IFSC or SWIFT, branch, UPI). A blank account number keeps the one on file.
+- Nothing reaches the vendor account until the company approves: Accounts > vendor > **Vendor portal** card shows the request next to what is on file (changed fields marked). **Approve** (vendor_portal.manage) writes the vendor account's bank fields, which Finance pays to; **Turn down** needs a reason the vendor sees. The point of contact gets a notification (`vendor_bank_details_submitted`).
+- One waiting request per vendor company (a new send replaces it; the vendor can withdraw it). Table `vendor_bank_change_requests` (migrations `20261231615000`, `20261231620000`). Routes: portal `GET/PUT /bank-details`, `DELETE /bank-details/pending`; company `POST /vendor-portal-admin/bank-requests/:id/approve|reject`. Audit log keeps the approval without the account number.

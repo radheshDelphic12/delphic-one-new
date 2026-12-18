@@ -384,6 +384,7 @@ enum NotificationType {
   whistleblower_new
   whistleblower_update
   vendor_candidate_submitted
+  vendor_bank_details_submitted
   asset_ticket_raised
   asset_ticket_updated
   escalation_raised
@@ -401,6 +402,7 @@ enum NotificationEntityType {
   resignation
   whistle_case
   vendor_submission
+  vendor_bank_change_request
   asset_ticket
   escalation
 }
@@ -10727,6 +10729,31 @@ model VendorPortalUser {
 
   @@index([org_id, vendor_account_id])
   @@map("vendor_portal_users")
+}
+
+// Bank details a vendor's people sent from the portal. Nothing reaches the vendor account until the company approves it; one pending request per vendor
+// (the partial unique index lives in the migration). A blank account number means "keep the one we have".
+model VendorBankChangeRequest {
+  id                String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  org_id            String    @db.Uuid
+  vendor_account_id String    @db.Uuid
+  requested_by      String?   @db.Uuid
+  holder            String?
+  bank_name         String?
+  account_number    String?
+  ifsc              String?
+  branch            String?
+  swift             String?
+  upi_id            String?
+  status            String    @default("pending") // pending | approved | rejected | withdrawn
+  decision_note     String?
+  reviewed_by       String?   @db.Uuid
+  reviewed_at       DateTime?
+  created_at        DateTime  @default(now())
+  updated_at        DateTime  @default(now()) @updatedAt
+
+  @@index([org_id, vendor_account_id, status])
+  @@map("vendor_bank_change_requests")
 }
 
 // Which vendors may see (and submit profiles to) a requirement: set by the team on the requirement.

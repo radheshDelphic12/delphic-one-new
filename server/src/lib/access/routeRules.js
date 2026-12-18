@@ -136,6 +136,7 @@ const RULES = [
   [/^\/vendor-portal(\/|$)/, 'open'],
   [/^\/vendor-portal-admin\/vendors\/[^/]+\/users$/, 'vendor_portal.manage'],
   [/^\/vendor-portal-admin\/users\/[^/]+$/, 'vendor_portal.manage'],
+  [/^\/vendor-portal-admin\/bank-requests\/[^/]+\/(approve|reject)$/, 'vendor_portal.manage'],
   [/^\/vendor-portal-admin\/vendors(\/|$)/, 'vendor_portal.view'],
   [/^\/vendor-portal-admin\/requirements\/[^/]+\/vendors$/, { GET: ['vendor_portal.view', 'vendor_portal.share'], '*': 'vendor_portal.share' }],
   [/^\/vendor-portal-admin\/submissions(\/|$)/, 'open'], // the point of contact of a vendor may decide without the permission; the service limits what is listed
