@@ -10944,6 +10944,7 @@ model GroupDirectoryContact {
   updated_at         DateTime                 @default(now()) @updatedAt
   deleted_at         DateTime?
   followups          GroupDirectoryFollowup[]
+  meeting_feedback   GroupMeetingFeedback[]
 
   @@index([org_group_id, status])
   @@index([org_group_id, email])
@@ -10957,11 +10958,36 @@ model GroupDirectoryFollowup {
   note               String
   contacted_on       DateTime              @db.Date
   next_followup_date DateTime?             @db.Date
+  // Set when the follow-up is the feedback of a Group Travel meeting that was linked to this contact.
+  meeting_key        String?
+  meeting_label      String?
   created_by         String?               @db.Uuid
   created_at         DateTime              @default(now())
 
+  meeting_feedback GroupMeetingFeedback?
+
   @@index([contact_id])
   @@map("group_directory_followups")
+}
+
+// Group Dashboard > Travel: optional feedback on a meeting (any company's meeting linked to a trip). It can also be a follow-up of a Directory contact:
+// the follow-up row is the same note, kept in step both ways.
+model GroupMeetingFeedback {
+  id           String                  @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  org_group_id String                  @db.Uuid
+  meeting_key  String // "cm-<uuid>" or "meeting-<uuid>", as on the trip
+  note         String // rich text, cleaned before it is stored
+  contact_id   String?                 @db.Uuid
+  contact      GroupDirectoryContact?  @relation(fields: [contact_id], references: [id], onDelete: SetNull)
+  followup_id  String?                 @unique @db.Uuid
+  followup     GroupDirectoryFollowup? @relation(fields: [followup_id], references: [id], onDelete: SetNull)
+  created_by   String?                 @db.Uuid
+  created_at   DateTime                @default(now())
+  updated_at   DateTime                @default(now()) @updatedAt
+
+  @@unique([org_group_id, meeting_key])
+  @@index([contact_id])
+  @@map("group_meeting_feedback")
 }
 
 model GroupDirectorySkip {

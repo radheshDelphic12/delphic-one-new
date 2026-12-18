@@ -47,7 +47,7 @@ function view(c, orgName) {
     linkedin_url: c.linkedin_url, notes: c.notes, companies: c.company_ids.map((id) => ({ id, name: orgName.get(id) || 'Company' })),
     last_connected_on: ymd(c.last_connected_on), next_followup_date: ymd(c.next_followup_date),
     followup_due: Boolean(c.next_followup_date && ymd(c.next_followup_date) <= today() && c.status !== 'left'),
-    followups: (c.followups || []).map((f) => ({ id: f.id, note: f.note, contacted_on: ymd(f.contacted_on), next_followup_date: ymd(f.next_followup_date), created_at: f.created_at })),
+    followups: (c.followups || []).map((f) => ({ id: f.id, note: f.note, contacted_on: ymd(f.contacted_on), next_followup_date: ymd(f.next_followup_date), meeting_label: f.meeting_key ? f.meeting_label || 'Travel meeting' : null, created_at: f.created_at })),
     updated_at: c.updated_at,
   };
 }
@@ -162,6 +162,7 @@ async function updateFollowup(groupIds, id, followupId, input) {
         ...(input.next_followup_date !== undefined ? { next_followup_date: asDate(input.next_followup_date) } : {}),
       },
     });
+    if (input.note !== undefined) await tx.groupMeetingFeedback.updateMany({ where: { followup_id: followupId }, data: { note: cleanHtml(input.note) } });
     const newest = await newestFollowup(tx, id);
     if (wasNewest || newest?.id === followupId) await tx.groupDirectoryContact.update({ where: { id }, data: { last_connected_on: newest.contacted_on, next_followup_date: newest.next_followup_date } });
   });
@@ -176,6 +177,8 @@ async function removeFollowup(groupIds, id, followupId) {
   if (!f) return { error: 'not_found' };
   await prisma.$transaction(async (tx) => {
     const wasNewest = (await newestFollowup(tx, id))?.id === followupId;
+    // The meeting's feedback keeps its text; only the Directory link goes.
+    await tx.groupMeetingFeedback.updateMany({ where: { followup_id: followupId }, data: { followup_id: null, contact_id: null } });
     await tx.groupDirectoryFollowup.delete({ where: { id: followupId } });
     if (wasNewest) {
       const newest = await newestFollowup(tx, id);

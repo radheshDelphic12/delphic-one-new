@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Pencil, Plus, Trash2 } from 'lucide-react';
+import { Pencil, Plane, Plus, Trash2 } from 'lucide-react';
 import apiClient from '../../lib/apiClient.js';
 import { useAlerts } from '../../lib/alerts/alertContext.jsx';
 import { apiErrorMessage } from '../../lib/alerts/apiErrorMessage.js';
@@ -247,6 +247,7 @@ function FollowupDrawer({ contact, onClose, onSaved, onChanged }) {
                     <button type="button" aria-label="Delete follow-up" title="Delete" className="rounded-lg p-1 text-tertiary-400 hover:bg-white hover:text-danger-600" onClick={() => remove(f)} data-testid="dir-followup-delete"><Trash2 className="h-3.5 w-3.5" /></button>
                   </span>
                 </div>
+                {f.meeting_label && <p className="mt-1 inline-flex items-center gap-1 rounded-full bg-primary-50 px-2 py-0.5 text-[11px] font-medium text-primary-700" data-testid="dir-followup-meeting"><Plane className="h-3 w-3" />From travel meeting: {f.meeting_label}</p>}
                 <RichTextView value={f.note} className="mt-1 text-sm" />
               </li>
             ))}

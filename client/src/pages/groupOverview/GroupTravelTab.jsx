@@ -9,6 +9,7 @@ import Pill from '../../components/ui/Pill.jsx';
 import Skeleton from '../../components/ui/Skeleton.jsx';
 import KpiCard from '../../components/ui/KpiCard.jsx';
 import { confirmAction } from '../../lib/confirmAction.js';
+import MeetingFeedback from './MeetingFeedback.jsx';
 
 const inputCls = 'mt-1 w-full rounded-xl border border-tertiary-200 px-3 py-2 text-sm focus:border-primary-500 focus:outline-none focus:ring-2 focus:ring-primary-100';
 const labelCls = 'block text-xs font-medium text-tertiary-600';
@@ -146,6 +147,7 @@ export function MeetingsPanel({ trip, options, onChanged }) {
                 {x.editable && <button type="button" title="Edit this meeting" aria-label="Edit meeting" className="rounded p-1 text-tertiary-400 hover:bg-primary-50 hover:text-primary-700" disabled={busy} onClick={() => (editKey === x.key ? setEditKey(null) : startEdit(x))}><Pencil className="h-4 w-4" /></button>}
                 <button type="button" title="Unlink (the meeting stays on the calendar)" className="rounded p-1 text-tertiary-400 hover:bg-danger-50 hover:text-danger-600" disabled={busy} onClick={() => run(() => apiClient.delete(`/super-dashboard/group/travel/${trip.id}/meetings/${x.key}`), 'Could not unlink')}><Unlink className="h-4 w-4" /></button>
               </div>
+              <MeetingFeedback trip={trip} meeting={x} onChanged={onChanged} />
               {editKey === x.key && ed && (
                 <form
                   className="mt-2 space-y-2 rounded-xl bg-tertiary-50 p-3"

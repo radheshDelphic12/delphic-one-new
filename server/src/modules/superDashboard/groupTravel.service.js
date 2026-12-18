@@ -1,5 +1,6 @@
 const { z } = require('zod');
 const prisma = require('../../config/db');
+const { cleanHtml, plainText } = require('../../lib/richText');
 
 // Group Dashboard > Travel. A trip is somebody (IT or non-IT, any company) going somewhere for meetings, with one total
 // budget. The meetings themselves stay on their own company's calendar (any company of the group); a trip only links to their
@@ -92,8 +93,11 @@ async function shape(rows, today) {
   const orgIds = [...new Set([...resolved.values()].map((m) => m.org_id).filter(Boolean))];
   const orgNames = new Map((orgIds.length ? await prisma.org.findMany({ where: { id: { in: orgIds } }, select: { id: true, name: true } }) : []).map((o) => [o.id, o.name]));
   for (const m of resolved.values()) m.org_name = m.org_id ? orgNames.get(m.org_id) || null : null;
+  const fbRows = keys.length ? await prisma.groupMeetingFeedback.findMany({ where: { meeting_key: { in: keys } }, include: { contact: { select: { id: true, name: true, deleted_at: true } } } }) : [];
+  const feedback = new Map(fbRows.map((f) => [f.meeting_key, { id: f.id, note: f.note, contact: f.contact && !f.contact.deleted_at ? { id: f.contact.id, name: f.contact.name } : null, updated_at: f.updated_at }]));
+  for (const m of resolved.values()) m.feedback = feedback.get(m.key) || null;
   return rows.map((t) => {
-    const meetings = t.meetings.map((m) => resolved.get(m.meeting_key) || { key: m.meeting_key, org_id: null, org_name: null, title: 'Meeting no longer available', account_name: null, scheduled_at: null, mode: null, location: null, status: 'missing' })
+    const meetings = t.meetings.map((m) => resolved.get(m.meeting_key) || { key: m.meeting_key, org_id: null, org_name: null, title: 'Meeting no longer available', account_name: null, scheduled_at: null, mode: null, location: null, status: 'missing', feedback: feedback.get(m.meeting_key) || null })
       .sort((a, b) => String(a.scheduled_at).localeCompare(String(b.scheduled_at)));
     const budget = num(t.budget) || 0;
     const spent = num(t.actual_spent);
@@ -259,6 +263,85 @@ async function linkMeeting(groupIds, userId, id, key) {
   return { trip: await one(groupIds, id) };
 }
 
+const feedbackSchema = z.object({
+  note: z.string().max(20000).refine((v) => plainText(v).length > 0, 'Write the feedback'),
+  contact_id: z.string().uuid().nullable().optional(),
+  contacted_on: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  next_followup_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
+});
+const asDay = (v) => (v ? new Date(`${v}T00:00:00Z`) : null);
+const istDay = (d) => new Date(d.getTime() + 330 * 60000).toISOString().slice(0, 10);
+
+/** A contact's "last connected" and "next follow-up" follow its newest follow-up. */
+async function resyncContact(tx, contactId) {
+  const newest = await tx.groupDirectoryFollowup.findFirst({ where: { contact_id: contactId }, orderBy: [{ contacted_on: 'desc' }, { created_at: 'desc' }] });
+  await tx.groupDirectoryContact.update({ where: { id: contactId }, data: newest ? { last_connected_on: newest.contacted_on, next_followup_date: newest.next_followup_date } : { next_followup_date: null } });
+}
+
+/**
+ * Optional feedback on a meeting of a trip: what happened with the client. With a Directory contact picked it is also that
+ * contact's follow-up (the same note, one record per meeting): the contact's last-connected / next follow-up dates follow it,
+ * and editing or deleting it from the Directory changes it here too.
+ */
+async function saveFeedback(groupIds, userId, id, key, raw) {
+  const parsed = feedbackSchema.safeParse(raw);
+  if (!parsed.success) return { error: 'bad_feedback' };
+  const input = parsed.data;
+  const trip = await load(groupIds, id);
+  if (!trip || !trip.meetings.some((m) => m.meeting_key === key)) return { error: 'not_found' };
+  const orgIds = (await groupOrgs(groupIds)).map((o) => o.id);
+  const meeting = (await resolveMeetings([key], orgIds)).get(key);
+  if (!meeting) return { error: 'meeting_not_found' };
+  const group = await prisma.org.findFirst({ where: { org_group_id: { in: groupIds } }, select: { org_group_id: true } });
+  const groupId = group?.org_group_id || groupIds[0];
+  const contact = input.contact_id ? await prisma.groupDirectoryContact.findFirst({ where: { id: input.contact_id, org_group_id: { in: groupIds }, deleted_at: null } }) : null;
+  if (input.contact_id && !contact) return { error: 'contact_not_found' };
+  const note = cleanHtml(input.note);
+  const today = new Date().toLocaleDateString('en-CA');
+  const heldOn = meeting.scheduled_at ? istDay(new Date(meeting.scheduled_at)) : today;
+  const contactedOn = input.contacted_on || (heldOn > today ? today : heldOn);
+  const label = [meeting.title, meeting.account_name].filter(Boolean).join(' · ').slice(0, 300);
+  await prisma.$transaction(async (tx) => {
+    const old = await tx.groupMeetingFeedback.findUnique({ where: { org_group_id_meeting_key: { org_group_id: groupId, meeting_key: key } } });
+    // The follow-up on the contact it was linked to before goes when the contact changes or the link is switched off.
+    const moved = Boolean(old?.followup_id) && (!contact || old.contact_id !== contact.id);
+    if (moved) {
+      await tx.groupDirectoryFollowup.deleteMany({ where: { id: old.followup_id } });
+      if (old.contact_id) await resyncContact(tx, old.contact_id);
+    }
+    let followupId = moved ? null : old?.followup_id || null;
+    if (contact) {
+      const base = { note, contacted_on: asDay(contactedOn), meeting_key: key, meeting_label: label };
+      if (followupId) {
+        await tx.groupDirectoryFollowup.update({ where: { id: followupId }, data: { ...base, ...(input.next_followup_date !== undefined ? { next_followup_date: asDay(input.next_followup_date) } : {}) } });
+      } else {
+        followupId = (await tx.groupDirectoryFollowup.create({ data: { ...base, next_followup_date: asDay(input.next_followup_date ?? null), contact_id: contact.id, created_by: userId } })).id;
+      }
+      await resyncContact(tx, contact.id);
+    }
+    const data = { note, contact_id: contact?.id || null, followup_id: followupId };
+    if (old) await tx.groupMeetingFeedback.update({ where: { id: old.id }, data });
+    else await tx.groupMeetingFeedback.create({ data: { ...data, org_group_id: groupId, meeting_key: key, created_by: userId } });
+  });
+  await audit(userId, 'meeting_feedback', id, `Feedback on ${key}${contact ? ' (added to the Directory)' : ''}`, { key, contact_id: contact?.id || null });
+  return { trip: await one(groupIds, id) };
+}
+
+/** Delete the feedback. Its follow-up on the Directory contact goes with it. */
+async function removeFeedback(groupIds, userId, id, key) {
+  const trip = await load(groupIds, id);
+  if (!trip || !trip.meetings.some((m) => m.meeting_key === key)) return { error: 'not_found' };
+  await prisma.$transaction(async (tx) => {
+    const fb = await tx.groupMeetingFeedback.findFirst({ where: { meeting_key: key, org_group_id: { in: groupIds } } });
+    if (!fb) return;
+    await tx.groupMeetingFeedback.delete({ where: { id: fb.id } });
+    if (fb.followup_id) await tx.groupDirectoryFollowup.deleteMany({ where: { id: fb.followup_id } });
+    if (fb.contact_id) await resyncContact(tx, fb.contact_id);
+  });
+  await audit(userId, 'meeting_feedback_removed', id, `Feedback on ${key} removed`, { key });
+  return { trip: await one(groupIds, id) };
+}
+
 async function unlinkMeeting(groupIds, userId, id, key) {
   const existing = await load(groupIds, id);
   if (!existing) return { error: 'not_found' };
@@ -397,4 +480,4 @@ async function calendarEvents(groupIds, from, to) {
   return events;
 }
 
-module.exports = { list, options, create, update, remove, linkMeeting, unlinkMeeting, createMeeting, updateMeeting, tagsFor, one, calendarEvents };
+module.exports = { saveFeedback, removeFeedback, list, options, create, update, remove, linkMeeting, unlinkMeeting, createMeeting, updateMeeting, tagsFor, one, calendarEvents };

@@ -151,6 +151,8 @@ const TRAVEL_ERRORS = {
   bad_meeting: [422, 'Not a valid calendar meeting'],
   meeting_not_found: [404, 'That meeting no longer exists'],
   client_not_found: [422, 'Pick a client or vendor of that company'],
+  bad_feedback: [422, 'Write the feedback (and pick valid dates)'],
+  contact_not_found: [422, 'Pick a person from the Directory'],
 };
 const travelResult = (res, r, key, status = 200) => {
   if (r.error) { const m = TRAVEL_ERRORS[r.error] || [400, 'Bad request']; return fail(res, m[0], m[1]); }
@@ -168,6 +170,8 @@ router.delete('/group/travel/:id', asyncHandler(async (req, res) => travelResult
 router.post('/group/travel/:id/meetings', asyncHandler(async (req, res) => travelResult(res, await groupTravel.linkMeeting(req.user.org_group_ids, req.user.id, req.params.id, req.body?.meeting_key), 'trip', 201)));
 router.post('/group/travel/:id/meetings/new', asyncHandler(async (req, res) => travelResult(res, await groupTravel.createMeeting(req.user.org_group_ids, req.user.id, req.params.id, req.body), 'trip', 201)));
 router.patch('/group/travel/:id/meetings/:key', asyncHandler(async (req, res) => travelResult(res, await groupTravel.updateMeeting(req.user.org_group_ids, req.user.id, req.params.id, req.params.key, req.body), 'trip')));
+router.put('/group/travel/:id/meetings/:key/feedback', asyncHandler(async (req, res) => travelResult(res, await groupTravel.saveFeedback(req.user.org_group_ids, req.user.id, req.params.id, req.params.key, req.body), 'trip')));
+router.delete('/group/travel/:id/meetings/:key/feedback', asyncHandler(async (req, res) => travelResult(res, await groupTravel.removeFeedback(req.user.org_group_ids, req.user.id, req.params.id, req.params.key), 'trip')));
 router.delete('/group/travel/:id/meetings/:key', asyncHandler(async (req, res) => travelResult(res, await groupTravel.unlinkMeeting(req.user.org_group_ids, req.user.id, req.params.id, req.params.key), 'trip')));
 
 // Group Dashboard > "Group reports from": the month the group's reports start at. Every group superadmin of the group reads it and may change it;

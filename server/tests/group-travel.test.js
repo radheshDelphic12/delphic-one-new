@@ -165,4 +165,66 @@ describe('group travel', () => {
     await patch(`/group/travel/${trip.id}`, { status: 'cancelled' });
     expect((await feed(superToken)).body.data.filter((e) => e.kind === 'trip').every((e) => e.status === 'cancelled')).toBe(true);
   });
+
+  test('meeting feedback is optional; linked to a Directory contact it is that contact\'s follow-up too, kept in step both ways', async () => {
+    await prisma.$executeRawUnsafe('TRUNCATE TABLE group_meeting_feedback, group_directory_followups, group_directory_contacts CASCADE');
+    const trip = (await post('/group/travel', { title: 'Ahmedabad', destination: 'Ahmedabad', start_date: inDays(-2), end_date: inDays(2), budget: 1000, travelers: [{ user_id: traveller.id, name: traveller.name, org_id: b.id }] })).body.data;
+    const made = await post(`/group/travel/${trip.id}/meetings/new`, { account_id: client.id, title: 'Client lunch', scheduled_at: new Date(Date.now() - 86400000).toISOString() });
+    const key = made.body.data.meetings[0].key;
+    const url = `/group/travel/${trip.id}/meetings/${key}/feedback`;
+    const put = (body) => authed(request(app).put(`${base}${url}`), superToken).send(body);
+    const contact = await prisma.groupDirectoryContact.create({ data: { org_group_id: group.id, name: 'Rahul Client' } });
+    const other = await prisma.groupDirectoryContact.create({ data: { org_group_id: group.id, name: 'Meena Partner' } });
+
+    // optional: nothing there until written; an empty editor is refused
+    expect(made.body.data.meetings[0].feedback).toBeNull();
+    expect((await put({ note: '<p><br></p>' })).status).toBe(422);
+    expect((await put({ note: '<p>x</p>', contact_id: '00000000-0000-4000-8000-000000000000' })).status).toBe(422);
+
+    // feedback alone does not touch the Directory
+    const alone = await put({ note: '<p>Liked the demo</p><script>x</script>' });
+    expect(alone.status).toBe(200);
+    expect(alone.body.data.meetings[0].feedback).toMatchObject({ note: '<p>Liked the demo</p>', contact: null });
+    expect(await prisma.groupDirectoryFollowup.count()).toBe(0);
+
+    // linked: one follow-up on the contact, the contact's dates follow it
+    const linked = await put({ note: '<p>Wants pricing <strong>Monday</strong></p>', contact_id: contact.id, next_followup_date: '2099-02-01' });
+    expect(linked.body.data.meetings[0].feedback.contact).toMatchObject({ id: contact.id, name: 'Rahul Client' });
+    let fu = await prisma.groupDirectoryFollowup.findMany();
+    expect(fu).toHaveLength(1);
+    expect(fu[0]).toMatchObject({ contact_id: contact.id, note: '<p>Wants pricing <strong>Monday</strong></p>', meeting_key: key });
+    expect(fu[0].meeting_label).toMatch(/Client lunch/);
+    expect((await prisma.groupDirectoryContact.findUnique({ where: { id: contact.id } })).next_followup_date.toISOString().slice(0, 10)).toBe('2099-02-01');
+
+    // editing the feedback again updates the same follow-up (no duplicate)
+    await put({ note: '<p>Wants pricing Tuesday</p>', contact_id: contact.id });
+    fu = await prisma.groupDirectoryFollowup.findMany();
+    expect(fu).toHaveLength(1);
+    expect(fu[0].note).toBe('<p>Wants pricing Tuesday</p>');
+
+    // editing the follow-up from the Directory changes the feedback text
+    const dir = (m, u, b2) => authed(request(app)[m](`/api/v1/group-directory${u}`), superToken).send(b2);
+    expect((await dir('patch', `/${contact.id}/followups/${fu[0].id}`, { note: '<p>Edited in Directory</p>' })).status).toBe(200);
+    expect((await get('/group/travel')).body.data.trips[0].meetings[0].feedback.note).toBe('<p>Edited in Directory</p>');
+    const list = (await authed(request(app).get('/api/v1/group-directory'), superToken)).body.data.contacts.find((c) => c.id === contact.id);
+    expect(list.followups[0].meeting_label).toMatch(/Client lunch/);
+
+    // moving it to another contact moves the follow-up
+    await put({ note: '<p>Edited in Directory</p>', contact_id: other.id });
+    expect(await prisma.groupDirectoryFollowup.count({ where: { contact_id: contact.id } })).toBe(0);
+    expect(await prisma.groupDirectoryFollowup.count({ where: { contact_id: other.id } })).toBe(1);
+
+    // deleting the follow-up in the Directory keeps the feedback text, only the link goes
+    const fid = (await prisma.groupDirectoryFollowup.findFirst({ where: { contact_id: other.id } })).id;
+    expect((await dir('delete', `/${other.id}/followups/${fid}`)).status).toBe(200);
+    const kept = (await get('/group/travel')).body.data.trips[0].meetings[0].feedback;
+    expect(kept).toMatchObject({ note: '<p>Edited in Directory</p>', contact: null });
+
+    // deleting the feedback takes its linked follow-up too
+    await put({ note: '<p>Again</p>', contact_id: contact.id });
+    expect(await prisma.groupDirectoryFollowup.count()).toBe(1);
+    expect((await del(url)).status).toBe(200);
+    expect(await prisma.groupDirectoryFollowup.count()).toBe(0);
+    expect((await get('/group/travel')).body.data.trips[0].meetings[0].feedback).toBeNull();
+  });
 });
