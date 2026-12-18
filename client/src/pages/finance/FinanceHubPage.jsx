@@ -87,7 +87,7 @@ export default function FinanceHubPage() {
   // Hover menu on the tabs that have sub-pages. These replace the in-page sub-tab strips, so every sub-page stays reachable.
   const expenseViews = [
     { key: 'mine', label: 'My claims', icon: Receipt, description: 'Expenses you have submitted and where each one stands' },
-    ...(officeAllowed ? [{ key: 'office', label: 'Office expense request', icon: Banknote, description: 'Electricity, internet, supplies and other office costs, approved into group expenses' }] : []),
+    ...(officeAllowed ? [{ key: 'office', label: 'Group expense', icon: Banknote, description: 'Add a group (office) expense such as electricity, internet or supplies with its bill; change or delete it until it is approved' }] : []),
     ...(isAdmin || approvalCount > 0 ? [{ key: 'approvals', label: 'Approvals', icon: CheckCircle2, badge: approvalCount || null, description: 'Claims waiting for your decision' }] : []),
     ...(isAdmin ? [
       { key: 'team', label: 'Reimbursements', icon: Wallet, description: "Approve and reimburse every employee's claims" },

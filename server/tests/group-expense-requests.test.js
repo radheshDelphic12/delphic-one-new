@@ -25,7 +25,9 @@ test('request, approve, reject, cancel and who is allowed', async () => {
     return attach ? r.attach('files', Buffer.from('%PDF-1.4 bill'), 'bill.pdf') : r;
   };
 
-  // nobody but the superadmin until the email is added
+  // with "only listed people" switched on, nobody but the superadmin until the email is added
+  expect((await authed(request(app).put(`${url}/open`), S).send({ open: false })).body.data.open).toBe(false);
+  expect((await authed(request(app).put(`${url}/open`), A).send({ open: true })).status).toBe(403);
   expect((await get('/access', A)).body.data).toMatchObject({ allowed: false, approver: false });
   expect((await get('/options', A)).status).toBe(403);
   expect((await post('/people', A, { email: officeAdmin.email })).status).toBe(403);
@@ -89,6 +91,26 @@ test('request, approve, reject, cancel and who is allowed', async () => {
   expect((await post(`/${third}/cancel`, A, {})).status).toBe(200);
   expect(await prisma.groupBillingCharge.count({ where: { org_id: alpha.id } })).toBe(1); // only the approved one (before it is deleted below)
 
+  // edit: the requester changes details and documents until it is approved; a corrected rejected request goes back to waiting
+  const patch = (rid, t, fields, attach = []) => {
+    const r = authed(request(app).patch(`${url}/${rid}`), t);
+    for (const [k, v] of Object.entries(fields)) r.field(k, String(v));
+    attach.forEach((n) => r.attach('files', Buffer.from('%PDF-1.4 more'), n));
+    return r;
+  };
+  const draft = (await file(A, { ...bill, title: 'Draft' })).body.data.request;
+  const fields = { ...bill, title: 'Draft, corrected', amount: 999 };
+  expect((await patch(draft.id, O, fields)).status).toBe(403); // not listed
+  const changed = await patch(draft.id, A, { ...fields, remove_files: '0' }, ['new-bill.pdf']);
+  expect(changed.status).toBe(200);
+  expect(changed.body.data.request).toMatchObject({ title: 'Draft, corrected', amount: 999, status: 'pending' });
+  expect(changed.body.data.request.files.map((f) => f.name)).toEqual(['new-bill.pdf']);
+  expect((await patch(draft.id, A, { ...fields, remove_files: '0' })).status).toBe(422); // would leave no document
+  expect((await patch(id, A, fields)).status).toBe(409); // approved: no more changes
+  await post(`/${draft.id}/decide`, S, { status: 'rejected', reason: 'Wrong amount' });
+  expect((await patch(draft.id, A, { ...fields, amount: 1000 })).body.data.request).toMatchObject({ status: 'pending', amount: 1000, decision_reason: null });
+  await authed(request(app).delete(`${url}/${draft.id}`), A);
+
   // delete: the requester may delete a request that is not approved; only the approver may delete an approved one (its Group Charge goes too)
   const del = (rid, t) => authed(request(app).delete(`${url}/${rid}`), t);
   const mistake = (await file(A, { ...bill, title: 'Mistake' })).body.data.request.id;
@@ -105,4 +127,9 @@ test('request, approve, reject, cancel and who is allowed', async () => {
   await authed(request(app).delete(`${url}/people/${person.id}`), S);
   expect((await get('/access', A)).body.data.allowed).toBe(false);
   expect((await file(A, bill)).status).toBe(403);
+
+  // open to every employee of the group (the default): no listing needed, and the list is only a restriction when switched on
+  expect((await authed(request(app).put(`${url}/open`), S).send({ open: true })).body.data.open).toBe(true);
+  expect((await get('/access', O)).body.data).toMatchObject({ allowed: true, approver: false });
+  expect((await file(O, { ...bill, title: 'By anyone' })).status).toBe(201);
 });

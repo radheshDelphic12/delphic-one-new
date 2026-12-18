@@ -97,8 +97,9 @@ export default function HubTabs({ tabs, value, onSelect, onSelectChild, activeCh
   };
   const closeSoon = () => { clearTimeout(closeTimer.current); closeTimer.current = setTimeout(() => setOpenKey(null), 160); };
 
-  // a single tab (an employee's Finance or Payroll) needs no tab bar in the refreshed look
-  if (modern && tabs.length < 2) return <div aria-hidden="true" className="h-2" />;
+  // a single tab (an employee's Finance or Payroll) needs no tab bar in the refreshed look, unless it has a menu of sub-pages (Expenses: My claims, Office expense request)
+  const hasMenu = tabs.some((t) => Array.isArray(t.children) && t.children.length > 1 && typeof onSelectChild === 'function');
+  if (modern && tabs.length < 2 && !hasMenu) return <div aria-hidden="true" className="h-2" />;
   const fade = modern ? 'from-white via-white/90' : 'from-canvas via-canvas/90';
   const pick = (fn) => { setSheet(false); fn(); };
   const isGroup = (t) => Array.isArray(t.children) && t.children.length > 1 && typeof onSelectChild === 'function';

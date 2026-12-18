@@ -11289,6 +11289,8 @@ model GroupExpenseSettings {
   // The day the opening balance is true (YYYY-MM-DD); opening_month is its month. A date inside a month counts that month pro rata from that day.
   opening_date         String?
   opening_balance      Decimal  @default(0) @db.Decimal(16, 2)
+  // Office expense requests: every employee of the group may file one (true), or only the people listed by email (false).
+  requests_open        Boolean  @default(true)
   updated_by           String?  @db.Uuid
   updated_at           DateTime @default(now()) @updatedAt
 

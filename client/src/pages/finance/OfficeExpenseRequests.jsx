@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Paperclip, Plus, Trash2 } from 'lucide-react';
+import { Paperclip, Pencil, Plus, Trash2 } from 'lucide-react';
 import apiClient from '../../lib/apiClient.js';
 import { useAlerts } from '../../lib/alerts/alertContext.jsx';
 import { apiErrorMessage } from '../../lib/alerts/apiErrorMessage.js';
@@ -8,7 +8,7 @@ import Drawer from '../../components/ui/Drawer.jsx';
 import Pill from '../../components/ui/Pill.jsx';
 
 // Office (group) expense requests: electricity, internet, office supplies and the like. Listed people file them with the bill here
-// (Finance > Expenses > Office expense request); the group superadmin approves them in Group Dashboard > Group Expenses > Requests,
+// (Finance > Expenses > Group expense); the group superadmin approves them in Group Dashboard > Group Expenses > Requests,
 // and an approved request becomes a Group Charge of the requester's company (Finance > Group Charges). Not for an employee's own reimbursement.
 
 const BASE = '/group-expenses/requests';
@@ -36,30 +36,42 @@ export function RequestFiles({ requestId, files }) {
   );
 }
 
-function NewRequest({ open, onClose, onSaved }) {
+function NewRequest({ open, request, onClose, onSaved }) {
   const { pushError, pushSuccess } = useAlerts();
   const [options, setOptions] = useState({ categories: [], companies: [] });
   const [v, setV] = useState(null);
   const [files, setFiles] = useState([]);
+  // documents of the request being changed that are to be taken off
+  const [dropped, setDropped] = useState([]);
   const [busy, setBusy] = useState(false);
   useEffect(() => {
     if (!open) return;
     setFiles([]);
-    setV({ category_id: '', company_id: '', expense_date: new Date().toLocaleDateString('en-CA'), title: '', amount: '', currency: 'INR', vendor_name: '', notes: '' });
+    setDropped([]);
+    setV(request
+      ? { category_id: request.category.id, company_id: request.company?.id || '', expense_date: request.expense_date, title: request.title, amount: request.amount, currency: request.currency, vendor_name: request.vendor_name || '', notes: request.notes || '' }
+      : { category_id: '', company_id: '', expense_date: new Date().toLocaleDateString('en-CA'), title: '', amount: '', currency: 'INR', vendor_name: '', notes: '' });
     apiClient.get(`${BASE}/options`).then(({ data }) => setOptions(data.data)).catch((err) => pushError(apiErrorMessage(err), 'Something went wrong'));
-  }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [open, request]); // eslint-disable-line react-hooks/exhaustive-deps
   const set = (k) => (e) => setV((x) => ({ ...x, [k]: e.target.value }));
   async function save(e) {
     e.preventDefault();
-    if (!files.length) { pushError('Attach the bill or another document', 'Document needed'); return; }
+    const kept = request ? request.files.filter((f) => !dropped.includes(f.index)).length : 0;
+    if (!files.length && !kept) { pushError('Attach the bill or another document', 'Document needed'); return; }
     const body = new FormData();
     for (const [k, x] of Object.entries(v)) body.append(k, x);
+    if (dropped.length) body.append('remove_files', dropped.join(','));
     files.forEach((f) => body.append('files', f));
     setBusy(true);
-    try { await apiClient.post(BASE, body); pushSuccess('Request sent for approval.', 'Sent'); onSaved(); onClose(); } catch (err) { pushError(apiErrorMessage(err), 'Could not send'); } finally { setBusy(false); }
+    try {
+      if (request) await apiClient.patch(`${BASE}/${request.id}`, body);
+      else await apiClient.post(BASE, body);
+      pushSuccess(request ? 'Request updated and sent for approval.' : 'Request sent for approval.', request ? 'Updated' : 'Sent');
+      onSaved(); onClose();
+    } catch (err) { pushError(apiErrorMessage(err), request ? 'Could not save' : 'Could not send'); } finally { setBusy(false); }
   }
   return (
-    <Drawer open={open} title="Request an office expense" onClose={onClose} size="md">
+    <Drawer open={open} title={request ? 'Change the request' : 'Request an office expense'} onClose={onClose} size="md">
       {v && (
         <form onSubmit={save} className="space-y-3" data-testid="ge-request-form">
           <label className={label}>What was it for<input required maxLength={150} className={input} value={v.title} onChange={set('title')} placeholder="Electricity bill, November" data-testid="ge-request-title" /></label>
@@ -72,8 +84,15 @@ function NewRequest({ open, onClose, onSaved }) {
           <label className={label}>Company it belongs to<select className={input} value={v.company_id} onChange={set('company_id')}><option value="">The group (no single company)</option>{options.companies.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></label>
           <label className={label}>Paid / payable to<input maxLength={120} className={input} value={v.vendor_name} onChange={set('vendor_name')} placeholder="Torrent Power" /></label>
           <label className={label}>Notes<textarea rows={2} maxLength={2000} className={input} value={v.notes} onChange={set('notes')} /></label>
-          <label className={label}>Bill or document (up to 5 files)<input type="file" multiple accept=".pdf,.png,.jpg,.jpeg,.webp,.xlsx,.xls,.doc,.docx" className={input} onChange={(e) => setFiles([...e.target.files].slice(0, 5))} data-testid="ge-request-files" /></label>
-          <button type="submit" className="btn-primary" disabled={busy} data-testid="ge-request-send">{busy ? 'Sending…' : 'Send for approval'}</button>
+          {request && request.files.length > 0 && (
+            <div className={label}>Documents on the request
+              <ul className="mt-1 space-y-1">{request.files.map((f) => (
+                <li key={f.index} className="flex items-center justify-between gap-2 text-sm font-normal text-tertiary-800"><span className={dropped.includes(f.index) ? 'line-through text-tertiary-400' : ''}>{f.name}</span><button type="button" className="text-xs font-medium text-danger-600 hover:underline" onClick={() => setDropped((d) => (d.includes(f.index) ? d.filter((i) => i !== f.index) : [...d, f.index]))} data-testid="ge-request-file-remove">{dropped.includes(f.index) ? 'Keep' : 'Remove'}</button></li>
+              ))}</ul>
+            </div>
+          )}
+          <label className={label}>{request ? 'Add more documents' : 'Bill or document'} (up to 5 files)<input type="file" multiple accept=".pdf,.png,.jpg,.jpeg,.webp,.xlsx,.xls,.doc,.docx" className={input} onChange={(e) => setFiles([...e.target.files].slice(0, 5))} data-testid="ge-request-files" /></label>
+          <button type="submit" className="btn-primary" disabled={busy} data-testid="ge-request-send">{busy ? (request ? 'Saving…' : 'Sending…') : (request ? 'Save changes' : 'Send for approval')}</button>
         </form>
       )}
     </Drawer>
@@ -115,16 +134,20 @@ function ApproveDrawer({ request, onClose, onDone }) {
   );
 }
 
-/** Who may file requests, by login email. Approvers only. */
+/** Who may file requests: every employee, or only the people listed by email. Approvers only. */
 function Requesters() {
   const { pushError, pushSuccess } = useAlerts();
   const [people, setPeople] = useState([]);
+  const [open, setOpen] = useState(true);
   const [email, setEmail] = useState('');
   const fail = (err) => pushError(apiErrorMessage(err), 'Something went wrong');
-  useEffect(() => { apiClient.get(`${BASE}/people`).then(({ data }) => setPeople(data.data.people)).catch(fail); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { apiClient.get(`${BASE}/people`).then(({ data }) => { setPeople(data.data.people); setOpen(data.data.open); }).catch(fail); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   async function add(e) {
     e.preventDefault();
     try { const { data } = await apiClient.post(`${BASE}/people`, { email }); setPeople(data.data.people); setEmail(''); pushSuccess('They can now request office expenses.', 'Added'); } catch (err) { fail(err); }
+  }
+  async function toggle(next) {
+    try { const { data } = await apiClient.put(`${BASE}/open`, { open: next }); setOpen(data.data.open); pushSuccess(next ? 'Every employee can now request office expenses.' : 'Only the people listed below can request office expenses.', 'Saved'); } catch (err) { fail(err); }
   }
   async function remove(p) {
     if (!await confirmAction(`Stop ${p.name || p.email} from requesting office expenses?`)) return;
@@ -133,8 +156,9 @@ function Requesters() {
   return (
     <div className="rounded-2xl border border-tertiary-100 bg-white p-4 shadow-card" data-testid="ge-requesters">
       <p className="text-sm font-semibold text-tertiary-900">Who can request office expenses</p>
-      <p className="mt-0.5 text-xs text-tertiary-500">Add the login email of each person (accounts, admin team). They get “Office expense request” under Finance &gt; Expenses.</p>
-      <form onSubmit={add} className="mt-2 flex flex-wrap gap-2">
+      <label className="mt-2 flex items-center gap-2 text-sm text-tertiary-800"><input type="checkbox" checked={open} onChange={(e) => toggle(e.target.checked)} data-testid="ge-requests-open" />Every employee can request (under Finance &gt; Expenses &gt; Group expense)</label>
+      <p className="mt-2 text-xs text-tertiary-500">{open ? 'Untick it to let only the people listed below request. The list is kept.' : 'Only these people can request. Add the login email of each person.'}</p>
+      <form onSubmit={add} className={`mt-2 flex flex-wrap gap-2 ${open ? 'opacity-60' : ''}`}>
         <input type="email" required value={email} onChange={(e) => setEmail(e.target.value)} placeholder="name@company.com" aria-label="Email" className="w-72 max-w-full rounded-xl border border-tertiary-200 px-3 py-1.5 text-sm" data-testid="ge-requester-email" />
         <button type="submit" className="btn-secondary" data-testid="ge-requester-add">Add</button>
       </form>
@@ -151,6 +175,7 @@ export default function OfficeExpenseRequests({ approver = false, onChanged }) {
   const { pushError } = useAlerts();
   const [rows, setRows] = useState(null);
   const [adding, setAdding] = useState(false);
+  const [editing, setEditing] = useState(null);
   const [approving, setApproving] = useState(null);
   const [filter, setFilter] = useState(approver ? 'pending' : 'all');
   const fail = (err) => pushError(apiErrorMessage(err), 'Something went wrong');
@@ -197,6 +222,7 @@ export default function OfficeExpenseRequests({ approver = false, onChanged }) {
                 <td className="px-3 py-2"><Pill tone={STATUS[r.status][0]}>{STATUS[r.status][1]}</Pill>{r.decision_reason && <span className="mt-0.5 block max-w-[14rem] text-xs text-danger-600">{r.decision_reason}</span>}{r.decided_by_name && <span className="block text-xs text-tertiary-500">by {r.decided_by_name}</span>}</td>
                 <td className="whitespace-nowrap px-3 py-2 text-right">
                   {r.status === 'pending' && approver && <span className="inline-flex gap-2"><button type="button" className="btn-primary !px-3 !py-1 text-xs" onClick={() => setApproving(r)} data-testid="ge-request-approve">Approve</button><button type="button" className="btn-secondary !px-3 !py-1 text-xs" onClick={() => reject(r)} data-testid="ge-request-reject">Reject</button></span>}
+                  {!approver && ['pending', 'rejected'].includes(r.status) && <button type="button" className="mr-3 inline-flex items-center gap-1 text-xs font-medium text-primary-700 hover:underline" onClick={() => setEditing(r)} data-testid="ge-request-edit"><Pencil className="h-3 w-3" aria-hidden="true" />Edit</button>}
                   {r.status === 'pending' && !approver && <button type="button" className="text-xs font-medium text-danger-600 hover:underline" onClick={() => cancel(r)} data-testid="ge-request-cancel">Cancel</button>}
                   {(approver || r.status !== 'approved') && <button type="button" className="ml-3 inline-flex items-center gap-1 text-xs font-medium text-danger-600 hover:underline" onClick={() => remove(r)} data-testid="ge-request-delete"><Trash2 className="h-3 w-3" aria-hidden="true" />Delete</button>}
                 </td>
@@ -207,7 +233,7 @@ export default function OfficeExpenseRequests({ approver = false, onChanged }) {
         </table>
       </div>
       {approver && <Requesters />}
-      <NewRequest open={adding} onClose={() => setAdding(false)} onSaved={changed} />
+      <NewRequest open={adding || Boolean(editing)} request={editing} onClose={() => { setAdding(false); setEditing(null); }} onSaved={changed} />
       <ApproveDrawer request={approving} onClose={() => setApproving(null)} onDone={changed} />
     </div>
   );

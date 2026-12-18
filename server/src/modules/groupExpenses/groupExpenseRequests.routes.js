@@ -36,6 +36,7 @@ const ERRORS = {
   wallet_not_allowed: [403, 'That wallet does not belong to this group'],
   wallet_inactive: [409, 'That wallet is switched off'],
   company_not_found: [422, 'The requester has no company to book this charge to'],
+  too_many_files: [422, 'A request can carry up to 5 documents'],
   wallet_currency: [422, "The wallet's currency is not the currency of this expense"],
 };
 const send = (res, r, fn = ok) => (r.error ? fail(res, ...(ERRORS[r.error] || [400, 'Bad request'])) : fn(res, r));
@@ -43,6 +44,7 @@ const send = (res, r, fn = ok) => (r.error ? fail(res, ...(ERRORS[r.error] || [4
 router.get('/access', asyncHandler(async (req, res) => ok(res, await service.access(req.user))));
 router.get('/options', asyncHandler(async (req, res) => send(res, await service.options(req.user))));
 router.get('/people', asyncHandler(async (req, res) => send(res, await service.people(req.user))));
+router.put('/open', asyncHandler(async (req, res) => send(res, await service.setOpen(req.user, z.object({ open: z.boolean() }).parse(req.body || {}).open))));
 router.post('/people', asyncHandler(async (req, res) => send(res, await service.addPerson(req.user, service.personSchema.parse(req.body || {})), created)));
 router.delete('/people/:id', asyncHandler(async (req, res) => send(res, await service.removePerson(req.user, uuid.parse(req.params.id)))));
 router.get('/', asyncHandler(async (req, res) => send(res, await service.list(req.user, req.query.scope === 'all' ? 'all' : 'mine'))));
@@ -51,6 +53,13 @@ router.post('/', takeFiles, asyncHandler(async (req, res) => {
   const parsed = service.requestSchema.safeParse(req.body || {});
   if (!parsed.success) { service.dropFiles(files); throw parsed.error; }
   return send(res, await service.create(req.user, parsed.data, files), created);
+}));
+router.patch('/:id', takeFiles, asyncHandler(async (req, res) => {
+  const files = req.files || [];
+  const parsed = service.requestSchema.safeParse(req.body || {});
+  if (!parsed.success) { service.dropFiles(files); throw parsed.error; }
+  const remove = String(req.body.remove_files || '').split(',').filter((x) => x !== '').map(Number).filter((n) => Number.isInteger(n) && n >= 0);
+  return send(res, await service.update(req.user, uuid.parse(req.params.id), parsed.data, files, remove));
 }));
 router.post('/:id/cancel', asyncHandler(async (req, res) => send(res, await service.cancel(req.user, uuid.parse(req.params.id)))));
 router.delete('/:id', asyncHandler(async (req, res) => send(res, await service.remove(req.user, uuid.parse(req.params.id)))));

@@ -30,10 +30,13 @@ async function accessOf(user) {
   const me = await prisma.user.findUnique({ where: { id: user.id }, select: { email: true, is_group_superadmin: true } });
   const approverGroups = me?.is_group_superadmin ? (await prisma.orgGroupMembership.findMany({ where: { user_id: user.id }, select: { org_group_id: true } })).map((m) => m.org_group_id) : [];
   const org = user.org_id ? await prisma.org.findUnique({ where: { id: user.org_id }, select: { org_group_id: true } }) : null;
-  const listed = org?.org_group_id && me?.email
+  const settings = org?.org_group_id ? await prisma.groupExpenseSettings.findUnique({ where: { org_group_id: org.org_group_id }, select: { requests_open: true } }) : null;
+  // every employee of the group may file, unless the group admin restricted it to the listed emails
+  const open = settings?.requests_open ?? true;
+  const listed = org?.org_group_id && me?.email && !open
     ? await prisma.groupExpenseRequester.findFirst({ where: { org_group_id: org.org_group_id, email: me.email.toLowerCase() }, select: { id: true } })
     : null;
-  const own = org?.org_group_id && (listed || approverGroups.includes(org.org_group_id)) ? [org.org_group_id] : [];
+  const own = org?.org_group_id && (open || listed || approverGroups.includes(org.org_group_id)) ? [org.org_group_id] : [];
   return { approverGroups, requestGroups: own.length ? own : approverGroups.slice(0, 1) };
 }
 
@@ -95,6 +98,35 @@ async function create(user, input, files) {
   if (input.company_id && !(await prisma.org.findFirst({ where: { id: input.company_id, org_group_id: groupId }, select: { id: true } }))) return refuse('company_not_in_group');
   const row = await prisma.groupExpenseRequest.create({ data: { ...input, org_id: user.org_id, expense_date: new Date(`${input.expense_date}T00:00:00Z`), org_group_id: groupId, requested_by: user.id, files: stored } });
   return { request: (await views([row]))[0] };
+}
+
+/**
+ * The person who filed a request changes it (details, and which documents are attached) until it is approved. A rejected request that is
+ * corrected goes back to "waiting for approval".
+ */
+async function update(user, id, input, files, removeIndexes = []) {
+  const stored = files.map((f) => ({ path: f.path, name: f.originalname, mime: f.mimetype, size: f.size }));
+  const refuse = (error) => { dropFiles(stored); return { error }; };
+  const { requestGroups } = await accessOf(user);
+  if (!requestGroups.length) return refuse('not_allowed');
+  const row = await prisma.groupExpenseRequest.findFirst({ where: { id, requested_by: user.id } });
+  if (!row) return refuse('not_found');
+  if (!['pending', 'rejected'].includes(row.status)) return refuse('not_pending');
+  const category = user.org_id ? await prisma.financeCategory.findFirst({ where: { id: input.category_id, org_id: user.org_id, kind: 'group_charge', is_active: true }, select: { id: true } }) : null;
+  if (!category) return refuse('category_not_found');
+  if (input.company_id && !(await prisma.org.findFirst({ where: { id: input.company_id, org_group_id: row.org_group_id }, select: { id: true } }))) return refuse('company_not_in_group');
+  const old = Array.isArray(row.files) ? row.files : [];
+  const gone = new Set(removeIndexes);
+  const all = [...old.filter((_, i) => !gone.has(i)), ...stored];
+  if (!all.length) return refuse('document_required');
+  if (all.length > 5) return refuse('too_many_files');
+  const { count } = await prisma.groupExpenseRequest.updateMany({
+    where: { id, requested_by: user.id, status: { in: ['pending', 'rejected'] } },
+    data: { ...input, expense_date: new Date(`${input.expense_date}T00:00:00Z`), files: all, status: 'pending', decided_by: null, decided_at: null, decision_reason: null },
+  });
+  if (!count) return refuse('not_pending');
+  dropFiles(old.filter((_, i) => gone.has(i)));
+  return { request: (await views([await prisma.groupExpenseRequest.findUnique({ where: { id } })]))[0] };
 }
 
 async function cancel(user, id) {
@@ -179,7 +211,15 @@ async function people(user) {
   const rows = await prisma.groupExpenseRequester.findMany({ where: { org_group_id: { in: approverGroups } }, orderBy: { email: 'asc' } });
   const users = await prisma.user.findMany({ where: { email: { in: rows.map((r) => r.email), mode: 'insensitive' } }, select: { email: true, name: true } });
   const names = new Map(users.map((x) => [x.email.toLowerCase(), x.name]));
-  return { people: rows.map((r) => ({ id: r.id, email: r.email, name: names.get(r.email) || null })) };
+  const settings = await prisma.groupExpenseSettings.findFirst({ where: { org_group_id: { in: approverGroups } }, select: { requests_open: true } });
+  return { open: settings?.requests_open ?? true, people: rows.map((r) => ({ id: r.id, email: r.email, name: names.get(r.email) || null })) };
+}
+
+async function setOpen(user, open) {
+  const { approverGroups } = await accessOf(user);
+  if (!approverGroups.length) return { error: 'not_allowed' };
+  for (const groupId of approverGroups) await prisma.groupExpenseSettings.upsert({ where: { org_group_id: groupId }, update: { requests_open: open }, create: { org_group_id: groupId, requests_open: open } });
+  return { open };
 }
 
 async function addPerson(user, { email }) {
@@ -200,4 +240,4 @@ async function removePerson(user, id) {
   return people(user);
 }
 
-module.exports = { requestSchema, decideSchema, personSchema, access, options, list, create, cancel, remove, decide, fileOf, people, addPerson, removePerson, dropFiles };
+module.exports = { requestSchema, decideSchema, personSchema, access, options, list, create, update, setOpen, cancel, remove, decide, fileOf, people, addPerson, removePerson, dropFiles };
