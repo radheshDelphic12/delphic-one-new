@@ -31,6 +31,25 @@ test('a contact in two companies with status, source and follow-ups; duplicates 
   expect(f.body.data).toMatchObject({ status: 'in_connect', last_connected_on: '2026-11-20', next_followup_date: '2099-01-10', followup_due: false });
   expect(f.body.data.followups[0].note).toMatch(/expo/);
 
+  // follow-up notes are rich text: formatting is kept, scripts are stripped, an empty editor is refused; a note can be edited and deleted
+  const id = c.body.data.id;
+  const rich = await d('post', `/${id}/followups`).send({ note: '<p>Called <strong>Rahul</strong></p><ul><li>wants pricing</li><li>demo Monday</li></ul><script>alert(1)</script>', contacted_on: '2026-11-25', next_followup_date: '2099-02-01' });
+  expect(rich.status).toBe(201);
+  const [newest] = rich.body.data.followups;
+  expect(newest.note).toBe('<p>Called <strong>Rahul</strong></p><ul><li>wants pricing</li><li>demo Monday</li></ul>');
+  expect((await d('post', `/${id}/followups`).send({ note: '<p><br></p>' })).status).toBe(422);
+  const edited = await d('patch', `/${id}/followups/${newest.id}`).send({ note: '<p>Called Rahul again</p>', next_followup_date: '2099-03-01' });
+  expect(edited.status).toBe(200);
+  expect(edited.body.data).toMatchObject({ last_connected_on: '2026-11-25', next_followup_date: '2099-03-01' });
+  expect(edited.body.data.followups[0].note).toBe('<p>Called Rahul again</p>');
+  expect((await d('patch', `/${id}/followups/${newest.id}`).send({})).status).toBe(422);
+  expect((await d('patch', `/${id}/followups/00000000-0000-4000-8000-000000000000`).send({ note: 'x' })).status).toBe(404);
+  // deleting the newest follow-up puts "last connected" and "next follow-up" back to the one before it
+  const removed = await d('delete', `/${id}/followups/${newest.id}`);
+  expect(removed.status).toBe(200);
+  expect(removed.body.data).toMatchObject({ last_connected_on: '2026-11-20', next_followup_date: '2099-01-10' });
+  expect(removed.body.data.followups).toHaveLength(1);
+
   await d('post').send({ name: 'Old Contact', status: 'left', source: 'linkedin' });
   const list = (await d('get').query({ status: 'in_connect' })).body.data;
   expect(list.contacts.map((x) => x.name)).toEqual(['Priya Network']);

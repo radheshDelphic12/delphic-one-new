@@ -7,6 +7,8 @@ import { confirmAction } from '../../lib/confirmAction.js';
 import useSavedState from '../../lib/useSavedState.js';
 import Drawer from '../../components/ui/Drawer.jsx';
 import DateShortcuts from '../../components/ui/DateShortcuts.jsx';
+import RichTextEditor from '../../components/ui/RichTextEditor.jsx';
+import RichTextView, { richTextToHtml } from '../../components/ui/RichTextView.jsx';
 
 const STATUS = { in_connect: ['In connect', 'bg-success-50 text-success-800'], fresh: ['Fresh', 'bg-sky-50 text-sky-800'], left: ['Left', 'bg-tertiary-100 text-tertiary-600'] };
 const SOURCES = [['linkedin', 'LinkedIn'], ['event', 'Event'], ['reference', 'Reference'], ['other', 'Other']];
@@ -123,7 +125,7 @@ export default function GroupDirectoryTab() {
         </div>
       )}
       <ContactDrawer contact={editing} companies={data?.companies || []} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); loadDir(); }} />
-      <FollowupDrawer contact={follow} onClose={() => setFollow(null)} onSaved={() => { setFollow(null); loadDir(); }} />
+      <FollowupDrawer contact={follow} onClose={() => setFollow(null)} onSaved={() => { setFollow(null); loadDir(); }} onChanged={loadDir} />
     </div>
   );
 }
@@ -152,7 +154,7 @@ function ContactDrawer({ contact, companies, onClose, onSaved }) {
   const blank = { name: '', email: '', phone: '', designation: '', organisation: '', kind: 'other', company_ids: [], status: 'fresh', source: '', linkedin_url: '', last_connected_on: '', next_followup_date: '', notes: '' };
   const [v, setV] = useState(blank);
   const [saving, setSaving] = useState(false);
-  useEffect(() => { if (open) setV(contact.id ? { ...blank, ...Object.fromEntries(Object.entries(contact).filter(([k]) => k in blank).map(([k, x]) => [k, x ?? ''])), company_ids: contact.companies.map((c) => c.id) } : blank); }, [open, contact]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (open) setV(contact.id ? { ...blank, ...Object.fromEntries(Object.entries(contact).filter(([k]) => k in blank).map(([k, x]) => [k, x ?? ''])), company_ids: contact.companies.map((c) => c.id) } : blank); }, [open, contact]);
   const set = (k) => (e) => setV((c) => ({ ...c, [k]: e.target.value }));
   async function save(e) {
     e.preventDefault(); setSaving(true);
@@ -183,30 +185,74 @@ function ContactDrawer({ contact, companies, onClose, onSaved }) {
   );
 }
 
-function FollowupDrawer({ contact, onClose, onSaved }) {
+const noteEmpty = (html) => !String(html || '').replace(/<[^>]*>/g, '').replace(/&nbsp;|&#160;/g, ' ').trim();
+
+/** Follow-ups of one contact: write a new one in the rich-text editor, and edit or delete the earlier ones. */
+function FollowupDrawer({ contact, onClose, onSaved, onChanged }) {
   const { pushError, pushSuccess } = useAlerts();
-  const [v, setV] = useState({ note: '', contacted_on: today(), next_followup_date: '', status: '' });
-  useEffect(() => { if (contact) setV({ note: '', contacted_on: today(), next_followup_date: '', status: '' }); }, [contact]);
+  const blank = () => ({ note: '', contacted_on: today(), next_followup_date: '', status: '' });
+  const [v, setV] = useState(blank());
+  const [current, setCurrent] = useState(contact); // the contact as last saved, so edits and deletes show here without closing
+  const [editing, setEditing] = useState(null); // the follow-up being edited, or null for a new one
+  const [round, setRound] = useState(0); // reloads the editor's text when another follow-up is picked
+  useEffect(() => { setCurrent(contact); setEditing(null); setV(blank()); setRound((n) => n + 1); }, [contact]);
+  const startEdit = (f) => { setEditing(f.id); setV({ note: richTextToHtml(f.note), contacted_on: f.contacted_on, next_followup_date: f.next_followup_date || '', status: '' }); setRound((n) => n + 1); };
+  const stopEdit = () => { setEditing(null); setV(blank()); setRound((n) => n + 1); };
   async function save(e) {
     e.preventDefault();
-    try { await apiClient.post(`/group-directory/${contact.id}/followups`, { note: v.note, contacted_on: v.contacted_on, next_followup_date: v.next_followup_date || null, ...(v.status ? { status: v.status } : {}) }); pushSuccess('Follow-up saved'); onSaved(); } catch (err) { pushError(apiErrorMessage(err, 'Could not save'), 'Not saved'); }
+    try {
+      if (editing) {
+        const { data } = await apiClient.patch(`/group-directory/${contact.id}/followups/${editing}`, { note: v.note, contacted_on: v.contacted_on, next_followup_date: v.next_followup_date || null });
+        setCurrent(data.data); stopEdit(); pushSuccess('Follow-up updated'); onChanged();
+      } else {
+        await apiClient.post(`/group-directory/${contact.id}/followups`, { note: v.note, contacted_on: v.contacted_on, next_followup_date: v.next_followup_date || null, ...(v.status ? { status: v.status } : {}) });
+        pushSuccess('Follow-up saved'); onSaved();
+      }
+    } catch (err) { pushError(apiErrorMessage(err, 'Could not save'), 'Not saved'); }
+  }
+  async function remove(f) {
+    if (!await confirmAction(`Delete the follow-up of ${f.contacted_on}? This cannot be undone.`)) return;
+    try {
+      const { data } = await apiClient.delete(`/group-directory/${contact.id}/followups/${f.id}`);
+      setCurrent(data.data); if (editing === f.id) stopEdit(); pushSuccess('Follow-up deleted'); onChanged();
+    } catch (err) { pushError(apiErrorMessage(err, 'Could not delete'), 'Not deleted'); }
   }
   return (
-    <Drawer open={Boolean(contact)} title={contact ? `Follow-up with ${contact.name}` : ''} onClose={onClose} size="md" footer={<><button type="button" className="btn-secondary" onClick={onClose}>Cancel</button><button type="submit" form="dir-follow-form" className="btn-primary" disabled={!v.note.trim()} data-testid="dir-followup-save">Save</button></>}>
+    <Drawer open={Boolean(contact)} title={contact ? `${editing ? 'Edit follow-up' : 'Follow-up'} with ${contact.name}` : ''} onClose={onClose} size="md" footer={<><button type="button" className="btn-secondary" onClick={onClose}>Close</button><button type="submit" form="dir-follow-form" className="btn-primary" disabled={noteEmpty(v.note)} data-testid="dir-followup-save">{editing ? 'Save changes' : 'Save'}</button></>}>
       <form id="dir-follow-form" onSubmit={save} className="space-y-3">
-        <label className={label}>What happened<textarea rows={3} className={input} value={v.note} onChange={(e) => setV((x) => ({ ...x, note: e.target.value }))} required /></label>
+        <div>
+          <p className={label}>What happened</p>
+          <div className="mt-1" data-testid="dir-followup-note"><RichTextEditor value={v.note} onChange={(html) => setV((x) => ({ ...x, note: html }))} resetKey={`${contact?.id}:${round}`} placeholder="What was discussed, next steps…" minHeight="9rem" /></div>
+        </div>
         <div className="grid grid-cols-2 gap-2">
           <label className={label}>Contacted on<input type="date" className={input} value={v.contacted_on} onChange={(e) => setV((x) => ({ ...x, contacted_on: e.target.value }))} /></label>
           <label className={label}>Next follow-up<input type="date" className={input} value={v.next_followup_date} onChange={(e) => setV((x) => ({ ...x, next_followup_date: e.target.value }))} /><DateShortcuts value={v.next_followup_date} onPick={(d) => setV((x) => ({ ...x, next_followup_date: d }))} /></label>
         </div>
-        <label className={label}>Status after this<select className={input} value={v.status} onChange={(e) => setV((x) => ({ ...x, status: e.target.value }))}><option value="">Keep (fresh becomes in connect)</option>{Object.entries(STATUS).map(([k, [l]]) => <option key={k} value={k}>{l}</option>)}</select></label>
-        {contact?.followups?.length > 0 && (
-          <div>
-            <p className={label}>Earlier</p>
-            <ul className="mt-1 space-y-1 text-xs">{contact.followups.map((f) => <li key={f.id} className="rounded-lg bg-canvas-muted px-2 py-1"><span className="font-medium">{f.contacted_on}</span> {f.note}</li>)}</ul>
-          </div>
+        {editing ? (
+          <p className="flex items-center justify-between rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900">You are editing an earlier follow-up. <button type="button" className="font-medium underline" onClick={stopEdit} data-testid="dir-followup-stop-edit">Write a new one instead</button></p>
+        ) : (
+          <label className={label}>Status after this<select className={input} value={v.status} onChange={(e) => setV((x) => ({ ...x, status: e.target.value }))}><option value="">Keep (fresh becomes in connect)</option>{Object.entries(STATUS).map(([k, [l]]) => <option key={k} value={k}>{l}</option>)}</select></label>
         )}
       </form>
+      {current?.followups?.length > 0 && (
+        <div className="mt-5">
+          <p className={label}>Earlier</p>
+          <ul className="mt-1 space-y-2">
+            {current.followups.map((f) => (
+              <li key={f.id} className={`rounded-xl border px-3 py-2 ${editing === f.id ? 'border-primary-300 bg-primary-50/40' : 'border-tertiary-100 bg-canvas-muted'}`} data-testid="dir-followup-item">
+                <div className="flex items-start justify-between gap-2">
+                  <p className="text-xs font-medium text-tertiary-700">{day(f.contacted_on)}{f.next_followup_date ? <span className="font-normal text-tertiary-500"> · next {day(f.next_followup_date)}</span> : null}</p>
+                  <span className="flex shrink-0 gap-1">
+                    <button type="button" aria-label="Edit follow-up" title="Edit" className="rounded-lg p-1 text-tertiary-400 hover:bg-white hover:text-primary-700" onClick={() => startEdit(f)} data-testid="dir-followup-edit"><Pencil className="h-3.5 w-3.5" /></button>
+                    <button type="button" aria-label="Delete follow-up" title="Delete" className="rounded-lg p-1 text-tertiary-400 hover:bg-white hover:text-danger-600" onClick={() => remove(f)} data-testid="dir-followup-delete"><Trash2 className="h-3.5 w-3.5" /></button>
+                  </span>
+                </div>
+                <RichTextView value={f.note} className="mt-1 text-sm" />
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
     </Drawer>
   );
 }

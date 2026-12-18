@@ -41,4 +41,13 @@ router.post('/:id/followups', asyncHandler(async (req, res) => {
   return r.error ? problem(res, r) : created(res, r.contact);
 }));
 
+router.patch('/:id/followups/:followupId', asyncHandler(async (req, res) => {
+  const r = await service.updateFollowup(req.user.org_group_ids, uuid.parse(req.params.id), uuid.parse(req.params.followupId), service.followupUpdateSchema.parse(req.body || {}));
+  return r.error ? problem(res, r) : ok(res, r.contact);
+}));
+router.delete('/:id/followups/:followupId', asyncHandler(async (req, res) => {
+  const r = await service.removeFollowup(req.user.org_group_ids, uuid.parse(req.params.id), uuid.parse(req.params.followupId));
+  return r.error ? problem(res, r) : ok(res, r.contact);
+}));
+
 module.exports = router;

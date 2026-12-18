@@ -1,5 +1,6 @@
 const { z } = require('zod');
 const prisma = require('../../config/db');
+const { cleanHtml, plainText } = require('../../lib/richText');
 
 // Group Dashboard > Directory. The people the group knows across all its companies: a contact can belong to several of our companies
 // (one point of contact is often a network across them). Each has a status (in connect / fresh / left), a source (LinkedIn, event,
@@ -26,7 +27,10 @@ const contactSchema = z.object({
   last_connected_on: day, next_followup_date: day,
 });
 const contactUpdateSchema = contactSchema.partial().omit({ org_group_id: true });
-const followupSchema = z.object({ note: z.string().trim().min(1, 'Write what happened').max(2000), contacted_on: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(), next_followup_date: day, status: z.enum(STATUSES).optional() });
+// the note is written in the rich-text editor (HTML, cleaned before it is stored)
+const noteField = z.string().max(20000).refine((v) => plainText(v).length > 0, 'Write what happened');
+const followupSchema = z.object({ note: noteField, contacted_on: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(), next_followup_date: day, status: z.enum(STATUSES).optional() });
+const followupUpdateSchema = z.object({ note: noteField.optional(), contacted_on: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(), next_followup_date: day }).refine((v) => Object.keys(v).length > 0, 'Nothing to change');
 const listSchema = z.object({ q: z.string().trim().max(100).optional(), status: z.enum(STATUSES).optional(), kind: z.enum(KINDS).optional(), company_id: uuid.optional(), source: z.enum(SOURCES).optional(), followup: z.enum(['due']).optional() });
 
 const asDate = (v) => (v ? new Date(`${v}T00:00:00Z`) : v === null ? null : undefined);
@@ -58,7 +62,7 @@ async function list(groupIds, q) {
   if (q.company_id) where.company_ids = { has: q.company_id };
   if (q.followup === 'due') { where.next_followup_date = { lte: new Date(`${today()}T00:00:00Z`) }; where.status = { not: 'left' }; }
   if (q.q) where.OR = ['name', 'email', 'phone', 'organisation', 'designation'].map((k) => ({ [k]: { contains: q.q, mode: 'insensitive' } }));
-  const rows = await prisma.groupDirectoryContact.findMany({ where, include: { followups: { orderBy: { contacted_on: 'desc' }, take: 5 } }, orderBy: { name: 'asc' }, take: 2000 });
+  const rows = await prisma.groupDirectoryContact.findMany({ where, include: { followups: { orderBy: [{ contacted_on: 'desc' }, { created_at: 'desc' }], take: 30 } }, orderBy: { name: 'asc' }, take: 2000 });
   const all = await prisma.groupDirectoryContact.groupBy({ by: ['status'], where: { org_group_id: { in: groupIds }, deleted_at: null }, _count: { _all: true } });
   const counts = Object.fromEntries(STATUSES.map((s) => [s, 0]));
   for (const g of all) counts[g.status] = g._count._all;
@@ -95,7 +99,7 @@ async function create(groupIds, actorId, input) {
   return { contact: view({ ...row, followups: [] }, new Map((await groupOrgs(groupIds)).map((o) => [o.id, o.name]))) };
 }
 
-const findContact = (groupIds, id) => prisma.groupDirectoryContact.findFirst({ where: { id, org_group_id: { in: groupIds }, deleted_at: null }, include: { followups: { orderBy: { contacted_on: 'desc' } } } });
+const findContact = (groupIds, id) => prisma.groupDirectoryContact.findFirst({ where: { id, org_group_id: { in: groupIds }, deleted_at: null }, include: { followups: { orderBy: [{ contacted_on: 'desc' }, { created_at: 'desc' }] } } });
 
 async function update(groupIds, id, input) {
   const c = await findContact(groupIds, id);
@@ -126,7 +130,7 @@ async function addFollowup(groupIds, actorId, id, input) {
   if (!c) return { error: 'not_found' };
   const on = input.contacted_on || today();
   await prisma.$transaction([
-    prisma.groupDirectoryFollowup.create({ data: { contact_id: id, note: input.note, contacted_on: asDate(on), next_followup_date: asDate(input.next_followup_date ?? null), created_by: actorId } }),
+    prisma.groupDirectoryFollowup.create({ data: { contact_id: id, note: cleanHtml(input.note), contacted_on: asDate(on), next_followup_date: asDate(input.next_followup_date ?? null), created_by: actorId } }),
     prisma.groupDirectoryContact.update({
       where: { id },
       data: {
@@ -136,6 +140,48 @@ async function addFollowup(groupIds, actorId, id, input) {
       },
     }),
   ]);
+  return { contact: view(await findContact(groupIds, id), new Map((await groupOrgs(groupIds)).map((o) => [o.id, o.name]))) };
+}
+
+// The newest follow-up of a contact (by the day it happened, then when it was written): the one "last connected" and "next follow-up" follow.
+const newestFollowup = (tx, contactId) => tx.groupDirectoryFollowup.findFirst({ where: { contact_id: contactId }, orderBy: [{ contacted_on: 'desc' }, { created_at: 'desc' }] });
+
+/** Edit what was written, the day it happened or the next follow-up date. If it is the newest follow-up, the contact's dates follow it. */
+async function updateFollowup(groupIds, id, followupId, input) {
+  const c = await findContact(groupIds, id);
+  if (!c) return { error: 'not_found' };
+  const f = await prisma.groupDirectoryFollowup.findFirst({ where: { id: followupId, contact_id: id } });
+  if (!f) return { error: 'not_found' };
+  await prisma.$transaction(async (tx) => {
+    const wasNewest = (await newestFollowup(tx, id))?.id === followupId;
+    await tx.groupDirectoryFollowup.update({
+      where: { id: followupId },
+      data: {
+        ...(input.note !== undefined ? { note: cleanHtml(input.note) } : {}),
+        ...(input.contacted_on ? { contacted_on: asDate(input.contacted_on) } : {}),
+        ...(input.next_followup_date !== undefined ? { next_followup_date: asDate(input.next_followup_date) } : {}),
+      },
+    });
+    const newest = await newestFollowup(tx, id);
+    if (wasNewest || newest?.id === followupId) await tx.groupDirectoryContact.update({ where: { id }, data: { last_connected_on: newest.contacted_on, next_followup_date: newest.next_followup_date } });
+  });
+  return { contact: view(await findContact(groupIds, id), new Map((await groupOrgs(groupIds)).map((o) => [o.id, o.name]))) };
+}
+
+/** Delete a follow-up (written by mistake). If it was the newest, "last connected" and "next follow-up" go back to the one before it. */
+async function removeFollowup(groupIds, id, followupId) {
+  const c = await findContact(groupIds, id);
+  if (!c) return { error: 'not_found' };
+  const f = await prisma.groupDirectoryFollowup.findFirst({ where: { id: followupId, contact_id: id } });
+  if (!f) return { error: 'not_found' };
+  await prisma.$transaction(async (tx) => {
+    const wasNewest = (await newestFollowup(tx, id))?.id === followupId;
+    await tx.groupDirectoryFollowup.delete({ where: { id: followupId } });
+    if (wasNewest) {
+      const newest = await newestFollowup(tx, id);
+      await tx.groupDirectoryContact.update({ where: { id }, data: newest ? { last_connected_on: newest.contacted_on, next_followup_date: newest.next_followup_date } : { next_followup_date: null } });
+    }
+  });
   return { contact: view(await findContact(groupIds, id), new Map((await groupOrgs(groupIds)).map((o) => [o.id, o.name]))) };
 }
 
@@ -231,4 +277,4 @@ async function unskip(groupIds, { keys }) {
   return { restored: r.count };
 }
 
-module.exports = { STATUSES, SOURCES, KINDS, contactSchema, contactUpdateSchema, followupSchema, listSchema, addFromPipelineSchema, skipSchema, list, create, update, remove, addFollowup, pipeline, addFromPipeline, skip, unskip };
+module.exports = { STATUSES, SOURCES, KINDS, contactSchema, contactUpdateSchema, followupSchema, followupUpdateSchema, updateFollowup, removeFollowup, listSchema, addFromPipelineSchema, skipSchema, list, create, update, remove, addFollowup, pipeline, addFromPipeline, skip, unskip };
