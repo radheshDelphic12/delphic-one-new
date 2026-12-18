@@ -49,8 +49,8 @@ function validateRule(t) {
   return null;
 }
 
-// Workspace companies plus the businesses of the Companies & Stakes register that have no workspace (any status:
-// operational, future, planning...). A register-only business is identified by its register id, which is used wherever a
+// Operational companies only (Companies & Stakes status): the workspaces plus the businesses of the register that have no workspace.
+// A company still being planned, or a future one, is not offered in the company lists, the weekly table or the tasks. A register-only business is identified by its register id, which is used wherever a
 // task / weekday link stores an org_id (those columns are plain uuids), so no schema change is needed.
 async function companies(groupIds, orgId) {
   const orgs = await prisma.org.findMany({
@@ -58,8 +58,10 @@ async function companies(groupIds, orgId) {
     select: { id: true, name: true, slug: true, logo_url: true, enabled_modules: true },
     orderBy: { name: 'asc' },
   });
+  const stakes = orgs.length ? await prisma.groupCompany.findMany({ where: { org_group_id: { in: groupIds }, org_id: { in: orgs.map((o) => o.id) } }, select: { org_id: true, status: true } }) : [];
+  const notOperational = new Set(stakes.filter((c) => c.status !== 'operational').map((c) => c.org_id));
   const extra = await prisma.groupCompany.findMany({
-    where: { org_group_id: { in: groupIds }, org_id: null, ...(orgId ? { id: orgId } : {}) },
+    where: { org_group_id: { in: groupIds }, org_id: null, status: 'operational', ...(orgId ? { id: orgId } : {}) },
     select: { id: true, name: true, status: true },
     orderBy: { name: 'asc' },
   });
@@ -67,7 +69,7 @@ async function companies(groupIds, orgId) {
   const registerOnly = extra
     .filter((c) => orgId || !taken.has(c.name.trim().toLowerCase()))
     .map((c) => ({ id: c.id, name: c.name, slug: null, logo_url: null, enabled_modules: [], register_status: c.status, register_only: true }));
-  return [...orgs, ...registerOnly].sort((a, b) => a.name.localeCompare(b.name));
+  return [...orgs.filter((o) => !notOperational.has(o.id)), ...registerOnly].sort((a, b) => a.name.localeCompare(b.name));
 }
 const isSoon = (o) => Boolean(o.enabled_modules?.includes('coming_soon'));
 
@@ -85,8 +87,10 @@ const taskOut = (t, orgs, names) => ({
 });
 
 async function loadTasks(groupIds, orgId) {
-  const rows = await prisma.groupTask.findMany({ where: { org_group_id: { in: groupIds }, deleted_at: null, ...(orgId ? { OR: [{ org_id: orgId }, { org_id: null }] } : {}) }, orderBy: [{ created_at: 'asc' }] });
+  const all = await prisma.groupTask.findMany({ where: { org_group_id: { in: groupIds }, deleted_at: null, ...(orgId ? { OR: [{ org_id: orgId }, { org_id: null }] } : {}) }, orderBy: [{ created_at: 'asc' }] });
   const orgs = new Map((await companies(groupIds)).map((o) => [o.id, { id: o.id, name: o.name, slug: o.slug, logo_url: o.logo_url }]));
+  // a task of a company that is not operational (planning / future) is not listed; a task for all companies stays
+  const rows = all.filter((t) => !t.org_id || orgs.has(t.org_id));
   const userIds = [...new Set(rows.map((r) => r.assignee_id).filter(Boolean))];
   const names = new Map((userIds.length ? await prisma.user.findMany({ where: { id: { in: userIds } }, select: { id: true, name: true } }) : []).map((u) => [u.id, u.name]));
   return { rows, orgs, names };

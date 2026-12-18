@@ -222,5 +222,16 @@ describe('group tasks and the weekly company table', () => {
     expect(moved.days[1].companies).toEqual([]);
     expect(moved.unassigned.map((x) => x.name)).toEqual(['Gamma Infra']);
     expect(await prisma.auditLog.count({ where: { action: 'weekly_plan' } })).toBe(2);
+
+    // only operational companies are offered: one marked planning / future (or a register-only one that is not operational) drops out of the week and the lists
+    await prisma.groupCompany.create({ data: { org_group_id: c.org_group_id, org_id: c.id, name: 'Gamma Infra', status: 'planning' } });
+    await prisma.groupCompany.create({ data: { org_group_id: c.org_group_id, name: 'Register Future Co', status: 'future' } });
+    await prisma.groupCompany.create({ data: { org_group_id: c.org_group_id, name: 'Register Live Co', status: 'operational' } });
+    const operational = (await get(`/group/weekly-plan?date=${monday}`)).body.data;
+    const names = operational.assignments.map((x) => x.org.name);
+    expect(names).not.toContain('Gamma Infra');
+    expect(names).not.toContain('Register Future Co');
+    expect(names).toContain('Register Live Co');
+    expect(names).toContain('Beta Trading');
   });
 });
