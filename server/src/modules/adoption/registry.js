@@ -213,7 +213,7 @@ const RP = 'Reports';
 const REPORTS = [
   ['pipeline-explorer', 'Pipeline explorer', 'ASRB', 'W'], ['clients-without-requirements', 'Clients without requirements', 'ASB', 'W'],
   ['recruiter-vendor-gaps', 'Recruiter-vendor gaps', 'AR', 'W'], ['hr', 'HR reports', 'A', 'M'], ['hiring-funnel', 'Hiring funnel', 'A', 'M'],
-  ['joining-attrition', 'Joining and attrition', 'A', 'M'], ['closure-rate', 'Closure rate', 'ASBR', 'W'], ['client-wins', 'Client-wise closures', 'ASB', 'M'],
+  ['joining-attrition', 'Joining and attrition', 'A', 'M'], ['closure-rate', 'Closure rate', 'ASBR', 'W'], ['skills-trend', 'Skills trend', 'ASBR', 'W'], ['client-wins', 'Client-wise closures', 'ASB', 'M'],
   ['vendor-joinings', 'Vendor-wise joinings', 'ASB', 'M'], ['ai-interviews', 'AI interviews report', 'ASR', 'W'], ['day-schedule', 'Day schedule (24h)', 'ASBR', 'D'],
   ['contact-gaps', 'Missing contact details', 'ASB', 'M'], ['monthly-review', 'Monthly performance review', 'A', 'M'], ['joinings', 'Joinings', 'AS', 'M'],
   ['time-to-submit', 'Time to submit', 'AS', 'W'], ['bda-reports', 'BDA reports', 'AB', 'W'], ['sales-reports', 'Sales reports', 'AS', 'W'], ['recruiter-reports', 'Recruiter reports', 'AR', 'W'],

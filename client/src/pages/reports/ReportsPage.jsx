@@ -50,6 +50,7 @@ import HiringFunnel from './HiringFunnel.jsx';
 import JoiningAttrition from './JoiningAttrition.jsx';
 import ClosureMatrix from './ClosureMatrix.jsx';
 import ClosureRate from './ClosureRate.jsx';
+import SkillsTrend from './SkillsTrend.jsx';
 import AiInterviewReport from './AiInterviewReport.jsx';
 import DaySchedule from './DaySchedule.jsx';
 import ContactGaps from './ContactGaps.jsx';
@@ -326,6 +327,7 @@ const OWN_SCREENS = {
   'joining-attrition': JoiningAttrition,
   'client-wins': () => <ClosureMatrix kind="client" />,
   'closure-rate': ClosureRate,
+  'skills-trend': SkillsTrend,
   'vendor-joinings': () => <ClosureMatrix kind="vendor" />,
   'ai-interviews': AiInterviewReport,
   'day-schedule': DaySchedule,

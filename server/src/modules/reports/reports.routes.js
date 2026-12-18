@@ -14,6 +14,7 @@ const hiringFunnelService = require('./hiringFunnel.service');
 const hiringPanelsService = require('./hiringPanels.service');
 const closureMatrixService = require('./closureMatrix.service');
 const closureRateService = require('./closureRate.service');
+const skillsTrendService = require('./skillsTrend.service');
 const dayScheduleService = require('./daySchedule.service');
 const {
   drilldownSchema,
@@ -300,6 +301,21 @@ router.get(
   '/closure-rate/records',
   authorize('admin', 'sales', 'bda', 'recruiter'),
   asyncHandler(async (req, res) => ok(res, await closureRateService.closureRateRecords(req.user.org_id, closureRateQuery(req))))
+);
+
+// Skills trend: requirements created and candidate profiles added per skill, month by month (the market trend). Every number opens its records.
+router.get(
+  '/skills-trend',
+  authorize('admin', 'sales', 'bda', 'recruiter'),
+  asyncHandler(async (req, res) => {
+    const result = await skillsTrendService.skillsTrend(req.user.org_id, req.query);
+    return result.error ? fail(res, 422, 'The end month is before the start month') : ok(res, result);
+  })
+);
+router.get(
+  '/skills-trend/records',
+  authorize('admin', 'sales', 'bda', 'recruiter'),
+  asyncHandler(async (req, res) => ok(res, await skillsTrendService.skillsTrendRecords(req.user.org_id, req.query)))
 );
 
 // The records behind one number of the closure matrix (a cell, a row or column total, the grand total): the same filters plus ?account_id= and ?month=.
