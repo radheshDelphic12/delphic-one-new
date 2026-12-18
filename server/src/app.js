@@ -226,6 +226,7 @@ app.use('/api/v1/group-map', require('./modules/groupMap/groupMap.routes'));
 app.use('/api/v1/group-directory', require('./modules/groupDirectory/groupDirectory.routes'));
 app.use('/api/v1/month-locks', require('./modules/monthLocks/monthLocks.routes'));
 app.use('/api/v1/group-marketing', require('./modules/groupMarketing/groupMarketing.routes'));
+app.use('/api/v1/my-campaigns', require('./modules/groupMarketing/groupMarketing.routes').mine);
 app.use('/api/v1/group-expenses', require('./modules/groupExpenses/groupExpenses.routes'));
 app.use('/api/v1/group-tax', groupTaxRoutes);
 app.use('/api/v1/storage', storageRoutes);

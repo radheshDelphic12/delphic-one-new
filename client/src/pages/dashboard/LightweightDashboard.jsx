@@ -4,6 +4,7 @@ import AnnouncementsCard from './AnnouncementsCard.jsx';
 import MyWorkCard from './MyWorkCard.jsx';
 import MyTimingsCard from './MyTimingsCard.jsx';
 import MyExpensesCard from './MyExpensesCard.jsx';
+import SharedCampaignsCard from './SharedCampaignsCard.jsx';
 import MyTeamsCard from './MyTeamsCard.jsx';
 import TeamAllocationCard from './TeamAllocationCard.jsx';
 import CelebrationBadge from './CelebrationBadge.jsx';
@@ -34,6 +35,8 @@ export default function LightweightDashboard({ isAdmin = false }) {
       <MyTimingsCard />
 
       <MyExpensesCard />
+
+      <SharedCampaignsCard />
 
       <MyWorkCard />
 

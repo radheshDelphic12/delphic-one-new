@@ -183,6 +183,7 @@ const RULES = [
   [/^\/group-directory(\/|$)/, 'admin'], // group superadmin (the route checks)
   [/^\/month-locks(\/|$)/, 'admin'], // Group Dashboard > Month lock: group superadmin (the route checks)
   [/^\/group-marketing(\/|$)/, 'admin'], // group superadmin (the route checks)
+  [/^\/my-campaigns(\/|$)/, 'open'], // campaigns shared with the signed-in email; the service checks the access level
   [/^\/group-expenses\/requests(\/|$)/, 'open'], // the route lets in the listed requesters and the group superadmin
   [/^\/group-expenses(\/|$)/, 'admin'], // group superadmin (the route checks)
   [/^\/seating(\/|$)/, { GET: ['people.view', 'hr_settings.view', 'hr_settings.update'], '*': 'hr_settings.update' }], // People > Seating

@@ -10998,9 +10998,25 @@ model GroupCampaign {
   updated_at   DateTime              @default(now()) @updatedAt
   deleted_at   DateTime?
   spends       GroupCampaignSpend[]
+  access       GroupCampaignAccess[]
 
   @@index([org_group_id, status])
   @@map("group_campaigns")
+}
+
+// Who besides the group superadmin may see a campaign (level view) or also update it (level edit): by email, shown on that person's dashboard.
+model GroupCampaignAccess {
+  id          String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  campaign_id String        @db.Uuid
+  campaign    GroupCampaign @relation(fields: [campaign_id], references: [id], onDelete: Cascade)
+  email       String
+  level       String        @default("view") // view | edit
+  created_by  String?       @db.Uuid
+  created_at  DateTime      @default(now())
+
+  @@unique([campaign_id, email])
+  @@index([email])
+  @@map("group_campaign_access")
 }
 
 model GroupCampaignSpend {

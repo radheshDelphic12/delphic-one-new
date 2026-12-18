@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Megaphone, Pencil, Plus, Trash2 } from 'lucide-react';
+import { Megaphone, Pencil, Plus, Share2, Trash2 } from 'lucide-react';
 import apiClient from '../../lib/apiClient.js';
 import { useAlerts } from '../../lib/alerts/alertContext.jsx';
 import { apiErrorMessage } from '../../lib/alerts/apiErrorMessage.js';
@@ -27,6 +27,7 @@ export default function GroupMarketingTab() {
   const [data, setData] = useState(null);
   const [editing, setEditing] = useState(null);
   const [spendFor, setSpendFor] = useState(null);
+  const [shareFor, setShareFor] = useState(null);
   const load = useCallback(() => apiClient.get('/group-marketing', { params: Object.fromEntries(Object.entries(filters).filter(([, v]) => v)) }).then(({ data: res }) => setData(res.data)).catch((err) => { setData({ campaigns: [], summary: null, companies: [] }); pushError(apiErrorMessage(err, 'Could not load marketing'), 'Something went wrong'); }), [filters, pushError]);
   useEffect(() => { load(); }, [load]);
   const setF = (k) => (e) => setFilters((f) => ({ ...f, [k]: e.target.value }));
@@ -89,6 +90,7 @@ export default function GroupMarketingTab() {
                 <td className="px-3 py-2 text-right tabular-nums">{inr(c.revenue)}{c.return_on_spend != null && <span className="block text-[11px] text-tertiary-500">{c.return_on_spend}x</span>}</td>
                 <td className="px-3 py-2"><span className="flex justify-end gap-1">
                   <button type="button" className="btn-ghost text-xs" onClick={() => setSpendFor(c)} data-testid="mkt-spend">Spend</button>
+                  <button type="button" aria-label="Share" title={c.shared_with?.length ? `Shared with ${c.shared_with.length}` : 'Share with emails'} className={`rounded-lg p-1.5 hover:bg-primary-50 hover:text-primary-700 ${c.shared_with?.length ? 'text-primary-600' : 'text-tertiary-400'}`} onClick={() => setShareFor(c)} data-testid="mkt-share"><Share2 className="h-3.5 w-3.5" /></button>
                   <button type="button" aria-label="Edit" className="rounded-lg p-1.5 text-tertiary-400 hover:bg-primary-50 hover:text-primary-700" onClick={() => setEditing(c)}><Pencil className="h-3.5 w-3.5" /></button>
                   <button type="button" aria-label="Delete" className="rounded-lg p-1.5 text-tertiary-400 hover:bg-danger-50 hover:text-danger-600" onClick={() => remove(c)}><Trash2 className="h-3.5 w-3.5" /></button>
                 </span></td>
@@ -98,6 +100,7 @@ export default function GroupMarketingTab() {
         )}
       </div>
       <CampaignDrawer campaign={editing} companies={data?.companies || []} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); load(); }} />
+      <ShareDrawer campaign={shareFor} onClose={() => setShareFor(null)} onSaved={() => { setShareFor(null); load(); }} />
       <SpendDrawer campaign={spendFor} onClose={() => setSpendFor(null)} onChanged={(c) => { setSpendFor(c); load(); }} />
     </div>
   );
@@ -134,6 +137,51 @@ function CampaignDrawer({ campaign, companies, onClose, onSaved }) {
         </div>
         <label className={`${label} sm:col-span-2`}>Notes<textarea rows={3} className={input} value={v.notes} onChange={set('notes')} /></label>
       </form>
+    </Drawer>
+  );
+}
+
+/** Share a campaign with emails: view only, or edit (update results, status and spend). They see it on their dashboard. */
+function ShareDrawer({ campaign, onClose, onSaved }) {
+  const { pushError, pushSuccess } = useAlerts();
+  const [entries, setEntries] = useState([]);
+  const [email, setEmail] = useState('');
+  const [level, setLevel] = useState('view');
+  const [saving, setSaving] = useState(false);
+  useEffect(() => { if (campaign) { setEntries((campaign.shared_with || []).map((e) => ({ ...e }))); setEmail(''); setLevel('view'); } }, [campaign]);
+  const add = () => {
+    const e = email.trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e)) { pushError('Enter a valid email', 'Not added'); return; }
+    setEntries((list) => [...list.filter((x) => x.email !== e), { email: e, level }]);
+    setEmail('');
+  };
+  async function save() {
+    setSaving(true);
+    try { await apiClient.put(`/group-marketing/${campaign.id}/access`, { entries }); pushSuccess('Sharing saved'); onSaved(); } catch (err) { pushError(apiErrorMessage(err, 'Could not save'), 'Not saved'); } finally { setSaving(false); }
+  }
+  return (
+    <Drawer open={Boolean(campaign)} title={campaign ? `Share ${campaign.name}` : ''} onClose={onClose} size="md" footer={<><button type="button" className="btn-secondary" onClick={onClose}>Cancel</button><button type="button" className="btn-primary" onClick={save} disabled={saving} data-testid="mkt-share-save">{saving ? 'Saving…' : 'Save sharing'}</button></>}>
+      <div className="space-y-4">
+        <p className="text-sm text-tertiary-600">People added here see this campaign on their dashboard. <b>View only</b> can follow the numbers; <b>Can edit</b> can also update results, status and spend. Only you can change the companies, share or delete it.</p>
+        <div className="flex flex-wrap items-end gap-2">
+          <label className={`${label} min-w-[12rem] flex-1`}>Email<input type="email" className={input} value={email} onChange={(e) => setEmail(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); add(); } }} placeholder="name@company.com" data-testid="mkt-share-email" /></label>
+          <label className={label}>Access<select className={input} value={level} onChange={(e) => setLevel(e.target.value)} data-testid="mkt-share-level"><option value="view">View only</option><option value="edit">Can edit</option></select></label>
+          <button type="button" className="btn-secondary" onClick={add} data-testid="mkt-share-add">Add</button>
+        </div>
+        {entries.length === 0 ? <p className="text-sm text-tertiary-500">Not shared with anyone yet.</p> : (
+          <ul className="divide-y divide-tertiary-100 rounded-xl border border-tertiary-100 text-sm">
+            {entries.map((e) => (
+              <li key={e.email} className="flex items-center justify-between gap-2 px-3 py-2" data-testid="mkt-share-row">
+                <span className="min-w-0 truncate">{e.email}</span>
+                <span className="flex items-center gap-2">
+                  <select className="rounded-lg border border-tertiary-200 px-2 py-1 text-xs" value={e.level} onChange={(ev) => setEntries((l) => l.map((x) => (x.email === e.email ? { ...x, level: ev.target.value } : x)))} aria-label={`Access of ${e.email}`}><option value="view">View only</option><option value="edit">Can edit</option></select>
+                  <button type="button" aria-label={`Remove ${e.email}`} className="rounded-lg p-1.5 text-tertiary-400 hover:bg-danger-50 hover:text-danger-600" onClick={() => setEntries((l) => l.filter((x) => x.email !== e.email))}><Trash2 className="h-3.5 w-3.5" /></button>
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
     </Drawer>
   );
 }

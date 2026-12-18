@@ -30,7 +30,7 @@ const ymd = (d) => (d ? d.toISOString().slice(0, 10) : null);
 const round2 = (n) => Math.round(Number(n) * 100) / 100;
 const groupOrgs = (groupIds) => prisma.org.findMany({ where: { org_group_id: { in: groupIds } }, select: { id: true, name: true }, orderBy: { name: 'asc' } });
 
-function view(c, orgName) {
+function view(c, orgName, { admin = true } = {}) {
   const spent = round2((c.spends || []).reduce((s, x) => s + Number(x.amount), 0));
   const budget = Number(c.budget);
   return {
@@ -40,6 +40,7 @@ function view(c, orgName) {
     target_leads: c.target_leads, leads: c.leads, deals_won: c.deals_won, revenue: Number(c.revenue),
     cost_per_lead: c.leads ? round2(spent / c.leads) : null, return_on_spend: spent ? round2(Number(c.revenue) / spent) : null,
     owner_name: c.owner_name, notes: c.notes,
+    ...(admin ? { shared_with: (c.access || []).map((a) => ({ email: a.email, level: a.level })).sort((a, b) => a.email.localeCompare(b.email)) } : {}),
     spends: (c.spends || []).map((s) => ({ id: s.id, spent_on: ymd(s.spent_on), amount: Number(s.amount), note: s.note })).sort((a, b) => b.spent_on.localeCompare(a.spent_on)),
   };
 }
@@ -72,7 +73,7 @@ async function list(groupIds, q) {
     const from = new Date(Date.UTC(q.year, 0, 1)); const to = new Date(Date.UTC(q.year, 11, 31));
     where.AND = [{ OR: [{ start_date: null }, { start_date: { lte: to } }] }, { OR: [{ end_date: null }, { end_date: { gte: from } }] }];
   }
-  const rows = (await prisma.groupCampaign.findMany({ where, include: { spends: true }, orderBy: [{ start_date: 'desc' }, { created_at: 'desc' }] })).map((c) => view(c, orgName));
+  const rows = (await prisma.groupCampaign.findMany({ where, include: { spends: true, access: true }, orderBy: [{ start_date: 'desc' }, { created_at: 'desc' }] })).map((c) => view(c, orgName));
   return { campaigns: rows, summary: summarize(rows), companies: orgs, channels: CHANNELS, statuses: STATUSES };
 }
 
@@ -81,7 +82,7 @@ async function checkCompanies(groupIds, ids) {
   if (!ids || !ids.length) return true;
   return (await prisma.org.count({ where: { id: { in: ids }, org_group_id: { in: groupIds } } })) === new Set(ids).size;
 }
-const find = (groupIds, id) => prisma.groupCampaign.findFirst({ where: { id, org_group_id: { in: groupIds }, deleted_at: null }, include: { spends: true } });
+const find = (groupIds, id) => prisma.groupCampaign.findFirst({ where: { id, org_group_id: { in: groupIds }, deleted_at: null }, include: { spends: true, access: true } });
 const one = async (groupIds, id) => view(await find(groupIds, id), new Map((await groupOrgs(groupIds)).map((o) => [o.id, o.name])));
 
 async function create(groupIds, actorId, input) {
@@ -129,4 +130,72 @@ async function removeSpend(groupIds, id, spendId) {
   return done.count ? { campaign: await one(groupIds, id) } : { error: 'not_found' };
 }
 
-module.exports = { CHANNELS, STATUSES, campaignSchema, campaignUpdateSchema, spendSchema, listSchema, list, create, update, remove, addSpend, removeSpend };
+// ---------------- sharing: who besides the group superadmin sees a campaign (view) or updates it (edit) ----------------
+const LEVELS = ['view', 'edit'];
+const accessSchema = z.object({ entries: z.array(z.object({ email: z.string().trim().toLowerCase().email('Enter a valid email'), level: z.enum(LEVELS).default('view') })).max(50) });
+
+/** Replaces the list of emails a campaign is shared with. */
+async function setAccess(groupIds, actorId, id, input) {
+  const c = await find(groupIds, id);
+  if (!c) return { error: 'not_found' };
+  const byEmail = new Map(input.entries.map((e) => [e.email, e.level]));
+  await prisma.$transaction([
+    prisma.groupCampaignAccess.deleteMany({ where: { campaign_id: id, email: { notIn: [...byEmail.keys()] } } }),
+    ...[...byEmail].map(([email, level]) => prisma.groupCampaignAccess.upsert({ where: { campaign_id_email: { campaign_id: id, email } }, update: { level }, create: { campaign_id: id, email, level, created_by: actorId } })),
+  ]);
+  return { campaign: await one(groupIds, id) };
+}
+
+const sharedFind = (user, id) => prisma.groupCampaign.findFirst({
+  where: { id, deleted_at: null, access: { some: { email: String(user.email || '').toLowerCase() } } },
+  include: { spends: true, access: true },
+});
+async function sharedView(user, c) {
+  const orgs = await prisma.org.findMany({ where: { org_group_id: c.org_group_id }, select: { id: true, name: true } });
+  const mine = c.access.find((a) => a.email === String(user.email || '').toLowerCase());
+  return { ...view(c, new Map(orgs.map((o) => [o.id, o.name])), { admin: false }), access_level: mine ? mine.level : 'view' };
+}
+
+/** The campaigns shared with this person (their dashboard), newest first, each with their level. */
+async function listShared(user) {
+  const rows = await prisma.groupCampaign.findMany({
+    where: { deleted_at: null, access: { some: { email: String(user.email || '').toLowerCase() } } },
+    include: { spends: true, access: true }, orderBy: [{ start_date: 'desc' }, { created_at: 'desc' }],
+  });
+  return Promise.all(rows.map((c) => sharedView(user, c)));
+}
+
+/** A person with edit access updates the campaign (not its companies, sharing or deletion). */
+async function updateShared(user, id, input) {
+  const c = await sharedFind(user, id);
+  if (!c) return { error: 'not_found' };
+  if (c.access.find((a) => a.email === String(user.email || '').toLowerCase())?.level !== 'edit') return { error: 'view_only' };
+  const rest = { ...input };
+  delete rest.company_ids;
+  const start = rest.start_date !== undefined ? rest.start_date : ymd(c.start_date);
+  const end = rest.end_date !== undefined ? rest.end_date : ymd(c.end_date);
+  if (start && end && end < start) return { error: 'bad_dates' };
+  const data = { ...rest };
+  if (rest.start_date !== undefined) data.start_date = asDate(rest.start_date);
+  if (rest.end_date !== undefined) data.end_date = asDate(rest.end_date);
+  await prisma.groupCampaign.update({ where: { id }, data });
+  return { campaign: await sharedView(user, await sharedFind(user, id)) };
+}
+
+async function addSharedSpend(user, id, input) {
+  const c = await sharedFind(user, id);
+  if (!c) return { error: 'not_found' };
+  if (c.access.find((a) => a.email === String(user.email || '').toLowerCase())?.level !== 'edit') return { error: 'view_only' };
+  await prisma.groupCampaignSpend.create({ data: { campaign_id: id, spent_on: asDate(input.spent_on || new Date().toISOString().slice(0, 10)), amount: input.amount, note: input.note || null, created_by: user.id } });
+  return { campaign: await sharedView(user, await sharedFind(user, id)) };
+}
+
+async function removeSharedSpend(user, id, spendId) {
+  const c = await sharedFind(user, id);
+  if (!c) return { error: 'not_found' };
+  if (c.access.find((a) => a.email === String(user.email || '').toLowerCase())?.level !== 'edit') return { error: 'view_only' };
+  const done = await prisma.groupCampaignSpend.deleteMany({ where: { id: spendId, campaign_id: id } });
+  return done.count ? { campaign: await sharedView(user, await sharedFind(user, id)) } : { error: 'not_found' };
+}
+
+module.exports = { setAccess, accessSchema, listShared, updateShared, addSharedSpend, removeSharedSpend, CHANNELS, STATUSES, campaignSchema, campaignUpdateSchema, spendSchema, listSchema, list, create, update, remove, addSpend, removeSpend };

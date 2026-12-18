@@ -3,7 +3,7 @@ const { app, prisma, request, cleanDatabase, createUser, createOrg, createOrgMem
 
 test('campaigns with budget, spend and results; totals by channel and company; cost per lead and return on spend', async () => {
   await cleanDatabase();
-  await prisma.$executeRawUnsafe('TRUNCATE TABLE group_campaign_spends, group_campaigns CASCADE');
+  await prisma.$executeRawUnsafe('TRUNCATE TABLE group_campaign_access, group_campaign_spends, group_campaigns CASCADE');
   const group = await prisma.orgGroup.create({ data: { name: 'Mkt Group' } });
   const alpha = await createOrg({ name: 'Alpha Co', slug: 'alpha-mkt', org_group_id: group.id });
   const beta = await createOrg({ name: 'Beta Co', slug: 'beta-mkt', org_group_id: group.id });
@@ -35,5 +35,33 @@ test('campaigns with budget, spend and results; totals by channel and company; c
   expect((await m('delete', `/${a.id}/spends/${sid}`)).body.data.spent).toBe(40000);
   expect((await m('delete', `/${b.id}`)).status).toBe(200);
   expect((await m('get')).body.data.campaigns).toHaveLength(1);
+
+  // sharing: an employee sees (view) or updates (edit) only the campaigns shared with their email, on their own dashboard
+  const viewer = await createUser({ role: 'employee', name: 'Mkt Viewer' });
+  const editor = await createUser({ role: 'employee', name: 'Mkt Editor' });
+  const stranger = await createUser({ role: 'employee', name: 'Mkt Stranger' });
+  const tokens = new Map();
+  for (const u of [viewer, editor, stranger]) tokens.set(u.id, (await loginAs(u)).access_token);
+  const mine = (u, method, url = '') => authed(request(app)[method](`/api/v1/my-campaigns${url}`), tokens.get(u.id));
+  expect((await mine(viewer, 'get')).body.data).toEqual([]);
+  expect((await m('put', `/${a.id}/access`).send({ entries: [{ email: 'nope' }] })).status).toBe(422);
+  const shared = (await m('put', `/${a.id}/access`).send({ entries: [{ email: viewer.email.toUpperCase(), level: 'view' }, { email: editor.email, level: 'edit' }] })).body.data;
+  expect(shared.shared_with).toEqual(expect.arrayContaining([{ email: viewer.email.toLowerCase(), level: 'view' }, { email: editor.email.toLowerCase(), level: 'edit' }]));
+  const seen = (await mine(viewer, 'get')).body.data;
+  expect(seen).toHaveLength(1);
+  expect(seen[0]).toMatchObject({ name: 'LinkedIn Q4', access_level: 'view', leads: 44 });
+  expect(seen[0].shared_with).toBeUndefined();
+  expect((await mine(stranger, 'get')).body.data).toEqual([]);
+  // view only: nothing can be changed; a stranger cannot even find it
+  expect((await (mine(viewer, 'patch', `/${a.id}`)).send({ leads: 99 })).status).toBe(403);
+  expect((await (mine(viewer, 'post', `/${a.id}/spends`)).send({ amount: 5 })).status).toBe(403);
+  expect((await (mine(stranger, 'patch', `/${a.id}`)).send({ leads: 99 })).status).toBe(404);
+  // edit: results, status and spend can be updated; the companies stay as they are
+  const edited = (await (mine(editor, 'patch', `/${a.id}`)).send({ leads: 60, status: 'paused', company_ids: [] })).body.data;
+  expect(edited).toMatchObject({ leads: 60, status: 'paused', access_level: 'edit', all_companies: false });
+  expect((await (mine(editor, 'post', `/${a.id}/spends`)).send({ amount: 500 })).body.data.spent).toBe(40500);
+  // taking the access away removes it from their dashboard
+  await m('put', `/${a.id}/access`).send({ entries: [{ email: editor.email, level: 'edit' }] });
+  expect((await mine(viewer, 'get')).body.data).toEqual([]);
   await prisma.$disconnect();
 });
