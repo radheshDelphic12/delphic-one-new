@@ -22,9 +22,13 @@ async function paymentPreview(orgId, invoiceId) {
     where: { org_id: orgId, vendor_account_id: invoice.vendor_account_id, period_month: invoice.period_month, period_year: invoice.period_year, status: { in: ['pending', 'approved', 'paid'] } },
     orderBy: { created_at: 'desc' },
   });
-  const amount = payment ? Number(payment.amount) : round2(same.reduce((s, r) => s + Number(r.net_payable || 0), 0));
   // part payments already made on the month's vendor payment (one marked paid before part payments counts as paid in full)
   const total = payment ? (await require('../payments/payments.service').totals(prisma, orgId, 'vendor_payment', [payment.id])).get(payment.id) : null;
+  // What the vendor is owed is the invoices' net payable (amount + GST - TDS + adjustment). A vendor payment made earlier by a month lock can hold the
+  // plain contractor amount without those charges, so until money has been paid on it the invoices' total is what gets paid (and is saved on it).
+  const invoiceTotal = round2(same.reduce((s, r) => s + Number(r.net_payable || 0), 0));
+  const settled = payment && (payment.status === 'paid' || Number(total?.count) > 0);
+  const amount = payment && (settled || payment.currency !== me.currency || !(invoiceTotal > 0)) ? Number(payment.amount) : invoiceTotal;
   const paidSoFar = payment?.status === 'paid' && !total?.count ? amount : round2(Number(total?.paid || 0));
   return {
     invoice, payment,
@@ -51,7 +55,13 @@ async function recordPayment(orgId, user, invoiceId, input) {
         status: 'approved', created_by: user.id, decided_by: user.id, decided_at: new Date(), decision_reason: 'Paid from Finance > Vendor Invoices',
       },
     });
-  } else if (payment.status === 'pending') {
+  } else if (round2(Number(payment.amount)) !== p.amount) {
+    // the month's vendor payment did not include the invoices' GST / TDS: bring it to what the invoices say before anything is paid on it
+    const frozen = await require('../calculations/financialLock').assertOpen(orgId, payment.period_month, payment.period_year);
+    if (frozen) return frozen;
+    payment = await prisma.vendorPayment.update({ where: { id: payment.id }, data: { amount: p.amount } });
+  }
+  if (payment.status === 'pending') {
     const decided = await expenses().decideVendorPayment(orgId, payment.id, user.id, { status: 'approved', reason: 'Approved while paying from Finance > Vendor Invoices' });
     if (decided.error) return decided;
     payment = decided.payment;

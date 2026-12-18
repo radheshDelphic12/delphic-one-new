@@ -694,6 +694,27 @@ describe('Admin can delete invoices at any status (reason required once sent / p
     expect(row).toMatchObject({ due_date: '2099-01-01', next_followup_date: '2020-01-02', followup_count: 1 });
   });
 
+  test('paying a vendor invoice pays its net payable (GST added, TDS taken off) even when a month lock made the vendor payment first without them', async () => {
+    const ctx = await seed();
+    const p = await project(ctx, { name: 'Miicare Platform', client: ctx.miicare, rate: 100000, currency: 'INR', end: '2026-08-14' });
+    const user = await createUser({ role: 'employee', name: 'Vendor Dev' });
+    const contractor = await prisma.orgMembership.create({ data: { person_id: user.id, org_id: ctx.org.id, role: 'employee', worker_type: 'contractor', vendor_account_id: ctx.vendor.id, vendor_rate: 21000, vendor_rate_currency: 'INR', joined_at: new Date('2026-01-01') } });
+    await prisma.projectMemberAssignment.create({ data: { org_id: ctx.org.id, account_id: p.id, org_membership_id: contractor.id, created_by: ctx.adminUser.id } });
+    await hours(ctx, contractor.id, p.id, WORK_10);
+    const api = (m, url) => authed(request(app)[m]('/api/v1/billing' + url), ctx.adminToken);
+    const row = (await api('post', '/vendor-invoices/generate').send({ vendor_account_id: ctx.vendor.id, ...AUG, invoice_number: 'GT-1' })).body.data[0];
+    const base = Number(row.amount);
+    expect((await api('patch', `/vendor-invoices/${row.id}/tracking`).send({ gst_amount: 1800, tds_amount: 200 })).status).toBe(200);
+    const net = base + 1800 - 200;
+    // the vendor payment a month lock leaves behind holds only the plain amount
+    const plain = await prisma.vendorPayment.create({ data: { org_id: ctx.org.id, vendor_name: 'ABC Vendor', vendor_type: 'contractor', vendor_account_id: ctx.vendor.id, amount: base, currency: 'INR', ...AUG, created_by: ctx.adminUser.id } });
+    expect((await api('get', `/vendor-invoices/${row.id}/payment`)).body.data).toMatchObject({ amount: net, pending_amount: net, currency: 'INR' });
+    const paid = await api('post', `/vendor-invoices/${row.id}/payment`).send({ bank_charges: '0', other_deductions: '0' });
+    expect(paid.status).toBe(200);
+    expect(paid.body.data.payment).toMatchObject({ amount: net, status: 'paid' });
+    expect(Number((await prisma.vendorPayment.findUnique({ where: { id: plain.id } })).amount)).toBe(net);
+  });
+
   test('payment tracker: a contractor client invoice and vendor invoice side by side, with both due dates and the paid / unpaid state of each', async () => {
     const ctx = await seed();
     const p = await project(ctx, { name: 'Miicare Platform', client: ctx.miicare, rate: 5000, currency: 'USD', end: '2026-08-14' });
