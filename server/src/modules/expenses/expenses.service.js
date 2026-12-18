@@ -270,7 +270,14 @@ async function listVendorPayments(orgId, { status, vendor_type, period_month, pe
   });
   // part payments: what is paid so far and what is still pending on each
   const paid = await payments.totals(prisma, orgId, 'vendor_payment', rows.map((r) => r.id));
-  return rows.map((r) => withPaidSoFar(r, paid.get(r.id)));
+  // a payment still waiting to be paid shows (and is paid) at its vendor invoices' net payable, GST and TDS included
+  const out = [];
+  for (const r of rows) {
+    const open = (r.status === 'pending' || r.status === 'approved') && !paid.get(r.id)?.count;
+    const net = open ? await require('../billing/vendorInvoicePay.service').invoiceNetFor(orgId, r) : null;
+    out.push(withPaidSoFar(net === null ? r : { ...r, amount: net }, paid.get(r.id)));
+  }
+  return out;
 }
 
 /** paid_amount / pending_amount / payment_status of a vendor payment (one that was marked paid before part payments counts as paid in full). */
@@ -309,7 +316,13 @@ async function markVendorPaymentPaid(orgId, paymentId, ctx = {}) {
   const frozen = await require('../calculations/financialLock').assertOpen(orgId, payment.period_month, payment.period_year);
   if (frozen) return frozen;
 
-  const before = (await payments.totals(prisma, orgId, 'vendor_payment', [payment.id])).get(payment.id).paid;
+  const totalBefore = (await payments.totals(prisma, orgId, 'vendor_payment', [payment.id])).get(payment.id);
+  const before = totalBefore.paid;
+  if (!totalBefore.count) {
+    // nothing paid yet: bring the payment to what its vendor invoices say (GST added, TDS taken off) before paying it
+    const net = await require('../billing/vendorInvoicePay.service').invoiceNetFor(orgId, payment);
+    if (net !== null && !D(payment.amount).equals(net)) payment.amount = (await prisma.vendorPayment.update({ where: { id: payment.id }, data: { amount: net } })).amount;
+  }
   const pending = D(payment.amount).minus(before);
   if (!pending.gt(0)) return { error: 'already_paid' };
   const input = await payments.withSavedRate(orgId, payment.currency, ctx.input || { bank_charges: '0', other_deductions: '0' });

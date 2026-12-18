@@ -41,6 +41,19 @@ async function paymentPreview(orgId, invoiceId) {
   };
 }
 
+/**
+ * What a vendor payment should hold while nothing has been paid on it: the net payable (amount + GST - TDS + adjustment) of the vendor's invoices of
+ * its month. A payment a month lock made holds only the plain contractor amount. Null when the payment has no vendor, there are no invoices for the
+ * month, or their currency differs (then the payment's own amount stands).
+ */
+async function invoiceNetFor(orgId, payment) {
+  if (!payment.vendor_account_id) return null;
+  const month = await invoices().listVendorInvoices(orgId, { period_month: payment.period_month, period_year: payment.period_year, vendor_account_id: payment.vendor_account_id });
+  if (!month.length || month.some((r) => r.currency !== payment.currency)) return null;
+  const total = round2(month.reduce((s, r) => s + Number(r.net_payable || 0), 0));
+  return total > 0 ? total : null;
+}
+
 async function recordPayment(orgId, user, invoiceId, input) {
   const p = await paymentPreview(orgId, invoiceId);
   if (p.error) return p;
@@ -74,4 +87,4 @@ async function recordPayment(orgId, user, invoiceId, input) {
   };
 }
 
-module.exports = { paymentPreview, recordPayment };
+module.exports = { paymentPreview, recordPayment, invoiceNetFor };
