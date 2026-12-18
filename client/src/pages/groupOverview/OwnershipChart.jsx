@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import { buildOwnershipGraph, layoutRadial, layoutTree } from './ownershipGraph.js';
+import { orgLogo } from '../../lib/orgLogo.js';
 
 const PALETTE = {
   group: { fill: '#105AA9', stroke: '#0B3F76', text: '#FFFFFF', sub: '#CFE1F5' },
@@ -50,12 +51,14 @@ function EdgeLabel({ x, y, pct }) {
 export default function OwnershipChart({ companies, groups, statuses, onOpenCompany, initialMode = 'structure' }) {
   const [mode, setMode] = useState(initialMode);
   const [compact, setCompact] = useState(false); // names only: short company names, small boxes, no second line
+  const [logosOnly, setLogosOnly] = useState(true); // logos only: a company box holds just its logo (a company with no logo keeps its short name)
   const graph = useMemo(() => buildOwnershipGraph(companies, groups, statuses), [companies, groups, statuses]);
   const layout = useMemo(() => {
     if (!graph.nodes.length) return null;
+    if (logosOnly) return mode === 'circular' ? layoutRadial(graph, { nodeW: 132, nodeH: 60, ringGap: 190 }) : layoutTree(graph, { nodeW: 132, nodeH: 60, gapX: 22, gapY: 84 });
     if (mode === 'circular') return layoutRadial(graph, compact ? { nodeW: 120, nodeH: 30, ringGap: 170 } : undefined);
     return layoutTree(graph, compact ? { nodeW: 124, nodeH: 32, gapX: 18, gapY: 74 } : undefined);
-  }, [graph, mode, compact]);
+  }, [graph, mode, compact, logosOnly]);
 
   return (
     <section className="space-y-3" data-testid="ownership-chart">
@@ -67,7 +70,8 @@ export default function OwnershipChart({ companies, groups, statuses, onOpenComp
           <span className="inline-flex items-center gap-1.5"><span className="h-3 w-3 rounded border border-dashed border-tertiary-400 bg-white opacity-60" />Dimmed = holder shown for context</span>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-        <label className="inline-flex items-center gap-1.5 text-xs text-tertiary-700"><input type="checkbox" checked={compact} onChange={(e) => setCompact(e.target.checked)} data-testid="chart-compact" /> Names only (short)</label>
+        <label className="inline-flex items-center gap-1.5 text-xs text-tertiary-700"><input type="checkbox" checked={logosOnly} onChange={(e) => setLogosOnly(e.target.checked)} data-testid="chart-logos" /> Logos only</label>
+        <label className="inline-flex items-center gap-1.5 text-xs text-tertiary-700"><input type="checkbox" checked={compact} disabled={logosOnly} onChange={(e) => setCompact(e.target.checked)} data-testid="chart-compact" /> Names only (short)</label>
         <div className="inline-flex rounded-xl border border-tertiary-100 bg-white p-0.5 text-xs" role="tablist" aria-label="Chart style">
           {[['structure', 'Structure chart'], ['circular', 'Circular chart']].map(([key, label]) => (
             <button key={key} type="button" role="tab" aria-selected={mode === key} data-testid={`chart-mode-${key}`} onClick={() => setMode(key)} className={`rounded-[10px] px-3 py-1.5 font-medium ${mode === key ? 'bg-primary-600 text-white' : 'text-tertiary-600 hover:bg-tertiary-50'}`}>{label}</button>
@@ -97,6 +101,7 @@ export default function OwnershipChart({ companies, groups, statuses, onOpenComp
             {graph.nodes.map((n) => {
               const box = layout.pos.get(n.id);
               const c = paletteOf(n);
+              const logo = n.company ? orgLogo({ logo_url: n.company.logo_url, slug: n.company.org_slug }) : null;
               const open = n.company && !n.context ? () => onOpenCompany?.(n.company) : n.company ? () => onOpenCompany?.(n.company) : null;
               return (
                 <g
@@ -112,8 +117,10 @@ export default function OwnershipChart({ companies, groups, statuses, onOpenComp
                   onKeyDown={open ? (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); } } : undefined}
                 >
                   <title>{`${n.label} — ${subtitle(n)}`}</title>
-                  <rect x={box.x} y={box.y} width={box.w} height={box.h} rx={12} fill={c.fill} stroke={c.stroke} strokeWidth="1.5" strokeDasharray={n.context ? '5 4' : undefined} />
-                  {compact ? (
+                  <rect x={box.x} y={box.y} width={box.w} height={box.h} rx={12} fill={logosOnly && logo ? '#FFFFFF' : c.fill} stroke={c.stroke} strokeWidth="1.5" strokeDasharray={n.context ? '5 4' : undefined} />
+                  {logosOnly && logo ? (
+                    <image href={logo} x={box.x + 8} y={box.y + 6} width={box.w - 16} height={box.h - 12} preserveAspectRatio="xMidYMid meet" />
+                  ) : compact || logosOnly ? (
                     <text x={box.x + box.w / 2} y={box.y + box.h / 2 + 4} textAnchor="middle" fontSize="11.5" fontWeight="700" fill={c.text}>{clip(shortName(n.label), 17)}</text>
                   ) : (
                     <>

@@ -97,7 +97,7 @@ async function list(groupIds) {
     prisma.orgGroup.findMany({ where: { id: { in: groupIds } }, select: { id: true, name: true } }),
     prisma.groupCompany.findMany({
       where: scoped(groupIds),
-      include: { org: { select: { id: true, name: true, logo_url: true, enabled_modules: true, deleted_at: true } } },
+      include: { org: { select: { id: true, name: true, slug: true, logo_url: true, enabled_modules: true, deleted_at: true } } },
       orderBy: [{ created_at: 'asc' }, { name: 'asc' }],
     }),
     prisma.groupCompanyStake.findMany({ where: scoped(groupIds), orderBy: { created_at: 'asc' } }),
@@ -128,6 +128,7 @@ async function list(groupIds) {
       coming_soon: Boolean(c.org?.enabled_modules?.includes('coming_soon')),
       name: labelOf(c),
       logo_url: c.org?.logo_url || null,
+      org_slug: c.org?.slug || null,
       short_code: c.short_code,
       sector: c.sector,
       // the sectors of the business: the ones it is mapped to in the group's classification, else the single sector typed earlier
