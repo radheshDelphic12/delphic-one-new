@@ -124,9 +124,25 @@ async function missingMatrix(orgId, user, { year, month, project_id, only_gaps }
       name: member?.person?.name || 'Unknown',
       department: member?.person?.department?.name || null,
       project: { id: a.account_id, name: a.account.project_name || a.account.name },
-      days, gap_days: gaps, gap_count: gaps.length, logged_hours: round2(total),
+      days, gap_days: gaps, gap_count: gaps.length, logged_hours: round2(total), _start: start,
     };
   });
+  // Two people allocated to the same project on the same day (one has left, one took over) must not both carry the same gap: a project day on which
+  // nobody logged is ONE gap, counted on the person who is on the project now (the latest start; the name decides a tie). The others see it as shared.
+  const claims = new Map(); // project|date -> rows that have a gap that day
+  for (const r of rows) for (const date of r.gap_days) { const k = `${r.project.id}|${date}`; claims.set(k, [...(claims.get(k) || []), r]); }
+  for (const [k, list] of claims) {
+    if (list.length < 2) continue;
+    const date = k.split('|')[1];
+    const [winner] = list.slice().sort((x, y) => String(y._start).localeCompare(String(x._start)) || x.name.localeCompare(y.name));
+    for (const r of list) {
+      if (r === winner) continue;
+      r.days[date] = { hours: 0, state: 'shared', with: winner.name };
+      r.gap_days = r.gap_days.filter((d) => d !== date);
+      r.gap_count = r.gap_days.length;
+    }
+  }
+  for (const r of rows) delete r._start;
   const shown = (only_gaps ? rows.filter((r) => r.gap_count > 0) : rows)
     .sort((x, y) => y.gap_count - x.gap_count || x.name.localeCompare(y.name) || x.project.name.localeCompare(y.project.name));
   const projects = [...new Map(assignments.map((a) => [a.account_id, { id: a.account_id, name: a.account.project_name || a.account.name }])).values()].sort((x, y) => x.name.localeCompare(y.name));

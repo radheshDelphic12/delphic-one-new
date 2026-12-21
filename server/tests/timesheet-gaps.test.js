@@ -60,3 +60,25 @@ test('a day on which someone else logged on the project is covered, not a gap (a
   expect(row.gap_days).not.toContain('2026-08-03');
   expect(row.days['2026-08-05'].state).toBe('gap'); // nobody logged that day
 });
+
+test('two people on the same project on the same days: a day nobody logged is ONE gap, counted on the person who is on the project now', async () => {
+  const old = await createUser({ role: 'employee', name: 'Rahul Old', withOrg: false });
+  const om = await createOrgMembership(old.id, org.id, { role: 'employee' });
+  const cur = await createUser({ role: 'employee', name: 'Sujal Now', withOrg: false });
+  const cm = await createOrgMembership(cur.id, org.id, { role: 'employee' });
+  const proj = await prisma.account.create({ data: { org_id: org.id, type: 'client', name: 'Proj D', is_project: true, stage: 'active', owner_id: admin.id, origin_owner_id: admin.id } });
+  // Rahul was on it until the 6th; Sujal took over from the 3rd (both on it the 3rd to the 6th)
+  await prisma.projectMemberAssignment.create({ data: { org_id: org.id, account_id: proj.id, org_membership_id: om.id, end_date: new Date('2026-08-06T00:00:00Z'), created_by: admin.id } });
+  await prisma.projectMemberAssignment.create({ data: { org_id: org.id, account_id: proj.id, org_membership_id: cm.id, start_date: new Date('2026-08-03T00:00:00Z'), created_by: admin.id } });
+  await prisma.timesheetEntry.create({ data: { org_id: org.id, org_membership_id: cm.id, account_id: proj.id, date: new Date('2026-08-04T00:00:00Z'), hours: 8 } });
+  const rows = (await authed(request(app).get('/api/v1/timesheets/missing-matrix'), adminToken).query({ year: 2026, month: 8 })).body.data.rows.filter((r) => r.project.name === 'Proj D');
+  const rahul = rows.find((r) => r.name === 'Rahul Old');
+  const sujal = rows.find((r) => r.name === 'Sujal Now');
+  expect(rahul.days['2026-08-04'].state).toBe('covered'); // Sujal logged
+  expect(rahul.days['2026-08-05']).toMatchObject({ state: 'shared', with: 'Sujal Now' }); // nobody logged: the gap is Sujal's, once
+  expect(sujal.days['2026-08-05'].state).toBe('gap');
+  expect(rahul.gap_days).not.toContain('2026-08-05');
+  expect(rahul.days['2026-08-03'].state).toBe('shared');
+  expect(rahul.days['2026-08-03'].with).toBe('Sujal Now');
+  expect(sujal.gap_days).toEqual(expect.arrayContaining(['2026-08-03', '2026-08-05']));
+});
