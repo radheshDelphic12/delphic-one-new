@@ -1426,6 +1426,30 @@ model SalaryStructure {
   @@map("salary_structures")
 }
 
+// The company's salary template: how a monthly CTC is split into components (percent of CTC), and the statutory rules payroll follows -
+// Provident Fund (PF) and Employee State Insurance (ESIC), each switched on or off here. One row per company; no row = the defaults.
+// Edited by the company admin (Payroll > Salary template); salary structures are filled from it, processed payslips keep their own figures.
+model PayrollSalaryTemplate {
+  id                 String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  org_id             String   @unique @db.Uuid
+  org                Org      @relation(fields: [org_id], references: [id])
+  components         Json // [{ name, percent }] percent of the monthly CTC, adding up to 100
+  pf_enabled         Boolean  @default(true)
+  pf_for_all         Boolean  @default(false) // false: only employees who enrolled; true: everyone
+  pf_employee_rate   Decimal  @default(12) @db.Decimal(5, 2) // percent of Basic
+  pf_employer_rate   Decimal  @default(12) @db.Decimal(5, 2)
+  pf_wage_ceiling    Decimal  @default(15000) @db.Decimal(12, 2)
+  esi_enabled        Boolean  @default(false)
+  esi_employee_rate  Decimal  @default(0.75) @db.Decimal(5, 2) // percent of Basic
+  esi_employer_rate  Decimal  @default(3.25) @db.Decimal(5, 2)
+  esi_gross_ceiling  Decimal  @default(21000) @db.Decimal(12, 2) // ESIC applies while the monthly gross is at or below this
+  updated_by         String?  @db.Uuid
+  created_at         DateTime @default(now())
+  updated_at         DateTime @default(now())
+
+  @@map("payroll_salary_templates")
+}
+
 // One run per (org, period) — draft -> processed is one-way (see
 // PayrollRunStatus). `skipped` records memberships processing couldn't cover
 // (no salary structure as of the period, or not employed during it) so a
@@ -2548,6 +2572,7 @@ model Org {
 
   // Multi-company ERP (Phase 4).
   salary_structures SalaryStructure[]
+  salary_template   PayrollSalaryTemplate?
   payroll_runs      PayrollRun[]
   payslips          Payslip[]
 

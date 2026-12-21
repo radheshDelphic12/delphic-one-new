@@ -225,17 +225,43 @@ function isEmployedOn(day, joinedAt, leftAt) {
 // Basic line), reduced in the same proportion as the month's loss of pay, capped at the statutory 15,000 a month.
 const PF_RATE = 0.12;
 const PF_WAGE_CEILING = 15000;
-function pfContribution({ enrolled, components, ctc, lossOfPay = 0 }) {
-  if (!enrolled) return null;
+// `rules` = the company's salary template (payroll > Salary template): PF can be switched off, and its rates and ceiling are the company's own.
+function pfContribution({ enrolled, components, ctc, lossOfPay = 0, rules = null }) {
+  if (rules && !rules.pf_enabled) return null;
+  if (!enrolled && !(rules && rules.pf_for_all)) return null;
   const r2 = (n) => Math.round(n * 100) / 100;
+  const employeeRate = rules ? Number(rules.pf_employee_rate) / 100 : PF_RATE;
+  const employerRate = rules ? Number(rules.pf_employer_rate) / 100 : PF_RATE;
+  const ceiling = rules ? Number(rules.pf_wage_ceiling) : PF_WAGE_CEILING;
   const monthly = Number(ctc) || 0;
   const basicKey = Object.keys(components || {}).find((k) => /^basic(\s*(pay|salary))?$/i.test(String(k).trim()));
   const basic = basicKey ? Math.max(Number(components[basicKey]) || 0, 0) : monthly;
   const earnedShare = monthly > 0 ? Math.min(Math.max((monthly - Number(lossOfPay || 0)) / monthly, 0), 1) : 0;
   const earnedBasic = r2(basic * earnedShare);
-  const wage = r2(Math.min(earnedBasic, PF_WAGE_CEILING));
-  const employee = Math.round(wage * PF_RATE);
-  return { enrolled: true, basis: basicKey ? 'basic' : 'ctc', basic, earned_basic: earnedBasic, wage, ceiling: PF_WAGE_CEILING, rate: PF_RATE, employee, employer: employee };
+  const wage = r2(ceiling > 0 ? Math.min(earnedBasic, ceiling) : earnedBasic);
+  const employee = Math.round(wage * employeeRate);
+  const employer = Math.round(wage * employerRate);
+  return { enrolled: true, basis: basicKey ? 'basic' : 'ctc', basic, earned_basic: earnedBasic, wage, ceiling, rate: employeeRate, employer_rate: employerRate, employee, employer };
+}
+
+// ESIC (Employee State Insurance), when the company switched it on: an employee whose monthly gross is at or below the ceiling pays the employee
+// rate of the earned Basic (taken from net pay); the employer rate is the company's cost (shown, not taken from the employee).
+function esiContribution({ components, ctc, lossOfPay = 0, rules = null }) {
+  if (!rules || !rules.esi_enabled) return null;
+  const monthly = Number(ctc) || 0;
+  const ceiling = Number(rules.esi_gross_ceiling) || 0;
+  if (monthly <= 0 || (ceiling > 0 && monthly > ceiling)) return null;
+  const r2 = (n) => Math.round(n * 100) / 100;
+  const basicKey = Object.keys(components || {}).find((k) => /^basic(\s*(pay|salary))?$/i.test(String(k).trim()));
+  const basic = basicKey ? Math.max(Number(components[basicKey]) || 0, 0) : monthly;
+  const earnedShare = Math.min(Math.max((monthly - Number(lossOfPay || 0)) / monthly, 0), 1);
+  const wage = r2(basic * earnedShare);
+  const employeeRate = Number(rules.esi_employee_rate) / 100;
+  const employerRate = Number(rules.esi_employer_rate) / 100;
+  // ESIC rounds each share up to the next rupee
+  const employee = Math.ceil(r2(wage * employeeRate));
+  const employer = Math.ceil(r2(wage * employerRate));
+  return { enrolled: true, basis: basicKey ? 'basic' : 'ctc', basic, wage, ceiling, rate: employeeRate, employer_rate: employerRate, employee, employer };
 }
 
 function payBasisOf() {
@@ -676,7 +702,9 @@ async function payslipDetail(orgId, payslip) {
   // The net was frozen when the run was processed. When adjustments changed afterwards the slip no longer adds up: say so.
   // Provident Fund of the month (frozen in the payslip when the employee is enrolled): the employee's share is taken from net pay.
   const pf = b.pf && b.pf.enrolled ? { wage: Number(b.pf.wage || 0), rate: Number(b.pf.rate || 0), employee: round(Number(b.pf.employee || 0)), employer: round(Number(b.pf.employer || 0)), ceiling: Number(b.pf.ceiling || 0), basis: b.pf.basis || 'basic' } : null;
-  const expectedNet = round(Number(payslip.gross) - Number(payslip.deductions) - (pf ? pf.employee : 0) + additionsTotal - deductionsTotal);
+  // ESIC of the month (frozen in the payslip when the company has it switched on and the employee is within the ceiling): the employee's share is taken from net pay.
+  const esi = b.esi && b.esi.enrolled ? { wage: Number(b.esi.wage || 0), rate: Number(b.esi.rate || 0), employee: round(Number(b.esi.employee || 0)), employer: round(Number(b.esi.employer || 0)), basis: b.esi.basis || 'basic' } : null;
+  const expectedNet = round(Number(payslip.gross) - Number(payslip.deductions) - (pf ? pf.employee : 0) - (esi ? esi.employee : 0) + additionsTotal - deductionsTotal);
   return {
     employee: member && {
       employee_code: member.employee_code || null,
@@ -691,6 +719,7 @@ async function payslipDetail(orgId, payslip) {
     },
     leaves,
     pf,
+    esi,
     salary: structure && { pf_enrolled: Boolean(structure.pf_enrolled), monthly_ctc: Number(structure.ctc), components: Object.entries(structure.components || {}).map(([name, amount]) => ({ name, amount: Number(amount) })).sort((x, y) => componentRank(x.name) - componentRank(y.name)) },
     earnings,
     additions: items.filter((i) => i.sign > 0),
@@ -699,6 +728,7 @@ async function payslipDetail(orgId, payslip) {
       gross: Number(payslip.gross),
       loss_of_pay: Number(payslip.deductions),
       pf_employee: pf ? pf.employee : 0,
+      esi_employee: esi ? esi.employee : 0,
       additions: additionsTotal,
       adjustment_deductions: deductionsTotal,
       net_paid: Number(payslip.net),
@@ -722,6 +752,7 @@ async function getPayslip(orgId, payslipId, { orgMembershipId, isAdmin }) {
 
 module.exports = {
   pfContribution,
+  esiContribution,
   runLines,
   deleteSalaryStructure,
   createSalaryStructure,

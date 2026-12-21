@@ -17,7 +17,8 @@
 
 const prisma = require('../../../config/db');
 const salaryAdjustments = require('../../payroll/salaryAdjustments.service');
-const { computeBreakdown, payBasisOf, pfContribution } = require('../../payroll/payroll.service');
+const { computeBreakdown, payBasisOf, pfContribution, esiContribution } = require('../../payroll/payroll.service');
+const salaryTemplate = require('../../payroll/salaryTemplate.service');
 const { pickCalendarId } = require('../../calendars/calendars.service');
 const { round2, ymd, monthBounds } = require('../period');
 const { shiftHours } = require('../../timesheets/workHours.service');
@@ -189,6 +190,8 @@ async function loadContext(orgId, { period_month, period_year }, filters = {}) {
     overtimeByMember,
     ticketsByMember,
     adjustmentsByMember: group(adjustments, 'org_membership_id'),
+    // the company's salary template: PF / ESIC on or off, their rates and ceilings
+    template: await salaryTemplate.getTemplate(orgId),
   };
 }
 
@@ -379,11 +382,19 @@ function salaryLine(ctx, membership, asOf = null, { payBasis = payBasisOf(member
   // change what is payable; the structure's own figures stay as they were.
   const adjustments = salaryAdjustments.summarize(ctx.adjustmentsByMember.get(membership.id) || []);
   // Provident Fund (only for an employee who enrolled): the employee's share comes off the net pay.
-  const pf = pfContribution({ enrolled: structure.pf_enrolled, components: structure.components, ctc: structure.ctc, lossOfPay: deductions });
+  const rules = ctx.template;
+  const pf = pfContribution({ enrolled: structure.pf_enrolled, components: structure.components, ctc: structure.ctc, lossOfPay: deductions, rules });
   const pfEmployee = pf ? pf.employee : 0;
   if (pf) {
     breakdown.pf = pf;
     breakdown.projected_net = round2(breakdown.projected_net - pfEmployee);
+  }
+  // ESIC, when the company switched it on and the employee's monthly gross is within the ceiling: the employee's share also comes off the net pay.
+  const esi = esiContribution({ components: structure.components, ctc: structure.ctc, lossOfPay: deductions, rules });
+  const esiEmployee = esi ? esi.employee : 0;
+  if (esi) {
+    breakdown.esi = esi;
+    breakdown.projected_net = round2(breakdown.projected_net - esiEmployee);
   }
   return {
     ...base,
@@ -395,9 +406,11 @@ function salaryLine(ctx, membership, asOf = null, { payBasis = payBasisOf(member
     deductions,
     pf_employee: pfEmployee,
     pf_employer: pf ? pf.employer : 0,
-    base_net: round2(net - pfEmployee),
+    esi_employee: esiEmployee,
+    esi_employer: esi ? esi.employer : 0,
+    base_net: round2(net - pfEmployee - esiEmployee),
     adjustments,
-    net: round2(net - pfEmployee + adjustments.net_effect),
+    net: round2(net - pfEmployee - esiEmployee + adjustments.net_effect),
     earned_to_date: breakdown.earned_to_date,
     per_day: breakdown.per_day_pay,
     // Actual (approved) vs projected (approved + pending) — never mixed.
@@ -435,6 +448,8 @@ async function computeSalary(orgId, { period_month, period_year, asOf = null, fi
       deductions: sum(lines, 'deductions'),
       pf_employee: sum(lines, 'pf_employee'),
       pf_employer: sum(lines, 'pf_employer'),
+      esi_employee: sum(lines, 'esi_employee'),
+      esi_employer: sum(lines, 'esi_employer'),
       net: sum(lines, 'net'),
       earned_to_date: sum(lines, 'earned_to_date'),
       projected_net: sum(lines, 'projected_net'),

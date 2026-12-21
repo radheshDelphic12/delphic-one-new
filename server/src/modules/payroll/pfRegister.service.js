@@ -22,9 +22,13 @@ const labelOf = (year, month) => `${MONTHS[month - 1]} ${year}`;
 const monthIdx = (m) => Number(m.slice(0, 4)) * 12 + Number(m.slice(5)) - 1;
 const monthAt = (i) => keyOf(Math.floor(i / 12), (i % 12) + 1);
 
+/**
+ * The register logic is shared by PF and ESIC: `cfg` = { key: the payslip breakdown part ('pf' | 'esi'), kind: the challan kind in the tax register, label }.
+ */
+function build(cfg) {
 /** The PF part of a payslip, or null when the employee was not enrolled that month. */
 function pfOf(payslip) {
-  const pf = payslip.breakdown && payslip.breakdown.pf;
+  const pf = payslip.breakdown && payslip.breakdown[cfg.key];
   if (!pf || !pf.enrolled) return null;
   const employee = round2(num(pf.employee));
   const employer = round2(num(pf.employer));
@@ -54,7 +58,7 @@ const challanOut = (c) => ({
 });
 
 const pfChallans = (orgId, where = {}) => prisma.taxChallan.findMany({
-  where: { org_id: orgId, kind: 'pf', deleted_at: null, ...where },
+  where: { org_id: orgId, kind: cfg.kind, deleted_at: null, ...where },
   orderBy: [{ paid_on: 'desc' }, { created_at: 'desc' }],
 });
 
@@ -129,7 +133,7 @@ async function summary(orgId, q = {}, now = new Date()) {
   };
 }
 
-/** One month: every enrolled employee with their PF wage and shares, whether it was deposited, and the month's challans. */
+/** One month: every enrolled employee with their wage and shares, whether it was deposited, and the month's challans. */
 async function month(orgId, year, monthNo, filters = {}) {
   const run = await prisma.payrollRun.findUnique({
     where: { org_id_period_month_period_year: { org_id: orgId, period_month: monthNo, period_year: year } },
@@ -218,7 +222,7 @@ async function cleanParties(orgId, list) {
 }
 
 const audit = (user, action, entityId, reason, snapshot) => prisma.auditLog.create({
-  data: { actor_id: user.id, org_id: user.org_id || null, action, entity_type: 'pf_challan', entity_id: entityId, reason, snapshot },
+  data: { actor_id: user.id, org_id: user.org_id || null, action, entity_type: `${cfg.kind}_challan`, entity_id: entityId, reason, snapshot },
 });
 
 const fileData = (file) => (file ? { file_path: file.path, file_name: file.originalname.slice(0, 150), file_mime: file.mimetype } : {});
@@ -232,7 +236,7 @@ async function createChallan(orgId, user, body, file) {
     data: {
       org_group_id: org.org_group_id,
       org_id: orgId,
-      kind: 'pf',
+      kind: cfg.kind,
       challan_number: body.challan_number || null,
       bsr_code: null,
       bank: body.bank || null,
@@ -247,11 +251,11 @@ async function createChallan(orgId, user, body, file) {
       created_by: user.id,
     },
   });
-  await audit(user, 'pf_challan_add', row.id, `PF challan ${body.challan_number || ''} ${labelOf(body.period_year, body.period_month)}: ${body.amount}`.replace(/\s+/g, ' '), { amount: body.amount, challan_number: body.challan_number || null, employees: checked.parties.length });
+  await audit(user, `${cfg.kind}_challan_add`, row.id, `${cfg.label} challan ${body.challan_number || ''} ${labelOf(body.period_year, body.period_month)}: ${body.amount}`.replace(/\s+/g, ' '), { amount: body.amount, challan_number: body.challan_number || null, employees: checked.parties.length });
   return { challan: challanOut(row) };
 }
 
-const findOwn = (orgId, id) => prisma.taxChallan.findFirst({ where: { id, org_id: orgId, kind: 'pf', deleted_at: null } });
+const findOwn = (orgId, id) => prisma.taxChallan.findFirst({ where: { id, org_id: orgId, kind: cfg.kind, deleted_at: null } });
 
 async function updateChallan(orgId, user, id, body, file) {
   const existing = await findOwn(orgId, id);
@@ -266,7 +270,7 @@ async function updateChallan(orgId, user, id, body, file) {
   }
   Object.assign(data, fileData(file));
   const row = await prisma.taxChallan.update({ where: { id }, data });
-  await audit(user, 'pf_challan_edit', id, `PF challan ${row.challan_number || id} edited`, { before: { amount: num(existing.amount), challan_number: existing.challan_number }, after: { amount: num(row.amount), challan_number: row.challan_number } });
+  await audit(user, `${cfg.kind}_challan_edit`, id, `${cfg.label} challan ${row.challan_number || id} edited`, { before: { amount: num(existing.amount), challan_number: existing.challan_number }, after: { amount: num(row.amount), challan_number: row.challan_number } });
   return { challan: challanOut(row) };
 }
 
@@ -274,7 +278,7 @@ async function removeChallan(orgId, user, id, reason) {
   const existing = await findOwn(orgId, id);
   if (!existing) return { error: 'not_found' };
   await prisma.taxChallan.update({ where: { id }, data: { deleted_at: new Date(), deleted_by: user.id, delete_reason: reason || null } });
-  await audit(user, 'pf_challan_remove', id, reason || `PF challan ${existing.challan_number || id} removed`, { amount: num(existing.amount), challan_number: existing.challan_number });
+  await audit(user, `${cfg.kind}_challan_remove`, id, reason || `${cfg.label} challan ${existing.challan_number || id} removed`, { amount: num(existing.amount), challan_number: existing.challan_number });
   return { ok: true };
 }
 
@@ -283,4 +287,10 @@ async function challanFile(orgId, id) {
   return c && c.file_path ? { path: c.file_path, name: c.file_name || 'challan' } : null;
 }
 
-module.exports = { summary, month, createChallan, updateChallan, removeChallan, challanFile, statusOf, pfOf };
+return { summary, month, createChallan, updateChallan, removeChallan, challanFile, statusOf, pfOf };
+}
+
+const pf = build({ key: 'pf', kind: 'pf', label: 'PF' });
+const esi = build({ key: 'esi', kind: 'esi', label: 'ESIC' });
+
+module.exports = { ...pf, esi, build };

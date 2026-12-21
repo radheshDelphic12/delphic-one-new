@@ -7,6 +7,8 @@ import AttendanceSalaryTab, { EMPTY_PEOPLE_FILTERS, PeopleFilters, cleanParams }
 import SalaryAdjustmentsTab from './SalaryAdjustmentsTab.jsx';
 import SalaryPaymentsTab from './SalaryPaymentsTab.jsx';
 import PfTab from './PfTab.jsx';
+import EsiTab from './EsiTab.jsx';
+import SalaryTemplateTab from './SalaryTemplateTab.jsx';
 import OtDashboardTab from './OtDashboardTab.jsx';
 import RefreshRunModal from './RefreshRunModal.jsx';
 import { LATE_ROW, LateBadge, LateNotice, lateDay, loadLateAppointments, useLateAppointments } from './lateAppointments.jsx';
@@ -150,10 +152,12 @@ function payslipHtml(payslip, orgName) {
       <tr class="total"><td>Gross salary</td><td class="r">${escapeHtml(money(t.gross))}</td></tr>
       ${line('Less: loss of pay', t.loss_of_pay, '-')}
       ${d.pf ? line(`Less: provident fund (employee ${Math.round(d.pf.rate * 100)}% of ${money(d.pf.wage)})`, d.pf.employee, '-') : ''}
+      ${d.esi ? line(`Less: ESIC (employee ${Number((d.esi.rate * 100).toFixed(2))}% of ${money(d.esi.wage)})`, d.esi.employee, '-') : ''}
       ${(d.additions || []).length ? `<tr><th colspan="2">Add-ons (added to the pay)</th></tr>${d.additions.map((a) => line(`${a.label}${a.note ? ` (${a.note})` : ''}`, a.amount, '+')).join('')}` : ''}
       ${(d.other_deductions || []).length ? `<tr><th colspan="2">Other deductions</th></tr>${d.other_deductions.map((a) => line(`${a.label}${a.note ? ` (${a.note})` : ''}`, a.amount, '-')).join('')}` : ''}
       <tr class="net"><td>Final net paid amount</td><td class="r">${escapeHtml(money(t.net_paid))}</td></tr>
       ${d.pf ? `<tr><td class="k">Employer PF contribution (not deducted from the pay)</td><td class="r">${escapeHtml(money(d.pf.employer))}</td></tr>` : ''}
+      ${d.esi ? `<tr><td class="k">Employer ESIC contribution (not deducted from the pay)</td><td class="r">${escapeHtml(money(d.esi.employer))}</td></tr>` : ''}
     </tbody></table>
     ${d.needs_refresh ? `<p class="foot" style="color:#b45309">Note: an add-on or deduction was changed after this salary was processed (it comes to ${escapeHtml(money(t.expected_net))}); the payroll run has to be updated.</p>` : ''}
     ${(() => { const rows = payslipFacts(payslip.breakdown || {}, money).filter(([, v]) => v !== undefined && v !== null && v !== ''); return rows.length ? `<h2>${payslip.breakdown?.source === 'approved_timesheets' ? 'Timesheet' : 'Attendance'} breakdown</h2><div class="grid"><table>${rows.slice(0, Math.ceil(rows.length / 2)).map(([k, v]) => pair(k, v)).join('')}</table><table>${rows.slice(Math.ceil(rows.length / 2)).map(([k, v]) => pair(k, v)).join('')}</table></div>` : ''; })()}
@@ -254,6 +258,7 @@ function PayslipDrawer({ open, payslip, onClose }) {
               <div className="flex justify-between border-b border-tertiary-100 pb-1 font-semibold"><dt>Gross salary</dt><dd>{money(t.gross)}</dd></div>
               <div className="flex justify-between border-b border-tertiary-50 pb-1"><dt className="text-tertiary-500">Less: loss of pay</dt><dd className="font-medium text-danger-600">-{money(t.loss_of_pay)}</dd></div>
               {d.pf && <div className="flex justify-between border-b border-tertiary-50 pb-1" data-testid="slip-pf"><dt className="text-tertiary-500">Less: provident fund (employee {Math.round(d.pf.rate * 100)}% of {money(d.pf.wage)})</dt><dd className="font-medium text-danger-600">-{money(d.pf.employee)}</dd></div>}
+              {d.esi && <div className="flex justify-between border-b border-tertiary-50 pb-1" data-testid="slip-esi"><dt className="text-tertiary-500">Less: ESIC (employee {Number((d.esi.rate * 100).toFixed(2))}% of {money(d.esi.wage)})</dt><dd className="font-medium text-danger-600">-{money(d.esi.employee)}</dd></div>}
               {(d.additions || []).length > 0 && <p className="pt-1 text-xs font-semibold uppercase tracking-wide text-tertiary-500">Add-ons (added to the pay)</p>}
               {(d.additions || []).map((a) => <div key={a.id} className="flex justify-between border-b border-tertiary-50 pb-1" data-testid="slip-addon"><dt className="text-tertiary-500">{a.label}{a.note ? ` (${a.note})` : ''}</dt><dd className="font-medium text-success-700">+{money(a.amount)}</dd></div>)}
               {(d.other_deductions || []).length > 0 && <p className="pt-1 text-xs font-semibold uppercase tracking-wide text-tertiary-500">Other deductions</p>}
@@ -261,6 +266,7 @@ function PayslipDrawer({ open, payslip, onClose }) {
               <div className="flex justify-between rounded-xl bg-primary-50 px-3 py-2 text-base font-bold text-primary-800"><dt>Final net paid amount</dt><dd>{money(t.net_paid)}</dd></div>
             </dl>
             {d.pf && <p className="mt-2 text-xs text-tertiary-500">Employer PF contribution (not deducted from the pay): {money(d.pf.employer)}</p>}
+            {d.esi && <p className="mt-2 text-xs text-tertiary-500">Employer ESIC contribution (not deducted from the pay): {money(d.esi.employer)}</p>}
             {d.needs_refresh && <p className="mt-2 rounded-xl bg-warning-50 px-3 py-2 text-xs text-warning-800" data-testid="slip-needs-refresh">An add-on or deduction was changed after this salary was processed: the lines above come to {money(t.expected_net)}, but the net paid is {money(t.net_paid)}. Use &quot;Update payroll&quot; on the run to bring the payslip in line.</p>}
           </SlipSection>
           {facts.length > 0 && (
@@ -320,11 +326,12 @@ function emptyComponent(label = '', percent = '') { return { label, amount: '', 
 const round2 = (n) => Math.round((Number(n) + Number.EPSILON) * 100) / 100;
 const componentAmount = (c, ctc) => (c.unit === 'percent' ? round2((Number(ctc) || 0) * (Number(c.percent) || 0) / 100) : Number(c.amount) || 0);
 // The employee's PF in a full month (no loss of pay): 12% of Basic (the CTC when there is no Basic line), PF wage capped at 15,000.
-function pfPreview(components, ctc) {
+function pfPreview(components, ctc, rules) {
   if (!(ctc > 0)) return null;
   const basicLine = components.find((c) => /^basic(\s*(pay|salary))?$/i.test(c.label.trim()));
   const basic = basicLine ? Math.max(componentAmount(basicLine, ctc), 0) : ctc;
-  return Math.round(Math.min(basic, 15000) * 0.12);
+  const ceiling = rules ? Number(rules.pf_wage_ceiling) : 15000;
+  return Math.round((ceiling > 0 ? Math.min(basic, ceiling) : basic) * (rules ? Number(rules.pf_employee_rate) : 12) / 100);
 }
 const pctOf = (amount, ctc) => (Number(ctc) > 0 ? round2((Number(amount) / Number(ctc)) * 100) : 0);
 
@@ -340,6 +347,19 @@ function StructureDrawer({ open, structure, presetMemberId = '', onClose, onSubm
   const [components, setComponents] = useState([emptyComponent('Basic'), emptyComponent('HRA'), emptyComponent('Allowances')]);
   const [pfEnrolled, setPfEnrolled] = useState(false);
   const [saving, setSaving] = useState(false);
+  // the company's salary template (Payroll > Salary template): the split a new structure starts from, and the PF / ESIC rules
+  const [tpl, setTpl] = useState(null);
+  const tplComponents = (t) => t.components.map((c) => emptyComponent(c.name, c.percent));
+  useEffect(() => {
+    if (!open) return undefined;
+    let live = true;
+    apiClient.get('/payroll/salary-template').then(({ data }) => {
+      if (!live) return;
+      setTpl(data.data);
+      if (!structure) setComponents(tplComponents(data.data));
+    }).catch(() => {});
+    return () => { live = false; };
+  }, [open, structure]);
 
   useEffect(() => {
     if (!open) return;
@@ -352,8 +372,8 @@ function StructureDrawer({ open, structure, presetMemberId = '', onClose, onSubm
       return;
     }
     setOrgMembershipId(presetMemberId || ''); setEffectiveFrom(new Date().toISOString().slice(0, 10)); setCtc('');
-    setComponents([emptyComponent('Basic'), emptyComponent('HRA'), emptyComponent('Allowances')]);
-  }, [open, structure, presetMemberId]);
+    setComponents(tpl ? tplComponents(tpl) : [emptyComponent('Basic'), emptyComponent('HRA'), emptyComponent('Allowances')]);
+  }, [open, structure, presetMemberId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   function setComponent(index, key, value) {
     setComponents((current) => current.map((c, i) => (i === index ? { ...c, [key]: value } : c)));
@@ -375,9 +395,9 @@ function StructureDrawer({ open, structure, presetMemberId = '', onClose, onSubm
     const rest = round2(ctcNumber - others);
     setComponents((current) => current.map((c, i) => (i !== index ? c : c.unit === 'percent' ? { ...c, percent: String(pctOf(rest, ctcNumber)), amount: String(rest) } : { ...c, amount: String(rest) })));
   }
-  // a common split in one click: Basic 50%, HRA 20%, Allowances 30% of the CTC
+  // the company's salary template in one click (the default split until the company saves its own)
   function standardSplit() {
-    setComponents([emptyComponent('Basic', 50), emptyComponent('HRA', 20), emptyComponent('Allowances', 30)]);
+    setComponents(tpl ? tplComponents(tpl) : [emptyComponent('Basic', 50), emptyComponent('HRA', 20), emptyComponent('Allowances', 30)]);
   }
   const balanced = ctcNumber > 0 && Math.abs(total - ctcNumber) < 0.01 && components.every((c) => c.label.trim());
 
@@ -419,7 +439,7 @@ function StructureDrawer({ open, structure, presetMemberId = '', onClose, onSubm
         <div className="space-y-2">
           <div className="flex items-center justify-between gap-2">
             <p className="text-xs font-medium text-tertiary-600">Components <span className="font-normal text-tertiary-400">- type each as an amount or as % of the CTC</span></p>
-            <button type="button" className="btn-ghost text-xs" onClick={standardSplit} data-testid="salary-standard-split">Basic 50% · HRA 20% · Allowances 30%</button>
+            <button type="button" className="btn-ghost text-xs" onClick={standardSplit} data-testid="salary-standard-split">{tpl ? 'Apply the company salary template' : 'Basic 50% · HRA 20% · Allowances 30%'}</button>
           </div>
           {components.map((c, index) => (
             <div key={index} className="flex items-center gap-2" data-testid="salary-component-row">
@@ -450,17 +470,26 @@ function StructureDrawer({ open, structure, presetMemberId = '', onClose, onSubm
         <p className={`text-xs font-medium ${balanced ? 'text-success-700' : 'text-danger-600'}`}>
           Components total {money(total)} · CTC {money(ctcNumber)} {balanced ? '· Balanced' : '· Components must sum exactly to CTC'}
         </p>
+        {tpl && !tpl.pf_enabled ? (
+          <p className="rounded-xl bg-tertiary-50 px-3 py-2 text-xs text-tertiary-600" data-testid="salary-pf-off">Provident Fund is switched off for the company (Payroll &gt; Salary template), so no PF is deducted.</p>
+        ) : tpl && tpl.pf_for_all ? (
+          <p className="rounded-xl bg-tertiary-50 px-3 py-2 text-xs text-tertiary-600" data-testid="salary-pf-all">PF applies to every employee ({tpl.pf_employee_rate}% of the earned Basic{pfPreview(components, ctcNumber, tpl) !== null ? `, about ${money(pfPreview(components, ctcNumber, tpl))} in a full month` : ''}).</p>
+        ) : (
         <label className="flex items-start gap-3 rounded-xl border border-tertiary-200 px-3 py-2.5" data-testid="salary-pf-enrolled">
           <input type="checkbox" checked={pfEnrolled} onChange={(e) => setPfEnrolled(e.target.checked)} className="mt-0.5 h-4 w-4 rounded border-tertiary-300 text-primary-600" />
           <span className="text-sm">
             <span className="font-medium text-tertiary-800">Enrolled in Provident Fund (PF)</span>
             <span className="mt-0.5 block text-xs text-tertiary-500">
               {pfEnrolled
-                ? `12% of the earned Basic (PF wage up to ₹15,000) is deducted from net pay each month${pfPreview(components, ctcNumber) !== null ? ` - about ${money(pfPreview(components, ctcNumber))} in a full month` : ''}. The employer adds the same amount.`
+                ? `${tpl ? tpl.pf_employee_rate : 12}% of the earned Basic (PF wage up to ₹${Number(tpl ? tpl.pf_wage_ceiling : 15000).toLocaleString('en-IN')}) is deducted from net pay each month${pfPreview(components, ctcNumber, tpl) !== null ? ` - about ${money(pfPreview(components, ctcNumber, tpl))} in a full month` : ''}.`
                 : 'Not enrolled: no PF is deducted. Tick this if the employee has chosen to join PF.'}
             </span>
           </span>
         </label>
+        )}
+        {tpl && tpl.esi_enabled && (
+          <p className="rounded-xl bg-tertiary-50 px-3 py-2 text-xs text-tertiary-600" data-testid="salary-esi-note">ESIC is on for the company: {tpl.esi_employee_rate}% of the earned Basic is deducted while the monthly gross is up to ₹{Number(tpl.esi_gross_ceiling).toLocaleString('en-IN')}{ctcNumber > Number(tpl.esi_gross_ceiling) ? ' (this CTC is above it, so no ESIC applies)' : ''}.</p>
+        )}
         {isEditing && (
           <p className="rounded-xl bg-amber-50 px-3 py-2 text-xs text-amber-800">
             This changes the structure itself. A payroll run that is still a draft will use the new figures when it is processed; payslips already processed keep the amounts they were generated with.
@@ -827,11 +856,15 @@ const ADMIN_TABS = [
   { key: 'ot', label: 'OT & Hours', icon: Clock },
   // What each person is paid from (timesheet hours or attendance), compared before switching.
   { key: 'salary-structures', label: 'Salary Structures', icon: Wallet },
+  // How a CTC is split into components, and the PF / ESIC rules payroll follows.
+  { key: 'salary-template', label: 'Salary Template', icon: SlidersHorizontal },
   // TDS, OT adjustment, variable pay, reimbursements and the final payable salary.
   { key: 'adjustments', label: 'Adjustments', icon: SlidersHorizontal },
   { key: 'runs', label: 'Payroll Runs', icon: Play },
   // Provident Fund per employee per month and whether it was deposited (challans).
   { key: 'pf', label: 'PF', icon: Landmark },
+  // ESIC per employee per month and whether it was deposited; shown only when the company switched ESIC on.
+  { key: 'esi', label: 'ESIC', icon: Landmark },
   // Full and final settlement of everyone who has left.
   { key: 'fnf', label: 'FnF', icon: DoorOpen },
 ];
@@ -843,7 +876,9 @@ const TAB_HELP = {
   ot: 'Normal hours paid and extra (overtime) hours paid, by employee, month and project.',
   'salary-structures': 'Monthly CTC and salary components for each employee.',
   runs: 'Process payroll for a month and generate payslips.',
+  'salary-template': 'The salary split (percent of CTC) and the PF and ESIC rules your company follows.',
   pf: 'Provident Fund for every employee by month, and whether it was deposited, with the challans.',
+  esi: 'ESIC for every employee by month, and whether it was deposited, with the challans.',
   fnf: 'Full and final settlement for employees who are leaving.',
   increments: 'Employees whose salary increment is due.',
 };
@@ -864,7 +899,11 @@ export default function PayrollHubPage() {
   const onPermissions = isPermissionMode(user);
   const isAdmin = onPermissions ? hasNeed(user, 'payroll.view') : user?.role === 'admin' && (!user?.permissions || Boolean(user.permissions['financials.view']));
   const showIncrements = onPermissions ? hasNeed(user, 'increments.receive') : Boolean(user?.is_superadmin);
-  const tabs = [...(onPermissions && !hasNeed(user, 'basic.payslips') ? [] : BASE_TABS), ...(isAdmin ? [...ADMIN_TABS, ...(showIncrements ? [INCREMENT_TAB] : [])] : [])];
+  // the company's salary template decides which statutory tabs exist: PF while it is on, ESIC only once it is switched on
+  const [template, setTemplate] = useState(null);
+  useEffect(() => { if (isAdmin) apiClient.get('/payroll/salary-template').then(({ data }) => setTemplate(data.data)).catch(() => {}); }, [isAdmin]);
+  const adminTabs = ADMIN_TABS.filter((t) => (t.key === 'pf' ? !template || template.pf_enabled : t.key === 'esi' ? Boolean(template?.esi_enabled) : true));
+  const tabs = [...(onPermissions && !hasNeed(user, 'basic.payslips') ? [] : BASE_TABS), ...(isAdmin ? [...adminTabs, ...(showIncrements ? [INCREMENT_TAB] : [])] : [])];
   const [params, setParams] = useSearchParams();
   const requested = params.get('section') || 'my-payslips';
   const section = tabs.some((t) => t.key === requested) ? requested : (tabs[0]?.key || 'my-payslips');
@@ -875,7 +914,7 @@ export default function PayrollHubPage() {
     <div className={`space-y-4 ${modern ? 'ta-modern' : ''}`}>
       <HubTabs tabs={tabs} value={section} onSelect={(key) => setParams({ section: key })} modern={modern} />
       <HubHeading tabs={tabs} section={section} help={TAB_HELP} skip={SELF_HEADED} />
-      {isAdmin && section !== 'my-payslips' && (
+      {isAdmin && section !== 'my-payslips' && section !== 'salary-template' && (
         <div className="grid gap-3 rounded-2xl border border-tertiary-100 bg-white p-3 sm:grid-cols-3 lg:grid-cols-4" aria-label="Payroll filters">
           <PeopleFilters value={people} onChange={setPeople} />
           <div className="flex items-end">
@@ -890,7 +929,9 @@ export default function PayrollHubPage() {
       {section === 'salary-structures' && isAdmin && <SalaryStructuresTab filters={people} />}
       {section === 'adjustments' && isAdmin && <SalaryAdjustmentsTab />}
       {section === 'runs' && isAdmin && <PayrollRunsTab filters={people} />}
+      {section === 'salary-template' && isAdmin && <SalaryTemplateTab onSaved={setTemplate} />}
       {section === 'pf' && isAdmin && <PfTab filters={people} />}
+      {section === 'esi' && isAdmin && <EsiTab filters={people} />}
       {section === 'fnf' && isAdmin && <FnfTab />}
       {section === 'increments' && isAdmin && <IncrementRemindersTab />}
     </div>

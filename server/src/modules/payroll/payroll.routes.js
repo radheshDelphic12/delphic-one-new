@@ -11,6 +11,7 @@ const fnfStatement = require('./fnfStatement.service');
 const incrementService = require('./incrementReminders.service');
 const previousDues = require('./previousDues.service');
 const pfRegister = require('./pfRegister.service');
+const salaryTemplate = require('./salaryTemplate.service');
 const fs = require('fs');
 const multer = require('multer');
 const path = require('path');
@@ -414,33 +415,54 @@ const pfProblem = (res, result) => {
   return failFor(res, result.error);
 };
 
-router.get('/pf', canMethod('financials', 'admin'), asyncHandler(async (req, res) => {
-  const result = await pfRegister.summary(req.user.org_id, pfSummaryQuery.parse(req.query));
-  return result.error ? pfProblem(res, result) : ok(res, result);
+// The PF register (/pf) and the ESIC register (/esi) work the same way; ESIC exists only for a company that switched it on in the salary template.
+function registerRoutes(base, reg) {
+  router.get(base, canMethod('financials', 'admin'), asyncHandler(async (req, res) => {
+    const result = await reg.summary(req.user.org_id, pfSummaryQuery.parse(req.query));
+    return result.error ? pfProblem(res, result) : ok(res, result);
+  }));
+  router.get(`${base}/months/:month`, canMethod('financials', 'admin'), asyncHandler(async (req, res) => {
+    const key = pfMonth.parse(req.params.month);
+    return ok(res, await reg.month(req.user.org_id, Number(key.slice(0, 4)), Number(key.slice(5)), pfMonthQuery.parse(req.query)));
+  }));
+  router.post(`${base}/challans`, canMethod('financials', 'admin'), pfTakeFile, asyncHandler(async (req, res) => {
+    const result = await reg.createChallan(req.user.org_id, req.user, pfChallanFields.parse(req.body), req.file);
+    return result.error ? pfProblem(res, result) : created(res, result.challan);
+  }));
+  router.patch(`${base}/challans/:id`, canMethod('financials', 'admin'), pfTakeFile, asyncHandler(async (req, res) => {
+    const result = await reg.updateChallan(req.user.org_id, req.user, z.string().uuid().parse(req.params.id), pfChallanPatch.parse(req.body), req.file);
+    return result.error ? pfProblem(res, result) : ok(res, result.challan);
+  }));
+  router.delete(`${base}/challans/:id`, canMethod('financials', 'admin'), asyncHandler(async (req, res) => {
+    const { reason } = z.object({ reason: z.string().trim().max(300).optional() }).parse(req.body || {});
+    const result = await reg.removeChallan(req.user.org_id, req.user, z.string().uuid().parse(req.params.id), reason);
+    return result.error ? pfProblem(res, result) : ok(res, result);
+  }));
+  router.get(`${base}/challans/:id/file`, canMethod('financials', 'admin'), asyncHandler(async (req, res) => {
+    const file = await reg.challanFile(req.user.org_id, z.string().uuid().parse(req.params.id));
+    if (!file || !fs.existsSync(file.path)) return fail(res, 404, 'No challan file was uploaded for this entry');
+    res.set('Cache-Control', 'private, no-store');
+    res.set('X-Content-Type-Options', 'nosniff');
+    return res.download(file.path, file.name);
+  }));
+}
+registerRoutes('/pf', pfRegister);
+registerRoutes('/esi', pfRegister.esi);
+
+// ---- Salary template: the company's component split and its PF / ESIC rules --------------------------------------------
+// Read by anyone who can see payroll (the salary structure form fills itself from it); changed by the company admin / finance, or by a holder of
+// payroll.update in a permission company (the general /payroll rule in routeRules).
+router.get('/salary-template', asyncHandler(async (req, res) => ok(res, await salaryTemplate.getTemplate(req.user.org_id))));
+router.get('/salary-template/components', asyncHandler(async (req, res) => {
+  const { ctc } = z.object({ ctc: z.coerce.number().min(0).max(1000000000) }).parse(req.query);
+  const template = await salaryTemplate.getTemplate(req.user.org_id);
+  return ok(res, { ctc, components: salaryTemplate.componentsFor(template, ctc) });
 }));
-router.get('/pf/months/:month', canMethod('financials', 'admin'), asyncHandler(async (req, res) => {
-  const key = pfMonth.parse(req.params.month);
-  return ok(res, await pfRegister.month(req.user.org_id, Number(key.slice(0, 4)), Number(key.slice(5)), pfMonthQuery.parse(req.query)));
-}));
-router.post('/pf/challans', canMethod('financials', 'admin'), pfTakeFile, asyncHandler(async (req, res) => {
-  const result = await pfRegister.createChallan(req.user.org_id, req.user, pfChallanFields.parse(req.body), req.file);
-  return result.error ? pfProblem(res, result) : created(res, result.challan);
-}));
-router.patch('/pf/challans/:id', canMethod('financials', 'admin'), pfTakeFile, asyncHandler(async (req, res) => {
-  const result = await pfRegister.updateChallan(req.user.org_id, req.user, z.string().uuid().parse(req.params.id), pfChallanPatch.parse(req.body), req.file);
-  return result.error ? pfProblem(res, result) : ok(res, result.challan);
-}));
-router.delete('/pf/challans/:id', canMethod('financials', 'admin'), asyncHandler(async (req, res) => {
-  const { reason } = z.object({ reason: z.string().trim().max(300).optional() }).parse(req.body || {});
-  const result = await pfRegister.removeChallan(req.user.org_id, req.user, z.string().uuid().parse(req.params.id), reason);
-  return result.error ? pfProblem(res, result) : ok(res, result);
-}));
-router.get('/pf/challans/:id/file', canMethod('financials', 'admin'), asyncHandler(async (req, res) => {
-  const file = await pfRegister.challanFile(req.user.org_id, z.string().uuid().parse(req.params.id));
-  if (!file || !fs.existsSync(file.path)) return fail(res, 404, 'No challan file was uploaded for this entry');
-  res.set('Cache-Control', 'private, no-store');
-  res.set('X-Content-Type-Options', 'nosniff');
-  return res.download(file.path, file.name);
+router.put('/salary-template', canMethod('financials', 'admin'), asyncHandler(async (req, res) => {
+  const result = await salaryTemplate.saveTemplate(req.user.org_id, req.user, req.body);
+  if (result.error === 'percent_total') return fail(res, 422, `The component percentages add up to ${result.total}%: they must add up to 100%`);
+  if (result.error === 'duplicate_component') return fail(res, 422, 'Two components have the same name');
+  return ok(res, result.template);
 }));
 
 module.exports = router;

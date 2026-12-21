@@ -196,7 +196,7 @@ export default function PfTab({ filters }) {
   function exportMonth() {
     if (!month) return;
     downloadCsv(`pf-${month.key}.csv`,
-      ['Employee', 'Employee code', 'Department', 'PF wage', 'Employee share (12%)', 'Employer share (12%)', 'Total', 'Deposited', 'Challan'],
+      ['Employee', 'Employee code', 'Department', 'PF wage', 'Employee share', 'Employer share', 'Total', 'Deposited', 'Challan'],
       [...month.rows.map((r) => [r.name, r.employee_code || '', r.department || '', r.wage, r.employee, r.employer, r.total, r.deposited ? 'Yes' : 'No', r.challan_numbers.join(' / ')]),
         ['Total', '', '', '', month.totals.employee_share, month.totals.employer_share, month.totals.total, `Deposited ${month.totals.deposited}`, '']]);
   }
@@ -217,8 +217,8 @@ export default function PfTab({ filters }) {
   const employeeColumns = [
     { key: 'name', header: 'Employee', render: (r) => <span><span className="font-medium text-tertiary-900">{r.name}</span><span className="block text-xs text-tertiary-500">{[r.employee_code, r.department, r.team].filter(Boolean).join(' · ')}</span></span> },
     { key: 'wage', header: 'PF wage', render: (r) => <span className="tabular-nums">{inr(r.wage)}</span> },
-    { key: 'employee', header: 'Employee share (12%)', render: (r) => <span className="tabular-nums">{inr(r.employee)}</span> },
-    { key: 'employer', header: 'Employer share (12%)', render: (r) => <span className="tabular-nums">{inr(r.employer)}</span> },
+    { key: 'employee', header: 'Employee share', render: (r) => <span className="tabular-nums">{inr(r.employee)}</span> },
+    { key: 'employer', header: 'Employer share', render: (r) => <span className="tabular-nums">{inr(r.employer)}</span> },
     { key: 'total', header: 'Total', render: (r) => <span className="tabular-nums font-medium">{inr(r.total)}</span> },
     { key: 'deposited', header: 'Deposited', render: (r) => <span className="whitespace-nowrap"><Pill tone={r.deposited ? 'green' : 'red'}>{r.deposited ? 'Paid' : 'Unpaid'}</Pill>{r.challan_numbers.length > 0 && <span className="ml-2 text-xs text-tertiary-500">{r.challan_numbers.join(', ')}</span>}</span> },
   ];
@@ -278,7 +278,7 @@ export default function PfTab({ filters }) {
                 </ul>
               )}
           </div>
-          <p className="text-xs text-tertiary-500">PF comes from the processed payroll: 12% of the earned Basic (PF wage up to ₹15,000) from the employee, and the same from the company. Challans recorded here also show in Group Dashboard &gt; GST &amp; TDS.</p>
+          <p className="text-xs text-tertiary-500">PF comes from the processed payroll: the employee&apos;s rate and the company&apos;s rate (set in Payroll &gt; Salary template) on the earned Basic, up to the PF wage ceiling. The employee&apos;s share is taken from net pay; the company&apos;s share is its own cost. Challans recorded here also show in Group Dashboard &gt; GST &amp; TDS.</p>
         </section>
       )}
 
