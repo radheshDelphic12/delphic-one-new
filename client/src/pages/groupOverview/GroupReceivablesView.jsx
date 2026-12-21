@@ -4,6 +4,7 @@ import { useAlerts } from '../../lib/alerts/alertContext.jsx';
 import { apiErrorMessage } from '../../lib/alerts/apiErrorMessage.js';
 import Skeleton from '../../components/ui/Skeleton.jsx';
 import Pill from '../../components/ui/Pill.jsx';
+import MultiSelectDropdown from '../../components/ui/MultiSelectDropdown.jsx';
 import { FIELD_INPUT } from '../../components/ui/formLayout.jsx';
 
 // Group Dashboard > Book Keeping > Receivables. Switched on per holding group (Setup), so only the group that wants it sees it. Every client invoice
@@ -149,14 +150,15 @@ export function GroupReceivablesView() {
   const { pushError, pushSuccess } = useAlerts();
   const [from, setFrom] = useState('');
   const [pendingOnly, setPendingOnly] = useState(true);
+  const [orgIds, setOrgIds] = useState([]); // companies picked (none = every company)
   const [query, setQuery] = useState('');
   const [data, setData] = useState(null);
   // Conversion rates typed for this screen ("USD:83.5,AED:22.7"), remembered in this browser. Empty = the rate finance has saved for each company.
   const [rates, setRates] = useState(() => { try { return localStorage.getItem('delphic_recv_rates') || ''; } catch { return ''; } });
 
   const load = useCallback(() => {
-    apiClient.get('/group-tax/receivables', { params: { ...(from ? { from } : {}), ...(rates ? { rates } : {}) } }).then(({ data: res }) => setData(res.data)).catch((err) => { setData({ enabled: false, groups: [] }); pushError(apiErrorMessage(err, 'Could not load the receivables'), 'Load failed'); });
-  }, [from, rates]); // eslint-disable-line react-hooks/exhaustive-deps
+    apiClient.get('/group-tax/receivables', { params: { ...(from ? { from } : {}), ...(rates ? { rates } : {}), ...(orgIds.length ? { org_ids: orgIds.join(',') } : {}) } }).then(({ data: res }) => setData(res.data)).catch((err) => { setData({ enabled: false, groups: [] }); pushError(apiErrorMessage(err, 'Could not load the receivables'), 'Load failed'); });
+  }, [from, rates, orgIds]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { load(); }, [load]);
 
   const rows = useMemo(() => {
@@ -185,6 +187,10 @@ export function GroupReceivablesView() {
           <label className="mb-1 block text-xs font-medium text-tertiary-600">From billing month</label>
           <input type="month" className={FIELD_INPUT} aria-label="From billing month" value={from || data.since_month} onChange={(e) => setFrom(e.target.value)} />
         </div>
+        <div className="w-72" data-testid="receivables-companies">
+          <label className="mb-1 block text-xs font-medium text-tertiary-600">Companies</label>
+          <MultiSelectDropdown value={orgIds} onChange={setOrgIds} options={(data.companies || []).map((c) => ({ id: c.id, label: c.name }))} placeholder="All companies" searchPlaceholder="Search companies…" size="toolbar" />
+        </div>
         <div className="w-64">
           <label className="mb-1 block text-xs font-medium text-tertiary-600">Search</label>
           <input className={FIELD_INPUT} aria-label="Search invoices" placeholder="Invoice, client, project, company" value={query} onChange={(e) => setQuery(e.target.value)} />
@@ -203,6 +209,24 @@ export function GroupReceivablesView() {
         <Tile label="Left now" value={money(f.left_now)} hint="In hand - GST to deposit - TDS to deposit" tone={f.left_now < 0 ? 'border-danger-200' : ''} />
         <Tile label="Left after collecting" value={money(f.left_after_collection)} hint="Left now + to collect + TDS to claim back + TDS not deducted yet" />
       </div>
+
+      {(f.by_company || []).length > 0 && (
+        <div className="rounded-2xl border border-tertiary-100 bg-white p-3 shadow-card" data-testid="receivables-by-company">
+          <h3 className="font-heading text-sm font-semibold text-tertiary-900">Company by company</h3>
+          <p className="text-xs text-tertiary-500">Invoices billed from {data.since_month}, in INR (foreign currencies at the rates below). Click a company to show only its invoices.</p>
+          <table className="mt-2 min-w-full text-sm">
+            <thead><tr><th className={th}>Company</th><th className={thr}>Invoices</th><th className={thr}>Billed</th><th className={thr}>Received</th><th className={thr}>Still to collect</th></tr></thead>
+            <tbody className="divide-y divide-tertiary-100">
+              {f.by_company.map((c) => (
+                <tr key={c.org_id} data-testid="receivables-company-row">
+                  <td className={td}><button type="button" className="text-left font-medium text-primary-700 hover:underline" onClick={() => setOrgIds([c.org_id])}>{c.name}</button></td>
+                  <td className={tdr}>{c.invoices}{c.pending_invoices ? ` (${c.pending_invoices} pending)` : ''}</td><td className={tdr}>{money(c.billed)}</td><td className={tdr}>{money(c.received)}</td><td className={tdr}>{money(c.to_collect)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
 
       <GroupBalance funds={f} />
 

@@ -52,8 +52,15 @@ function monthRange(from, to) {
 
 async function orgIdsOf(groupIds, orgId) {
   const orgs = await prisma.org.findMany({ where: { org_group_id: { in: groupIds } }, select: { id: true, name: true }, orderBy: { name: 'asc' } });
-  const wanted = orgId ? orgs.filter((o) => o.id === orgId) : orgs;
+  const chosen = Array.isArray(orgId) ? (orgId.length ? new Set(orgId) : null) : orgId ? new Set([orgId]) : null; // one company, a list of companies, or all
+  const wanted = chosen ? orgs.filter((o) => chosen.has(o.id)) : orgs;
   return { all: orgs, ids: wanted.map((o) => o.id) };
+}
+
+/** Prisma filter for a record that belongs to one company (or to the whole group when org_id is empty): `orgId` may be one id or a list. */
+function orgOrGroup(orgId) {
+  const list = Array.isArray(orgId) ? orgId : orgId ? [orgId] : [];
+  return list.length ? { OR: [{ org_id: { in: list } }, { org_id: null }] } : {};
 }
 
 // ---- invoices ---------------------------------------------------------------------------------------------------------
@@ -190,7 +197,7 @@ async function loadInvoices(groupIds, { orgId, from, to, currency, allTimeUntilE
   // The Book Keeping invoice generator: GST lines and the TDS the buyer deducts.
   const gRange = (start || end) ? { invoice_date: { ...(start && !allTimeUntilEnd ? { gte: start } : {}), ...(end ? { lte: end } : {}) } } : {};
   const groupRows = await prisma.groupInvoice.findMany({
-    where: { org_group_id: { in: groupIds }, status: 'issued', ...(currency ? { currency } : {}), ...gRange, ...(orgId ? { legal_entity: { workspace_id: orgId } } : {}) },
+    where: { org_group_id: { in: groupIds }, status: 'issued', ...(currency ? { currency } : {}), ...gRange, ...(Array.isArray(orgId) ? (orgId.length ? { legal_entity: { workspace_id: { in: orgId } } } : {}) : orgId ? { legal_entity: { workspace_id: orgId } } : {}) },
     include: { payments: { where: { deleted_at: null }, select: { amount: true } }, legal_entity: { select: { name: true, workspace_id: true } } },
     orderBy: { invoice_date: 'desc' },
   });
@@ -205,7 +212,8 @@ async function loadInvoices(groupIds, { orgId, from, to, currency, allTimeUntilE
       kind: 'group_invoice',
       id: g.id,
       org_id: g.legal_entity?.workspace_id || null,
-      company: g.legal_entity?.name || '',
+      // the company the legal entity belongs to, named like the company's own invoices (one name per company), else the legal entity's name
+      company: orgName.get(g.legal_entity?.workspace_id) || g.legal_entity?.name || '',
       number: g.number,
       client: g.buyer_name,
       project: null,
@@ -437,7 +445,7 @@ async function challans(groupIds, { orgId, from, to, kind } = {}) {
   const orgName = new Map(all.map((o) => [o.id, o.name]));
   const { start, end } = monthRange(from, to);
   const rows = await prisma.taxChallan.findMany({
-    where: { org_group_id: { in: groupIds }, deleted_at: null, ...(kind ? { kind } : {}), ...(orgId ? { OR: [{ org_id: orgId }, { org_id: null }] } : {}), ...((start || end) ? { paid_on: { ...(start ? { gte: start } : {}), ...(end ? { lte: end } : {}) } } : {}) },
+    where: { org_group_id: { in: groupIds }, deleted_at: null, ...(kind ? { kind } : {}), ...orgOrGroup(orgId), ...((start || end) ? { paid_on: { ...(start ? { gte: start } : {}), ...(end ? { lte: end } : {}) } } : {}) },
     orderBy: [{ paid_on: 'desc' }, { created_at: 'desc' }],
   });
   const entries = await challanWallet.entriesOf(rows.map((c) => c.id));
@@ -643,7 +651,7 @@ async function gst(groupIds, { orgId, from, to, by = 'month', basis = 'invoice' 
   const tracking = await taxOptions.getTracking(groupIds);
   const skips = await taxOptions.skipsOf(groupIds, 'gst');
   const rows = (await loadInvoices(groupIds, { orgId, to, currency: 'INR', allTimeUntilEnd: true, basis })).filter((r) => r.gst > 0 && taxOptions.tracked(tracking.gst, r.period_year, r.period_month) && !skips.has(r.key));
-  const allPayments = await prisma.taxChallan.findMany({ where: { org_group_id: { in: groupIds }, deleted_at: null, kind: { in: ['gst', 'gst_credit'] }, ...(orgId ? { OR: [{ org_id: orgId }, { org_id: null }] } : {}) }, orderBy: { paid_on: 'asc' } });
+  const allPayments = await prisma.taxChallan.findMany({ where: { org_group_id: { in: groupIds }, deleted_at: null, kind: { in: ['gst', 'gst_credit'] }, ...orgOrGroup(orgId) }, orderBy: { paid_on: 'asc' } });
   const payments = allPayments.filter((p) => taxOptions.tracked(tracking.gst, p.period_year, p.period_month));
   const marks = await challanMarks(groupIds);
   const bucketOf = (year, month) => (by === 'quarter' ? quarterOf(year, month) : { key: `${year}-${String(month).padStart(2, '0')}`, label: `${MONTH_NAMES[month - 1]} ${year}`, order: year * 100 + month });
@@ -771,7 +779,7 @@ async function tdsPayable(groupIds, { orgId, from, to, currency, basis = 'invoic
     source_type: 'salary_tds', as_profit: profitMarks.has(`salary_tds:${a.id}`), skipped: skips.has(`salary_tds:${a.id}`),
   }));
 
-  const deposits = (await prisma.taxChallan.findMany({ where: { org_group_id: { in: groupIds }, deleted_at: null, kind: { in: ['tds_salary', 'tds_vendor'] }, ...(orgId ? { OR: [{ org_id: orgId }, { org_id: null }] } : {}) }, orderBy: { paid_on: 'desc' } }))
+  const deposits = (await prisma.taxChallan.findMany({ where: { org_group_id: { in: groupIds }, deleted_at: null, kind: { in: ['tds_salary', 'tds_vendor'] }, ...orgOrGroup(orgId) }, orderBy: { paid_on: 'desc' } }))
     .filter((d) => taxOptions.tracked(tracking.tds, d.period_year, d.period_month));
   const summary = (withheldAll, kind) => {
     const deposited = deposits.filter((d) => d.kind === kind).reduce((s, d) => s + num(d.amount), 0);
@@ -813,7 +821,7 @@ async function summary(groupIds, q = {}) {
   const index = (y, m) => y * 12 + m;
   const inMonths = (y, m) => (!start || index(y, m) >= index(start.getUTCFullYear(), start.getUTCMonth() + 1)) && (!end || index(y, m) <= index(end.getUTCFullYear(), end.getUTCMonth() + 1));
   // TDS challans count in the month they were paid FOR
-  const challanRows = await prisma.taxChallan.findMany({ where: { org_group_id: { in: groupIds }, deleted_at: null, kind: { in: ['tds_salary', 'tds_vendor'] }, ...(orgId ? { OR: [{ org_id: orgId }, { org_id: null }] } : {}) }, select: { kind: true, amount: true, period_month: true, period_year: true } });
+  const challanRows = await prisma.taxChallan.findMany({ where: { org_group_id: { in: groupIds }, deleted_at: null, kind: { in: ['tds_salary', 'tds_vendor'] }, ...orgOrGroup(orgId) }, select: { kind: true, amount: true, period_month: true, period_year: true } });
   const tdsTracking = (await taxOptions.getTracking(groupIds)).tds;
   const deposited = (kind) => round2(challanRows.filter((c) => c.kind === kind && inMonths(c.period_year, c.period_month) && taxOptions.tracked(tdsTracking, c.period_year, c.period_month)).reduce((s, c) => s + num(c.amount), 0));
   const line = (key, label, charged, done) => ({ key, label, amount: round2(charged), deposited: round2(done), balance: round2(charged - done) });
@@ -984,7 +992,12 @@ async function receivables(groupIds, { orgId, currency, from, to, rates } = {}) 
   const pendingInr = round2(inr.reduce((s, r) => s + r.pending, 0));
   const gstPending = round2(inr.reduce((s, r) => s + (r.total > 0 && r.pending > 0 ? r.gst * (r.pending / r.total) : 0), 0));
   const tdsOutstanding = tdsRec.totals.find((t) => t.currency === 'INR')?.outstanding || 0;
-  const inHand = Number(position.totals?.INR || 0);
+  const picked = Array.isArray(orgId) && orgId.length ? new Set(orgId) : null;
+  // companies chosen: money in hand = the INR wallets those companies own (a wallet named Receivable only mirrors the invoices); all companies: the group's whole INR cash
+  const mineWallet = (o) => !picked || picked.has(o.owner_org_id);
+  const inHand = picked
+    ? round2((position.funds || []).filter(mineWallet).reduce((a, o) => a + o.wallets.filter((w) => w.currency === 'INR' && String(w.name).toLowerCase() !== 'receivable').reduce((x, w) => x + (Number(w.balance) || 0), 0), 0))
+    : Number(position.totals?.INR || 0);
   const gstToDeposit = Math.max(Number(gstView.totals?.balance || 0), 0);
   // TDS still to deposit = TDS withheld from vendors + TDS withheld from salaries - TDS challans paid (one figure: an excess deposit on one side is not lost)
   const tdsToDeposit = round2(Math.max((tdsPay.inr?.to_deposit || 0) + (tdsPay.employees?.to_deposit || 0), 0));
@@ -1039,7 +1052,7 @@ async function receivables(groupIds, { orgId, currency, from, to, rates } = {}) 
   // every active wallet: those under a bank account and those not mapped to one yet
   const heldBy = {};
   // a wallet named Receivable only mirrors the invoices still to collect: it is not money in hand (counting it would count the invoices twice)
-  for (const o of position.funds || []) for (const w of o.wallets.filter((x) => String(x.name).toLowerCase() !== 'receivable')) heldBy[w.currency] = (heldBy[w.currency] || 0) + (Number(w.balance) || 0);
+  for (const o of (position.funds || []).filter(mineWallet)) for (const w of o.wallets.filter((x) => String(x.name).toLowerCase() !== 'receivable')) heldBy[w.currency] = (heldBy[w.currency] || 0) + (Number(w.balance) || 0);
   const walletsByCurrency = Object.entries(heldBy).map(([cur, amount]) => {
     const rate = rateOfCurrency(cur);
     return { currency: cur, amount: round2(Number(amount) || 0), rate, amount_inr: rate === null ? 0 : round2((Number(amount) || 0) * rate) };
@@ -1051,6 +1064,19 @@ async function receivables(groupIds, { orgId, currency, from, to, rates } = {}) 
   const vendors = await vendorPayables(onIds, { orgId, from: since, to: to || undefined }, toInrAll);
   const netPosition = round2(freeNow + allInr + tdsBalance.to_claim - vendors.to_pay);
   const leftAfterCollecting = round2(freeNow + allInr + tdsBalance.to_claim + tdsBalance.yet_to_deduct);
+  // company by company: what each has billed, received and still has to collect (foreign amounts at the same rates), so the screen can be read per company
+  const companies = (await orgIdsOf(onIds)).all;
+  const byCompany = companies.map((c) => {
+    const mine = list.filter((r) => r.org_id === c.id);
+    const pending = mine.filter((r) => r.pending > 0);
+    return {
+      org_id: c.id, name: c.name, invoices: mine.length, pending_invoices: pending.length,
+      billed: round2(mine.reduce((a, r) => a + toInrAll(r.total + r.tds, r.currency), 0)),
+      received: round2(mine.reduce((a, r) => a + toInrAll(r.paid, r.currency), 0)),
+      to_collect: round2(pending.reduce((a, r) => a + toInrAll(r.pending, r.currency), 0)),
+      gst_in_pending: round2(pending.filter((r) => r.currency === 'INR').reduce((a, r) => a + (r.total > 0 ? r.gst * (r.pending / r.total) : 0), 0)),
+    };
+  }).filter((c) => c.invoices > 0);
   const balance = {
     billed: billedInr, received: receivedInr, to_collect: allInr, tds: tdsBalance, gst: gstBalance,
     in_hand: round2(inHand), tds_to_deposit: tdsToDeposit, vendors, net_position: netPosition,
@@ -1058,6 +1084,7 @@ async function receivables(groupIds, { orgId, currency, from, to, rates } = {}) 
   };
   return {
     enabled: true,
+    companies: companies.map((c) => ({ id: c.id, name: c.name })),
     wallets,
     groups,
     since_month: since,
@@ -1073,6 +1100,7 @@ async function receivables(groupIds, { orgId, currency, from, to, rates } = {}) 
       to_collect_all_inr: allInr, // every currency, foreign ones converted
       to_collect_by_currency: toCollectByCurrency,
       balance,
+      by_company: byCompany,
       gst_in_pending: gstPending,
       tds_to_receive: round2(tdsOutstanding),
       gst_to_deposit: round2(gstToDeposit),

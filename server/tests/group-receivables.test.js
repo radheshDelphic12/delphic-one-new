@@ -36,12 +36,12 @@ const get = (path, query = {}, token = superToken) => authed(request(app).get(`$
 const put = (path, body, token = superToken) => authed(request(app).put(`${base}${path}`), token).send(body);
 
 const GST18 = (b) => ({ label: 'GST 18%', mode: 'percent', value: 18, effect: 'add', amount: b * 0.18 });
-async function invoice({ number, billing, date, base: baseAmount, paid = 0, status = 'sent' }) {
+async function invoice({ number, billing, date, base: baseAmount, paid = 0, status = 'sent', org = alpha, account = client }) {
   const charges = [GST18(baseAmount)];
   const total = baseAmount * 1.18;
   const row = await prisma.clientInvoice.create({
     data: {
-      org_id: alpha.id, client_account_id: client.id, period_month: billing[1], period_year: billing[0], amount: baseAmount, currency: 'INR', status, invoice_number: number, invoice_date: new Date(date), created_by: superUser.id,
+      org_id: org.id, client_account_id: account.id, period_month: billing[1], period_year: billing[0], amount: baseAmount, currency: 'INR', status, invoice_number: number, invoice_date: new Date(date), created_by: superUser.id,
       line_items: { project: { name: 'Ginnar Project', client_name: 'Ginnar Tech' }, details: { subtotal: baseAmount, charges, total_amount: total } },
     },
   });
@@ -236,5 +236,34 @@ describe('the Receivable wallet follows the pending invoices', () => {
   test('refused while Receivables is switched off', async () => {
     const res = await authed(request(app).post(`${base}/receivables/sync-wallet`), superToken).send({});
     expect(res.status).toBe(409);
+  });
+});
+
+describe('receivables company by company', () => {
+  test('companies can be picked (several at once); a legal entity shows under its company name; each company has its own totals', async () => {
+    await seed();
+    await put('/receivable-setting', { org_group_id: group.id, enabled: true, since_month: '2026-09' });
+    const beta = await createOrg({ name: 'Zephyr Infra' });
+    await prisma.org.update({ where: { id: beta.id }, data: { org_group_id: group.id } });
+    const betaClient = await prisma.account.create({ data: { org_id: beta.id, type: 'client', name: 'Beta Client', stage: 'active', owner_id: superUser.id, origin_owner_id: superUser.id } });
+    await invoice({ number: 'ZX-1', billing: [2026, 10], date: '2026-10-12', base: 50000, org: beta, account: betaClient });
+    // an invoice made in Book Keeping under the legal entity of the first company
+    const entity = await prisma.legalEntity.create({ data: { org_group_id: group.id, workspace_id: alpha.id, name: 'Delphic Global Private Limited' } });
+    await prisma.groupInvoice.create({ data: { org_group_id: group.id, legal_entity_id: entity.id, series: 'GI', seq: 1, number: 'GI-1', type: 'gst', status: 'issued', invoice_date: new Date('2026-10-05'), currency: 'INR', seller: {}, buyer_name: 'Buyer', lines: [], cgst: 0, sgst: 0, igst: 0, subtotal: 1000, total: 1000, receiving_wallet_id: entity.id } });
+
+    const all = await get('/receivables');
+    expect(all.body.data.rows.map((r) => r.company)).not.toContain('Delphic Global Private Limited'); // one name per company
+    expect(all.body.data.companies.map((c) => c.name).sort()).toEqual(['Delphic Global', 'Zephyr Infra']);
+    const byCompany = Object.fromEntries(all.body.data.funds.by_company.map((c) => [c.name, c]));
+    expect(byCompany['Zephyr Infra']).toMatchObject({ invoices: 1, to_collect: 59000 });
+    expect(byCompany['Delphic Global'].invoices).toBe(3); // two client invoices + the Book Keeping one
+
+    const onlyBeta = await get('/receivables', { org_ids: beta.id });
+    expect(numbers(onlyBeta)).toEqual(['ZX-1']);
+    expect(onlyBeta.body.data.funds.to_collect_all_inr).toBe(59000); // 50000 + 18% GST
+    const both = await get('/receivables', { org_ids: `${alpha.id},${beta.id}` });
+    expect(both.body.data.rows).toHaveLength(all.body.data.rows.length);
+    const onlyAlpha = await get('/receivables', { org_ids: alpha.id });
+    expect(numbers(onlyAlpha)).not.toContain('ZX-1');
   });
 });
