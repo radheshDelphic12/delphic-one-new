@@ -998,9 +998,9 @@ async function receivables(groupIds, { orgId, currency, from, to, rates } = {}) 
   const inHand = picked
     ? round2((position.funds || []).filter(mineWallet).reduce((a, o) => a + o.wallets.filter((w) => w.currency === 'INR' && String(w.name).toLowerCase() !== 'receivable').reduce((x, w) => x + (Number(w.balance) || 0), 0), 0))
     : Number(position.totals?.INR || 0);
-  const gstToDeposit = Math.max(Number(gstView.totals?.balance || 0), 0);
+  const gstToDeposit = Number(gstView.totals?.balance || 0); // the GST payable tab's "GST still to pay" as it shows (a negative one is an excess paid / credit)
   // TDS still to deposit = TDS withheld from vendors + TDS withheld from salaries - TDS challans paid (one figure: an excess deposit on one side is not lost)
-  const tdsToDeposit = round2(Math.max((tdsPay.inr?.to_deposit || 0) + (tdsPay.employees?.to_deposit || 0), 0));
+  const tdsToDeposit = round2((tdsPay.inr?.to_deposit || 0) + (tdsPay.employees?.to_deposit || 0));
   const freeNow = round2(inHand - gstToDeposit - tdsToDeposit);
   const wallets = await receivableWallets(onIds, inr);
 
