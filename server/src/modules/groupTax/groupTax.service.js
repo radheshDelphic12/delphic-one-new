@@ -967,13 +967,15 @@ async function receivables(groupIds, { orgId, currency, from, to, rates } = {}) 
   const onIds = on.map((g) => g.id);
   const since = from || on.map((g) => g.since_month).sort()[0];
   const q = { orgId, currency, from: since, to: to || undefined, basis: 'billing' };
+  // GST and TDS still to deposit are read the way the GST payable and TDS payable tabs read them: everything up to the end of the chosen month (this month when none is chosen), so a bill dated in a later month is not counted yet
+  const upTo = to || new Date().toISOString().slice(0, 7);
   const cash = require('../cashPosition/cash.service');
   const [rows, tdsRec, gstView, tdsPay, position] = await Promise.all([
     loadInvoices(onIds, q),
     tdsReceivable(onIds, q),
     // the same GST figure as the GST & TDS tab: months counted by invoice date (tax falls due on the invoice date), not the billing month
-    gst(onIds, { orgId, to: to || undefined }),
-    tdsPayable(onIds, { orgId }),
+    gst(onIds, { orgId, to: upTo }),
+    tdsPayable(onIds, { orgId, to: upTo }),
     cash.position(onIds, {}),
   ]);
   const list = rows.map((r) => ({ ...r, billing_label: r.billing_month && r.billing_year ? `${MONTH_NAMES[r.billing_month - 1]} ${r.billing_year}` : `${MONTH_NAMES[r.period_month - 1]} ${r.period_year}` }))
