@@ -82,3 +82,20 @@ test('two people on the same project on the same days: a day nobody logged is ON
   expect(rahul.days['2026-08-03'].with).toBe('Sujal Now');
   expect(sujal.gap_days).toEqual(expect.arrayContaining(['2026-08-03', '2026-08-05']));
 });
+
+test('the gap goes to the person whose allocation is still open, even when the one who left started later', async () => {
+  const old = await createUser({ role: 'employee', name: 'Rahul Left', withOrg: false });
+  const om = await createOrgMembership(old.id, org.id, { role: 'employee' });
+  const cur = await createUser({ role: 'employee', name: 'Sujal Open', withOrg: false });
+  const cm = await createOrgMembership(cur.id, org.id, { role: 'employee' });
+  const proj = await prisma.account.create({ data: { org_id: org.id, type: 'client', name: 'Proj E', is_project: true, stage: 'active', owner_id: admin.id, origin_owner_id: admin.id } });
+  // Rahul: from the 1st to the 6th. Sujal: no dates at all (on the project from the start, still on it)
+  await prisma.projectMemberAssignment.create({ data: { org_id: org.id, account_id: proj.id, org_membership_id: om.id, start_date: new Date('2026-08-03T00:00:00Z'), end_date: new Date('2026-08-06T00:00:00Z'), created_by: admin.id } });
+  await prisma.projectMemberAssignment.create({ data: { org_id: org.id, account_id: proj.id, org_membership_id: cm.id, created_by: admin.id } });
+  const rows = (await authed(request(app).get('/api/v1/timesheets/missing-matrix'), adminToken).query({ year: 2026, month: 8 })).body.data.rows.filter((r) => r.project.name === 'Proj E');
+  const rahul = rows.find((r) => r.name === 'Rahul Left');
+  const sujal = rows.find((r) => r.name === 'Sujal Open');
+  expect(sujal.days['2026-08-05'].state).toBe('gap');
+  expect(rahul.days['2026-08-05']).toMatchObject({ state: 'shared', with: 'Sujal Open' });
+  expect(rahul.gap_count).toBe(0);
+});
