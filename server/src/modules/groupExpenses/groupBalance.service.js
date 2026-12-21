@@ -151,8 +151,8 @@ async function balanceRecords(groupIds, part) {
     note = gstPart ? 'The GST part of what is still to pay to vendors.' : 'What vendors are still to be paid (after TDS), without the GST part.';
   } else if (part === 'government_gst_payable') {
     const g = await groupTax.gst(groupIds, { basis: 'billing' });
-    rows = g.periods.filter((p) => Math.abs(p.payable) > 0.004).map((p) => row({ party: p.label, ref: null, period: p.label, amount: p.payable, note: `GST charged ${p.collected}, paid ${p.paid}, set off ${p.credits}` }));
-    note = 'GST charged on sales invoices minus what was paid by challan or set off, month by month. Skipped invoices are left out.';
+    rows = g.periods.filter((p) => Math.abs(p.payable) > 0.004).map((p) => row({ party: p.label, ref: null, period: p.label, amount: p.payable, note: `GST charged ${p.collected}, GST on vendor invoices ${p.vendor_gst}, paid ${p.paid}, other credits ${p.credits}` }));
+    note = 'GST charged on sales invoices minus the GST on vendor invoices, minus what was paid by challan, month by month. Skipped invoices are left out.';
   } else if (part === 'vendor_tds_payable' || part === 'salary_tds_payable') {
     const t = await groupTax.tdsPayable(groupIds, {});
     const salary = part === 'salary_tds_payable';

@@ -90,7 +90,7 @@ describe('challan wallet and mapping', () => {
     expect(row.mapped).toEqual({ output: 18000, input: 9000, withheld: 0, net: 9000 });
 
     const gst = (await get('/gst', { from: '2026-09', to: '2026-09' })).body.data;
-    expect(gst.totals).toMatchObject({ collected: 18000, paid: 9000, credits: 9000, balance: 0 });
+    expect(gst.totals).toMatchObject({ collected: 18000, paid: 9000, vendor_gst: 9000, credits: 0, balance: 0 });
 
     const twice = await add({ kind: 'gst', amount: 1, mappings: [{ source: 'client_invoice', id: sale.id }] });
     expect(twice.status).toBe(409);

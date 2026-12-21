@@ -195,13 +195,13 @@ export function GroupReceivablesView() {
 
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4" data-testid="receivable-funds">
         <Tile label="To collect from clients (in INR)" value={money(f.to_collect_all_inr ?? f.to_collect)} hint={(f.to_collect_by_currency || []).some((c) => c.currency !== 'INR') ? 'Foreign currencies converted at the rates below' : `of which GST ${money(f.gst_in_pending)}`} />
-        <Tile label="TDS to claim back (already deducted)" value={money(f.tds_to_receive)} hint="Deducted by clients on paid invoices, refund not yet received" />
+        <Tile label="TDS to claim back (already deducted)" value={money(f.balance?.tds?.to_claim ?? f.tds_to_receive)} hint="Deducted by clients on paid invoices, refund not yet received" />
         <Tile label="TDS not deducted yet" value={money(f.balance?.tds?.yet_to_deduct ?? 0)} hint="On unpaid invoices - clients deduct it when they pay" />
-        <Tile label="GST still to deposit" value={money(f.gst_to_deposit)} hint="Collected on invoices minus deposited" />
-        <Tile label="TDS still to deposit" value={money(f.tds_to_deposit)} hint="Employees + vendors" />
+        <Tile label="GST still to deposit" value={money(f.gst_to_deposit)} hint="Collected - GST on vendor invoices - GST challans paid" />
+        <Tile label="TDS still to deposit" value={money(f.tds_to_deposit)} hint="Vendor TDS + salary TDS withheld - TDS challans paid" />
         <Tile label="Money in hand" value={money(f.in_hand)} hint="All bank accounts and cash (INR)" />
         <Tile label="Left now" value={money(f.left_now)} hint="In hand - GST to deposit - TDS to deposit" tone={f.left_now < 0 ? 'border-danger-200' : ''} />
-        <Tile label="Left after collecting" value={money(f.left_after_collection)} hint="Left now + everything to collect" />
+        <Tile label="Left after collecting" value={money(f.left_after_collection)} hint="Left now + to collect + TDS to claim back + TDS not deducted yet" />
       </div>
 
       <GroupBalance funds={f} />

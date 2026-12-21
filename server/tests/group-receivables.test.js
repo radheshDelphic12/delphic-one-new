@@ -132,8 +132,48 @@ describe('vendor money in the group balance', () => {
     const d = (await get('/receivables')).body.data;
     expect(d.funds.balance.vendors).toMatchObject({ bills: 3, unpaid_bills: 2, billed: 141600, gst: 21600, tds: 4000, paid: 26800, to_pay: 110800 });
     expect(d.funds.balance.tds_to_deposit).toBe(4000); // the TDS withheld from these vendors is owed to the government
-    expect(d.funds.balance.net_position).toBe(232000 - 110800 - 4000);
+    // the 21600 GST the vendors charged is input credit: it comes off the GST still to deposit (72000 -> 50400), so the group is left with it
+    expect(d.funds.gst_to_deposit).toBe(72000 - 21600);
+    expect(d.funds.balance.net_position).toBe(232000 + 21600 - 110800 - 4000);
     expect(d.funds.vendor_to_pay).toBe(110800);
+  });
+});
+
+describe('the receivable figures follow the book keeping formulas', () => {
+  // base 100000 + 18% GST - 10% TDS = 108000 payable
+  async function tdsInvoice(number, paid) {
+    const total = 108000;
+    const row = await prisma.clientInvoice.create({
+      data: {
+        org_id: alpha.id, client_account_id: client.id, period_month: 10, period_year: 2026, amount: 100000, currency: 'INR', status: paid ? 'paid' : 'sent', invoice_number: number, invoice_date: new Date('2026-10-20'), created_by: superUser.id,
+        line_items: { project: { name: 'Ginnar Project', client_name: 'Ginnar Tech' }, details: { subtotal: 100000, charges: [GST18(100000), { label: 'TDS 10%', mode: 'percent', value: 10, effect: 'subtract', amount: -10000 }], total_amount: total } },
+      },
+    });
+    if (paid) await prisma.paymentRecord.create({ data: { org_id: alpha.id, kind: 'client_invoice', reference_id: row.id, direction: 'in', paid_on: new Date('2026-10-25'), amount: total, currency: 'INR', inr_amount: total } });
+  }
+
+  test('GST still to pay = collected - GST on vendor invoices - challans; TDS to deposit = vendor + salary TDS - challans; left after collecting adds the TDS', async () => {
+    await put('/receivable-setting', { org_group_id: group.id, enabled: true, since_month: '2026-09' });
+    await tdsInvoice('INV-TDS-OPEN', false); // TDS not deducted yet: 10000
+    await tdsInvoice('INV-TDS-PAID', true); // TDS deducted by the client, to claim back: 10000
+    const vendor = await prisma.account.create({ data: { org_id: alpha.id, type: 'vendor', name: 'Acme Staffing', stage: 'active', owner_id: superUser.id, origin_owner_id: superUser.id } });
+    await prisma.vendorPurchase.create({ data: { org_id: alpha.id, vendor_account_id: vendor.id, bill_number: 'B-1', bill_date: new Date('2026-10-05'), period_month: 10, period_year: 2026, amount: 10000, gst_amount: 1800, tds_amount: 1000, currency: 'INR', created_by: superUser.id } });
+
+    const f = (await get('/receivables')).body.data.funds;
+    expect(f.to_collect_all_inr).toBe(108000); // the unpaid invoice, without its TDS
+    expect(f.tds_to_receive).toBe(10000);
+    expect(f.balance.tds.yet_to_deduct).toBe(10000);
+    expect(f.gst_to_deposit).toBe(36000 - 1800); // collected 2 x 18000, less the GST on the vendor bill
+    expect(f.tds_to_deposit).toBe(1000);
+    expect(f.left_now).toBe(-(36000 - 1800) - 1000); // nothing in hand
+    expect(f.left_after_collection).toBe(f.left_now + 108000 + 10000 + 10000);
+
+    // the GST payable screen shows the same balance, with the vendor GST as its own column
+    const gst = (await get('/gst', { from: '2026-10', to: '2026-10', basis: 'billing' })).body.data;
+    expect(gst.totals).toMatchObject({ collected: 36000, vendor_gst: 1800, paid: 0, credits: 0, payable_in_range: 34200, balance: 34200 });
+    expect(gst.periods[0]).toMatchObject({ collected: 36000, vendor_gst: 1800, payable: 34200 });
+    const summary = (await get('/summary', { from: '2026-10', to: '2026-10', basis: 'billing' })).body.data;
+    expect(summary.lines.find((l) => l.key === 'gst')).toMatchObject({ amount: 36000, deposited: 1800, balance: 34200 });
   });
 });
 

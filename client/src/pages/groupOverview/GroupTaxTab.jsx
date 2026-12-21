@@ -605,9 +605,9 @@ function GstView({ params, companies, onChanged }) {
       <Tiles>
         <KpiTile label="GST collected" value={money(t.collected)} icon={Percent} theme="purple" hint="on the invoices of these months" />
         <KpiTile label="GST paid to the government" value={money(t.paid)} icon={Banknote} theme="green" hint="challans recorded" />
-        <KpiTile label="Credits set off" value={money(t.credits)} icon={FileText} theme="blue" hint="input tax credit etc." />
-        <KpiTile label="GST still to pay" value={money(t.balance)} icon={Wallet} theme="orange" hint="all months up to the last one shown" />
-        <KpiTile label="GST on vendor invoices" value={money(t.vendor_gst)} icon={Percent} theme="blue" hint="charged by vendors in these months (input credit)" />
+        <KpiTile label="GST on vendor invoices" value={money(t.vendor_gst)} icon={Percent} theme="blue" hint="charged by vendors in these months (input credit, taken off)" />
+        <KpiTile label="Other credits" value={money(t.credits)} icon={FileText} theme="blue" hint="recorded separately, not from a vendor invoice" />
+        <KpiTile label="GST still to pay" value={money(t.balance)} icon={Wallet} theme="orange" hint="collected - vendor GST - challans paid, all months up to the last one shown" />
       </Tiles>
       {salesLeft.length > 0 && <p className="rounded-xl bg-amber-50 px-3 py-2 text-xs text-amber-800" data-testid="gst-sales-left">{salesLeft.length} of {sales.length} sales invoices ({money(salesLeft.reduce((s, r) => s + r.gst, 0))} GST) are not in any challan. Open a month to see them highlighted.</p>}
       <div className="flex items-center justify-between">
@@ -618,16 +618,16 @@ function GstView({ params, companies, onChanged }) {
       </div>
       <div className="overflow-x-auto rounded-xl border border-tertiary-100 bg-white shadow-card">
         <table className="min-w-full text-sm">
-          <thead className="bg-canvas-muted"><tr><th className={th}>Period</th><th className={thr}>GST collected</th><th className={thr}>Paid</th><th className={thr}>Credits</th><th className={thr}>Payable</th><th className={thr}>Balance carried</th><th className={th}><span className="sr-only">Actions</span></th></tr></thead>
+          <thead className="bg-canvas-muted"><tr><th className={th}>Period</th><th className={thr}>GST collected</th><th className={thr}>Vendor GST</th><th className={thr}>Paid</th><th className={thr}>Credits</th><th className={thr}>Payable</th><th className={thr}>Balance carried</th><th className={th}><span className="sr-only">Actions</span></th></tr></thead>
           <tbody>
             {data.periods.map((p) => (
               <GstPeriodRows key={p.key} p={p} open={open === p.key} onToggle={() => setOpen(open === p.key ? null : p.key)} onPay={() => openPay(p)} onRemove={(x) => actions.remove({ id: x.id, kind_label: x.kind === 'credit' ? 'GST credit' : 'GST', challan_number: x.challan_number })} onFile={(x) => actions.file({ id: x.id, file_name: `challan-${x.challan_number || x.id}` })} />
             ))}
-            {!data.periods.length && <tr><td colSpan={7} className="px-3 py-8 text-center text-sm text-tertiary-500">No GST in these months.</td></tr>}
+            {!data.periods.length && <tr><td colSpan={8} className="px-3 py-8 text-center text-sm text-tertiary-500">No GST in these months.</td></tr>}
           </tbody>
         </table>
       </div>
-      <SectionHeading title="GST on vendor invoices" hint="GST the vendors charged the group in these months. Tick these on a GST challan to set them off; record a separate credit only for what is not ticked on a challan." />
+      <SectionHeading title="GST on vendor invoices" hint="GST the vendors charged the group in these months. All of it is taken off GST still to pay (collected - vendor GST - challans paid). Tick it on a GST challan to show which challan it belongs to; record a separate credit only for credit that is not on a vendor invoice." />
       <ChallanFilter rows={data.vendor_gst.rows} amountOf={(r) => r.gst} value={challanFilter} onChange={setChallanFilter} label="GST challan status of vendor invoices" />
       <div className="overflow-x-auto rounded-xl border border-tertiary-100 bg-white shadow-card">
         <table className="min-w-full text-sm">
@@ -650,6 +650,7 @@ function GstPeriodRows({ p, open, onToggle, onPay, onRemove, onFile }) {
       <tr className="cursor-pointer border-t border-tertiary-100 hover:bg-primary-50/40" onClick={onToggle} data-testid="gst-row">
         <td className={`${td} font-medium text-tertiary-900`}>{p.label}</td>
         <td className={tdr}>{money(p.collected)}</td>
+        <td className={tdr}>{p.vendor_gst ? `-${money(p.vendor_gst)}` : money(0)}</td>
         <td className={tdr}>{money(p.paid)}</td>
         <td className={tdr}>{money(p.credits)}</td>
         <td className={`${tdr} font-medium`}>{money(p.payable)}</td>
@@ -658,7 +659,7 @@ function GstPeriodRows({ p, open, onToggle, onPay, onRemove, onFile }) {
       </tr>
       {open && (
         <tr className="bg-canvas-muted/60" data-testid="gst-detail">
-          <td colSpan={7} className="px-4 py-3">
+          <td colSpan={8} className="px-4 py-3">
             <p className="text-xs font-semibold text-tertiary-600">Invoices ({p.invoices.length})</p>
             <ul className="mb-2 mt-1 space-y-0.5 text-xs">{p.invoices.map((i) => <li key={i.key} className={`flex items-center justify-between gap-3 rounded px-1.5 py-0.5 ${isLeft(i) ? 'bg-amber-100/70' : ''}`}><span>{i.number || '—'} · {i.client} · {i.company} · {i.invoice_date} · base {money(i.base)}</span><span className="flex items-center gap-2 whitespace-nowrap"><ChallanMark challan={i.challan} /><b className="tabular-nums">{money(i.gst)}</b></span></li>)}</ul>
             {p.payments.length > 0 && <p className="text-xs font-semibold text-tertiary-600">Challans and credits</p>}

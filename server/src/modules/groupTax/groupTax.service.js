@@ -648,7 +648,7 @@ async function gst(groupIds, { orgId, from, to, by = 'month', basis = 'invoice' 
   const marks = await challanMarks(groupIds);
   const bucketOf = (year, month) => (by === 'quarter' ? quarterOf(year, month) : { key: `${year}-${String(month).padStart(2, '0')}`, label: `${MONTH_NAMES[month - 1]} ${year}`, order: year * 100 + month });
   const buckets = new Map();
-  const ensure = (b) => { if (!buckets.has(b.key)) buckets.set(b.key, { key: b.key, label: b.label, order: b.order, collected: 0, paid: 0, credits: 0, invoices: [], payments: [] }); return buckets.get(b.key); };
+  const ensure = (b) => { if (!buckets.has(b.key)) buckets.set(b.key, { key: b.key, label: b.label, order: b.order, collected: 0, vendor_gst: 0, paid: 0, credits: 0, invoices: [], payments: [] }); return buckets.get(b.key); };
   for (const r of rows) {
     const b = ensure(bucketOf(r.period_year, r.period_month));
     b.collected = round2(b.collected + r.gst);
@@ -658,24 +658,30 @@ async function gst(groupIds, { orgId, from, to, by = 'month', basis = 'invoice' 
     const b = ensure(bucketOf(p.period_year, p.period_month));
     const amount = num(p.amount);
     if (p.kind === 'gst_credit') b.credits = round2(b.credits + amount); else b.paid = round2(b.paid + amount);
-    // the vendor GST mapped on a payment challan was set off against it, so it counts as a credit of that period
+    // the vendor GST ticked on a payment challan is already taken off the payable below (every vendor invoice's GST is), so it is shown but not counted twice
     const setOff = p.kind === 'gst' ? mappedTotals(p.mappings).input : 0;
-    b.credits = round2(b.credits + setOff);
     b.payments.push({ input_credit: setOff, interest_amount: num(p.interest_amount), fee_amount: num(p.fee_amount), id: p.id,kind: p.kind === 'gst_credit' ? 'credit' : 'payment', amount, paid_on: ymd(p.paid_on), challan_number: p.challan_number, has_file: Boolean(p.file_path), note: p.note, covers_months: p.covers_months, period_month: p.period_month, period_year: p.period_year });
   }
   const vendorGst = await vendorGstIn(groupIds, { orgId, from, to, basis });
+  // GST still to pay = GST collected - GST on vendor invoices - GST challans paid. The vendor GST of every month up to the end of the range
+  // counts (the balance carries the earlier months, like the invoices do); a skipped bill or an untracked month is left out.
+  const vendorAll = await vendorGstIn(groupIds, { orgId, to, basis });
+  for (const r of vendorAll.rows.filter((x) => !x.skipped)) {
+    const b = ensure(bucketOf(r.year, r.month));
+    b.vendor_gst = round2(b.vendor_gst + r.gst);
+  }
   const { start } = monthRange(from, null);
   const list = [...buckets.values()].sort((a, b) => a.order - b.order);
   let running = 0;
   for (const b of list) {
-    b.payable = round2(b.collected - b.paid - b.credits);
+    b.payable = round2(b.collected - b.vendor_gst - b.paid - b.credits);
     running = round2(running + b.payable);
     b.balance = running; // carried forward: what is still owed up to and including this period
   }
   const inRange = start ? list.filter((b) => b.order >= (by === 'quarter' ? quarterOf(start.getUTCFullYear(), start.getUTCMonth() + 1).order : start.getUTCFullYear() * 100 + start.getUTCMonth() + 1)) : list;
-  const totals = inRange.reduce((t, b) => ({ collected: round2(t.collected + b.collected), paid: round2(t.paid + b.paid), credits: round2(t.credits + b.credits) }), { collected: 0, paid: 0, credits: 0 });
+  const totals = inRange.reduce((t, b) => ({ collected: round2(t.collected + b.collected), vendor_gst: round2(t.vendor_gst + b.vendor_gst), paid: round2(t.paid + b.paid), credits: round2(t.credits + b.credits) }), { collected: 0, vendor_gst: 0, paid: 0, credits: 0 });
   const shownVendorGst = { ...vendorGst, rows: vendorGst.rows.map((r) => ({ ...r, challan: marks.gst.get(`${r.source}:${r.id}`) || null })) };
-  return { tracking: tracking.gst, by, periods: inRange.slice().reverse(), vendor_gst: shownVendorGst, totals: { ...totals, vendor_gst: vendorGst.total, payable_in_range: round2(totals.collected - totals.paid - totals.credits), balance: list.length ? list[list.length - 1].balance : 0 } };
+  return { tracking: tracking.gst, by, periods: inRange.slice().reverse(), vendor_gst: shownVendorGst, totals: { ...totals, payable_in_range: round2(totals.collected - totals.vendor_gst - totals.paid - totals.credits), balance: list.length ? list[list.length - 1].balance : 0 } };
 }
 
 /** GST charged on vendor invoices of the months shown (INR): the GST the group pays to vendors, which it can usually claim back as input credit. */
@@ -697,7 +703,7 @@ async function vendorGstIn(groupIds, { orgId, from, to, basis = 'invoice' } = {}
     return taxOptions.tracked(tracking, m.year, m.month) && (!start || key(m.year, m.month) >= key(start.getUTCFullYear(), start.getUTCMonth() + 1)) && (!end || key(m.year, m.month) <= key(end.getUTCFullYear(), end.getUTCMonth() + 1));
   }).map((r) => ({
     id: r.id, source: r.is_purchase ? 'vendor_purchase' : 'vendor_invoice', company: orgName.get(r.org_id) || '', vendor: r.vendor_account?.name || '', project: r.is_purchase ? 'Purchase (no project)' : r.account?.project_name || r.account?.name || null, number: r.invoice_number,
-    invoice_date: ymd(r.invoice_date), period: `${MONTH_NAMES[r.period_month - 1]} ${r.period_year}`, base: num(r.amount), gst: num(r.gst_amount),
+    invoice_date: ymd(r.invoice_date), period: `${MONTH_NAMES[r.period_month - 1]} ${r.period_year}`, year: vendorMonth(r, basis).year, month: vendorMonth(r, basis).month, base: num(r.amount), gst: num(r.gst_amount),
     skipped: skips.has(`${r.is_purchase ? 'vendor_purchase' : 'vendor_invoice'}:${r.id}`),
   }));
   // a skipped bill stays in the list (marked) but is not counted in the total
@@ -812,7 +818,7 @@ async function summary(groupIds, q = {}) {
   const deposited = (kind) => round2(challanRows.filter((c) => c.kind === kind && inMonths(c.period_year, c.period_month) && taxOptions.tracked(tdsTracking, c.period_year, c.period_month)).reduce((s, c) => s + num(c.amount), 0));
   const line = (key, label, charged, done) => ({ key, label, amount: round2(charged), deposited: round2(done), balance: round2(charged - done) });
   const lines = [
-    line('gst', 'GST on invoices', gstData.totals.collected, gstData.totals.paid + gstData.totals.credits),
+    line('gst', 'GST on invoices', gstData.totals.collected, gstData.totals.vendor_gst + gstData.totals.paid + gstData.totals.credits),
     line('tds_salary', 'TDS on salaries', tds.employee_rows.filter((r) => !r.skipped).reduce((s, r) => s + r.tds, 0), deposited('tds_salary')),
     line('tds_vendor', 'TDS on vendor payments', tds.rows.filter((r) => r.currency === 'INR' && !r.skipped).reduce((s, r) => s + r.tds, 0), deposited('tds_vendor')),
   ];
@@ -965,7 +971,8 @@ async function receivables(groupIds, { orgId, currency, from, to, rates } = {}) 
   const [rows, tdsRec, gstView, tdsPay, position] = await Promise.all([
     loadInvoices(onIds, q),
     tdsReceivable(onIds, q),
-    gst(onIds, { orgId, to: to || undefined, basis: 'billing' }),
+    // the same GST figure as the GST & TDS tab: months counted by invoice date (tax falls due on the invoice date), not the billing month
+    gst(onIds, { orgId, to: to || undefined }),
     tdsPayable(onIds, { orgId }),
     cash.position(onIds, {}),
   ]);
@@ -977,7 +984,8 @@ async function receivables(groupIds, { orgId, currency, from, to, rates } = {}) 
   const tdsOutstanding = tdsRec.totals.find((t) => t.currency === 'INR')?.outstanding || 0;
   const inHand = Number(position.totals?.INR || 0);
   const gstToDeposit = Math.max(Number(gstView.totals?.balance || 0), 0);
-  const tdsToDeposit = round2(Math.max(tdsPay.inr?.to_deposit || 0, 0) + Math.max(tdsPay.employees?.to_deposit || 0, 0));
+  // TDS still to deposit = TDS withheld from vendors + TDS withheld from salaries - TDS challans paid (one figure: an excess deposit on one side is not lost)
+  const tdsToDeposit = round2(Math.max((tdsPay.inr?.to_deposit || 0) + (tdsPay.employees?.to_deposit || 0), 0));
   const freeNow = round2(inHand - gstToDeposit - tdsToDeposit);
   const wallets = await receivableWallets(onIds, inr);
 
@@ -1036,10 +1044,11 @@ async function receivables(groupIds, { orgId, currency, from, to, rates } = {}) 
   }).filter((w) => w.amount !== 0).sort((a, b) => (a.currency === 'INR' ? -1 : b.currency === 'INR' ? 1 : a.currency.localeCompare(b.currency)));
   const rateTable = Object.fromEntries([...new Set([...list.map((r) => r.currency), ...walletsByCurrency.map((w) => w.currency)])].map((cur) => [cur, rateOfCurrency(cur)]));
   const inHandAllInr = round2(walletsByCurrency.reduce((s, w) => s + w.amount_inr, 0));
-  const gstBalance = { collected: round2(Number(gstView.totals?.collected || 0)), deposited: round2(Number(gstView.totals?.paid || 0) + Number(gstView.totals?.credits || 0)), to_deposit: round2(gstToDeposit) };
+  const gstBalance = { collected: round2(Number(gstView.totals?.collected || 0)), deposited: round2(Number(gstView.totals?.paid || 0) + Number(gstView.totals?.credits || 0) + Number(gstView.totals?.vendor_gst || 0)), to_deposit: round2(gstToDeposit) };
   // What we still owe vendors (after the TDS we withhold) comes off the overall balance, like the GST and TDS still to deposit.
   const vendors = await vendorPayables(onIds, { orgId, from: since, to: to || undefined }, toInrAll);
   const netPosition = round2(freeNow + allInr + tdsBalance.to_claim - vendors.to_pay);
+  const leftAfterCollecting = round2(freeNow + allInr + tdsBalance.to_claim + tdsBalance.yet_to_deduct);
   const balance = {
     billed: billedInr, received: receivedInr, to_collect: allInr, tds: tdsBalance, gst: gstBalance,
     in_hand: round2(inHand), tds_to_deposit: tdsToDeposit, vendors, net_position: netPosition,
@@ -1067,9 +1076,10 @@ async function receivables(groupIds, { orgId, currency, from, to, rates } = {}) 
       gst_to_deposit: round2(gstToDeposit),
       tds_to_deposit: tdsToDeposit,
       left_now: freeNow,
-      left_after_collection: round2(freeNow + allInr),
+      // Left after collecting = left now + to collect from clients (without TDS) + TDS to claim back (already deducted) + TDS not deducted yet
+      left_after_collection: leftAfterCollecting,
       vendor_to_pay: vendors.to_pay,
-      left_after_vendors: round2(freeNow + allInr - vendors.to_pay),
+      left_after_vendors: round2(leftAfterCollecting - vendors.to_pay),
     },
   };
 }
