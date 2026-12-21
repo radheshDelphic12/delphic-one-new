@@ -87,6 +87,7 @@ const GulatiDealsPage = lazyPage(() => import('../pages/gulati/GulatiDealsPage.j
 const GulatiDealDetailPage = lazyPage(() => import('../pages/gulati/GulatiDealDetailPage.jsx'));
 const GulatiFinancePage = lazyPage(() => import('../pages/gulati/GulatiFinancePage.jsx'));
 const GulatiFinancialsPage = lazyPage(() => import('../pages/gulati/GulatiFinancialsPage.jsx'));
+const GulatiStocksPage = lazyPage(() => import('../pages/gulati/GulatiStocksPage.jsx'));
 const GulatiTasksPage = lazyPage(() => import('../pages/gulati/GulatiTasksPage.jsx'));
 const GulatiPeoplePage = lazyPage(() => import('../pages/gulati/GulatiPeoplePage.jsx'));
 const GulatiMyWorkPage = lazyPage(() => import('../pages/gulati/GulatiMyWorkPage.jsx'));
@@ -513,6 +514,7 @@ export default function App() {
         <Route path="gulati/deals/:id" element={<RequireGulati><GulatiDealDetailPage /></RequireGulati>} />
         <Route path="gulati/finance" element={<RequireGulati><GulatiFinancePage /></RequireGulati>} />
         <Route path="gulati/financials" element={<RequireGulati><GulatiFinancialsPage /></RequireGulati>} />
+        <Route path="gulati/stocks" element={<RequireGulati><GulatiStocksPage /></RequireGulati>} />
         <Route path="gulati/tasks" element={<RequireGulati><GulatiTasksPage /></RequireGulati>} />
         <Route path="gulati/people" element={<RequireGulati><GulatiPeoplePage /></RequireGulati>} />
         <Route path="gulati/my-work" element={<RequireGulati><GulatiMyWorkPage /></RequireGulati>} />

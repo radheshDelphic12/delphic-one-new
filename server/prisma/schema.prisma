@@ -2374,6 +2374,7 @@ model Org {
   zx_service_types           ZxServiceType[]
   zx_properties              ZxProperty[]
   zx_property_units          ZxPropertyUnit[]
+  zx_property_vendors        ZxPropertyVendor[]
   zx_property_loans          ZxPropertyLoan[]
   zx_property_valuations     ZxPropertyValuation[]
   zx_property_events         ZxPropertyEvent[]
@@ -2402,6 +2403,8 @@ model Org {
   gx_payments                GxPayment[]
   gx_ledger_entries          GxLedgerEntry[]
   gx_tasks                   GxTask[]
+  gx_stock_trades            GxStockTrade[]
+  gx_stock_prices            GxStockPrice[]
   gx_period_closes           GxPeriodClose[]
   gx_asset_values            GxAssetValue[]
   ax_settings                AxSetting[]
@@ -4884,7 +4887,15 @@ model ZxProperty {
   updated_at         DateTime              @default(now()) @updatedAt
   latitude           Decimal?              @db.Decimal(9, 6) // Group Dashboard > Map
   longitude          Decimal?              @db.Decimal(9, 6)
+  // Builder projects Zephyr lists for sale / purchase / rent. 'own' + 'own_inventory' = Zephyr's own property (the default, as before).
+  builder_party_id   String?               @db.Uuid
+  listing_type       String                @default("own") // own | sale | purchase | rent
+  deal_mode          String                @default("own_inventory") // own_inventory | commission
+  commission_pct     Decimal?              @db.Decimal(6, 2)
+  rera_number        String?
+  possession_date    DateTime?             @db.Date
   deleted_at         DateTime?
+  vendors            ZxPropertyVendor[]
   units              ZxPropertyUnit[]
   loans              ZxPropertyLoan[]
   valuations         ZxPropertyValuation[]
@@ -4892,6 +4903,7 @@ model ZxProperty {
 
   @@unique([org_id, code])
   @@index([org_id, status])
+  @@index([org_id, builder_party_id])
   @@map("zx_properties")
 }
 
@@ -4911,6 +4923,8 @@ model ZxPropertyUnit {
   allocated_cost Decimal?   @db.Decimal(16, 2)
   valuation      Decimal?   @db.Decimal(16, 2)
   valuation_date DateTime?  @db.Date
+  list_price     Decimal?   @db.Decimal(16, 2) // asking price of a unit offered for sale
+  list_rent      Decimal?   @db.Decimal(16, 2) // asking monthly rent of a unit offered for rent
   notes          String?
   created_at     DateTime   @default(now())
   updated_at     DateTime   @default(now()) @updatedAt
@@ -4919,6 +4933,25 @@ model ZxPropertyUnit {
 
   @@index([org_id, property_id])
   @@map("zx_property_units")
+}
+
+// A vendor involved in a property / builder project (contractor, legal, broker, finishing ...), with what they do there.
+model ZxPropertyVendor {
+  id              String     @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  org_id          String     @db.Uuid
+  org             Org        @relation(fields: [org_id], references: [id], onDelete: Cascade)
+  property_id     String     @db.Uuid
+  property        ZxProperty @relation(fields: [property_id], references: [id], onDelete: Cascade)
+  vendor_party_id String     @db.Uuid
+  role            String?
+  notes           String?
+  created_by      String?    @db.Uuid
+  created_at      DateTime   @default(now())
+  deleted_at      DateTime?
+
+  @@index([org_id, property_id])
+  @@index([org_id, vendor_party_id])
+  @@map("zx_property_vendors")
 }
 
 model ZxPropertyLoan {
@@ -5609,6 +5642,48 @@ model GxTask {
   @@index([org_id, status])
   @@index([org_id, due_date])
   @@map("gx_tasks")
+}
+
+// Stock trading (shares): one row per buy / sell. Holdings, average cost, realized and unrealized profit are always
+// calculated from these rows (stock.calc.js), never stored, so an edit or a delete can never leave them out of step.
+model GxStockTrade {
+  id         String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  org_id     String    @db.Uuid
+  org        Org       @relation(fields: [org_id], references: [id], onDelete: Cascade)
+  trade_date DateTime  @db.Date
+  side       String // buy | sell
+  symbol     String // upper case, e.g. RELIANCE
+  name       String?
+  exchange   String    @default("NSE")
+  quantity   Decimal   @db.Decimal(18, 4)
+  price      Decimal   @db.Decimal(16, 4)
+  charges    Decimal   @default(0) @db.Decimal(16, 2) // brokerage + STT + other taxes and fees of this trade
+  broker     String?
+  reference  String?
+  notes      String?
+  created_by String?   @db.Uuid
+  created_at DateTime  @default(now())
+  updated_at DateTime  @default(now()) @updatedAt
+  deleted_at DateTime?
+
+  @@index([org_id, symbol, trade_date])
+  @@index([org_id, trade_date])
+  @@map("gx_stock_trades")
+}
+
+// The latest market price of a share, typed in by the team (no market feed). Drives market value and unrealized profit.
+model GxStockPrice {
+  id         String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  org_id     String   @db.Uuid
+  org        Org      @relation(fields: [org_id], references: [id], onDelete: Cascade)
+  symbol     String
+  price      Decimal  @db.Decimal(16, 4)
+  as_of      DateTime @db.Date
+  updated_by String?  @db.Uuid
+  updated_at DateTime @default(now()) @updatedAt
+
+  @@unique([org_id, symbol])
+  @@map("gx_stock_prices")
 }
 
 // A month's lock. snapshot = totals at close time; stale is set when money dated in the closed month changes later.

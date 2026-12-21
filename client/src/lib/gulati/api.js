@@ -96,6 +96,13 @@ export const gulatiApi = {
   updateEntry: (id, body) => patch(`/ledger/${id}`, body),
   deleteEntry: (id, reason) => del(`/ledger/${id}`, reason ? { reason } : {}),
 
+  stockSummary: (params) => get('/stocks/summary', params),
+  stockHoldings: () => get('/stocks/holdings'),
+  stockTrades: (params) => get('/stocks/trades', params),
+  createStockTrade: (body) => post('/stocks/trades', body),
+  updateStockTrade: (id, body) => patch(`/stocks/trades/${id}`, body),
+  deleteStockTrade: (id) => del(`/stocks/trades/${id}`),
+  setStockPrice: (symbol, body) => apiClient.put(`/gulati/stocks/prices/${encodeURIComponent(symbol)}`, body).then(unwrap),
   tasks: (params) => get('/tasks', params),
   createTask: (body) => post('/tasks', body),
   updateTask: (id, body) => patch(`/tasks/${id}`, body),

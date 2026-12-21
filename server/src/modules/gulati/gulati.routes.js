@@ -19,6 +19,7 @@ const people = require('./people.service');
 const usersSvc = require('./users.service');
 const account = require('./account.service');
 const finance = require('./finance.service');
+const stocks = require('./stock.service');
 
 const router = express.Router();
 router.use(authenticate, requireOrgMembership, requireModule('gulati'), gxAccess);
@@ -55,9 +56,13 @@ const ERRORS = {
   future_month: [422, 'A month can only be closed once it has started'],
   already_closed: [409, 'That month is already closed'],
   bad_dates: [422, 'The end date must be on or after the start date'],
+  unknown_symbol: [422, 'Add a trade in that share first'],
+  oversold: [422, 'You cannot sell more shares than are held'],
+  oversold_if_removed: [409, 'Removing this trade would leave a later sell without shares'],
 };
 function failFor(res, result) {
   if (result.error === 'invalid') return fail(res, 422, result.message || 'Invalid request');
+  if ((result.error === 'oversold' || result.error === 'oversold_if_removed') && result.message) return fail(res, ERRORS[result.error][0], result.message);
   const mapped = ERRORS[result.error];
   return mapped ? fail(res, mapped[0], mapped[1]) : fail(res, 500, 'Unexpected error');
 }
@@ -179,6 +184,15 @@ router.get('/ledger', can('ledger'), A(async (req, res) => { const r = await led
 router.post('/ledger', can('ledger'), A(async (req, res) => { const r = await ledger.create(orgId(req), actor(req), ctxOf(req), ledger.createEntrySchema.parse(req.body)); return r.error ? failFor(res, r) : created(res, { id: r.id }); }));
 router.patch('/ledger/:id', can('ledger'), A(async (req, res) => idOk(res, await ledger.update(orgId(req), actor(req), ctxOf(req), req.params.id, ledger.updateEntrySchema.parse(req.body)))));
 router.delete('/ledger/:id', can('ledger'), A(async (req, res) => idOk(res, await ledger.remove(orgId(req), actor(req), ctxOf(req), req.params.id), { ok: true })));
+
+// --- stock (share) trading: admin and finance ---
+router.get('/stocks/summary', can('stocks'), A(async (req, res) => ok(res, await stocks.summary(orgId(req), stocks.rangeSchema.parse(req.query)))));
+router.get('/stocks/holdings', can('stocks'), A(async (req, res) => ok(res, await stocks.holdings(orgId(req)))));
+router.get('/stocks/trades', can('stocks'), A(async (req, res) => ok(res, await stocks.list(orgId(req), stocks.listQuerySchema.parse(req.query)))));
+router.post('/stocks/trades', can('stocks'), A(async (req, res) => send('trade', 201)(res, await stocks.create(orgId(req), actor(req), stocks.createTradeSchema.parse(req.body)))));
+router.patch('/stocks/trades/:id', can('stocks'), A(async (req, res) => send('trade')(res, await stocks.update(orgId(req), actor(req), req.params.id, stocks.updateTradeSchema.parse(req.body)))));
+router.delete('/stocks/trades/:id', can('stocks'), A(async (req, res) => { const r = await stocks.remove(orgId(req), actor(req), req.params.id); return r.error ? failFor(res, r) : ok(res, { id: req.params.id }); }));
+router.put('/stocks/prices/:symbol', can('stocks'), A(async (req, res) => send('price')(res, await stocks.setPrice(orgId(req), actor(req), req.params.symbol, stocks.priceSchema.parse(req.body)))));
 
 // --- tasks ---
 router.get('/tasks', can('tasks'), A(async (req, res) => ok(res, await tasks.list(orgId(req), tasks.listQuerySchema.parse(req.query), scopeOf(req)))));

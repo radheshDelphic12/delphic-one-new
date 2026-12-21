@@ -6,13 +6,13 @@ const { fail } = require('../../utils/response');
 // UserRole enum is never touched.
 const ALL = [
   'dashboard', 'leads', 'parties', 'deals', 'dealsEdit', 'ledger', 'payments', 'overview', 'valuation', 'financials', 'closeMonth',
-  'people', 'tasks', 'tasksAll', 'myWork', 'settings', 'users', 'audit', 'delete', 'override',
+  'people', 'tasks', 'tasksAll', 'myWork', 'settings', 'users', 'audit', 'delete', 'override', 'stocks',
 ];
 const CAPS = {
   admin: ALL,
   manager: ['dashboard', 'leads', 'parties', 'deals', 'dealsEdit', 'ledger', 'payments', 'overview', 'people', 'tasks', 'tasksAll', 'myWork'],
   // Finance: deal money, payments, P&L and month locking; no leads, people or settings.
-  finance: ['dashboard', 'parties', 'deals', 'ledger', 'payments', 'overview', 'financials', 'closeMonth', 'tasks', 'myWork'],
+  finance: ['dashboard', 'parties', 'deals', 'ledger', 'payments', 'overview', 'financials', 'closeMonth', 'tasks', 'myWork', 'stocks'],
   staff: ['myWork', 'tasks'],
   contractor: ['myWork', 'tasks'],
 };
