@@ -162,6 +162,7 @@ const ORG_SCOPED_ON_CREATE = new Set([
   'ZxProperty',
   'ZxPropertyUnit',
   'ZxPropertyLoan',
+  'ZxPropertyVendor',
   'ZxPropertyValuation',
   'ZxPropertyEvent',
   'ZxTenant',

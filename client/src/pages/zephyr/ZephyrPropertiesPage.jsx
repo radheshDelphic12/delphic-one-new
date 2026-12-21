@@ -4,7 +4,8 @@ import { Plus } from 'lucide-react';
 import { useAlerts } from '../../lib/alerts/alertContext.jsx';
 import { zephyrApi, zephyrError } from '../../lib/zephyr/api.js';
 import { useZephyr, zxCan } from '../../lib/zephyr/useZephyr.js';
-import { PROPERTY_STATUSES, PROPERTY_STATUS_META, PROPERTY_TYPES, PROPERTY_TYPE_LABEL } from '../../lib/zephyr/propertyMeta.js';
+import { PROPERTY_STATUSES, PROPERTY_STATUS_META, PROPERTY_TYPES, PROPERTY_TYPE_LABEL, LISTING_TYPES, DEAL_MODES } from '../../lib/zephyr/propertyMeta.js';
+import ZephyrBuilders from './ZephyrBuilders.jsx';
 import { rupees } from '../../lib/zephyr/projectMeta.js';
 import { compact } from '../../lib/format.js';
 import FilterBar from '../../components/zephyr/FilterBar.jsx';
@@ -19,6 +20,7 @@ import { Section, inputCls, labelCls, toBody, useDebounced, dayOf, Empty } from 
 const EMPTY = {
   name: '', property_type: 'other', address: '', city: '', state: '', location: '', area_value: '', area_unit: 'sqft', current_use: '', status: 'active', notes: '',
   purchase_date: '', purchase_cost: '', brokerage: '', documentation_cost: '', registration_cost: '', construction_cost: '', renovation_cost: '', other_cost: '',
+  listing_type: 'own', deal_mode: 'own_inventory', builder_party_id: '', commission_pct: '', rera_number: '', possession_date: '',
 };
 const COST_KEYS = ['purchase_cost', 'brokerage', 'documentation_cost', 'registration_cost', 'construction_cost', 'renovation_cost', 'other_cost'];
 
@@ -28,16 +30,26 @@ export function PropertyForm({ initial, canFinance, saving, onSubmit, onCancel }
     ...EMPTY,
     ...Object.fromEntries(Object.keys(EMPTY).map((k) => [k, initial?.[k] ?? EMPTY[k]])),
     purchase_date: dayOf(initial?.purchase_date),
+    possession_date: dayOf(initial?.possession_date),
   }));
+  const [builders, setBuilders] = useState([]);
+  useEffect(() => {
+    zephyrApi.parties({ tab: 'builder', status: 'active', limit: 200 }).then((r) => setBuilders(r.data), () => setBuilders([]));
+  }, []);
+  const listed = v.listing_type !== 'own';
+  const commission = listed && v.deal_mode === 'commission';
   const set = (key) => (e) => setV((cur) => ({ ...cur, [key]: e.target.value }));
   const invested = COST_KEYS.reduce((a, k) => a + (Number(v[k]) || 0), 0);
   return (
     <form
       onSubmit={(e) => {
         e.preventDefault();
-        const body = toBody(v, { numbers: ['area_value', ...COST_KEYS] });
-        if (!canFinance) for (const k of [...COST_KEYS, 'purchase_date']) delete body[k];
+        const body = toBody(v, { numbers: ['area_value', 'commission_pct', ...COST_KEYS] });
+        if (!canFinance || commission) for (const k of [...COST_KEYS, 'purchase_date']) delete body[k];
         else for (const k of COST_KEYS) body[k] = body[k] ?? 0;
+        if (!listed) Object.assign(body, { builder_party_id: null, deal_mode: 'own_inventory', commission_pct: null, rera_number: null, possession_date: null });
+        else if (!commission) body.commission_pct = null;
+        if (listed && !body.builder_party_id) body.builder_party_id = null;
         body.area_unit = v.area_unit || 'sqft';
         onSubmit(body);
       }}
@@ -56,7 +68,16 @@ export function PropertyForm({ initial, canFinance, saving, onSubmit, onCancel }
         <label className={labelCls}>Area unit<select className={inputCls} value={v.area_unit} onChange={set('area_unit')}>{['sqft', 'sqm', 'acre', 'bigha', 'gaj'].map((u) => <option key={u} value={u}>{u}</option>)}</select></label>
       </Section>
 
-      {canFinance && (
+      <Section title="Listing" hint="Zephyr's own property, or a project of a builder that Zephyr lists for sale, purchase or rent.">
+        <label className={labelCls}>This is<select className={inputCls} value={v.listing_type} onChange={set('listing_type')}>{LISTING_TYPES.map((t) => <option key={t.value} value={t.value}>{t.label}</option>)}</select></label>
+        {listed && <label className={labelCls}>Builder<select className={inputCls} value={v.builder_party_id ?? ''} onChange={set('builder_party_id')}><option value="">Not set</option>{builders.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}</select></label>}
+        {listed && <label className={labelCls}>How Zephyr earns<select className={inputCls} value={v.deal_mode} onChange={set('deal_mode')}>{DEAL_MODES.map((t) => <option key={t.value} value={t.value}>{t.label}</option>)}</select></label>}
+        {commission && <label className={labelCls}>Commission (%)<input type="number" min="0" max="100" step="0.01" className={inputCls} value={v.commission_pct ?? ''} onChange={set('commission_pct')} required /></label>}
+        {listed && <label className={labelCls}>RERA number<input className={inputCls} value={v.rera_number ?? ''} onChange={set('rera_number')} maxLength={100} /></label>}
+        {listed && <label className={labelCls}>Possession date<input type="date" className={inputCls} value={v.possession_date ?? ''} onChange={set('possession_date')} /></label>}
+      </Section>
+
+      {canFinance && !commission && (
         <Section title="Acquisition and investment" hint="Total invested is the sum of every cost below. Costs can be updated as the property is developed.">
           <label className={labelCls}>Purchase / investment date<input type="date" className={inputCls} value={v.purchase_date} onChange={set('purchase_date')} /></label>
           <label className={labelCls}>Purchase cost (₹)<input type="number" min="0" className={inputCls} value={v.purchase_cost ?? ''} onChange={set('purchase_cost')} /></label>
@@ -92,6 +113,7 @@ export default function ZephyrPropertiesPage() {
   const { pushError, pushSuccess } = useAlerts();
   const navigate = useNavigate();
   const [tab, setTab] = useState('portfolio');
+  const [rev, setRev] = useState(0); // bumps when the Builders tab changes the data the portfolio figures read
   const [filters, setFilters] = useState({ property_type: '', status: '', city: '', current_use: '', tenant: '', min_valuation: '', max_valuation: '' });
   const [q, setQ] = useState('');
   const dq = useDebounced(q.trim());
@@ -108,7 +130,7 @@ export default function ZephyrPropertiesPage() {
     const id = ++reqId.current;
     setFetching(true);
     const f = JSON.parse(dFilters);
-    const params = { ...Object.fromEntries(Object.entries(f).filter(([, v]) => v !== '')), ...(dq ? { q: dq } : {}) };
+    const params = { ...Object.fromEntries(Object.entries(f).filter(([, v]) => v !== '')), deal_mode: 'own_inventory', ...(dq ? { q: dq } : {}) };
     try {
       const [list, sum] = await Promise.all([zephyrApi.properties(params), zephyrApi.propertySummary()]);
       if (id === reqId.current) {
@@ -124,7 +146,7 @@ export default function ZephyrPropertiesPage() {
 
   useEffect(() => {
     load();
-  }, [load]);
+  }, [load, rev]);
 
   const canTrade = zxCan(me, 'trading');
   useEffect(() => {
@@ -166,7 +188,7 @@ export default function ZephyrPropertiesPage() {
       : []),
   ];
   const filtered = Object.values(filters).some(Boolean) || Boolean(dq);
-  const tabs = [{ key: 'portfolio', label: 'Portfolio' }, { key: 'purchase-timeline', label: 'Purchase timeline' }, ...(canTrade ? [{ key: 'sales', label: 'Sales (property trading)' }] : [])];
+  const tabs = [{ key: 'portfolio', label: 'Portfolio' }, { key: 'builders', label: 'Builders' }, { key: 'purchase-timeline', label: 'Purchase timeline' }, ...(canTrade ? [{ key: 'sales', label: 'Sales (property trading)' }] : [])];
 
   return (
     <div className="mt-4 space-y-4">
@@ -207,6 +229,8 @@ export default function ZephyrPropertiesPage() {
           <DataTable columns={columns} rows={rows} loading={fetching && rows.length === 0} emptyLabel={filtered ? 'No properties match these filters' : 'No properties yet. Add the first one.'} onRowClick={(r) => navigate(`/zephyr/properties/${r.id}`)} maxHeight="62vh" />
         </>
       )}
+
+      {tab === 'builders' && <ZephyrBuilders me={me} canEdit={canEdit} canFinance={canFinance} onChanged={() => setRev((n) => n + 1)} />}
 
       {tab === 'purchase-timeline' && <ZephyrPurchaseTimeline canFinance={canFinance} />}
 

@@ -22,14 +22,16 @@ const TABS = [
   { key: 'all', label: 'All', icon: Users },
   { key: 'client', label: 'Clients', icon: Building2 },
   { key: 'vendor', label: 'Vendors', icon: Truck },
+  { key: 'builder', label: 'Builders', icon: Building2 },
 ];
 const KIND_OPTIONS = [
   { value: 'client', label: 'Client' },
   { value: 'vendor', label: 'Vendor / subcontractor' },
   { value: 'both', label: 'Client and vendor' },
+  { value: 'builder', label: 'Builder / developer' },
 ];
-const KIND_LABEL = { client: 'Client', vendor: 'Vendor', both: 'Client + Vendor' };
-const KIND_TONE = { client: 'blue', vendor: 'amber', both: 'purple' };
+const KIND_LABEL = { client: 'Client', vendor: 'Vendor', both: 'Client + Vendor', builder: 'Builder' };
+const KIND_TONE = { client: 'blue', vendor: 'amber', both: 'purple', builder: 'green' };
 const EMPTY = {
   kind: 'client', name: '', company_name: '', contact_name: '', phone: '', email: '', gstin: '', pan: '', address: '', city: '', state: '', country: '',
   payment_terms: '', status: 'active', vendor_category: '', materials_services: '', notes: '',
@@ -44,8 +46,8 @@ function PartyForm({ initial, kind, services, onSubmit, onCancel, saving }) {
   const [v, setV] = useState({ ...EMPTY, ...(kind ? { kind } : {}), ...Object.fromEntries(Object.keys(EMPTY).map((k) => [k, initial?.[k] ?? (k === 'kind' && kind ? kind : EMPTY[k])])) });
   const [interested, setInterested] = useState(initial?.interested_services || []);
   const toggleService = (key) => setInterested((cur) => (cur.includes(key) ? cur.filter((x) => x !== key) : [...cur, key]));
-  const isClient = v.kind !== 'vendor';
-  const isVendor = v.kind !== 'client';
+  const isClient = v.kind === 'client' || v.kind === 'both';
+  const isVendor = v.kind === 'vendor' || v.kind === 'both';
   const set = (key) => (e) => setV((cur) => ({ ...cur, [key]: e.target.value }));
   return (
     <form
@@ -280,7 +282,7 @@ export default function ZephyrPartiesPage() {
     { key: 'kind', header: 'Type', render: (r) => <Pill tone={KIND_TONE[r.kind]}>{KIND_LABEL[r.kind]}</Pill> },
     { key: 'contact', header: 'Contact', render: (r) => <span className="text-tertiary-600">{[r.contact_name, r.phone].filter(Boolean).join(' · ') || '—'}</span> },
     { key: 'city', header: 'City', render: (r) => [r.city, r.state].filter(Boolean).join(', ') || '—' },
-    { key: 'focus', header: 'Services / category', render: (r) => (r.kind !== 'vendor' && r.interested_services?.length ? r.interested_services.map(serviceLabel).join(', ') : r.vendor_category || '—') },
+    { key: 'focus', header: 'Services / category', render: (r) => ((r.kind === 'client' || r.kind === 'both') && r.interested_services?.length ? r.interested_services.map(serviceLabel).join(', ') : r.vendor_category || '—') },
     { key: 'gstin', header: 'GSTIN', render: (r) => <span className="font-mono text-xs">{r.gstin || '—'}</span> },
     { key: 'terms', header: 'Payment terms', render: (r) => r.payment_terms || '—' },
     {
@@ -318,8 +320,8 @@ export default function ZephyrPartiesPage() {
           searchPlaceholder="Search name, GSTIN, city…"
           fields={[
             { key: 'status', label: 'Status', type: 'select', any: 'All statuses', options: [{ value: 'active', label: 'Active' }, { value: 'inactive', label: 'Inactive' }, { value: 'hold', label: 'Hold' }] },
-            { key: 'service', label: 'Interested service', type: 'select', any: 'Any service', hidden: tab === 'vendor', options: activeServices.map((x) => ({ value: x.key, label: x.label })) },
-            { key: 'category', label: 'Vendor category', type: 'select', any: 'Any category', hidden: tab === 'client' || !(data.summary?.vendor_categories || []).length, options: (data.summary?.vendor_categories || []).map((c) => ({ value: c, label: c })) },
+            { key: 'service', label: 'Interested service', type: 'select', any: 'Any service', hidden: tab === 'vendor' || tab === 'builder', options: activeServices.map((x) => ({ value: x.key, label: x.label })) },
+            { key: 'category', label: 'Vendor category', type: 'select', any: 'Any category', hidden: tab === 'client' || tab === 'builder' || !(data.summary?.vendor_categories || []).length, options: (data.summary?.vendor_categories || []).map((c) => ({ value: c, label: c })) },
           ]}
           values={{ status, service, category }}
           defaults={{ status: 'all', service: '', category: '' }}
@@ -328,6 +330,7 @@ export default function ZephyrPartiesPage() {
         >
           <button type="button" className="btn-secondary inline-flex items-center gap-1.5" onClick={() => setImportOpen(true)}><FileUp className="h-4 w-4" />Import</button>
           <button type="button" className="btn-secondary inline-flex items-center gap-1.5" onClick={() => setDrawer({ mode: 'create', kind: 'vendor' })}><Plus className="h-4 w-4" />Add vendor</button>
+          <button type="button" className="btn-secondary inline-flex items-center gap-1.5" onClick={() => setDrawer({ mode: 'create', kind: 'builder' })}><Plus className="h-4 w-4" />Add builder</button>
           <button type="button" className="btn-primary inline-flex items-center gap-1.5" onClick={() => setDrawer({ mode: 'create', kind: 'client' })}><Plus className="h-4 w-4" />Add client</button>
         </FilterBar>
       </div>
@@ -346,7 +349,7 @@ export default function ZephyrPartiesPage() {
         onClose={() => setDrawer(null)}
         size="xl"
         tone={drawer?.mode === 'create' ? 'create' : drawer?.mode === 'edit' ? 'edit' : 'default'}
-        title={drawer?.mode === 'create' ? (drawer.kind === 'vendor' ? 'Add vendor' : 'Add client') : drawer?.mode === 'edit' ? `Edit ${party?.name}` : party?.name || ''}
+        title={drawer?.mode === 'create' ? (drawer.kind === 'vendor' ? 'Add vendor' : drawer.kind === 'builder' ? 'Add builder' : 'Add client') : drawer?.mode === 'edit' ? `Edit ${party?.name}` : party?.name || ''}
       >
         {drawer && drawer.mode !== 'view' && (
           <PartyForm
@@ -374,9 +377,9 @@ export default function ZephyrPartiesPage() {
               <Detail label="Phone">{party.phone}</Detail>
               <Detail label="Email"><EmailLink email={party.email} fallback="—" /></Detail>
               <Detail label="City">{[party.city, party.state, party.country].filter(Boolean).join(', ')}</Detail>
-              {party.kind !== 'vendor' && <Detail label="Interested services">{party.interested_services?.length ? party.interested_services.map(serviceLabel).join(', ') : null}</Detail>}
-              {party.kind !== 'client' && <Detail label="Vendor category">{party.vendor_category}</Detail>}
-              {party.kind !== 'client' && <div className="sm:col-span-2"><Detail label="Materials / services provided">{party.materials_services}</Detail></div>}
+              {(party.kind === 'client' || party.kind === 'both') && <Detail label="Interested services">{party.interested_services?.length ? party.interested_services.map(serviceLabel).join(', ') : null}</Detail>}
+              {(party.kind === 'vendor' || party.kind === 'both') && <Detail label="Vendor category">{party.vendor_category}</Detail>}
+              {(party.kind === 'vendor' || party.kind === 'both') && <div className="sm:col-span-2"><Detail label="Materials / services provided">{party.materials_services}</Detail></div>}
               <Detail label="GSTIN"><span className="font-mono">{party.gstin}</span></Detail>
               <Detail label="PAN"><span className="font-mono">{party.pan}</span></Detail>
               <div className="sm:col-span-2"><Detail label="Address">{party.address}</Detail></div>

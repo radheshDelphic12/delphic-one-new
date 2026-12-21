@@ -103,3 +103,18 @@ export const shiftMonth = (m, delta) => {
   const [y, mo] = m.split('-').map(Number);
   return new Date(Date.UTC(y, mo - 1 + delta, 1)).toISOString().slice(0, 7);
 };
+
+// Builder projects Zephyr lists (Properties > Builders). 'own' = Zephyr's own property, the default.
+export const LISTING_TYPES = [
+  { value: 'own', label: 'Zephyr own property' },
+  { value: 'sale', label: 'For sale' },
+  { value: 'purchase', label: 'For purchase' },
+  { value: 'rent', label: 'For rent' },
+];
+export const LISTING_LABEL = Object.fromEntries(LISTING_TYPES.map((t) => [t.value, t.label]));
+export const LISTING_TONE = { sale: 'green', purchase: 'blue', rent: 'purple', own: 'gray' };
+export const DEAL_MODES = [
+  { value: 'commission', label: 'Commission (Zephyr lists it for the builder)' },
+  { value: 'own_inventory', label: 'Own inventory (Zephyr buys and sells it)' },
+];
+export const DEAL_MODE_LABEL = { commission: 'Commission', own_inventory: 'Own inventory' };

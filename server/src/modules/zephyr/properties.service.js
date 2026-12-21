@@ -8,6 +8,9 @@ const calc = require('./property.calc');
 const PROPERTY_TYPES = ['plot', 'house', 'building', 'shops', 'office', 'commercial_complex', 'other'];
 const PROPERTY_STATUSES = ['active', 'under_construction', 'under_renovation', 'held', 'sold', 'inactive'];
 const UNIT_STATUSES = ['available', 'rented', 'sold', 'held', 'under_construction', 'under_renovation', 'vacant'];
+// Builder projects Zephyr lists (not owns): what is on offer, and whether Zephyr earns a commission or trades it as its own stock.
+const LISTING_TYPES = ['own', 'sale', 'purchase', 'rent'];
+const DEAL_MODES = ['own_inventory', 'commission'];
 const FINANCING_TYPES = ['bank_loan', 'private_loan', 'other'];
 const EMI_FREQUENCIES = ['monthly', 'quarterly', 'yearly'];
 const EVENT_KINDS = ['purchase', 'construction', 'renovation', 'valuation', 'rent', 'sale', 'loan', 'status', 'note'];
@@ -39,12 +42,20 @@ const propertyFields = {
   construction_cost: money,
   renovation_cost: money,
   other_cost: money,
+  builder_party_id: z.preprocess((v) => (v === '' ? null : v), z.string().uuid().nullable().optional()),
+  listing_type: z.enum(LISTING_TYPES),
+  deal_mode: z.enum(DEAL_MODES),
+  commission_pct: z.preprocess((v) => (v === '' ? null : v), z.coerce.number().min(0).max(100).nullable().optional()),
+  rera_number: text(100),
+  possession_date: dateOnly.optional(),
 };
 const createPropertySchema = z.object({
   ...propertyFields,
   property_type: propertyFields.property_type.default('other'),
   status: propertyFields.status.default('active'),
   area_unit: propertyFields.area_unit.default('sqft'),
+  listing_type: propertyFields.listing_type.default('own'),
+  deal_mode: propertyFields.deal_mode.default('own_inventory'),
   ...Object.fromEntries(FINANCE_FIELDS.map((f) => [f, propertyFields[f].optional()])),
 });
 const updatePropertySchema = z.object(propertyFields).partial();
@@ -54,6 +65,10 @@ const listQuerySchema = z.object({
   city: z.string().trim().max(100).optional(),
   current_use: z.string().trim().max(100).optional(),
   tenant: z.string().trim().max(100).optional(),
+  listing_type: z.enum(LISTING_TYPES).optional(),
+  deal_mode: z.enum(DEAL_MODES).optional(),
+  builder_party_id: z.string().uuid().optional(),
+  builders_only: z.enum(['yes']).optional(),
   min_valuation: z.coerce.number().min(0).optional(),
   max_valuation: z.coerce.number().min(0).optional(),
   q: z.string().trim().max(100).optional(),
@@ -67,8 +82,11 @@ const unitFields = {
   status: z.enum(UNIT_STATUSES),
   ownership: z.enum(['zephyr', 'third_party']),
   allocated_cost: moneyOrNull,
+  list_price: moneyOrNull,
+  list_rent: moneyOrNull,
   notes: text(2000),
 };
+const vendorLinkSchema = z.object({ vendor_party_id: z.string().uuid(), role: text(120), notes: text(500) });
 const unitCreateSchema = z.object({ ...unitFields, status: unitFields.status.default('available'), ownership: unitFields.ownership.default('zephyr') });
 const unitUpdateSchema = z.object(unitFields).partial();
 const loanFields = {
@@ -123,6 +141,7 @@ function propertyOut(p, ctx, extra = {}) {
   const base = {
     id: p.id, code: p.code, name: p.name, property_type: p.property_type, address: p.address, city: p.city, state: p.state, location: p.location,
     area_value: num(p.area_value), area_unit: p.area_unit, current_use: p.current_use, status: p.status, notes: p.notes, purchase_date: p.purchase_date, created_at: p.created_at, updated_at: p.updated_at,
+    builder_party_id: p.builder_party_id, listing_type: p.listing_type, deal_mode: p.deal_mode, commission_pct: num(p.commission_pct), rera_number: p.rera_number, possession_date: p.possession_date,
     ...extra,
   };
   if (!ctx.canFinance) return base;
@@ -165,12 +184,17 @@ async function list(orgId, ctx, query) {
     deleted_at: null,
     ...(query.property_type ? { property_type: query.property_type } : {}),
     ...(query.status ? { status: query.status } : {}),
+    ...(query.listing_type ? { listing_type: query.listing_type } : {}),
+    ...(query.deal_mode ? { deal_mode: query.deal_mode } : {}),
+    ...(query.builder_party_id ? { builder_party_id: query.builder_party_id } : {}),
+    ...(query.builders_only ? { listing_type: { not: 'own' } } : {}),
     ...(query.city ? { city: { contains: query.city, mode: 'insensitive' } } : {}),
     ...(query.current_use ? { current_use: { contains: query.current_use, mode: 'insensitive' } } : {}),
     ...(and.length ? { AND: and } : {}),
   };
   const rows = await prisma.zxProperty.findMany({ where, orderBy: [{ created_at: 'desc' }], take: 300 });
   const counts = await unitCounts(orgId, rows.map((r) => r.id));
+  const builders = await partyNames(orgId, rows.map((r) => r.builder_party_id));
   const loans = ctx.canFinance && rows.length ? await prisma.zxPropertyLoan.findMany({ where: { org_id: orgId, property_id: { in: rows.map((r) => r.id) }, deleted_at: null } }) : [];
   // loans entered under Group Dashboard > Debt Management against a property count on that property too
   const linked = ctx.canFinance && rows.length ? await groupLoansFor(orgId, rows.map((r) => r.id)) : new Map();
@@ -178,10 +202,19 @@ async function list(orgId, ctx, query) {
     const mine = loans.filter((l) => l.property_id === r.id);
     const gd = linked.get(r.id) || [];
     return propertyOut(r, ctx, {
+      builder: builders.get(r.builder_party_id) || null,
       units: counts.get(r.id) || { total: 0 },
       ...(ctx.canFinance ? { outstanding_loan: calc.round2(mine.reduce((a, l) => a + (l.status === 'closed' ? 0 : num(l.outstanding_amount)), 0) + gd.reduce((a, l) => a + l.summary.outstanding, 0)), monthly_emi: calc.round2(mine.reduce((a, l) => a + calc.monthlyFinancing(l), 0) + gd.reduce((a, l) => a + (l.monthly_emi || 0), 0)) } : {}),
     });
   });
+}
+
+// id -> { id, name } for the parties a list of rows points at.
+async function partyNames(orgId, ids) {
+  const wanted = [...new Set(ids.filter(Boolean))];
+  if (wanted.length === 0) return new Map();
+  const rows = await prisma.zxParty.findMany({ where: { org_id: orgId, id: { in: wanted } }, select: { id: true, name: true, company_name: true } });
+  return new Map(rows.map((r) => [r.id, r]));
 }
 
 // Debt Management loans that are against these properties, keyed by property id (the same rows the Debt Management tab shows).
@@ -194,9 +227,10 @@ async function groupLoanTotals(groupId, orgId) {
   return require('../superDashboard/groupDebt.service').companyTotals([groupId], orgId);
 }
 
+// The portfolio figures are Zephyr's own property; builder projects it only lists for a commission are counted under Builders.
 async function summary(orgId, ctx) {
-  const props = await prisma.zxProperty.findMany({ where: { org_id: orgId, deleted_at: null } });
-  const units = await prisma.zxPropertyUnit.groupBy({ by: ['status'], where: { org_id: orgId, deleted_at: null }, _count: { _all: true } });
+  const props = await prisma.zxProperty.findMany({ where: { org_id: orgId, deleted_at: null, deal_mode: 'own_inventory' } });
+  const units = await prisma.zxPropertyUnit.groupBy({ by: ['status'], where: { org_id: orgId, deleted_at: null, property: { deal_mode: 'own_inventory', deleted_at: null } }, _count: { _all: true } });
   const byStatus = Object.fromEntries(UNIT_STATUSES.map((s) => [s, 0]));
   for (const u of units) byStatus[u.status] = u._count._all;
   const out = { properties: props.length, units: Object.values(byStatus).reduce((a, b) => a + b, 0), units_by_status: byStatus, occupied: byStatus.rented, vacant: byStatus.vacant + byStatus.available };
@@ -244,7 +278,7 @@ async function get(orgId, ctx, id) {
   const p = await prisma.zxProperty.findFirst({ where: { id, org_id: orgId, deleted_at: null } });
   if (!p) return { error: 'not_found' };
   const month = todayStr().slice(0, 7);
-  const [units, loans, valuations, events, cash, acquisitions, linkedMap] = await Promise.all([
+  const [units, loans, valuations, events, cash, acquisitions, linkedMap, vendorLinks, builderMap] = await Promise.all([
     prisma.zxPropertyUnit.findMany({
       where: { property_id: id, org_id: orgId, deleted_at: null },
       orderBy: [{ building: 'asc' }, { floor: 'asc' }, { name: 'asc' }],
@@ -256,11 +290,14 @@ async function get(orgId, ctx, id) {
     ctx.canFinance ? cashFlowFor(orgId, id, `${month}-01`, todayStr()) : null,
     ctx.canFinance ? prisma.zxLedgerEntry.findMany({ where: { org_id: orgId, property_id: id, source_type: 'property_acquisition', deleted_at: null }, orderBy: [{ entry_date: 'desc' }, { created_at: 'desc' }] }) : [],
     ctx.canFinance ? groupLoansFor(orgId, [id]) : new Map(),
+    prisma.zxPropertyVendor.findMany({ where: { property_id: id, org_id: orgId, deleted_at: null }, orderBy: { created_at: 'asc' } }),
+    partyNames(orgId, [p.builder_party_id]),
   ]);
+  const vendorMap = await partyNames(orgId, vendorLinks.map((v) => v.vendor_party_id));
   const unitOut = units.map((u) => {
     const lease = u.leases[0] || null;
     return {
-      id: u.id, name: u.name, building: u.building, floor: u.floor, unit_type: u.unit_type, area_value: num(u.area_value), status: u.status, ownership: u.ownership, notes: u.notes,
+      id: u.id, name: u.name, building: u.building, floor: u.floor, unit_type: u.unit_type, area_value: num(u.area_value), status: u.status, ownership: u.ownership, notes: u.notes, list_price: num(u.list_price), list_rent: num(u.list_rent),
       ...(ctx.canFinance ? { allocated_cost: num(u.allocated_cost), valuation: num(u.valuation), valuation_date: u.valuation_date } : {}),
       tenant: lease ? { id: lease.tenant.id, name: lease.tenant.name, company_name: lease.tenant.company_name, lease_id: lease.id, monthly_rent: num(lease.monthly_rent) } : null,
     };
@@ -274,6 +311,8 @@ async function get(orgId, ctx, id) {
   }));
   const loanOut = [...ownLoans, ...debtLoans];
   const extra = {
+    builder: builderMap.get(p.builder_party_id) || null,
+    vendors: vendorLinks.map((v) => ({ id: v.id, vendor_party_id: v.vendor_party_id, vendor: vendorMap.get(v.vendor_party_id) || null, role: v.role, notes: v.notes })),
     units: unitOut,
     events: events.map((e) => ({ ...e, amount: num(e.amount) })),
     // the plan for buying it (Purchase timeline): steps with planned and done dates
@@ -297,12 +336,31 @@ function forbiddenFields(input, ctx) {
   return !ctx.canFinance && FINANCE_FIELDS.some((f) => input[f] !== undefined);
 }
 
+// A builder must be a Builder (or any non-vendor-only) party of this company; a commission deal needs its percentage and something on offer.
+async function checkListing(orgId, input, current = {}) {
+  const builderId = input.builder_party_id === undefined ? current.builder_party_id : input.builder_party_id;
+  if (builderId && input.builder_party_id !== undefined) {
+    const party = await prisma.zxParty.findFirst({ where: { id: builderId, org_id: orgId, deleted_at: null }, select: { kind: true } });
+    if (!party || party.kind !== 'builder') return 'builder_invalid';
+  }
+  const mode = input.deal_mode ?? current.deal_mode ?? 'own_inventory';
+  const listing = input.listing_type ?? current.listing_type ?? 'own';
+  const pct = input.commission_pct === undefined ? num(current.commission_pct) : input.commission_pct;
+  if (mode === 'commission') {
+    if (listing === 'own') return 'listing_required';
+    if (!(pct > 0)) return 'commission_required';
+  }
+  return null;
+}
+
 async function create(orgId, actorId, ctx, input) {
   if (forbiddenFields(input, ctx)) return { error: 'finance_only' };
-  const { purchase_date, ...rest } = input;
+  const bad = await checkListing(orgId, input);
+  if (bad) return { error: bad };
+  const { purchase_date, possession_date, ...rest } = input;
   const property = await prisma.$transaction(async (tx) => {
     const code = await nextCode(tx, orgId);
-    const created = await tx.zxProperty.create({ data: { org_id: orgId, created_by: actorId, code, ...rest, purchase_date: toDate(purchase_date) } });
+    const created = await tx.zxProperty.create({ data: { org_id: orgId, created_by: actorId, code, ...rest, purchase_date: toDate(purchase_date), possession_date: toDate(possession_date) } });
     if (purchase_date || calc.COST_FIELDS.some((f) => Number(rest[f]) > 0)) {
       await addEvent(tx, orgId, actorId, { property_id: created.id, kind: 'purchase', event_date: purchase_date || todayStr(), title: 'Property recorded', amount: calc.totalInvestment(created) || null });
     }
@@ -316,8 +374,10 @@ async function update(orgId, actorId, ctx, id, input) {
   const before = await prisma.zxProperty.findFirst({ where: { id, org_id: orgId, deleted_at: null } });
   if (!before) return { error: 'not_found' };
   if (forbiddenFields(input, ctx)) return { error: 'finance_only' };
-  const { purchase_date, ...rest } = input;
-  await prisma.zxProperty.update({ where: { id }, data: { ...rest, ...(purchase_date !== undefined ? { purchase_date: toDate(purchase_date) } : {}) } });
+  const bad = await checkListing(orgId, input, before);
+  if (bad) return { error: bad };
+  const { purchase_date, possession_date, ...rest } = input;
+  await prisma.zxProperty.update({ where: { id }, data: { ...rest, ...(purchase_date !== undefined ? { purchase_date: toDate(purchase_date) } : {}), ...(possession_date !== undefined ? { possession_date: toDate(possession_date) } : {}) } });
   const after = await prisma.zxProperty.findUnique({ where: { id } });
   if (input.status && input.status !== before.status) {
     await addEvent(prisma, orgId, actorId, { property_id: id, kind: 'status', title: `Status: ${before.status} -> ${after.status}` });
@@ -381,6 +441,63 @@ async function removeUnit(orgId, actorId, ctx, propertyId, unitId) {
   await prisma.zxPropertyUnit.update({ where: { id: unitId }, data: { deleted_at: new Date() } });
   await writeAudit(null, { orgId, actorId, entity: 'property_unit', entityId: unitId, action: 'delete', before: { name: before.name } });
   return get(orgId, ctx, propertyId);
+}
+
+// ---- vendors involved in a property / builder project ----
+async function addVendor(orgId, actorId, ctx, propertyId, input) {
+  if (!(await liveProperty(orgId, propertyId))) return { error: 'not_found' };
+  const party = await prisma.zxParty.findFirst({ where: { id: input.vendor_party_id, org_id: orgId, deleted_at: null }, select: { kind: true, name: true } });
+  if (!party || !['vendor', 'both'].includes(party.kind)) return { error: 'vendor_invalid' };
+  const dup = await prisma.zxPropertyVendor.findFirst({ where: { org_id: orgId, property_id: propertyId, vendor_party_id: input.vendor_party_id, deleted_at: null, role: input.role ?? null }, select: { id: true } });
+  if (dup) return { error: 'duplicate_vendor' };
+  const row = await prisma.zxPropertyVendor.create({ data: { org_id: orgId, created_by: actorId, property_id: propertyId, vendor_party_id: input.vendor_party_id, role: input.role || null, notes: input.notes || null } });
+  await addEvent(prisma, orgId, actorId, { property_id: propertyId, kind: 'note', title: `Vendor added: ${party.name}${input.role ? ` (${input.role})` : ''}` });
+  await writeAudit(null, { orgId, actorId, entity: 'property_vendor', entityId: row.id, action: 'create', after: { vendor_party_id: row.vendor_party_id, role: row.role } });
+  return get(orgId, ctx, propertyId);
+}
+
+async function removeVendor(orgId, actorId, ctx, propertyId, linkId) {
+  const before = await prisma.zxPropertyVendor.findFirst({ where: { id: linkId, property_id: propertyId, org_id: orgId, deleted_at: null } });
+  if (!before) return { error: 'not_found' };
+  await prisma.zxPropertyVendor.update({ where: { id: linkId }, data: { deleted_at: new Date() } });
+  await writeAudit(null, { orgId, actorId, entity: 'property_vendor', entityId: linkId, action: 'delete', before: { vendor_party_id: before.vendor_party_id, role: before.role } });
+  return get(orgId, ctx, propertyId);
+}
+
+// Builders tab: one row per builder with their projects, units and what Zephyr has closed / earned on them.
+async function builderSummary(orgId, ctx) {
+  const [builders, props] = await Promise.all([
+    prisma.zxParty.findMany({ where: { org_id: orgId, deleted_at: null, kind: 'builder' }, orderBy: { name: 'asc' }, select: { id: true, name: true, company_name: true, city: true, phone: true, status: true } }),
+    prisma.zxProperty.findMany({ where: { org_id: orgId, deleted_at: null, listing_type: { not: 'own' } }, select: { id: true, builder_party_id: true, listing_type: true, deal_mode: true } }),
+  ]);
+  const ids = props.map((p) => p.id);
+  const [units, sales] = await Promise.all([
+    ids.length ? prisma.zxPropertyUnit.groupBy({ by: ['property_id', 'status'], where: { org_id: orgId, deleted_at: null, property_id: { in: ids } }, _count: { _all: true } }) : [],
+    ids.length ? prisma.zxPropertySale.findMany({ where: { org_id: orgId, deleted_at: null, property_id: { in: ids } }, select: { property_id: true, sale_value: true, realized_profit: true } }) : [],
+  ]);
+  const rows = builders.map((b) => {
+    const mine = props.filter((p) => p.builder_party_id === b.id);
+    const mineIds = new Set(mine.map((p) => p.id));
+    const u = { total: 0, available: 0, sold: 0, rented: 0, held: 0 };
+    for (const r of units.filter((x) => mineIds.has(x.property_id))) {
+      u.total += r._count._all;
+      if (u[r.status] !== undefined) u[r.status] += r._count._all;
+    }
+    const deals = sales.filter((s) => mineIds.has(s.property_id));
+    return {
+      ...b,
+      projects: mine.length,
+      for_sale: mine.filter((p) => p.listing_type === 'sale').length,
+      for_purchase: mine.filter((p) => p.listing_type === 'purchase').length,
+      for_rent: mine.filter((p) => p.listing_type === 'rent').length,
+      units: u,
+      deals: deals.length,
+      deal_value: calc.round2(deals.reduce((a, s) => a + num(s.sale_value), 0)),
+      ...(ctx.canFinance ? { earned: calc.round2(deals.reduce((a, s) => a + num(s.realized_profit), 0)) } : {}),
+    };
+  });
+  const unassigned = props.filter((p) => !p.builder_party_id).length;
+  return { builders: rows, unassigned_projects: unassigned };
 }
 
 // Units Zephyr owns that nobody is renting right now, for the lease form.
@@ -541,7 +658,8 @@ async function addNote(orgId, actorId, ctx, propertyId, input) {
 }
 
 module.exports = {
-  PROPERTY_TYPES, PROPERTY_STATUSES, UNIT_STATUSES, FINANCE_FIELDS, EVENT_KINDS,
+  PROPERTY_TYPES, PROPERTY_STATUSES, UNIT_STATUSES, FINANCE_FIELDS, EVENT_KINDS, LISTING_TYPES, DEAL_MODES,
+  vendorLinkSchema, addVendor, removeVendor, builderSummary,
   createPropertySchema, updatePropertySchema, listQuerySchema, unitCreateSchema, unitUpdateSchema, loanCreateSchema, loanUpdateSchema, valuationSchema, acquisitionSchema, eventSchema,
   addEvent, cashFlowFor, propertyOut, liveProperty,
   list, summary, rentableUnits, get, create, update, remove, addUnit, updateUnit, removeUnit, addLoan, updateLoan, removeLoan, addValuation, addAcquisitionCost, removeAcquisitionCost, updateValuation, removeValuation, addNote, updateEvent, removeEvent,

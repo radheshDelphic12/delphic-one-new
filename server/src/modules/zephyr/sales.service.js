@@ -59,6 +59,12 @@ async function create(orgId, actorId, propertyId, input) {
     if (buyer.kind === 'vendor') return { error: 'buyer_is_vendor' };
   }
   if (property.purchase_date && input.sale_date < dayOf(property.purchase_date)) return { error: 'sold_before_purchase' };
+  // A builder project listed on commission: Zephyr does not own the unit, so there is no cost to recover - the sale is a deal and
+  // Zephyr books only its commission (deal value x commission %). Everything else (own stock) is the trading flow below.
+  const commissionMode = property.deal_mode === 'commission';
+  const commissionAmount = commissionMode ? calc.commission(input.sale_value, num(property.commission_pct)) : null;
+  if (commissionMode && !(commissionAmount > 0)) return { error: 'commission_required' };
+  const rentDeal = commissionMode && property.listing_type === 'rent';
   const invested = calc.totalInvestment(property);
   const units = await prisma.zxPropertyUnit.findMany({ where: { property_id: propertyId, org_id: orgId, deleted_at: null } });
   const previous = await prisma.zxPropertySale.findMany({ where: { property_id: propertyId, org_id: orgId, deleted_at: null } });
@@ -68,39 +74,42 @@ async function create(orgId, actorId, propertyId, input) {
   if (input.unit_id) {
     unit = units.find((u) => u.id === input.unit_id);
     if (!unit) return { error: 'not_found' };
-    if (unit.status === 'sold') return { error: 'already_sold' };
-    if (unit.ownership !== 'zephyr') return { error: 'unit_not_owned' };
+    if (unit.status === 'sold' || (commissionMode && unit.status === 'rented')) return { error: 'already_sold' };
+    if (!commissionMode && unit.ownership !== 'zephyr') return { error: 'unit_not_owned' };
     if ((await prisma.zxLease.count({ where: { unit_id: unit.id, org_id: orgId, deleted_at: null, status: 'active' } })) > 0) return { error: 'has_active_lease' };
-    basis = calc.unitCostBasis(unit, units, invested);
+    basis = commissionMode ? 0 : calc.unitCostBasis(unit, units, invested);
   } else {
     if (property.status === 'sold') return { error: 'already_sold' };
     if ((await prisma.zxLease.count({ where: { property_id: propertyId, org_id: orgId, deleted_at: null, status: 'active' } })) > 0) return { error: 'has_active_lease' };
-    basis = calc.round2(Math.max(invested - recovered, 0));
+    basis = commissionMode ? 0 : calc.round2(Math.max(invested - recovered, 0));
   }
-  const profit = calc.tradingProfit(input.sale_value, basis, input.selling_costs);
+  const profit = commissionMode ? calc.round2(commissionAmount - input.selling_costs) : calc.tradingProfit(input.sale_value, basis, input.selling_costs);
   const holding = property.purchase_date ? daysBetween(property.purchase_date, input.sale_date) : null;
   const sale = await prisma.$transaction(async (tx) => {
     const s = await tx.zxPropertySale.create({
       data: { org_id: orgId, created_by: actorId, property_id: propertyId, unit_id: input.unit_id || null, buyer_party_id: input.buyer_party_id || null, sale_value: input.sale_value, sale_date: toDate(input.sale_date), selling_costs: input.selling_costs, cost_basis: basis, realized_profit: profit, holding_days: holding, notes: input.notes || null },
     });
+    const closed = rentDeal ? 'rented' : 'sold';
     if (unit) {
-      await tx.zxPropertyUnit.update({ where: { id: unit.id }, data: { status: 'sold' } });
-      const left = await tx.zxPropertyUnit.count({ where: { property_id: propertyId, org_id: orgId, deleted_at: null, status: { not: 'sold' }, NOT: { id: unit.id } } });
-      if (left === 0) await tx.zxProperty.update({ where: { id: propertyId }, data: { status: 'sold' } });
+      await tx.zxPropertyUnit.update({ where: { id: unit.id }, data: { status: closed } });
+      const left = await tx.zxPropertyUnit.count({ where: { property_id: propertyId, org_id: orgId, deleted_at: null, status: { notIn: ['sold', 'rented'] }, NOT: { id: unit.id } } });
+      if (left === 0 && !rentDeal) await tx.zxProperty.update({ where: { id: propertyId }, data: { status: 'sold' } });
     } else {
-      await tx.zxPropertyUnit.updateMany({ where: { property_id: propertyId, org_id: orgId, deleted_at: null, status: { not: 'sold' } }, data: { status: 'sold' } });
-      await tx.zxProperty.update({ where: { id: propertyId }, data: { status: 'sold' } });
+      await tx.zxPropertyUnit.updateMany({ where: { property_id: propertyId, org_id: orgId, deleted_at: null, status: { notIn: ['sold', 'rented'] } }, data: { status: closed } });
+      if (!rentDeal) await tx.zxProperty.update({ where: { id: propertyId }, data: { status: 'sold' } });
     }
     return s;
   });
   // Realized figures reach the P&L only here: sale value in, cost of the property sold and selling costs out.
-  const common = { entry_date: input.sale_date, service_type: 'property_trading', property_id: propertyId, unit_id: input.unit_id || null, source_type: 'property_sale', source_id: sale.id };
+  const common = { entry_date: input.sale_date, service_type: commissionMode ? 'real_estate_consulting' : 'property_trading', property_id: propertyId, unit_id: input.unit_id || null, source_type: 'property_sale', source_id: sale.id };
   const what = unit ? `${property.name} / ${unit.name}` : property.name;
-  const revenue = await posting.post(orgId, actorId, { ...common, type: 'revenue', category: 'Property sale', amount: input.sale_value, party_id: input.buyer_party_id, description: `Sale of ${what}` });
+  const revenue = commissionMode
+    ? await posting.post(orgId, actorId, { ...common, type: 'revenue', category: 'Commission income', amount: commissionAmount, party_id: property.builder_party_id || null, description: `Commission on ${rentDeal ? 'rent of' : 'sale of'} ${what} (${num(property.commission_pct)}% of ${input.sale_value})` })
+    : await posting.post(orgId, actorId, { ...common, type: 'revenue', category: 'Property sale', amount: input.sale_value, party_id: input.buyer_party_id, description: `Sale of ${what}` });
   const cost = basis > 0 ? await posting.post(orgId, actorId, { ...common, type: 'expense', category: 'Cost of property sold', amount: basis, description: `Cost of ${what}` }) : null;
   if (input.selling_costs > 0) await posting.post(orgId, actorId, { ...common, type: 'expense', category: 'Selling costs', amount: input.selling_costs, description: `Selling costs for ${what}` });
   await prisma.zxPropertySale.update({ where: { id: sale.id }, data: { revenue_entry_id: revenue.id, cost_entry_id: cost?.id || null } });
-  await addEvent(prisma, orgId, actorId, { property_id: propertyId, unit_id: input.unit_id || null, kind: 'sale', event_date: input.sale_date, title: `${unit ? unit.name : 'Property'} sold`, amount: input.sale_value, notes: input.notes, source_type: 'property_sale', source_id: sale.id });
+  await addEvent(prisma, orgId, actorId, { property_id: propertyId, unit_id: input.unit_id || null, kind: 'sale', event_date: input.sale_date, title: commissionMode ? `${unit ? unit.name : 'Project'} ${rentDeal ? 'rented' : 'sold'} (deal closed)` : `${unit ? unit.name : 'Property'} sold`, amount: input.sale_value, notes: input.notes, source_type: 'property_sale', source_id: sale.id });
   await writeAudit(null, { orgId, actorId, entity: 'property_sale', entityId: sale.id, action: 'create', after: { property_id: propertyId, unit_id: input.unit_id || null, sale_value: input.sale_value, cost_basis: basis, realized_profit: profit } });
   return { sale: saleOut(sale, { realized_profit: profit, cost_basis: basis }) };
 }
@@ -110,11 +119,13 @@ async function remove(orgId, actorId, propertyId, saleId, reason) {
   const sale = await prisma.zxPropertySale.findFirst({ where: { id: saleId, property_id: propertyId, org_id: orgId, deleted_at: null } });
   if (!sale) return { error: 'not_found' };
   if (!(await posting.periodsOpen(orgId, [dayOf(sale.sale_date)]))) return { error: 'period_closed' };
+  const owner = await prisma.zxProperty.findFirst({ where: { id: propertyId, org_id: orgId }, select: { deal_mode: true } });
+  const commission = owner?.deal_mode === 'commission';
   await prisma.$transaction(async (tx) => {
     await tx.zxPropertySale.update({ where: { id: saleId }, data: { deleted_at: new Date() } });
     if (sale.unit_id) await tx.zxPropertyUnit.update({ where: { id: sale.unit_id }, data: { status: 'available' } });
-    else await tx.zxPropertyUnit.updateMany({ where: { property_id: propertyId, org_id: orgId, deleted_at: null, status: 'sold' }, data: { status: 'available' } });
-    await tx.zxProperty.update({ where: { id: propertyId }, data: { status: 'held' } });
+    else await tx.zxPropertyUnit.updateMany({ where: { property_id: propertyId, org_id: orgId, deleted_at: null, status: { in: commission ? ['sold', 'rented'] : ['sold'] } }, data: { status: 'available' } });
+    await tx.zxProperty.update({ where: { id: propertyId }, data: { status: commission ? 'active' : 'held' } });
   });
   await posting.voidSource(orgId, actorId, 'property_sale', saleId);
   await addEvent(prisma, orgId, actorId, { property_id: propertyId, unit_id: sale.unit_id, kind: 'sale', title: 'Sale reversed', notes: reason });

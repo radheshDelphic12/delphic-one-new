@@ -632,6 +632,11 @@ router.delete(
 const properties = require('./properties.service');
 const PROPERTY_ERRORS = {
   not_found: [404, 'Record not found'],
+  builder_invalid: [422, 'Pick a party of type Builder'],
+  listing_required: [422, 'A commission deal needs a listing type (sale, purchase or rent)'],
+  commission_required: [422, 'Enter the commission % for a commission deal'],
+  vendor_invalid: [422, 'Pick a vendor from Client / Vendor'],
+  duplicate_vendor: [409, 'That vendor is already added with the same role'],
   finance_only: [403, 'Costs, valuation and financing are for admin and finance'],
   system_event: [409, 'This timeline entry was written by the system (rent, sale, status). Change it where it came from'],
   duplicate_unit: [409, 'A unit with that name already exists in this property / floor'],
@@ -657,6 +662,7 @@ const sendProperty = (res, result, status = 200) => (result.error ? failProperty
 
 router.get('/units/rentable', zxAuthorize('rent'), asyncHandler(async (req, res) => ok(res, await properties.rentableUnits(orgId(req)))));
 router.get('/properties/purchase-timeline', pView, asyncHandler(async (req, res) => ok(res, await require('./purchaseSteps.service').timeline(orgId(req), pCtx(req)))));
+router.get('/properties/builders', pView, asyncHandler(async (req, res) => ok(res, await properties.builderSummary(orgId(req), pCtx(req)))));
 router.get('/properties/summary', pView, asyncHandler(async (req, res) => ok(res, await properties.summary(orgId(req), pCtx(req)))));
 router.get('/properties', pView, asyncHandler(async (req, res) => ok(res, await properties.list(orgId(req), pCtx(req), properties.listQuerySchema.parse(req.query)))));
 router.post('/properties', pEdit, asyncHandler(async (req, res) => sendProperty(res, await properties.create(orgId(req), req.user.id, pCtx(req), properties.createPropertySchema.parse(req.body)), 201)));
@@ -673,6 +679,8 @@ router.delete(
 router.post('/properties/:id/units', pEdit, asyncHandler(async (req, res) => sendProperty(res, await properties.addUnit(orgId(req), req.user.id, pCtx(req), req.params.id, properties.unitCreateSchema.parse(req.body)), 201)));
 router.patch('/properties/:id/units/:uid', pEdit, asyncHandler(async (req, res) => sendProperty(res, await properties.updateUnit(orgId(req), req.user.id, pCtx(req), req.params.id, req.params.uid, properties.unitUpdateSchema.parse(req.body)))));
 router.delete('/properties/:id/units/:uid', pEdit, asyncHandler(async (req, res) => sendProperty(res, await properties.removeUnit(orgId(req), req.user.id, pCtx(req), req.params.id, req.params.uid))));
+router.post('/properties/:id/vendors', pEdit, asyncHandler(async (req, res) => sendProperty(res, await properties.addVendor(orgId(req), req.user.id, pCtx(req), req.params.id, properties.vendorLinkSchema.parse(req.body)), 201)));
+router.delete('/properties/:id/vendors/:vid', pEdit, asyncHandler(async (req, res) => sendProperty(res, await properties.removeVendor(orgId(req), req.user.id, pCtx(req), req.params.id, req.params.vid))));
 router.post('/properties/:id/loans', pFin, asyncHandler(async (req, res) => sendProperty(res, await properties.addLoan(orgId(req), req.user.id, pCtx(req), req.params.id, properties.loanCreateSchema.parse(req.body)), 201)));
 router.patch('/properties/:id/loans/:lid', pFin, asyncHandler(async (req, res) => sendProperty(res, await properties.updateLoan(orgId(req), req.user.id, pCtx(req), req.params.id, req.params.lid, properties.loanUpdateSchema.parse(req.body)))));
 router.delete('/properties/:id/loans/:lid', pFin, asyncHandler(async (req, res) => sendProperty(res, await properties.removeLoan(orgId(req), req.user.id, pCtx(req), req.params.id, req.params.lid))));
@@ -758,6 +766,7 @@ const SALE_ERRORS = {
   future_sale: [422, 'A sale cannot be dated in the future'],
   sold_before_purchase: [422, 'The sale date is before the purchase date'],
   already_sold: [409, 'Already sold'],
+  commission_required: [422, 'This builder project has no commission % - set it on the project first'],
   unit_not_owned: [422, 'Zephyr does not own that unit'],
   has_active_lease: [409, 'End the active lease before selling'],
   period_closed: [409, 'That month is closed. An admin must reopen it first'],

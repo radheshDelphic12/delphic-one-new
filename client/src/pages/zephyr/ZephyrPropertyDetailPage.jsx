@@ -5,7 +5,7 @@ import { useAlerts } from '../../lib/alerts/alertContext.jsx';
 import { zephyrApi, zephyrError } from '../../lib/zephyr/api.js';
 import { useZephyr, zxCan } from '../../lib/zephyr/useZephyr.js';
 import {
-  EMI_FREQUENCIES, EVENT_KINDS, EVENT_TONE, FINANCING_TYPES, PROPERTY_STATUSES, PROPERTY_STATUS_META, PROPERTY_TYPE_LABEL, RENT_STATUS, UNIT_STATUSES, UNIT_STATUS_META,
+  DEAL_MODE_LABEL, EMI_FREQUENCIES, EVENT_KINDS, EVENT_TONE, FINANCING_TYPES, LISTING_LABEL, LISTING_TONE, PROPERTY_STATUSES, PROPERTY_STATUS_META, PROPERTY_TYPE_LABEL, RENT_STATUS, UNIT_STATUSES, UNIT_STATUS_META,
   monthLabel, shiftMonth, thisMonth,
 } from '../../lib/zephyr/propertyMeta.js';
 import { rupees } from '../../lib/zephyr/projectMeta.js';
@@ -27,16 +27,16 @@ const Actions = ({ saving, onCancel, label = 'Save' }) => (
   </div>
 );
 
-function UnitForm({ initial, canFinance, saving, onSubmit, onCancel }) {
-  const [v, setV] = useState({ name: initial?.name || '', building: initial?.building || '', floor: initial?.floor || '', unit_type: initial?.unit_type || '', area_value: initial?.area_value ?? '', status: initial?.status || 'available', ownership: initial?.ownership || 'zephyr', allocated_cost: initial?.allocated_cost ?? '', notes: initial?.notes || '' });
+function UnitForm({ initial, canFinance, commission = false, listing = 'own', saving, onSubmit, onCancel }) {
+  const [v, setV] = useState({ name: initial?.name || '', building: initial?.building || '', floor: initial?.floor || '', unit_type: initial?.unit_type || '', area_value: initial?.area_value ?? '', status: initial?.status || 'available', ownership: initial?.ownership || (commission ? 'third_party' : 'zephyr'), allocated_cost: initial?.allocated_cost ?? '', list_price: initial?.list_price ?? '', list_rent: initial?.list_rent ?? '', notes: initial?.notes || '' });
   const set = (key) => (e) => setV((cur) => ({ ...cur, [key]: e.target.value }));
   const lockedStatus = initial && ['sold', 'rented'].includes(initial.status);
   return (
     <form
       onSubmit={(e) => {
         e.preventDefault();
-        const body = toBody(v, { numbers: ['area_value', 'allocated_cost'] });
-        if (!canFinance) delete body.allocated_cost;
+        const body = toBody(v, { numbers: ['area_value', 'allocated_cost', 'list_price', 'list_rent'] });
+        if (!canFinance || commission) delete body.allocated_cost;
         if (lockedStatus) delete body.status;
         onSubmit(body);
       }}
@@ -52,10 +52,28 @@ function UnitForm({ initial, canFinance, saving, onSubmit, onCancel }) {
         <label className={labelCls}>Status{lockedStatus && <span className="font-normal text-tertiary-400"> (set by {initial.status === 'sold' ? 'the sale' : 'the lease'})</span>}
           <select className={inputCls} value={lockedStatus ? initial.status : v.status} onChange={set('status')} disabled={lockedStatus}>{UNIT_STATUSES.filter((s) => lockedStatus || !['sold', 'rented'].includes(s.value)).map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}</select>
         </label>
-        {canFinance && <label className={labelCls}>Allocated cost (₹)<input type="number" min="0" className={inputCls} value={v.allocated_cost} onChange={set('allocated_cost')} placeholder="Blank = share by area" /></label>}
+        {listing !== 'own' && listing !== 'rent' && <label className={labelCls}>Asking price (₹)<input type="number" min="0" className={inputCls} value={v.list_price} onChange={set('list_price')} /></label>}
+        {listing === 'rent' && <label className={labelCls}>Asking rent per month (₹)<input type="number" min="0" className={inputCls} value={v.list_rent} onChange={set('list_rent')} /></label>}
+        {canFinance && !commission && <label className={labelCls}>Allocated cost (₹)<input type="number" min="0" className={inputCls} value={v.allocated_cost} onChange={set('allocated_cost')} placeholder="Blank = share by area" /></label>}
         <label className={`${labelCls} sm:col-span-2`}>Notes<textarea className={inputCls} rows={2} value={v.notes} onChange={set('notes')} maxLength={2000} /></label>
       </Section>
       <Actions saving={saving} onCancel={onCancel} label="Save unit" />
+    </form>
+  );
+}
+
+function VendorLinkForm({ vendors, saving, onSubmit, onCancel }) {
+  const [v, setV] = useState({ vendor_party_id: '', role: '', notes: '' });
+  const set = (key) => (e) => setV((cur) => ({ ...cur, [key]: e.target.value }));
+  return (
+    <form onSubmit={(e) => { e.preventDefault(); onSubmit(toBody(v)); }} className="space-y-4">
+      <Section title="Vendor">
+        <label className={`${labelCls} sm:col-span-2`}>Vendor<select className={inputCls} value={v.vendor_party_id} onChange={set('vendor_party_id')} required><option value="">Select a vendor</option>{vendors.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select></label>
+        <label className={labelCls}>What they do here<input className={inputCls} value={v.role} onChange={set('role')} maxLength={120} placeholder="Legal, contractor, interiors…" /></label>
+        <label className={labelCls}>Notes<input className={inputCls} value={v.notes} onChange={set('notes')} maxLength={500} /></label>
+      </Section>
+      {vendors.length === 0 && <p className="text-xs text-tertiary-500">No vendors yet. Add them under Client / Vendor first.</p>}
+      <Actions saving={saving} onCancel={onCancel} label="Add vendor" />
     </form>
   );
 }
@@ -120,22 +138,26 @@ function LoanForm({ initial, saving, onSubmit, onCancel }) {
 }
 
 function SaleForm({ initial, property, unit, parties, saving, onSubmit, onCancel }) {
+  const commission = property.deal_mode === 'commission';
+  const rentDeal = commission && property.listing_type === 'rent';
   const [v, setV] = useState({ sale_value: initial?.sale_value ?? '', sale_date: initial ? dayOf(initial.sale_date) : today(), selling_costs: initial?.selling_costs || '', buyer_party_id: initial?.buyer_party_id || '', notes: initial?.notes || '' });
   const set = (key) => (e) => setV((cur) => ({ ...cur, [key]: e.target.value }));
-  const basis = unit ? null : property.total_invested;
+  const basis = unit || commission ? null : property.total_invested;
   const profit = v.sale_value !== '' && basis != null ? Number(v.sale_value) - basis - (Number(v.selling_costs) || 0) : null;
+  const earned = commission && v.sale_value !== '' ? Math.round(Number(v.sale_value) * (Number(property.commission_pct) || 0)) / 100 : null;
   return (
     <form onSubmit={(e) => { e.preventDefault(); onSubmit(toBody({ ...v, ...(unit ? { unit_id: unit.id } : {}) }, { numbers: ['sale_value', 'selling_costs'] })); }} className="space-y-4">
-      <div className="rounded-xl bg-primary-50 px-3 py-2 text-sm text-primary-900">Selling <strong>{unit ? `${property.name} · ${unit.name}` : `the whole of ${property.name}`}</strong>. This books realized revenue and cost in the P&amp;L.</div>
+      <div className="rounded-xl bg-primary-50 px-3 py-2 text-sm text-primary-900">{commission ? <>Closing a deal on <strong>{unit ? `${property.name} · ${unit.name}` : property.name}</strong>. Zephyr books only its commission ({property.commission_pct}%) as revenue; the builder&apos;s unit is not Zephyr&apos;s stock.</> : <>Selling <strong>{unit ? `${property.name} · ${unit.name}` : `the whole of ${property.name}`}</strong>. This books realized revenue and cost in the P&amp;L.</>}</div>
       <Section title="Sale">
-        <label className={labelCls}>Sale value (₹)<input type="number" min="1" className={inputCls} value={v.sale_value} onChange={set('sale_value')} required autoFocus /></label>
-        <label className={labelCls}>Sale date<input type="date" className={inputCls} max={today()} value={v.sale_date} onChange={set('sale_date')} required /></label>
+        <label className={labelCls}>{commission ? (rentDeal ? 'Deal value: rent for the term (₹)' : 'Deal value (₹)') : 'Sale value (₹)'}<input type="number" min="1" className={inputCls} value={v.sale_value} onChange={set('sale_value')} required autoFocus /></label>
+        <label className={labelCls}>{commission ? 'Deal date' : 'Sale date'}<input type="date" className={inputCls} max={today()} value={v.sale_date} onChange={set('sale_date')} required /></label>
         <label className={labelCls}>Brokerage / selling costs (₹)<input type="number" min="0" className={inputCls} value={v.selling_costs} onChange={set('selling_costs')} /></label>
-        <label className={labelCls}>Buyer (client)<select className={inputCls} value={v.buyer_party_id} onChange={set('buyer_party_id')}><option value="">Not recorded</option>{parties.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
+        <label className={labelCls}>{rentDeal ? 'Tenant (client)' : 'Buyer (client)'}<select className={inputCls} value={v.buyer_party_id} onChange={set('buyer_party_id')}><option value="">Not recorded</option>{parties.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
         <label className={`${labelCls} sm:col-span-2`}>Notes<textarea className={inputCls} rows={2} value={v.notes} onChange={set('notes')} maxLength={1000} /></label>
       </Section>
+      {earned !== null && <div className="rounded-xl border px-3 py-2 text-sm">Commission Zephyr earns: <strong className="text-green-700">{rupees(earned)}</strong> <span className="text-tertiary-500">({property.commission_pct}% of the deal value; selling costs, if any, reduce the profit)</span></div>}
       {profit !== null && <div className="rounded-xl border px-3 py-2 text-sm">Expected net realized profit: <strong className={profit < 0 ? 'text-red-600' : 'text-green-700'}>{rupees(profit)}</strong> <span className="text-tertiary-500">(sale value − total investment {rupees(basis)} − selling costs)</span></div>}
-      <Actions saving={saving} onCancel={onCancel} label={initial ? 'Save changes' : 'Record sale'} />
+      <Actions saving={saving} onCancel={onCancel} label={initial ? 'Save changes' : commission ? 'Record deal' : 'Record sale'} />
     </form>
   );
 }
@@ -312,6 +334,7 @@ export default function ZephyrPropertyDetailPage() {
   const [people, setPeople] = useState([]);
   const [leases, setLeases] = useState([]);
   const [sales, setSales] = useState([]);
+  const [vendorParties, setVendorParties] = useState([]);
 
   const canEdit = zxCan(me, 'propertiesEdit');
   const canFinance = zxCan(me, 'propertyFinance');
@@ -336,7 +359,8 @@ export default function ZephyrPropertyDetailPage() {
       loadLeases();
       zephyrApi.people({ status: 'active' }).then(setPeople, () => setPeople([]));
     }
-    zephyrApi.parties({ status: 'active', limit: 200 }).then((r) => setParties(r.data.filter((x) => x.kind !== 'vendor')), () => setParties([]));
+    zephyrApi.parties({ status: 'active', limit: 200 }).then((r) => setParties(r.data.filter((x) => x.kind === 'client' || x.kind === 'both')), () => setParties([]));
+    zephyrApi.parties({ tab: 'vendor', status: 'active', limit: 200 }).then((r) => setVendorParties(r.data), () => setVendorParties([]));
     loadSales();
   }, [me, loadLeases, loadSales]);
 
@@ -371,9 +395,17 @@ export default function ZephyrPropertyDetailPage() {
   const status = PROPERTY_STATUS_META[p.status];
   const counts = units.reduce((a, u) => ({ ...a, [u.status]: (a[u.status] || 0) + 1 }), {});
   const cash = p.cash_flow;
+  const listed = p.listing_type !== 'own';
+  const commission = p.deal_mode === 'commission';
   const activeLeases = leases.filter((l) => l.status === 'active');
   const tabs = TABS.filter((t) => (t.key === 'finance' ? canFinance : t.key === 'leases' || t.key === 'rent' ? zxCan(me, 'rent') : true));
 
+  async function saveVendor(values) {
+    if (await run(() => zephyrApi.addPropertyVendor(p.id, values), 'Vendor added')) close();
+  }
+  async function removeVendor(l) {
+    if (await confirmAction(`Remove ${l.vendor?.name || 'this vendor'} from this project?`)) await run(() => zephyrApi.deletePropertyVendor(p.id, l.id), 'Vendor removed', 'Could not remove');
+  }
   async function saveProperty(values) {
     if (await run(() => zephyrApi.updateProperty(p.id, values), 'Property saved')) close();
   }
@@ -469,6 +501,7 @@ export default function ZephyrPropertyDetailPage() {
             <span className="font-mono text-xs text-tertiary-500">{p.code}</span>
             <Pill tone={status?.tone}>{status?.label}</Pill>
             <Pill tone="gray">{PROPERTY_TYPE_LABEL[p.property_type]}</Pill>
+            {listed && <Pill tone={LISTING_TONE[p.listing_type]}>{LISTING_LABEL[p.listing_type]}</Pill>}
           </div>
           <h2 className="mt-1 font-heading text-xl font-bold text-tertiary-900">{p.name}</h2>
           <div className="mt-1 text-sm text-tertiary-500">{[p.address, p.city, p.state].filter(Boolean).join(', ') || 'No address yet'}</div>
@@ -476,7 +509,7 @@ export default function ZephyrPropertyDetailPage() {
         <div className="flex flex-wrap items-center gap-2">
           {canEdit && <select aria-label="Property status" value={p.status} onChange={(e) => run(() => zephyrApi.updateProperty(p.id, { status: e.target.value }), 'Status updated')} className="rounded-xl border px-3 py-2 text-sm" disabled={p.status === 'sold'}>{PROPERTY_STATUSES.filter((s) => s.value !== 'sold' || p.status === 'sold').map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}</select>}
           {canEdit && <button type="button" className="btn-secondary inline-flex items-center gap-1.5" onClick={() => setDrawer({ kind: 'property' })}><Pencil className="h-4 w-4" />Edit</button>}
-          {canTrade && p.status !== 'sold' && <button type="button" className="btn-primary inline-flex items-center gap-1.5" onClick={() => setDrawer({ kind: 'sale' })}><Banknote className="h-4 w-4" />Sell property</button>}
+          {canTrade && p.status !== 'sold' && <button type="button" className="btn-primary inline-flex items-center gap-1.5" onClick={() => setDrawer({ kind: 'sale' })}><Banknote className="h-4 w-4" />{commission ? 'Record deal' : 'Sell property'}</button>}
           {canDelete && <button type="button" className="inline-flex items-center gap-1.5 rounded-xl border border-danger-200 px-3 py-2 text-sm font-medium text-danger-600 hover:bg-danger-50" onClick={removeProperty}><Trash2 className="h-4 w-4" />Delete</button>}
         </div>
       </section>
@@ -502,6 +535,36 @@ export default function ZephyrPropertyDetailPage() {
               </dl>
             </section>
           )}
+          {listed && (
+            <section className={card}>
+              <h3 className="mb-3 font-heading text-sm font-semibold text-tertiary-900">Builder project</h3>
+              <dl className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                <Detail label="Builder">{p.builder?.name}</Detail>
+                <Detail label="Listing">{LISTING_LABEL[p.listing_type]}</Detail>
+                <Detail label="Zephyr earns">{commission ? `${DEAL_MODE_LABEL.commission} · ${p.commission_pct ?? '—'}%` : DEAL_MODE_LABEL.own_inventory}</Detail>
+                <Detail label="RERA number">{p.rera_number}</Detail>
+                <Detail label="Possession">{p.possession_date ? dateLabel(p.possession_date) : null}</Detail>
+              </dl>
+            </section>
+          )}
+          {(listed || (p.vendors || []).length > 0) && (
+            <section className={card}>
+              <div className="mb-3 flex items-center justify-between">
+                <h3 className="font-heading text-sm font-semibold text-tertiary-900">Vendors involved</h3>
+                {canEdit && <button type="button" className="btn-secondary inline-flex items-center gap-1.5" onClick={() => setDrawer({ kind: 'vendor' })}><Plus className="h-4 w-4" />Add vendor</button>}
+              </div>
+              {(p.vendors || []).length === 0 ? <p className="text-sm text-tertiary-500">No vendors added yet (legal, contractor, finishing, broker…).</p> : (
+                <ul className="divide-y">
+                  {p.vendors.map((l) => (
+                    <li key={l.id} className="flex items-center justify-between gap-3 py-2 text-sm">
+                      <span><span className="font-medium text-tertiary-900">{l.vendor?.name || 'Vendor'}</span>{l.role && <span className="ml-2 text-tertiary-500">{l.role}</span>}{l.notes && <span className="block text-xs text-tertiary-500">{l.notes}</span>}</span>
+                      {canEdit && <button type="button" className="rounded-lg p-1.5 text-tertiary-400 hover:bg-danger-50 hover:text-danger-600" aria-label={`Remove ${l.vendor?.name || 'vendor'}`} onClick={() => removeVendor(l)}><Trash2 className="h-4 w-4" /></button>}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
+          )}
           <section className={card}>
             <dl className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
               <Detail label="Location">{p.location}</Detail>
@@ -520,7 +583,7 @@ export default function ZephyrPropertyDetailPage() {
           {units.length === 0 ? <Empty>No units yet. A plot or house can stay without units; add shops, flats or offices here when the property has them.</Empty> : (
             <div className={`${card} overflow-x-auto p-0 md:p-0`}>
               <table className="w-full text-left text-sm">
-                <thead className="border-b bg-primary-50/60 text-xs uppercase tracking-wide text-tertiary-500"><tr><th className="px-4 py-2.5">Unit</th><th className="px-4 py-2.5">Floor</th><th className="px-4 py-2.5">Status</th><th className="px-4 py-2.5">Tenant</th>{canFinance && <th className="px-4 py-2.5 text-right">Valuation</th>}<th className="w-44" /></tr></thead>
+                <thead className="border-b bg-primary-50/60 text-xs uppercase tracking-wide text-tertiary-500"><tr><th className="px-4 py-2.5">Unit</th><th className="px-4 py-2.5">Floor</th><th className="px-4 py-2.5">Status</th><th className="px-4 py-2.5">Tenant</th>{listed && <th className="px-4 py-2.5 text-right">Asking</th>}{canFinance && <th className="px-4 py-2.5 text-right">Valuation</th>}<th className="w-44" /></tr></thead>
                 <tbody className="divide-y">
                   {units.map((u) => (
                     <tr key={u.id}>
@@ -528,11 +591,12 @@ export default function ZephyrPropertyDetailPage() {
                       <td className="px-4 py-2.5">{u.floor || '—'}</td>
                       <td className="px-4 py-2.5"><Pill tone={UNIT_STATUS_META[u.status]?.tone}>{UNIT_STATUS_META[u.status]?.label}</Pill>{u.ownership === 'third_party' && <span className="ml-1 text-[11px] text-tertiary-500">third party</span>}</td>
                       <td className="px-4 py-2.5">{u.tenant ? <span>{u.tenant.name}<span className="block text-xs text-tertiary-500">{rupees(u.tenant.monthly_rent)} / month</span></span> : '—'}</td>
+                      {listed && <td className="px-4 py-2.5 text-right tabular-nums">{u.list_price != null ? rupees(u.list_price) : u.list_rent != null ? `${rupees(u.list_rent)} / month` : '—'}</td>}
                       {canFinance && <td className="px-4 py-2.5 text-right tabular-nums">{u.valuation == null ? '—' : rupees(u.valuation)}</td>}
                       <td className="px-2 text-right">
                         <span className="inline-flex flex-wrap justify-end gap-1">
-                          {canRent && !u.tenant && !['sold'].includes(u.status) && u.ownership === 'zephyr' && <button type="button" className="rounded-lg px-2 py-1 text-xs font-medium text-primary-700 hover:bg-primary-50" onClick={() => setDrawer({ kind: 'lease', unit: u })}>Rent out</button>}
-                          {canTrade && !u.tenant && u.status !== 'sold' && u.ownership === 'zephyr' && p.status !== 'sold' && <button type="button" className="rounded-lg px-2 py-1 text-xs font-medium text-primary-700 hover:bg-primary-50" onClick={() => setDrawer({ kind: 'sale', unit: u })}>Sell</button>}
+                          {canRent && !u.tenant && !['sold'].includes(u.status) && u.ownership === 'zephyr' && !commission && <button type="button" className="rounded-lg px-2 py-1 text-xs font-medium text-primary-700 hover:bg-primary-50" onClick={() => setDrawer({ kind: 'lease', unit: u })}>Rent out</button>}
+                          {canTrade && !u.tenant && !['sold', ...(commission ? ['rented'] : [])].includes(u.status) && (u.ownership === 'zephyr' || commission) && p.status !== 'sold' && <button type="button" className="rounded-lg px-2 py-1 text-xs font-medium text-primary-700 hover:bg-primary-50" onClick={() => setDrawer({ kind: 'sale', unit: u })}>{commission ? 'Record deal' : 'Sell'}</button>}
                           {canEdit && <button type="button" className="rounded-lg p-1.5 text-tertiary-400 hover:bg-primary-50 hover:text-primary-700" aria-label={`Edit ${u.name}`} onClick={() => setDrawer({ kind: 'unit', unit: u })}><Pencil className="h-4 w-4" /></button>}
                           {canEdit && u.status !== 'sold' && !u.tenant && <button type="button" className="rounded-lg p-1.5 text-tertiary-400 hover:bg-danger-50 hover:text-danger-600" aria-label={`Remove ${u.name}`} onClick={() => removeUnit(u)}><Trash2 className="h-4 w-4" /></button>}
                         </span>
@@ -685,9 +749,9 @@ export default function ZephyrPropertyDetailPage() {
       {tab === 'documents' && <section className={card}><ZephyrDocuments ownerType="property" ownerId={p.id} canEdit={canEdit} /></section>}
 
       <Drawer open={Boolean(drawer)} onClose={close} size="xl" tone={['unit', 'property', 'loan'].includes(drawer?.kind) && (drawer.unit || drawer.loan || drawer.kind === 'property') ? 'edit' : 'create'}
-        title={{ property: `Edit ${p.code}`, unit: drawer?.unit ? `Edit ${drawer.unit.name}` : 'Add unit', lease: drawer?.lease ? 'Edit lease' : 'New lease', tenant: 'New tenant', acquisition: 'Add acquisition cost', valuation: drawer?.valuation ? 'Edit valuation' : 'Update valuation', loan: drawer?.loan ? 'Edit loan' : 'Add loan', sale: drawer?.sale ? 'Edit sale' : drawer?.unit ? `Sell ${drawer.unit.name}` : 'Sell property', event: drawer?.event ? 'Edit timeline entry' : 'Add to timeline' }[drawer?.kind] || ''}>
+        title={{ property: `Edit ${p.code}`, unit: drawer?.unit ? `Edit ${drawer.unit.name}` : 'Add unit', lease: drawer?.lease ? 'Edit lease' : 'New lease', tenant: 'New tenant', acquisition: 'Add acquisition cost', valuation: drawer?.valuation ? 'Edit valuation' : 'Update valuation', loan: drawer?.loan ? 'Edit loan' : 'Add loan', vendor: 'Add vendor to this project', sale: commission ? (drawer?.sale ? 'Edit deal' : 'Record deal') : drawer?.sale ? 'Edit sale' : drawer?.unit ? `Sell ${drawer.unit.name}` : 'Sell property', event: drawer?.event ? 'Edit timeline entry' : 'Add to timeline' }[drawer?.kind] || ''}>
         {drawer?.kind === 'property' && <PropertyForm initial={p} canFinance={canFinance} saving={saving} onSubmit={saveProperty} onCancel={close} />}
-        {drawer?.kind === 'unit' && <UnitForm initial={drawer.unit} canFinance={canFinance} saving={saving} onSubmit={saveUnit} onCancel={close} />}
+        {drawer?.kind === 'unit' && <UnitForm initial={drawer.unit} canFinance={canFinance} commission={commission} listing={p.listing_type} saving={saving} onSubmit={saveUnit} onCancel={close} />}
         {drawer?.kind === 'lease' && (
           <LeaseForm initial={drawer.lease} tenants={tenants} unit={drawer.unit} units={units.filter((u) => !u.tenant && u.status !== 'sold' && u.ownership === 'zephyr')} saving={saving} onSubmit={saveLease} onCancel={close} onNewTenant={() => setDrawer({ ...drawer, kind: 'tenant', back: 'lease' })} />
         )}
@@ -696,6 +760,7 @@ export default function ZephyrPropertyDetailPage() {
         {drawer?.kind === 'valuation' && <ValuationForm initial={drawer.valuation} units={units} saving={saving} onSubmit={saveValuation} onCancel={close} />}
         {drawer?.kind === 'loan' && <LoanForm initial={drawer.loan} saving={saving} onSubmit={saveLoan} onCancel={close} />}
         {drawer?.kind === 'sale' && <SaleForm initial={drawer.sale} property={p} unit={drawer.unit} parties={parties} saving={saving} onSubmit={saveSale} onCancel={close} />}
+        {drawer?.kind === 'vendor' && <VendorLinkForm vendors={vendorParties} saving={saving} onSubmit={saveVendor} onCancel={close} />}
         {drawer?.kind === 'event' && <EventForm initial={drawer.event} units={units} canFinance={canFinance} saving={saving} onSubmit={saveEvent} onCancel={close} />}
       </Drawer>
     </div>

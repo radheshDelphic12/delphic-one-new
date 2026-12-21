@@ -379,7 +379,7 @@ async function removeMilestone(orgId, actorId, projectId, id) {
 
 async function vendorOk(orgId, vendorId) {
   const v = await prisma.zxParty.findFirst({ where: { id: vendorId, org_id: orgId, deleted_at: null }, select: { kind: true, status: true } });
-  return Boolean(v && v.kind !== 'client' && v.status === 'active');
+  return Boolean(v && ['vendor', 'both'].includes(v.kind) && v.status === 'active');
 }
 
 async function addWorkOrder(orgId, actorId, projectId, input) {

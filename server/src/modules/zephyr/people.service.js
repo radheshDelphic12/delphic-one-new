@@ -92,7 +92,7 @@ async function checkPerson(orgId, current, input, excludeId) {
   }
   if (input.vendor_party_id) {
     const v = await prisma.zxParty.findFirst({ where: { id: input.vendor_party_id, org_id: orgId, deleted_at: null }, select: { kind: true } });
-    if (!v || v.kind === 'client') return 'vendor_invalid';
+    if (!v || !['vendor', 'both'].includes(v.kind)) return 'vendor_invalid';
   }
   if (merged.kind === 'employee' && merged.vendor_party_id) return 'employee_vendor';
   return null;

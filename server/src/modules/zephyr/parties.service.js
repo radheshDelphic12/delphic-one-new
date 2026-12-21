@@ -4,7 +4,8 @@ const { pageArgs, pagination } = require('../../lib/vertical');
 const { writeAudit } = require('./audit');
 const serviceTypes = require('./serviceTypes');
 
-const KINDS = ['client', 'vendor', 'both'];
+// 'builder' = a developer whose projects Zephyr lists for sale / purchase / rent (Properties > Builders)
+const KINDS = ['client', 'vendor', 'both', 'builder'];
 const STATUSES = ['active', 'inactive', 'hold'];
 const GSTIN_RE = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/;
 const PAN_RE = /^[A-Z]{5}[0-9]{4}[A-Z]$/;
@@ -42,7 +43,7 @@ const createPartySchema = z.object({ ...partyFields, kind: partyFields.kind.defa
 const updatePartySchema = z.object(partyFields).partial();
 const importSchema = z.object({ rows: z.array(z.record(z.any())).min(1).max(500) });
 const listQuerySchema = z.object({
-  tab: z.enum(['all', 'client', 'vendor']).default('all'),
+  tab: z.enum(['all', 'client', 'vendor', 'builder']).default('all'),
   status: z.enum([...STATUSES, 'all']).default('all'),
   service: serviceTypes.serviceKey.optional(),
   vendor_category: z.string().trim().max(120).optional(),
@@ -80,6 +81,7 @@ async function list(orgId, query) {
     deleted_at: null,
     ...(query.tab === 'client' ? { kind: { in: ['client', 'both'] } } : {}),
     ...(query.tab === 'vendor' ? { kind: { in: ['vendor', 'both'] } } : {}),
+    ...(query.tab === 'builder' ? { kind: 'builder' } : {}),
     ...(query.status !== 'all' ? { status: query.status } : {}),
     ...(query.service ? { interested_services: { has: query.service } } : {}),
     ...(query.vendor_category ? { vendor_category: { equals: query.vendor_category, mode: 'insensitive' } } : {}),
@@ -102,7 +104,7 @@ async function list(orgId, query) {
   return {
     data: rows.map((r) => ({ ...r, docs_attention: expiring.get(r.id) || 0 })),
     pagination: pagination(query.page, query.limit, total),
-    summary: { clients, vendors, active: clients + vendors - (byKind.both || 0), vendor_categories: categories },
+    summary: { clients, vendors, builders: byKind.builder || 0, active: clients + vendors - (byKind.both || 0), vendor_categories: categories },
   };
 }
 
