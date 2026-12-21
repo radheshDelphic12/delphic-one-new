@@ -89,7 +89,7 @@ describe('GST & TDS tracking', () => {
     expect(byNumber['INV-A'].lines).toEqual([{ label: 'GST 18%', kind: 'gst', amount: 270000 }, { label: 'TDS 10%', kind: 'tds', amount: -150000 }]);
     expect(byNumber['INV-C']).toMatchObject({ total: 108000, paid: 0, pending: 108000 });
     expect(byNumber['INV-USD']).toMatchObject({ currency: 'USD', gst: 0, tds: 0, tax_mode: 'none' });
-    expect(byNumber['GI-1']).toMatchObject({ kind: 'group_invoice', gst: 18000, tds: 0, total: 118000, company: 'Delphic Global Pvt Ltd' });
+    expect(byNumber['GI-1']).toMatchObject({ kind: 'group_invoice', gst: 18000, tds: 0, total: 118000, company: 'Delphic Global' }); // shown under its company, not the legal entity's name
 
     const inr = res.body.data.totals.find((t) => t.currency === 'INR');
     expect(inr).toMatchObject({ invoices: 3, base: 1700000, gst: 306000, tds: 160000, total: 1846000, paid: 1620000, pending: 226000 });
