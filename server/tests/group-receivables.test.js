@@ -267,3 +267,20 @@ describe('receivables company by company', () => {
     expect(numbers(onlyAlpha)).not.toContain('ZX-1');
   });
 });
+
+describe('the GST and TDS to deposit read the tabs\' tracking, whatever order the groups are listed in', () => {
+  test('a user in two groups: the first group\'s tracking start month decides, like on the GST payable and TDS payable tabs', async () => {
+    const svc = require('../src/modules/groupTax/groupTax.service');
+    const other = await prisma.orgGroup.create({ data: { name: 'AAA Other Group' } }); // sorts before the first group by name
+    await prisma.groupReceivableSetting.create({ data: { org_group_id: group.id, enabled: true, since_month: '2026-09' } });
+    await prisma.groupReceivableSetting.create({ data: { org_group_id: other.id, enabled: true, since_month: '2026-09' } });
+    await prisma.groupTaxSettings.create({ data: { org_group_id: group.id, gst_tracking: true, gst_from: '2026-12', tds_tracking: true, tds_from: '2026-12' } });
+    // GST collected in December (tracked) and a vendor bill from November (before the tracking start: left out)
+    await prisma.clientInvoice.create({ data: { org_id: alpha.id, client_account_id: client.id, period_month: 12, period_year: 2026, amount: 100000, currency: 'INR', status: 'sent', invoice_number: 'INV-DEC', invoice_date: new Date('2026-12-05'), created_by: superUser.id, line_items: { project: { name: 'P', client_name: 'Ginnar Tech' }, details: { subtotal: 100000, charges: [GST18(100000)], total_amount: 118000 } } } });
+    const vendor = await prisma.account.create({ data: { org_id: alpha.id, type: 'vendor', name: 'Acme Staffing', stage: 'active', owner_id: superUser.id, origin_owner_id: superUser.id } });
+    await prisma.vendorPurchase.create({ data: { org_id: alpha.id, vendor_account_id: vendor.id, bill_number: 'B-NOV', bill_date: new Date('2026-11-05'), period_month: 11, period_year: 2026, amount: 500000, gst_amount: 90000, tds_amount: 5000, currency: 'INR', created_by: superUser.id } });
+    const res = await svc.receivables([group.id, other.id], {});
+    expect(res.funds.gst_to_deposit).toBe(18000); // the November vendor bill is before the tracking start
+    expect(res.funds.tds_to_deposit).toBe(0);
+  });
+});

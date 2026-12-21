@@ -982,8 +982,9 @@ async function receivables(groupIds, { orgId, currency, from, to, rates } = {}) 
     loadInvoices(onIds, q),
     tdsReceivable(onIds, q),
     // the same GST figure as the GST & TDS tab: months counted by invoice date (tax falls due on the invoice date), not the billing month
-    gst(onIds, { orgId, to: upTo }),
-    tdsPayable(onIds, { orgId, to: upTo }),
+    // the same groups, in the same order, as the GST payable and TDS payable tabs (the tracking start month is read from the first group)
+    gst(groupIds, { orgId, to: upTo }),
+    tdsPayable(groupIds, { orgId, to: upTo }),
     cash.position(onIds, {}),
   ]);
   const list = rows.map((r) => ({ ...r, billing_label: r.billing_month && r.billing_year ? `${MONTH_NAMES[r.billing_month - 1]} ${r.billing_year}` : `${MONTH_NAMES[r.period_month - 1]} ${r.period_year}` }))
