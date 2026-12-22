@@ -25,10 +25,15 @@ const decode = (s) => String(s).replace(/&nbsp;/gi, ' ').replace(/&amp;/gi, '&')
 /** The words that name the blank, from the text just before it (the same line or paragraph). */
 function labelBefore(before) {
   let t = decode(before).trim();
-  t = t.replace(/[\s:\-\u2013\u2014=(,]+$/, '').replace(/\b(rs|inr|usd|aed)\.?$|[\u20b9$]$/i, '').replace(/[\s:\-\u2013\u2014=(,]+$/, '').trim();
+  t = t.replace(/[\s:\-\u2013\u2014=(,]+$/, '');
+  const money = /(\b(rs|inr|usd|aed)\.?|[\u20b9$])$/i.test(t);
+  t = t.replace(/\b(rs|inr|usd|aed)\.?$|[\u20b9$]$/i, '').replace(/[\s:\-\u2013\u2014=(,]+$/, '').trim();
   if (HONORIFIC.test(t)) return 'Name';
   const clause = t.split(/(?<=[.;!?:,])\s+/).pop() || '';
   const lastRaw = clause.trim().split(/\s+/).pop().toLowerCase().replace(/[^a-z.]/g, '');
+  if (/(reporting to|reports to|report to)$/i.test(t)) return 'Reporting manager';
+  if (/(with effect from|w\.?e\.?f\.?)$/i.test(t)) return 'Effective from';
+  if (money && AMOUNT_CONNECTORS[lastRaw]) return AMOUNT_CONNECTORS[lastRaw];
   if (CONNECTORS[lastRaw]) return CONNECTORS[lastRaw];
   const words = clause.replace(/[^\p{L}\p{N}\s/.&'-]/gu, ' ').split(/\s+/).filter(Boolean);
   if (!words.length) return '';
@@ -40,7 +45,9 @@ function labelBefore(before) {
 }
 
 // "from ____ to ____": the blank is the date the word points at
-const CONNECTORS = { from: 'From date', 'w.e.f': 'From date', 'w.e.f.': 'From date', to: 'To date', till: 'To date', until: 'To date', as: 'Designation', on: 'Date' };
+const CONNECTORS = { from: 'From date', 'w.e.f': 'From date', 'w.e.f.': 'From date', to: 'To date', till: 'To date', until: 'To date', since: 'Since date', as: 'Designation', on: 'On date', dear: 'Name' };
+// an amount: "revised from Rs. ____ to Rs. ____"
+const AMOUNT_CONNECTORS = { from: 'Amount from', to: 'Amount to' };
 
 const cap = (s) => (s ? s.charAt(0).toUpperCase() + s.slice(1) : s);
 const toKey = (label) => {
@@ -78,9 +85,14 @@ function convert(body, { builtIn, existing = [] }) {
       const context = lines[lines.length - 1];
       let label = labelBefore(context);
       const stopOnly = label && label.split(' ').every((w) => STOP.has(w.toLowerCase()));
-      if (!label || stopOnly) label = label ? cap(label) : (lastLabel ? `${lastLabel} (2)` : `Blank ${count + 1}`);
+      if (!label || stopOnly) {
+        // nothing useful before it: the word right after names it ("in the ____ department", "within ____ days")
+        const next = decode(part.slice(m.index + m[0].length)).trim().match(/^([A-Za-z]{3,})\b/);
+        if (next && !STOP.has(next[1].toLowerCase())) label = cap(next[1]);
+        else label = label ? cap(label) : (lastLabel ? `${lastLabel} (2)` : `Blank ${count + 1}`);
+      }
       const norm = decode(label).toLowerCase();
-      const hit = BUILT_IN.find(([re]) => re.test(norm));
+      const hit = /^(new|revised|old|previous|proposed|earlier|current)\b/.test(norm) ? null : BUILT_IN.find(([re]) => re.test(norm));
       let key; let builtInHit = false; let hint = null;
       if (hit && builtIn.has(hit[1])) { key = hit[1]; builtInHit = true; } else {
         const base = toKey(label) || `field_${count + 1}`;

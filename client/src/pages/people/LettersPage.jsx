@@ -12,7 +12,7 @@ import Pill from '../../components/ui/Pill.jsx';
 import RichTextEditor from '../../components/ui/RichTextEditor.jsx';
 import RichTextView from '../../components/ui/RichTextView.jsx';
 import Skeleton from '../../components/ui/Skeleton.jsx';
-import { confirmAction } from '../../lib/confirmAction.js';
+import { confirmAction, promptAction } from '../../lib/confirmAction.js';
 
 // People > Letters: HR issues offer, appointment, appraisal, relieving ... letters to employees, past employees, candidates, vendors and anyone else.
 // Every letter has a unique serial number; the templates and the serial number format are edited here by whoever may manage them.
@@ -399,6 +399,12 @@ function TemplateDrawer({ template, catalog, onClose, onSaved }) {
       pushSuccess(`${r.count} blank${r.count === 1 ? '' : 's'} turned into fields. Check the names, then save.`);
     } catch (err) { pushError(apiErrorMessage(err, 'Could not read the blanks'), 'Not changed'); }
   }
+  // the name HR sees when issuing; the key inside the text stays the same
+  async function renameField(x) {
+    const next = await promptAction(`What should "${x.label}" be called when a letter is issued?`, x.label);
+    if (next === null || next === undefined || !String(next).trim()) return;
+    setV((c) => ({ ...c, custom_fields: (c.custom_fields || []).map((f) => (f.key === x.key ? { ...f, label: String(next).trim().slice(0, 80) } : f)) }));
+  }
   const removeField = (key) => setV((c) => ({ ...c, custom_fields: (c.custom_fields || []).filter((x) => x.key !== key) }));
 
   function insert(token) {
@@ -464,6 +470,7 @@ function TemplateDrawer({ template, catalog, onClose, onSaved }) {
                 {ownFields.map((x) => (
                   <span key={x.key} className="inline-flex items-center overflow-hidden rounded-full border border-primary-200 bg-white text-[11px] text-tertiary-800">
                     <button type="button" title={x.hint || x.label} className="px-2 py-0.5 hover:bg-primary-50" onClick={() => insert(`{{${x.key}}}`)}>{x.label} <span className="font-mono text-tertiary-500">{x.key}</span></button>
+                    <button type="button" aria-label={`Rename the field ${x.label}`} title="Change the name shown when issuing" className="border-l border-primary-100 px-1.5 py-0.5 text-tertiary-500 hover:bg-primary-50" onClick={() => renameField(x)} data-testid="rename-own-field">&#9998;</button>
                     <button type="button" aria-label={`Remove the field ${x.label}`} className="border-l border-primary-100 px-1.5 py-0.5 text-tertiary-500 hover:bg-danger-50 hover:text-danger-600" onClick={() => removeField(x.key)}>&times;</button>
                   </span>
                 ))}
