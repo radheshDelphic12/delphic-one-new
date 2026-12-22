@@ -312,7 +312,7 @@ async function tdsReceivable(groupIds, q) {
     const k = `${r.invoice_kind}:${r.invoice_id}`;
     receivedBy.set(k, round2((receivedBy.get(k) || 0) + num(r.amount)));
     if (!receiptsBy.has(k)) receiptsBy.set(k, []);
-    receiptsBy.get(k).push({ id: r.id, amount: num(r.amount), received_on: ymd(r.received_on), reference: r.reference, note: r.note });
+    receiptsBy.get(k).push({ id: r.id, amount: num(r.amount), received_on: ymd(r.received_on), reference: r.reference, note: r.note, portal_reflected: r.portal_reflected, portal_checked_on: r.portal_checked_on ? ymd(r.portal_checked_on) : null });
   }
   const items = rows.filter((r) => r.tds > 0).map((r) => {
     const fraction = r.total > 0 ? Math.min(1, r.paid / r.total) : 0;
@@ -324,6 +324,7 @@ async function tdsReceivable(groupIds, q) {
       key: r.key, kind: r.kind, id: r.id, company: r.company, number: r.number, client: r.client, project: r.project, invoice_date: r.invoice_date, fy: r.fy, currency: r.currency,
       base: r.base, total: r.total, paid: r.paid, tds_expected: r.tds, tds_deducted: deducted, tds_yet_to_deduct: round2(r.tds - deducted), received, outstanding, status,
       receipts: receiptsBy.get(r.key) || [],
+      refunds_not_on_portal: (receiptsBy.get(r.key) || []).filter((x) => !x.portal_reflected).length,
     };
   });
   const by = {};
@@ -355,10 +356,19 @@ async function addTdsReceipt(groupIds, user, body) {
   const received = num(existing._sum.amount);
   if (received + body.amount > inv.tds + 0.005) return { error: 'over_tds', tds: inv.tds, received };
   const row = await prisma.tdsReceipt.create({
-    data: { org_group_id: groupIds[0], org_id: inv.org_id, invoice_kind: body.invoice_kind, invoice_id: body.invoice_id, amount: body.amount, currency: inv.currency, received_on: new Date(body.received_on), reference: body.reference || null, note: body.note || null, created_by: user.id },
+    data: { org_group_id: groupIds[0], org_id: inv.org_id, invoice_kind: body.invoice_kind, invoice_id: body.invoice_id, amount: body.amount, currency: inv.currency, received_on: new Date(body.received_on), reference: body.reference || null, note: body.note || null, portal_reflected: Boolean(body.portal_reflected), portal_checked_on: body.portal_reflected ? new Date(new Date().toISOString().slice(0, 10)) : null, created_by: user.id },
   });
   await audit(user, 'tds_receipt_add', row.id, `TDS refund ${body.amount} ${inv.currency} on ${inv.number || inv.id}`, { invoice: inv.key, amount: body.amount });
   return { receipt: row };
+}
+
+/** Tick (or untick) that a TDS refund shows on the income tax portal. */
+async function setTdsReceiptPortal(groupIds, user, id, reflected) {
+  const row = await prisma.tdsReceipt.findFirst({ where: { id, org_group_id: { in: groupIds }, deleted_at: null } });
+  if (!row) return { error: 'not_found' };
+  const updated = await prisma.tdsReceipt.update({ where: { id }, data: { portal_reflected: reflected, portal_checked_on: reflected ? new Date(new Date().toISOString().slice(0, 10)) : null } });
+  await audit(user, 'tds_receipt_portal', id, reflected ? 'Marked as shown on the income tax portal' : 'Marked as not shown on the income tax portal', { amount: num(row.amount), portal_reflected: reflected });
+  return { receipt: updated };
 }
 
 async function removeRecord(model, action, groupIds, user, id, reason) {
@@ -1173,7 +1183,7 @@ module.exports = {
   summary,
   syncReceivableWallets,
   receivableSetting, setReceivableSetting, receivables,
-  options, invoices, tdsReceivable, addTdsReceipt, removeTdsReceipt, gst, tdsPayable,
+  options, invoices, tdsReceivable, addTdsReceipt, setTdsReceiptPortal, removeTdsReceipt, gst, tdsPayable,
   challanCandidates, challans, parties, createChallan,updateChallan, removeChallan, challanFile, KIND_LABEL,
   chargeKind, fyOf, quarterOf,
 };

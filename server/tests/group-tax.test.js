@@ -174,6 +174,17 @@ describe('GST & TDS tracking', () => {
     expect((await del(`/tds-receipts/${rest.body.data.id}`)).status).toBe(200);
     expect((await get('/tds-receivable', RANGE)).body.data.items.find((i) => i.number === 'INV-A')).toMatchObject({ received: 50000, outstanding: 100000 });
     expect(await prisma.auditLog.count({ where: { entity_type: 'group_tax' } })).toBe(3);
+    // a refund can be ticked as shown on the income tax portal (and unticked); the list says how many are not on it yet
+    const before = (await get('/tds-receivable', RANGE)).body.data.items.find((i) => i.number === 'INV-A');
+    expect(before).toMatchObject({ refunds_not_on_portal: 1, receipts: [expect.objectContaining({ portal_reflected: false, portal_checked_on: null })] });
+    const ticked = await authed(request(app).patch(`${base}/tds-receipts/${refund.body.data.id}`), superToken).send({ portal_reflected: true });
+    expect(ticked.status).toBe(200);
+    expect((await get('/tds-receivable', RANGE)).body.data.items.find((i) => i.number === 'INV-A')).toMatchObject({ refunds_not_on_portal: 0, receipts: [expect.objectContaining({ portal_reflected: true, portal_checked_on: expect.any(String) })] });
+    const withTick = await post('/tds-receipts', { invoice_kind: 'client_invoice', invoice_id: a.id, amount: 1000, received_on: '2028-05-01', portal_reflected: true });
+    expect(withTick.body.data.portal_reflected).toBe(true);
+    expect((await authed(request(app).patch(`${base}/tds-receipts/${withTick.body.data.id}`), superToken).send({ portal_reflected: false })).status).toBe(200);
+    expect((await authed(request(app).patch(`${base}/tds-receipts/00000000-0000-4000-8000-000000000000`), superToken).send({ portal_reflected: true })).status).toBe(404);
+    await del(`/tds-receipts/${withTick.body.data.id}`);
     // part payment of an invoice deducts the TDS in proportion
     await prisma.paymentRecord.create({ data: { org_id: alpha.id, kind: 'client_invoice', reference_id: c.id, direction: 'in', paid_on: new Date('2026-10-20'), amount: 54000, currency: 'INR', inr_amount: 54000 } });
     expect((await get('/tds-receivable', RANGE)).body.data.items.find((i) => i.number === 'INV-C')).toMatchObject({ tds_deducted: 5000, tds_yet_to_deduct: 5000, outstanding: 5000, status: 'receivable' });

@@ -10065,6 +10065,9 @@ model TdsReceipt {
   received_on   DateTime  @db.Date
   reference     String?
   note          String?
+  // whether the refund shows on the income tax portal (ticked by hand once checked there)
+  portal_reflected   Boolean   @default(false)
+  portal_checked_on  DateTime? @db.Date
   created_by    String?   @db.Uuid
   created_at    DateTime  @default(now())
   deleted_at    DateTime?

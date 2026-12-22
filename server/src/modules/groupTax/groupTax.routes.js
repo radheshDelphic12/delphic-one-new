@@ -29,7 +29,7 @@ const receivablesQuery = filters.extend({ rates: z.string().max(200).optional(),
 const challanQuery = filters.extend({ kind: z.enum(KINDS).optional() });
 const rename = (q) => ({ ...q, orgId: q.org_id });
 
-const receiptSchema = z.object({ invoice_kind: z.enum(['client_invoice', 'group_invoice']), invoice_id: uuid, amount, received_on: day, reference: text(120).optional(), note: text(500).optional() });
+const receiptSchema = z.object({ invoice_kind: z.enum(['client_invoice', 'group_invoice']), invoice_id: uuid, amount, received_on: day, reference: text(120).optional(), note: text(500).optional(), portal_reflected: z.boolean().optional() });
 const removeSchema = z.object({ reason: text(300).optional() });
 
 // A challan arrives as a form (the challan file may come with it): `parties` is a JSON list of { kind, id, amount? }.
@@ -111,6 +111,10 @@ router.get('/tds-receivable', asyncHandler(async (req, res) => ok(res, await ser
 router.post('/tds-receipts', asyncHandler(async (req, res) => {
   const result = await service.addTdsReceipt(req.user.org_group_ids, req.user, receiptSchema.parse(req.body));
   return result.error ? problem(res, result) : created(res, result.receipt);
+}));
+router.patch('/tds-receipts/:id', asyncHandler(async (req, res) => {
+  const result = await service.setTdsReceiptPortal(req.user.org_group_ids, req.user, uuid.parse(req.params.id), z.object({ portal_reflected: z.boolean() }).parse(req.body || {}).portal_reflected);
+  return result.error ? problem(res, result) : ok(res, result.receipt);
 }));
 router.delete('/tds-receipts/:id', asyncHandler(async (req, res) => {
   const result = await service.removeTdsReceipt(req.user.org_group_ids, req.user, uuid.parse(req.params.id), removeSchema.parse(req.body || {}).reason);

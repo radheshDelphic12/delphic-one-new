@@ -240,21 +240,25 @@ function TdsView({ params }) {
   const { pushError, pushSuccess } = useAlerts();
   const { data, loading, reload } = useTax('/tds-receivable', params);
   const [filter, setFilter] = useState('all');
-  const [refund, setRefund] = useState(null); // { item, amount, received_on, reference, note }
+  const [refund, setRefund] = useState(null); // { item, amount, received_on, reference, note, portal_reflected }
   const [busy, setBusy] = useState(false);
   if (loading && !data) return <Skeleton className="h-48 w-full" />;
   if (!data) return <p className="text-sm text-tertiary-500">Could not load the TDS receivable.</p>;
   const inr = data.totals.find((t) => t.currency === 'INR');
-  const items = data.items.filter((i) => (filter === 'all' ? true : filter === 'outstanding' ? i.outstanding > 0 : i.status === filter));
+  const items = data.items.filter((i) => (filter === 'all' ? true : filter === 'outstanding' ? i.outstanding > 0 : filter === 'not_on_portal' ? i.refunds_not_on_portal > 0 : i.status === filter));
+  const notOnPortal = data.items.reduce((n, i) => n + i.refunds_not_on_portal, 0);
 
   async function save() {
     setBusy(true);
     try {
-      await apiClient.post('/group-tax/tds-receipts', { invoice_kind: refund.item.kind, invoice_id: refund.item.id, amount: Number(refund.amount), received_on: refund.received_on, reference: refund.reference || undefined, note: refund.note || undefined });
+      await apiClient.post('/group-tax/tds-receipts', { invoice_kind: refund.item.kind, invoice_id: refund.item.id, amount: Number(refund.amount), received_on: refund.received_on, reference: refund.reference || undefined, note: refund.note || undefined, portal_reflected: Boolean(refund.portal_reflected) });
       pushSuccess('TDS refund recorded.', 'Saved');
       setRefund(null);
       reload();
     } catch (err) { pushError(apiErrorMessage(err, 'Failed to record the refund'), 'Could not save'); } finally { setBusy(false); }
+  }
+  async function setPortal(id, reflected) {
+    try { await apiClient.patch(`/group-tax/tds-receipts/${id}`, { portal_reflected: reflected }); reload(); } catch (err) { pushError(apiErrorMessage(err, 'Could not update the refund'), 'Not saved'); }
   }
   async function removeReceipt(id) {
     if (!await confirmAction('Remove this refund entry? The TDS goes back to receivable.')) return;
@@ -266,7 +270,7 @@ function TdsView({ params }) {
       <Tiles>
         <button type="button" className="text-left" onClick={() => setFilter('outstanding')} title="Show the invoices behind this"><KpiTile label="TDS receivable (asset)" value={money(inr?.outstanding || 0)} icon={Wallet} theme="orange" hint="deducted by clients, refund awaited" /></button>
         <KpiTile label="TDS deducted so far" value={money(inr?.deducted || 0)} icon={Landmark} theme="blue" hint="on invoices the client has paid" />
-        <KpiTile label="Refunds received" value={money(inr?.received || 0)} icon={Banknote} theme="green" hint="recorded against invoices" />
+        <button type="button" className="text-left" onClick={() => setFilter('not_on_portal')} title="Show the invoices whose refund is not on the portal yet" data-testid="tds-not-on-portal"><KpiTile label="Refunds received" value={money(inr?.received || 0)} icon={Banknote} theme="green" hint={notOnPortal ? `${notOnPortal} refund${notOnPortal === 1 ? '' : 's'} not on the portal yet` : 'recorded against invoices, all on the portal'} /></button>
         <KpiTile label="Yet to be deducted" value={money(inr?.yet_to_deduct || 0)} icon={FileText} theme="purple" hint="on unpaid invoices" />
       </Tiles>
 
@@ -280,7 +284,7 @@ function TdsView({ params }) {
       )}
 
       <div className="flex flex-wrap gap-1.5" role="tablist" aria-label="TDS status">
-        {[['all', 'All'], ['outstanding', 'Receivable now'], ['receivable', 'Nothing received'], ['part_received', 'Part received'], ['received', 'Received'], ['not_deducted', 'Not deducted yet']].map(([k, l]) => (
+        {[['all', 'All'], ['outstanding', 'Receivable now'], ['receivable', 'Nothing received'], ['part_received', 'Part received'], ['received', 'Received'], ['not_on_portal', 'Refund not on portal'], ['not_deducted', 'Not deducted yet']].map(([k, l]) => (
           <button key={k} type="button" role="tab" aria-selected={filter === k} onClick={() => setFilter(k)} className={`rounded-lg border px-3 py-1.5 text-xs font-medium ${filter === k ? 'border-yellow-300 bg-yellow-100 text-yellow-900' : 'border-tertiary-100 bg-canvas-muted text-tertiary-600 hover:bg-tertiary-50'}`}>{l}</button>
         ))}
       </div>
@@ -299,6 +303,9 @@ function TdsView({ params }) {
                 <td className={tdr}>{money(i.tds_deducted, i.currency)}</td>
                 <td className={tdr}>{money(i.received, i.currency)}{i.receipts.map((r) => (
                   <span key={r.id} className="mt-0.5 flex items-center justify-end gap-1 text-[11px] text-tertiary-500">{r.received_on}{r.reference ? ` · ${r.reference}` : ''}
+                    <label className="inline-flex cursor-pointer items-center gap-1 text-tertiary-600" title={r.portal_reflected ? `Seen on the income tax portal${r.portal_checked_on ? ` (ticked ${r.portal_checked_on})` : ''}` : 'Tick once this refund shows on the income tax portal'}>
+                      <input type="checkbox" className="h-3 w-3" checked={Boolean(r.portal_reflected)} onChange={(e) => setPortal(r.id, e.target.checked)} aria-label={`Refund of ${money(r.amount, i.currency)} reflected on the portal`} data-testid="refund-on-portal" />On portal
+                    </label>
                     <button type="button" aria-label="Remove this refund" className="text-danger-600 hover:text-danger-700" onClick={() => removeReceipt(r.id)}><Trash2 className="h-3 w-3" /></button>
                   </span>
                 ))}</td>
@@ -319,6 +326,7 @@ function TdsView({ params }) {
             <Field label={`Amount received (${refund.item.currency}) *`}><input type="number" min="0.01" step="0.01" className={FIELD_INPUT} aria-label="Refund amount" value={refund.amount} onChange={(e) => setRefund((p) => ({ ...p, amount: e.target.value }))} /></Field>
             <Field label="Received on *"><input type="date" className={FIELD_INPUT} aria-label="Received on" value={refund.received_on} onChange={(e) => setRefund((p) => ({ ...p, received_on: e.target.value }))} /></Field>
             <Field label="Reference (refund order / bank reference)"><input className={FIELD_INPUT} aria-label="Reference" maxLength={120} value={refund.reference} onChange={(e) => setRefund((p) => ({ ...p, reference: e.target.value }))} /></Field>
+            <label className="flex items-center gap-2 text-sm text-tertiary-700"><input type="checkbox" checked={Boolean(refund.portal_reflected)} onChange={(e) => setRefund((p) => ({ ...p, portal_reflected: e.target.checked }))} data-testid="refund-portal-checkbox" />This refund is reflected on the income tax portal</label>
             <Field label="Note"><textarea rows={2} className={FIELD_INPUT} maxLength={500} value={refund.note} onChange={(e) => setRefund((p) => ({ ...p, note: e.target.value }))} /></Field>
           </>
         )}
