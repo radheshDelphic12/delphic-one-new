@@ -155,6 +155,28 @@ describe('what is on file', () => {
   });
 });
 
+describe('sign templates (Sign documents > Templates)', () => {
+  const patch = (path, body, token = adminToken) => authed(request(app).patch(`${D}${path}`), token).send(body);
+  test('a template keeps the title, what it is for, the document and who signs in which order; it can be listed, edited and deleted', async () => {
+    const made = await post('/sign-templates', { name: 'Employee ID proof', title: 'ID proof', tag_kind: 'employee', doc_type: 'ID proof', note: 'Sign and return', steps: [{ user_id: signer.id, role: 'sign' }] });
+    expect(made.status).toBe(201);
+    expect(made.body.data).toMatchObject({ name: 'Employee ID proof', tag_kind: 'employee', doc_type: 'ID proof', steps: [{ user_id: signer.id, role: 'sign' }] });
+    expect((await get('/sign-templates')).body.data.map((t) => t.name)).toEqual(['Employee ID proof']);
+    // the same name twice, a person twice and someone from outside the company are refused
+    expect((await post('/sign-templates', { name: 'employee id proof' })).status).toBe(409);
+    expect((await post('/sign-templates', { name: 'Twice', steps: [{ user_id: signer.id }, { user_id: signer.id }] })).status).toBe(422);
+    expect((await post('/sign-templates', { name: 'Outsider', steps: [{ user_id: '33333333-3333-4333-8333-333333333333' }] })).status).toBe(404);
+    // edit: rename, change the order
+    const id = made.body.data.id;
+    const edited = await patch(`/sign-templates/${id}`, { name: 'ID proof (employee)', steps: [{ user_id: admin.id, role: 'view' }, { user_id: signer.id, role: 'sign' }] });
+    expect(edited.status).toBe(200);
+    expect(edited.body.data).toMatchObject({ name: 'ID proof (employee)', steps: [{ user_id: admin.id, role: 'view' }, { user_id: signer.id, role: 'sign' }] });
+    expect((await patch('/sign-templates/33333333-3333-4333-8333-333333333333', { name: 'x' })).status).toBe(404);
+    expect((await authed(request(app).delete(`${D}/sign-templates/${id}`), adminToken)).status).toBe(200);
+    expect((await get('/sign-templates')).body.data).toHaveLength(0);
+  });
+});
+
 describe('signing', () => {
   const makeRequest = async (extra = {}) => {
     const c = await account('client', 'Alpha Tech');

@@ -151,6 +151,7 @@ const RULES = [
   [/^\/document-centre\/sign-requests$/, { GET: 'open', '*': 'documents.upload' }],
   [/^\/document-centre\/sign-requests(\/|$)/, { GET: ['documents.view', 'documents.sign'], '*': 'documents.upload' }],
   [/^\/document-centre\/signers$/, ['documents.view', 'documents.upload', 'documents.sign']],
+  [/^\/document-centre\/sign-templates(\/|$)/, { GET: ['documents.view', 'documents.upload', 'documents.sign'], '*': 'documents.manage' }],
   [/^\/document-centre\/(requirements|cleanup)(\/|$)/, { GET: 'documents.view', '*': 'documents.manage' }],
   [/^\/document-centre(\/|$)/, 'documents.view'],
   [/^\/payroll\/(payslips\/me|salary-structures\/me)$/, 'basic.payslips'],

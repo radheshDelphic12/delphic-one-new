@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { ArrowDown, ArrowUp, Eye, FileSignature, Plus, Trash2, Upload, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, Eye, FileSignature, Pencil, Plus, Trash2, Upload, X } from 'lucide-react';
 import apiClient, { downloadAuthenticatedFile } from '../../lib/apiClient.js';
 import { useAuth } from '../../lib/authContext.jsx';
 import { allowed, isAdminUser } from '../../lib/access.js';
@@ -146,6 +146,123 @@ function SignatureCard({ signature, reload, canSign }) {
   );
 }
 
+/** Add or edit a template: what stays the same every time a document of this kind goes for signature. */
+function TemplateDrawer({ template, signers, onClose, onSaved }) {
+  const { pushError, pushSuccess } = useAlerts();
+  const open = template !== null;
+  const [f, setF] = useState({ name: '', title: '', tag_kind: 'other', doc_type: '', note: '' });
+  const [steps, setSteps] = useState([]);
+  const [reqs, setReqs] = useState([]);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    if (template === null) return;
+    setF({ name: template.name || '', title: template.title || '', tag_kind: template.tag_kind || 'other', doc_type: template.doc_type || '', note: template.note || '' });
+    setSteps((template.steps || []).map((s, i) => ({ key: i + 1, user_id: s.user_id, role: s.role })));
+    apiClient.get('/document-centre/requirements').then(({ data }) => setReqs(data.data || [])).catch(() => setReqs([]));
+  }, [template]);
+  const types = reqs.filter((r) => r.kind === f.tag_kind);
+  const set = (k) => (e) => setF((c) => ({ ...c, [k]: e.target.value, ...(k === 'tag_kind' ? { doc_type: '' } : {}) }));
+  const setStep = (i, patch) => setSteps((cur) => cur.map((s, k) => (k === i ? { ...s, ...patch } : s)));
+  const move = (i, d) => setSteps((cur) => { const next = [...cur]; const j = i + d; if (j < 0 || j >= next.length) return cur; [next[i], next[j]] = [next[j], next[i]]; return next; });
+  const addStep = () => setSteps((cur) => [...cur, { key: Math.max(0, ...cur.map((s) => s.key)) + 1, user_id: '', role: 'sign' }]);
+  const stepsOk = steps.every((s) => s.user_id) && new Set(steps.map((s) => s.user_id)).size === steps.length;
+  async function save(e) {
+    e.preventDefault();
+    setBusy(true);
+    const body = { name: f.name.trim(), title: f.title.trim() || null, tag_kind: f.tag_kind, doc_type: f.doc_type || null, note: f.note.trim() || null, steps: steps.map((s) => ({ user_id: s.user_id, role: s.role })) };
+    try {
+      if (template.id) await apiClient.patch(`/document-centre/sign-templates/${template.id}`, body); else await apiClient.post('/document-centre/sign-templates', body);
+      pushSuccess('Template saved');
+      onSaved();
+      onClose();
+    } catch (err) { pushError(apiErrorMessage(err, 'Could not save the template'), 'Not saved'); } finally { setBusy(false); }
+  }
+  return (
+    <Drawer
+      open={open}
+      onClose={onClose}
+      size="md"
+      tone={template?.id ? 'edit' : 'create'}
+      title={template?.id ? 'Edit template' : 'New template'}
+      footer={<><button type="button" className="btn-secondary" onClick={onClose} disabled={busy}>Cancel</button><button type="submit" form="sign-template-form" className="btn-primary" disabled={busy || !f.name.trim() || !stepsOk} data-testid="template-save">{busy ? 'Saving…' : 'Save template'}</button></>}
+    >
+      <form id="sign-template-form" onSubmit={save} className="space-y-3" data-testid="sign-template-form">
+        <p className="text-xs text-tertiary-500">A template keeps what is the same every time: the title, what it is for, which document it is and who signs in which order. When you send a document you still choose the PDF and place the sign boxes.</p>
+        <label className={label}>Template name<input required className={input} aria-label="Template name" value={f.name} maxLength={80} onChange={set('name')} placeholder="e.g. Employee ID proof" /></label>
+        <label className={label}>Document title (optional)<input className={input} value={f.title} maxLength={200} onChange={set('title')} placeholder="Filled in when you start from this template" /></label>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <label className={label}>What is it for?<select className={input} value={f.tag_kind} onChange={set('tag_kind')}>{TAGS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></label>
+          <label className={label}>Which document?
+            <select className={input} value={f.doc_type} onChange={set('doc_type')} disabled={!types.length}><option value="">Not specified</option>{types.map((t) => <option key={t.id} value={t.name}>{t.name}</option>)}</select>
+          </label>
+        </div>
+        <label className={label}>Note (optional)<textarea rows={2} className={input} maxLength={500} value={f.note} onChange={set('note')} /></label>
+        <fieldset className="space-y-2">
+          <legend className="text-xs font-medium text-tertiary-600">Who signs, and in which order</legend>
+          {steps.map((s, i) => (
+            <div key={s.key} className="flex flex-wrap items-center gap-2 rounded-xl border border-tertiary-100 bg-canvas-muted p-2">
+              <span className="w-5 text-center text-xs font-semibold text-tertiary-500">{i + 1}</span>
+              <select aria-label={`Person ${i + 1}`} className="min-w-[10rem] flex-1 rounded-xl border border-tertiary-200 bg-white px-2 py-1.5 text-sm" value={s.user_id} onChange={(e) => setStep(i, { user_id: e.target.value })}>
+                <option value="">Choose…</option>
+                {signers.filter((x) => x.id === s.user_id || !steps.some((t) => t.user_id === x.id)).map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
+              </select>
+              <select aria-label={`What person ${i + 1} does`} className="rounded-xl border border-tertiary-200 bg-white px-2 py-1.5 text-sm" value={s.role} onChange={(e) => setStep(i, { role: e.target.value })}><option value="sign">Signs</option><option value="view">Only views</option></select>
+              <span className="inline-flex items-center">
+                <button type="button" aria-label="Move up" className="rounded p-1 text-tertiary-500 hover:bg-white disabled:opacity-30" disabled={i === 0} onClick={() => move(i, -1)}><ArrowUp className="h-4 w-4" /></button>
+                <button type="button" aria-label="Move down" className="rounded p-1 text-tertiary-500 hover:bg-white disabled:opacity-30" disabled={i === steps.length - 1} onClick={() => move(i, 1)}><ArrowDown className="h-4 w-4" /></button>
+                <button type="button" aria-label="Remove this person" className="rounded p-1 text-tertiary-500 hover:bg-white hover:text-danger-600" onClick={() => setSteps((cur) => cur.filter((_, k) => k !== i))}><X className="h-4 w-4" /></button>
+              </span>
+            </div>
+          ))}
+          <button type="button" className="btn-secondary inline-flex items-center gap-1 text-xs" onClick={addStep} data-testid="template-add-person"><Plus className="h-3.5 w-3.5" />Add a person</button>
+        </fieldset>
+      </form>
+    </Drawer>
+  );
+}
+
+/** The saved templates: anyone who sends documents starts from one; managers add, edit and delete them. */
+function TemplatesCard({ templates, signers, canManage, reload }) {
+  const { pushError, pushSuccess } = useAlerts();
+  const [editing, setEditing] = useState(null); // null = closed, {} = new, a template = editing it
+  if (!canManage && !templates.length) return null;
+  const nameOf = (id) => signers.find((x) => x.id === id)?.name || 'Someone';
+  async function remove(t) {
+    if (!await confirmAction(`Delete the template "${t.name}"? Documents already sent from it are not touched.`)) return;
+    try { await apiClient.delete(`/document-centre/sign-templates/${t.id}`); pushSuccess('Template deleted'); reload(); } catch (err) { pushError(apiErrorMessage(err, 'Could not delete the template'), 'Not deleted'); }
+  }
+  return (
+    <section className="rounded-2xl border border-tertiary-100 bg-white p-4 shadow-card" data-testid="sign-templates">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h3 className="font-heading text-sm font-semibold text-tertiary-900">Templates</h3>
+          <p className="mt-0.5 text-xs text-tertiary-500">Saved ways of sending a document for signature: the title, what it is for, which document it is and who signs, so you do not set it up each time.</p>
+        </div>
+        {canManage && <button type="button" className="btn-secondary inline-flex items-center gap-1" data-testid="new-sign-template" onClick={() => setEditing({})}><Plus className="h-4 w-4" />New template</button>}
+      </div>
+      {templates.length === 0 ? <p className="mt-3 text-sm text-tertiary-500">No template yet.</p> : (
+        <ul className="mt-3 divide-y divide-tertiary-100 rounded-xl border border-tertiary-100">
+          {templates.map((t) => (
+            <li key={t.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-sm" data-testid="sign-template-row">
+              <div className="min-w-0">
+                <p className="font-medium text-tertiary-900">{t.name}</p>
+                <p className="text-xs text-tertiary-500">{TAGS.find(([k]) => k === t.tag_kind)?.[1] || 'Something else'}{t.doc_type ? ` · ${t.doc_type}` : ''}{t.steps.length ? ` · ${t.steps.map((s) => nameOf(s.user_id)).join(' → ')}` : ''}</p>
+              </div>
+              {canManage && (
+                <span className="flex gap-1">
+                  <button type="button" className="btn-secondary inline-flex items-center gap-1 text-xs" onClick={() => setEditing(t)} aria-label={`Edit ${t.name}`} data-testid="edit-sign-template"><Pencil className="h-3.5 w-3.5" />Edit</button>
+                  <button type="button" className="btn-ghost text-xs text-danger-600" onClick={() => remove(t)} aria-label={`Delete ${t.name}`}>Delete</button>
+                </span>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      <TemplateDrawer template={editing} signers={signers} onClose={() => setEditing(null)} onSaved={reload} />
+    </section>
+  );
+}
+
 /**
  * Attach a signed copy: HR says WHERE it goes. Which kind of record (client, vendor, employee, project), which one, and which document it is
  * (for an employee: Offer / appointment letter, ID proof, Address proof ...), so it lands in the right column of People > Documents.
@@ -223,7 +340,7 @@ function AttachDrawer({ request, onClose, onDone }) {
 }
 
 /** Ask someone to sign a PDF, and tag it: which client, vendor or employee it belongs to and what kind of document it is. */
-function NewRequestDrawer({ open, signers, canStamp, onClose, onCreated }) {
+function NewRequestDrawer({ open, signers, templates = [], canStamp, onClose, onCreated }) {
   const { pushError, pushSuccess } = useAlerts();
   const [file, setFile] = useState(null);
   const [f, setF] = useState({ title: '', tag_kind: 'client', entity_id: '', doc_type: '', note: '' });
@@ -257,6 +374,14 @@ function NewRequestDrawer({ open, signers, canStamp, onClose, onCreated }) {
     setSteps((cur) => cur.map((s) => ({ ...s, fields: [] }))); // boxes belong to the pages of the previous file
     if (x && !f.title) setF((c) => ({ ...c, title: x.name.replace(/\.pdf$/i, '') }));
   };
+  // a saved template fills what stays the same; people who have left the company are skipped
+  function applyTemplate(id) {
+    const t = templates.find((x) => x.id === id);
+    if (!t) return;
+    setF((c) => ({ ...c, title: t.title || c.title, tag_kind: t.tag_kind, entity_id: '', doc_type: t.doc_type || '', note: t.note || c.note }));
+    const known = t.steps.filter((x) => signers.some((p) => p.id === x.user_id));
+    setSteps(known.length ? known.map((x, i) => ({ key: i + 1, user_id: x.user_id, role: x.role, fields: [] })) : [{ key: 1, user_id: '', role: 'sign', fields: [] }]);
+  }
   const stepsOk = steps.every((s) => s.user_id) && steps.some((s) => s.role === 'sign') && new Set(steps.map((s) => s.user_id)).size === steps.length;
   const noSignature = steps.filter((s) => s.role === 'sign' && s.user_id && !signers.find((x) => x.id === s.user_id)?.has_signature).map((s) => signers.find((x) => x.id === s.user_id)?.name).filter(Boolean);
   async function submit(e) {
@@ -300,6 +425,12 @@ function NewRequestDrawer({ open, signers, canStamp, onClose, onCreated }) {
         </Suspense>
       )}
       <div className={placing ? 'hidden' : 'space-y-3'}>
+        {templates.length > 0 && (
+          <label className={label}>Start from a template
+            <select className={input} value="" onChange={(e) => applyTemplate(e.target.value)} data-testid="use-sign-template"><option value="">Choose a template…</option>{templates.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}</select>
+            <span className="mt-0.5 block text-[11px] text-tertiary-500">Fills in the title, what it is for, the document, the note and who signs. You still choose the PDF.</span>
+          </label>
+        )}
         <label className={label}>PDF to sign (up to 15 MB)
           <input type="file" accept="application/pdf,.pdf" className={input} data-testid="sign-file" onChange={(e) => pickFile(e.target.files?.[0] || null)} />
           <span className="mt-0.5 block text-[11px] text-tertiary-500">Fill in the document first, then save it as PDF. Only PDF can be signed here.</span>
@@ -365,6 +496,7 @@ export default function SignTab() {
   const [mine, setMine] = useState(null);
   const [status, setStatus] = useState('');
   const [open, setOpen] = useState(false);
+  const [templates, setTemplates] = useState([]);
   const [attaching, setAttaching] = useState(null); // the signed request whose copy is being attached
   const [studio, setStudio] = useState(null);
   const [params, setParams] = useSearchParams();
@@ -372,10 +504,11 @@ export default function SignTab() {
   const load = useCallback(() => {
     if (canSign) apiClient.get('/document-centre/signatures/me').then(({ data }) => setSignature(data.data)).catch(() => setSignature({ has_signature: false }));
     if (seesStamp) apiClient.get('/document-centre/stamp').then(({ data }) => setStamp(data.data)).catch(() => setStamp({ has_stamp: false }));
+    if (canUpload || canManage) apiClient.get('/document-centre/sign-templates').then(({ data }) => setTemplates(data.data || [])).catch(() => setTemplates([]));
     if (canUpload) apiClient.get('/document-centre/signers', { params: { all: 1 } }).then(({ data }) => setSigners(data.data || [])).catch(() => setSigners([]));
     apiClient.get('/document-centre/sign-requests', { params: { scope: 'to_sign', status: 'pending' } }).then(({ data }) => setToSign(data.data || [])).catch(() => setToSign([]));
     apiClient.get('/document-centre/sign-requests', { params: { scope: 'mine', ...(status ? { status } : {}) } }).then(({ data }) => setMine(data.data || [])).catch(() => setMine([]));
-  }, [canSign, seesStamp, canUpload, status]);
+  }, [canSign, seesStamp, canUpload, canManage, status]);
   useEffect(() => { load(); }, [load]);
   // the status moves on while the page is open in another tab: read it again on coming back
   useEffect(() => {
@@ -426,6 +559,7 @@ export default function SignTab() {
     <div className="space-y-4" data-testid="sign-tab">
       <SignatureCard signature={signature} reload={load} canSign={canSign} />
       {seesStamp && <StampCard stamp={stamp} reload={load} canManage={canManage} />}
+      {(canUpload || canManage) && <TemplatesCard templates={templates} signers={signers} canManage={canManage} reload={load} />}
 
       {toSign && toSign.length > 0 && (
         <section className="rounded-2xl border border-amber-200 bg-amber-50/50 p-4" data-testid="to-sign">
@@ -494,7 +628,7 @@ export default function SignTab() {
       </section>
 
       <AttachDrawer request={attaching} onClose={() => setAttaching(null)} onDone={load} />
-      <NewRequestDrawer open={open} signers={signers} canStamp={seesStamp && Boolean(stamp?.has_stamp)} onClose={() => setOpen(false)} onCreated={load} />
+      <NewRequestDrawer open={open} signers={signers} templates={templates} canStamp={seesStamp && Boolean(stamp?.has_stamp)} onClose={() => setOpen(false)} onCreated={load} />
     </div>
   );
 }

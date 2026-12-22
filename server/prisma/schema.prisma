@@ -11050,6 +11050,26 @@ model DocumentRequirement {
   @@map("document_requirements")
 }
 
+// A saved way of sending a document for signature (People > Documents > Sign documents > Templates): the title, what it is for, which document
+// it is, the note and who signs in which order. The PDF and the sign boxes are still chosen each time.
+model SignTemplate {
+  id         String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  org_id     String    @db.Uuid
+  name       String
+  title      String?
+  tag_kind   String    @default("other")
+  doc_type   String?
+  note       String?
+  steps      Json      @default("[]") // [{ user_id, role: sign | view }] in the order they act
+  created_by String?   @db.Uuid
+  created_at DateTime  @default(now())
+  updated_at DateTime  @default(now()) @updatedAt
+  deleted_at DateTime?
+
+  @@index([org_id, deleted_at])
+  @@map("sign_templates")
+}
+
 // Group Dashboard > Directory: a person the group knows, across companies (company_ids), with status (in_connect | fresh | left), source
 // (linkedin | event | reference | other), follow-ups and when they were last contacted. kind: client | vendor | customer | employee | contractor | other.
 model GroupDirectoryContact {

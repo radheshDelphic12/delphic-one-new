@@ -9,6 +9,7 @@ const { can, canAny, decide } = require('../../lib/permissions');
 const { ok, created, fail } = require('../../utils/response');
 const asyncHandler = require('../../utils/asyncHandler');
 const service = require('./documentCentre.service');
+const signTemplates = require('./signTemplates.service');
 
 // Document Centre. Which permission each route needs is in lib/access/routeRules.js (documents.view / upload / sign / manage).
 const router = express.Router();
@@ -49,6 +50,7 @@ const ERRORS = {
   not_signed: [409, 'This document is not signed yet'],
   no_entity: [409, 'Choose which client, vendor, employee or project to attach it to'],
   already_attached: [409, 'The signed copy is already attached'],
+  template_exists: [409, 'A template with that name already exists'],
   bad_kind: [400, 'Choose client, vendor, employee or project'],
   bad_doc_type: [400, 'That document type is not on the list for this kind. Pick one from the list (People > Documents > What must be on file)'],
   view_only_step: [409, 'Your step is only to read this and confirm. Press "I have seen it"'],
@@ -63,6 +65,21 @@ const ERRORS = {
 const problem = (res, r) => { const [status, message] = ERRORS[r.error] || [400, 'Bad request']; return fail(res, status, message); };
 
 // ---- what is on file -----------------------------------------------------------------------------------------------------
+// ---- sign templates: GET for anyone who sends or signs; changing them is Documents > manage ------------------------------------------
+router.get('/sign-templates', mayView, asyncHandler(async (req, res) => ok(res, await signTemplates.list(req.user.org_id))));
+router.post('/sign-templates', mayManage, asyncHandler(async (req, res) => {
+  const r = await signTemplates.create(req.user.org_id, req.user, signTemplates.templateSchema.parse(req.body || {}));
+  return r.error ? problem(res, r) : created(res, r.template);
+}));
+router.patch('/sign-templates/:id', mayManage, asyncHandler(async (req, res) => {
+  const r = await signTemplates.update(req.user.org_id, z.string().uuid().parse(req.params.id), signTemplates.templateUpdateSchema.parse(req.body || {}));
+  return r.error ? problem(res, r) : ok(res, r.template);
+}));
+router.delete('/sign-templates/:id', mayManage, asyncHandler(async (req, res) => {
+  const r = await signTemplates.remove(req.user.org_id, z.string().uuid().parse(req.params.id));
+  return r.error ? problem(res, r) : ok(res, r);
+}));
+
 router.get('/overview', mayView, asyncHandler(async (req, res) => ok(res, await service.overview(req.user.org_id, service.overviewQuery.parse(req.query)))));
 router.get('/requirements', mayView, asyncHandler(async (req, res) => ok(res, await service.listRequirements(req.user.org_id))));
 router.post('/requirements', mayManage, asyncHandler(async (req, res) => {

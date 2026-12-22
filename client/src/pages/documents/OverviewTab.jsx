@@ -74,7 +74,7 @@ function RequirementsDrawer({ open, onClose, onChanged }) {
     try { await apiClient.post('/document-centre/requirements', { kind, name }); setAdding((a) => ({ ...a, [kind]: '' })); done(); } catch (err) { pushError(apiErrorMessage(err, 'Could not add it'), 'Not added'); }
   }
   async function rename(r) {
-    const name = await promptAction(`New name for "${r.name}":`, r.name);
+    const name = await promptAction(`Edit the name of "${r.name}":`, r.name);
     if (name === null || !name.trim() || name.trim() === r.name) return;
     try { await apiClient.patch(`/document-centre/requirements/${r.id}`, { name: name.trim() }); done(); } catch (err) { pushError(apiErrorMessage(err, 'Could not rename it'), 'Not renamed'); }
   }
@@ -94,7 +94,7 @@ function RequirementsDrawer({ open, onClose, onChanged }) {
                 <li key={r.id} className="flex items-center justify-between px-3 py-2 text-sm">
                   <span>{r.name}</span>
                   <span className="flex gap-1">
-                    <button type="button" aria-label={`Rename ${r.name}`} className="rounded p-1 text-tertiary-500 hover:bg-primary-50 hover:text-primary-700" onClick={() => rename(r)}><Pencil className="h-3.5 w-3.5" /></button>
+                    <button type="button" aria-label={`Edit ${r.name}`} className="inline-flex items-center gap-1 rounded px-2 py-1 text-xs text-tertiary-600 hover:bg-primary-50 hover:text-primary-700" onClick={() => rename(r)}><Pencil className="h-3.5 w-3.5" />Edit</button>
                     <button type="button" aria-label={`Remove ${r.name}`} className="rounded p-1 text-tertiary-500 hover:bg-danger-50 hover:text-danger-600" onClick={() => remove(r)}><Trash2 className="h-3.5 w-3.5" /></button>
                   </span>
                 </li>
