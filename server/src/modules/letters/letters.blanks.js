@@ -2,7 +2,8 @@
 // A blank is a run of underscores (or dots). The words just before it name the field; a name that matches a field which fills
 // itself from the record (designation, joining date, ...) uses that one, any other becomes a field of the template that HR types.
 
-const BLANK = /_{3,}|\.{5,}|\u2026{2,}/g;
+// a blank is a run of underscores or dots; a placeholder is a name in square brackets: [Revised Amount]
+const BLANK = /_{3,}|\.{5,}|\u2026{2,}|\[([A-Za-z][A-Za-z0-9 ./&'-]{1,50})\]/g;
 const BLOCK_TAG = /^<\/?(p|br|li|ul|ol|tr|td|th|table|div|h[1-6]|blockquote|hr)\b/i;
 const STOP = new Set(['the', 'of', 'a', 'an', 'is', 'are', 'was', 'were', 'that', 'this', 'to', 'for', 'with', 'and', 'on', 'in', 'at', 'as', 'by', 'from', 'your', 'our', 'we', 'you', 'us', 'i', 'have', 'has', 'be', 'been', 'will', 'shall', 'per', 'upto', 'up', 'or']);
 const HONORIFIC = /(^|\s)(mr|ms|mrs|miss|shri|smt|dr|sri|mr\.\/ms|mr\/ms)\.?$/i;
@@ -11,6 +12,7 @@ const HONORIFIC = /(^|\s)(mr|ms|mrs|miss|shri|smt|dr|sri|mr\.\/ms|mr\/ms)\.?$/i;
 const BUILT_IN = [
   [/(^|\s)(designation|position|post|role|appointed as|employed as|working as|serving as|engaged as|hereby appointed|appointed)$/i, 'designation'],
   [/department$/i, 'department'],
+  [/^(company|organi[sz]ation) name$/i, 'company_name'],
   [/(date of joining|joining date|joined on|joined us on|date of commencement|joining|commencement date)$/i, 'joining_date'],
   [/(last working day|last day|relieving date|date of relieving|relieved on|date of leaving)$/i, 'last_working_day'],
   [/(employee (code|id|no|number)|emp\.? ?(code|id|no)|staff (code|id))$/i, 'employee_code'],
@@ -49,6 +51,13 @@ const CONNECTORS = { from: 'From date', 'w.e.f': 'From date', 'w.e.f.': 'From da
 // an amount: "revised from Rs. ____ to Rs. ____"
 const AMOUNT_CONNECTORS = { from: 'Amount from', to: 'Amount to' };
 
+/** The last few words before a blank, for the help text (never cut in the middle of a word). */
+function tailOf(context) {
+  const words = decode(context).trim().split(' ');
+  const out = words.slice(-6).join(' ');
+  return words.length > 6 ? `...${out}` : out;
+}
+
 const cap = (s) => (s ? s.charAt(0).toUpperCase() + s.slice(1) : s);
 const toKey = (label) => {
   let key = String(label).toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 36);
@@ -70,7 +79,13 @@ function convert(body, { builtIn, existing = [] }) {
   let count = 0;
   let lastLabel = '';
 
-  const parts = String(body || '').split(/(<[^>]+>)/);
+  // "Date:" with nothing after it is the letter's date
+  let source = String(body || '');
+  if (builtIn.has('date')) {
+    const empty = /((?:^|<p[^>]*>|<br\s*\/?>|\n)\s*(?:<(?:strong|b|em|u|span)[^>]*>)*\s*Date\s*:\s*(?:<\/(?:strong|b|em|u|span)>)*)(?=\s*(?:$|<\/p>|<br|\n))/gi;
+    source = source.replace(empty, (all) => { count += 1; found.push({ key: 'date', label: 'Date', built_in: true }); return `${all} {{date}}`; });
+  }
+  const parts = source.split(/(<[^>]+>)/);
   const out = parts.map((part) => {
     if (part.startsWith('<') && part.endsWith('>')) {
       if (BLOCK_TAG.test(part)) { before = ''; lastLabel = ''; }
@@ -83,9 +98,10 @@ function convert(body, { builtIn, existing = [] }) {
       const run = part.slice(last, m.index);
       const lines = (before + run).split(/\n/);
       const context = lines[lines.length - 1];
-      let label = labelBefore(context);
+      const placeholder = m[1] ? m[1].replace(/\s+/g, ' ').trim() : '';
+      let label = placeholder || labelBefore(context);
       const stopOnly = label && label.split(' ').every((w) => STOP.has(w.toLowerCase()));
-      if (!label || stopOnly) {
+      if (!placeholder && (!label || stopOnly)) {
         // nothing useful before it: the word right after names it ("in the ____ department", "within ____ days")
         const next = decode(part.slice(m.index + m[0].length)).trim().match(/^([A-Za-z]{3,})\b/);
         if (next && !STOP.has(next[1].toLowerCase())) label = cap(next[1]);
@@ -99,7 +115,7 @@ function convert(body, { builtIn, existing = [] }) {
         key = base;
         for (let n = 2; taken.has(key); n += 1) key = `${base}_${n}`;
         taken.add(key);
-        hint = `The blank after "${decode(context).trim().slice(-50)}" in the form`;
+        hint = placeholder ? `The [${placeholder}] placeholder in the form` : `The blank after "${tailOf(context)}" in the form`;
         custom.push({ key, label: cap(label).slice(0, 80), hint });
       }
       found.push({ key, label: cap(label).slice(0, 80), built_in: builtInHit });

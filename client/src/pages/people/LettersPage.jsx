@@ -388,7 +388,7 @@ function TemplateDrawer({ template, catalog, onClose, onSaved }) {
   function defineUsed(key) {
     setV((c) => ({ ...c, custom_fields: [...(c.custom_fields || []), { key, label: key.replace(/_/g, ' ').replace(/^./, (ch) => ch.toUpperCase()), hint: null }] }));
   }
-  const hasBlanks = /_{3,}|\.{5,}|\u2026{2,}/.test(plainOf(v.body));
+  const hasBlanks = /_{3,}|\.{5,}|\u2026{2,}|\[[A-Za-z][A-Za-z0-9 ./&'-]{1,50}\]/.test(plainOf(v.body));
   async function blanksToFields() {
     try {
       const { data } = await apiClient.post('/letters/templates/blanks', { body: v.body, custom_fields: (v.custom_fields || []).map((x) => ({ key: x.key, label: x.label, hint: x.hint || null })) });
@@ -481,7 +481,7 @@ function TemplateDrawer({ template, catalog, onClose, onSaved }) {
             )}
             {hasBlanks && (
               <div className="mt-2 flex flex-wrap items-center gap-2 rounded-lg border border-warning-200 bg-warning-50 px-3 py-2" data-testid="blanks-found">
-                <p className="flex-1 text-[11px] text-warning-800">The text has blanks (________). Turn each one into a field, named after the words before it, so the letter fills itself when it is issued.</p>
+                <p className="flex-1 text-[11px] text-warning-800">The text has blanks (________) or [placeholders]. Turn each one into a field, named after the words before it (or inside the brackets), so the letter fills itself when it is issued.</p>
                 <button type="button" className="btn-secondary text-xs" data-testid="blanks-to-fields" onClick={blanksToFields}>Turn blanks into fields</button>
               </div>
             )}

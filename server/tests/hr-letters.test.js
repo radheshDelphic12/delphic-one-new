@@ -426,6 +426,17 @@ describe('letter text written in the rich-text editor', () => {
     expect(pv.body.data.field_info.map((f) => f.key)).toEqual(expect.arrayContaining(['from_date', 'to_date', 'reference_no']));
   });
 
+  test('[placeholders] and an empty "Date:" become fields too, named from the brackets', async () => {
+    const body = '<p>Date: </p><p>Dear ____,</p><ul><li>Revised CTC: Rs. [Revised Amount] per annum</li><li>Increment Effective From: [Effective Date]</li><li>Designation: [Designation]</li></ul>';
+    const r = (await post('/templates/blanks', { body })).body.data;
+    expect(r.count).toBe(5);
+    expect(r.body).toContain('Date:  {{date}}');
+    expect(r.body).toContain('Rs. {{revised_amount}} per annum');
+    expect(r.body).toContain('From: {{effective_date}}');
+    expect(r.body).toContain('Designation: {{designation}}');
+    expect(r.custom_fields.map((f) => [f.key, f.label])).toEqual([['revised_amount', 'Revised Amount'], ['effective_date', 'Effective Date']]);
+  });
+
   test('only a letters manager can turn blanks into fields', async () => {
     const other = await createUser({ role: 'employee', withOrg: false });
     await createOrgMembership(other.id, org.id, { role: 'employee' });
