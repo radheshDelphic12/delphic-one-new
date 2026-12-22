@@ -38,12 +38,43 @@ test('logged days show their hours, working days with nothing logged on the proj
   // one project only
   const onlyB = (await authed(request(app).get('/api/v1/timesheets/missing-matrix'), adminToken).query({ year: 2026, month: 8, project_id: p2.id })).body.data;
   expect(onlyB.rows.map((r) => r.project.name)).toEqual(['Proj B']);
+  // by project type: managed services, projects, or no type set (the project list follows)
+  await prisma.account.update({ where: { id: p1.id }, data: { service_category: 'managed_services' } });
+  await prisma.account.update({ where: { id: p2.id }, data: { service_category: 'project' } });
+  const byType = async (project_type) => (await authed(request(app).get('/api/v1/timesheets/missing-matrix'), adminToken).query({ year: 2026, month: 8, project_type })).body.data;
+  expect((await byType('managed_services')).rows.map((r) => r.project.name)).toEqual(['Proj A']);
+  const onlyProjects = await byType('project');
+  expect(onlyProjects.rows.map((r) => r.project.name)).toEqual(['Proj B']);
+  expect(onlyProjects.projects.map((x) => x.name)).toEqual(['Proj B']);
+  expect(onlyProjects.summary.rows).toBe(1);
+  expect((await byType('none')).rows).toHaveLength(0);
+  await prisma.account.update({ where: { id: p2.id }, data: { service_category: null } });
+  expect((await byType('none')).rows.map((r) => r.project.name)).toEqual(['Proj B']);
 
   // an employee sees only their own rows
   const other = await createUser({ role: 'employee', name: 'Dev Two', withOrg: false });
   await createOrgMembership(other.id, org.id, { role: 'employee' });
   const mine = (await authed(request(app).get('/api/v1/timesheets/missing-matrix'), (await loginAs(other)).access_token).query({ year: 2026, month: 8 })).body.data;
   expect(mine.rows).toHaveLength(0);
+});
+
+test('a project with no start date started when the first hours were logged: the days before are blank, not red', async () => {
+  const u = await createUser({ role: 'employee', name: 'Dev Himanshi', withOrg: false });
+  const m = await createOrgMembership(u.id, org.id, { role: 'employee' });
+  const p = await prisma.account.create({ data: { org_id: org.id, type: 'client', name: 'Delta Airline', is_project: true, stage: 'active', owner_id: admin.id, origin_owner_id: admin.id } });
+  await prisma.projectMemberAssignment.create({ data: { org_id: org.id, account_id: p.id, org_membership_id: m.id, created_by: admin.id } });
+  for (const d of ['2026-08-14', '2026-08-17']) await prisma.timesheetEntry.create({ data: { org_id: org.id, org_membership_id: m.id, account_id: p.id, date: new Date(`${d}T00:00:00Z`), hours: 8 } });
+  const row = async () => (await authed(request(app).get('/api/v1/timesheets/missing-matrix'), adminToken).query({ year: 2026, month: 8 })).body.data.rows.find((r) => r.project.name === 'Delta Airline');
+  let r = await row();
+  expect(r.days['2026-08-05'].state).toBe('not_allocated'); // before the first hours
+  expect(r.days['2026-08-13'].state).toBe('not_allocated');
+  expect(r.days['2026-08-14'].state).toBe('logged');
+  expect(r.days['2026-08-18'].state).toBe('gap'); // after it, a missed day is red
+  expect(r.gap_days).not.toContain('2026-08-05');
+  // a start date entered on the project wins: from then on the days are red
+  await prisma.account.update({ where: { id: p.id }, data: { agreement_start_date: new Date('2026-08-03T00:00:00Z') } });
+  r = await row();
+  expect(r.days['2026-08-05'].state).toBe('gap');
 });
 
 test('a day on which someone else logged on the project is covered, not a gap (a manager is allocated, the team logs)', async () => {
@@ -70,6 +101,8 @@ test('two people on the same project on the same days: a day nobody logged is ON
   // Rahul was on it until the 6th; Sujal took over from the 3rd (both on it the 3rd to the 6th)
   await prisma.projectMemberAssignment.create({ data: { org_id: org.id, account_id: proj.id, org_membership_id: om.id, end_date: new Date('2026-08-06T00:00:00Z'), created_by: admin.id } });
   await prisma.projectMemberAssignment.create({ data: { org_id: org.id, account_id: proj.id, org_membership_id: cm.id, start_date: new Date('2026-08-03T00:00:00Z'), created_by: admin.id } });
+  // the project has been running for a while (hours logged in July), so August is not its first month
+  await prisma.timesheetEntry.create({ data: { org_id: org.id, org_membership_id: om.id, account_id: proj.id, date: new Date('2026-07-20T00:00:00Z'), hours: 8 } });
   await prisma.timesheetEntry.create({ data: { org_id: org.id, org_membership_id: cm.id, account_id: proj.id, date: new Date('2026-08-04T00:00:00Z'), hours: 8 } });
   const rows = (await authed(request(app).get('/api/v1/timesheets/missing-matrix'), adminToken).query({ year: 2026, month: 8 })).body.data.rows.filter((r) => r.project.name === 'Proj D');
   const rahul = rows.find((r) => r.name === 'Rahul Old');

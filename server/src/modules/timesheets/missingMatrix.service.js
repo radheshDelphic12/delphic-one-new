@@ -15,6 +15,7 @@ const querySchema = z.object({
   year: z.coerce.number().int().min(2000).max(2100),
   month: z.coerce.number().int().min(1).max(12),
   project_id: z.string().uuid().optional(),
+  project_type: z.enum(['managed_services', 'project', 'none']).optional(), // the project's type; none = not set
   only_gaps: z.preprocess((v) => v === 'true' || v === true, z.boolean()).optional(),
 });
 
@@ -34,7 +35,7 @@ async function inBatches(items, size, fn) {
   return out;
 }
 
-async function missingMatrix(orgId, user, { year, month, project_id, only_gaps }) {
+async function missingMatrix(orgId, user, { year, month, project_id, project_type, only_gaps }) {
   const from = new Date(Date.UTC(year, month - 1, 1));
   const to = new Date(Date.UTC(year, month, 0));
   const today = ymd(new Date());
@@ -45,11 +46,11 @@ async function missingMatrix(orgId, user, { year, month, project_id, only_gaps }
   const byId = new Map(members.map((m) => [m.id, m]));
   const assignments = await prisma.projectMemberAssignment.findMany({
     where: {
-      org_id: orgId, org_membership_id: { in: members.map((m) => m.id) }, account: { deleted_at: null }, ...(project_id ? { account_id: project_id } : {}),
+      org_id: orgId, org_membership_id: { in: members.map((m) => m.id) }, account: { deleted_at: null, ...(project_type ? { service_category: project_type === 'none' ? null : project_type } : {}) }, ...(project_id ? { account_id: project_id } : {}),
       OR: [{ start_date: null }, { start_date: { lte: to } }],
       AND: [{ OR: [{ end_date: null }, { end_date: { gte: from } }] }],
     },
-    select: { org_membership_id: true, account_id: true, start_date: true, end_date: true, account: { select: { id: true, name: true, project_name: true } } },
+    select: { org_membership_id: true, account_id: true, start_date: true, end_date: true, account: { select: { id: true, name: true, project_name: true, agreement_start_date: true } } },
   });
   if (!assignments.length) return { year, month, dates, rows: [], projects: [], summary: { rows: 0, with_gaps: 0, gap_days: 0 } };
 
@@ -68,6 +69,8 @@ async function missingMatrix(orgId, user, { year, month, project_id, only_gaps }
     where: { org_id: orgId, account_id: { in: projectIds }, date: { gte: from, lte: to }, status: { not: 'rejected' } },
     select: { org_membership_id: true, account_id: true, date: true, hours: true, overtime_hours: true },
   });
+  // a project with no start date set started when the first hours were logged on it (by anyone, in any month): the days before that are blank, not red
+  const firstLogged = new Map((await prisma.timesheetEntry.groupBy({ by: ['account_id'], where: { org_id: orgId, account_id: { in: projectIds }, status: { not: 'rejected' } }, _min: { date: true } })).map((g) => [g.account_id, g._min.date ? ymd(g._min.date) : null]));
   const loggerIds = [...new Set(everyone.map((e) => e.org_membership_id))];
   const loggers = loggerIds.length ? await prisma.orgMembership.findMany({ where: { id: { in: loggerIds } }, select: { id: true, person: { select: { name: true } } } }) : [];
   const loggerName = new Map(loggers.map((l) => [l.id, l.person?.name || 'Someone']));
@@ -89,7 +92,10 @@ async function missingMatrix(orgId, user, { year, month, project_id, only_gaps }
 
   const rows = assignments.map((a) => {
     const member = byId.get(a.org_membership_id);
-    const start = a.start_date ? ymd(a.start_date) : '0000-00-00';
+    // an allocation with no start date runs from the project's start (its start date, else the day hours were first logged on it); an allocation can never begin before the project does (days before it are blank, not red)
+    const projectStart = a.account.agreement_start_date ? ymd(a.account.agreement_start_date) : (firstLogged.get(a.account_id) || '0000-00-00');
+    const ownStart = a.start_date ? ymd(a.start_date) : '0000-00-00';
+    const start = ownStart > projectStart ? ownStart : projectStart;
     const end = a.end_date ? ymd(a.end_date) : '9999-12-31';
     const mine = workDay.get(a.org_membership_id) || new Map();
     const days = {};

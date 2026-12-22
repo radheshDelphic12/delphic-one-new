@@ -29,6 +29,7 @@ export default function TimesheetGapsTab() {
   const [month, setMonth] = useSavedState('timesheetGaps.month', now.getMonth() + 1);
   const [year, setYear] = useSavedState('timesheetGaps.year', now.getFullYear());
   const [projectId, setProjectId] = useSavedState('timesheetGaps.project', '');
+  const [projectType, setProjectType] = useSavedState('timesheetGaps.projectType', '');
   const [onlyGaps, setOnlyGaps] = useSavedState('timesheetGaps.onlyGaps', true);
   const [search, setSearch] = useState('');
   const [data, setData] = useState(null);
@@ -36,11 +37,11 @@ export default function TimesheetGapsTab() {
   useEffect(() => {
     let live = true;
     setData(null);
-    apiClient.get('/timesheets/missing-matrix', { params: { year, month, ...(projectId ? { project_id: projectId } : {}), only_gaps: onlyGaps } })
+    apiClient.get('/timesheets/missing-matrix', { params: { year, month, ...(projectId ? { project_id: projectId } : {}), ...(projectType ? { project_type: projectType } : {}), only_gaps: onlyGaps } })
       .then(({ data: res }) => { if (live) setData(res.data); })
       .catch((err) => { if (live) { setData({ dates: [], rows: [], projects: [], summary: null }); pushError(apiErrorMessage(err, 'Could not load the timesheet gaps'), 'Something went wrong'); } });
     return () => { live = false; };
-  }, [year, month, projectId, onlyGaps]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [year, month, projectId, projectType, onlyGaps]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const q = search.trim().toLowerCase();
   const rows = useMemo(() => (data?.rows || []).filter((r) => !q || `${r.name} ${r.project.name}`.toLowerCase().includes(q)), [data, q]);
@@ -58,6 +59,9 @@ export default function TimesheetGapsTab() {
           </label>
           <label className="text-xs font-medium text-tertiary-600">Year
             <select value={year} onChange={(e) => setYear(Number(e.target.value))} aria-label="Year" className="mt-1 block rounded-xl border px-3 py-2 text-sm">{[now.getFullYear() - 1, now.getFullYear(), now.getFullYear() + 1].map((y) => <option key={y} value={y}>{y}</option>)}</select>
+          </label>
+          <label className="text-xs font-medium text-tertiary-600">Project type
+            <select value={projectType} onChange={(e) => { setProjectType(e.target.value); setProjectId(''); }} aria-label="Project type" data-testid="gaps-project-type" className="mt-1 block rounded-xl border px-3 py-2 text-sm"><option value="">All types</option><option value="managed_services">Manage Services</option><option value="project">Projects</option><option value="none">Type not set</option></select>
           </label>
           <label className="text-xs font-medium text-tertiary-600">Project
             <select value={projectId} onChange={(e) => setProjectId(e.target.value)} aria-label="Project" className="mt-1 block max-w-[14rem] rounded-xl border px-3 py-2 text-sm"><option value="">All projects</option>{(data?.projects || []).map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select>
