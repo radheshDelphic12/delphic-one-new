@@ -30,3 +30,12 @@ Letter forms written with blanks ("Date of joining: ________") can now fill them
 - How a blank is named: the words just before it ("Offer Letter Reference No:" -> field *Offer Letter Reference No*). Names that match a field which fills itself from the record (designation, department, date of joining, last working day, employee code, name after Mr./Ms., manager, date) use that one; "from ____ to ____" become *From date* / *To date*; "as ____" is the designation. Everything else becomes a field of the template that HR types when issuing.
 - Code: `letters.blanks.js` (`convert`), `POST /letters/templates/blanks` (preview one text) and `POST /letters/templates/convert-blanks` ({apply, ids}), both Letters > manage.
 - Also read (2026-12-22): `[Revised Amount]` style placeholders (named from the brackets; `[Designation]`, `[Employee Name]`, `[Company Name]` use the built-in field) and an empty `Date:` line (gets `{{date}}`). A field's name shown when issuing can be changed in the template editor (pencil on the chip); the key inside the text stays.
+
+## Salary break-up in a letter (2026-12-22)
+A letter can show the company's salary split by itself. The split comes from Payroll > Salary template (percent of CTC per component: Basic, HRA, Conveyance, Medical, Special Allowance by default).
+- Fields: `{{salary_basic}}`, `{{salary_hra}}`, `{{salary_conveyance}}`, `{{salary_medical}}`, `{{salary_special_allowance}}` (one per component, named after it) and `{{salary_total}}`; they are listed with the other fields that fill themselves in the template editor. Amounts are per year, Indian format (3,60,000).
+- Source of the CTC: the first of the fields the template asks for among `revised_amount`, `amount_to`, `new_ctc`, `revised_ctc`, `annual_ctc`, `ctc_per_year`, `ctc`, `annual_salary`, `offered_ctc`; the amount is read as an annual CTC ("Rs. 12,00,000" works). Until it is typed the preview shows the salary fields as [salary_basic] etc.
+- Turn blanks into fields (editor button or all templates): a table row whose first cell is a component name ("Basic (a)", "HRA (b)", "Special Allowance (c)") and whose amount cell is empty or a blank gets that component's salary field. A row that already has an amount, and a header row, are left alone.
+- The salary fields are never asked from HR (they cannot be typed); the template custom field names starting with `salary_` are reserved.
+- Not built: a component that is not in the table is not added (add the row by hand); the amounts cannot be adjusted by hand in the preview.
+

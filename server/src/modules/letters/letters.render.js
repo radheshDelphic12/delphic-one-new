@@ -87,4 +87,16 @@ const EMPLOYEE_FIELDS = [
 ];
 const RECIPIENT_FIELDS = [['recipient_name', 'Name of the person or company'], ['recipient_email', 'Email'], ['recipient_address', 'Address']];
 
-module.exports = { officeSlug, financialYear, serialParts, checkSerialFormat, fieldsIn, fill, longDate, COMMON_FIELDS, EMPLOYEE_FIELDS, RECIPIENT_FIELDS };
+// ---- salary break-up -------------------------------------------------------------------------------------------------------------
+// The company's Salary template (Payroll > Salary template) splits a CTC into components. A letter can show that split by itself:
+// {{salary_basic}}, {{salary_hra}}, ... (one per component, named after it) and {{salary_total}}, worked out per year from the annual
+// CTC the letter already asks for. The CTC is the first of these fields the template uses.
+const CTC_KEYS = ['revised_amount', 'amount_to', 'new_ctc', 'revised_ctc', 'annual_ctc', 'ctc_per_year', 'ctc', 'annual_salary', 'offered_ctc'];
+const salarySlug = (name) => String(name || '').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
+const salaryKey = (name) => `salary_${salarySlug(name)}`;
+/** Rupees the Indian way (3,60,000), no paise. */
+const rupees = (n) => Math.round(Number(n)).toLocaleString('en-IN');
+/** An amount as typed ("Rs. 12,00,000", "12,00,000/-") as a number; 0 when it holds none. */
+const amountOf = (v) => { const m = String(v ?? '').match(/\d[\d,]*(?:\.\d+)?/); const n = m ? Number(m[0].replace(/,/g, '')) : 0; return Number.isFinite(n) ? n : 0; };
+
+module.exports = { CTC_KEYS, salaryKey, salarySlug, rupees, amountOf, officeSlug, financialYear, serialParts, checkSerialFormat, fieldsIn, fill, longDate, COMMON_FIELDS, EMPLOYEE_FIELDS, RECIPIENT_FIELDS };

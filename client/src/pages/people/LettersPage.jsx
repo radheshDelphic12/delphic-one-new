@@ -111,7 +111,7 @@ function GenerateDrawer({ open, templates, catalog, onClose, onIssued }) {
 
   const template = templates.find((t) => t.id === templateId);
   // what this template asks HR to type, shown as soon as it is chosen (before the person is picked)
-  const selfFilled = new Set([...(catalog?.common || []), ...(catalog?.employee || []), ...(catalog?.recipient || [])].map((f) => f.key));
+  const selfFilled = new Set([...(catalog?.common || []), ...(catalog?.employee || []), ...(catalog?.recipient || []), ...(catalog?.salary || [])].map((f) => f.key));
   const asks = catalog && template ? template.fields.filter((k) => !selfFilled.has(k)).map((k) => template.custom_fields.find((f) => f.key === k)?.label || k.replace(/_/g, ' ')) : [];
   const toType = preview?.field_info || (preview?.fields_to_type || []).map((k) => ({ key: k, label: k.replace(/_/g, ' '), hint: null }));
   return (
@@ -366,7 +366,7 @@ function TemplateDrawer({ template, catalog, onClose, onSaved }) {
   const set = (k) => (e) => setV((c) => ({ ...c, [k]: e.target.value }));
 
   // The fields that fill themselves, the template's own fields, and names used in the text that are neither (they are still asked when issuing).
-  const builtInKeys = useMemo(() => new Set([...(catalog?.common || []), ...(catalog?.employee || []), ...(catalog?.recipient || [])].map((x) => x.key)), [catalog]);
+  const builtInKeys = useMemo(() => new Set([...(catalog?.common || []), ...(catalog?.employee || []), ...(catalog?.recipient || []), ...(catalog?.salary || [])].map((x) => x.key)), [catalog]);
   const ownFields = v.custom_fields || [];
   const usedNames = useMemo(() => [...new Set([...String(v.subject || '').matchAll(/\{\{\s*([a-z][a-z0-9_]*)\s*\}\}/gi), ...String(v.body || '').matchAll(/\{\{\s*([a-z][a-z0-9_]*)\s*\}\}/gi)].map((m) => m[1].toLowerCase()))], [v.subject, v.body]);
   const undefinedNames = usedNames.filter((k) => !builtInKeys.has(k) && !ownFields.some((x) => x.key === k));
@@ -458,7 +458,7 @@ function TemplateDrawer({ template, catalog, onClose, onSaved }) {
           <div data-testid="letter-editor" aria-label="Letter text"><RichTextEditor apiRef={bodyRef} resetKey={loadKey} value={v.body} onChange={(html) => setV((c) => ({ ...c, body: html }))} minHeight="16rem" placeholder="Dear {{employee_name}}, ... use the toolbar for bold, headings and lists" /></div>
           <p className="mt-1 text-[11px] text-tertiary-500">Format the text with the toolbar (bold, italic, underline, headings, lists, links). Put {'{{field}}'} where a value goes. Fields from the record fill themselves; any other name you write (for example {'{{ctc}}'}) is asked for when the letter is issued.</p>
           <div className="mt-1 flex flex-wrap gap-1" data-testid="field-chips">
-            {[...(catalog?.common || []), ...(catalog?.employee || []), ...(catalog?.recipient || [])].map((f) => <button key={f.key} type="button" title={`${f.label} (fills itself)`} className={chip} onMouseDown={(e) => e.preventDefault()} onClick={() => insert(`{{${f.key}}}`)}>{f.key}</button>)}
+            {[...(catalog?.common || []), ...(catalog?.employee || []), ...(catalog?.recipient || []), ...(catalog?.salary || [])].map((f) => <button key={f.key} type="button" title={`${f.label} (fills itself)`} className={chip} onMouseDown={(e) => e.preventDefault()} onClick={() => insert(`{{${f.key}}}`)}>{f.key}</button>)}
           </div>
           <p className="mt-1 text-[11px] text-tertiary-500">The fields above fill themselves from the company or the person&apos;s record.</p>
 

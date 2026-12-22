@@ -66,12 +66,45 @@ const toKey = (label) => {
   return key;
 };
 
+const plain = (html) => decode(String(html).replace(/<[^>]*>/g, ' ')).trim();
+
+/**
+ * A salary table: a row whose first cell names a component of the Salary template ("Basic (a)", "HRA", "Special Allowance") and whose
+ * amount cell is empty or holds a blank gets that component's {{salary_...}} field, so the amounts fill themselves from the CTC.
+ * Returns { body, replaced: [field keys it overwrote], found }.
+ */
+function fillSalaryRows(source, components, salaryKey) {
+  const norm = (s) => String(s).toLowerCase().replace(/\([a-z0-9]{1,3}\)|[^a-z0-9]/g, '');
+  const byName = new Map();
+  for (const c of components || []) { byName.set(norm(c.name), c.name); byName.set(`${norm(c.name)}salary`, c.name); }
+  const found = [];
+  const replaced = [];
+  const body = source.replace(/<tr\b[^>]*>[\s\S]*?<\/tr>/gi, (row) => {
+    const cells = [...row.matchAll(/<t([dh])\b([^>]*)>([\s\S]*?)<\/t[dh]>/gi)];
+    if (cells.length < 2 || cells[0][1].toLowerCase() === 'h') return row;
+    const name = byName.get(norm(plain(cells[0][3])));
+    if (!name) return row;
+    const inner = cells[1][3];
+    const text = plain(inner);
+    const token = /^\{\{\s*([a-z][a-z0-9_]*)\s*\}\}$/i.exec(text);
+    if (text && !token && !/^(_{3,}|\.{5,})$/.test(text)) return row; // an amount is already written there
+    if (token && token[1].toLowerCase().startsWith('salary_')) return row;
+    const field = `{{${salaryKey(name)}}}`;
+    const next = !text ? (/<p\b[^>]*>/i.test(inner) ? inner.replace(/(<p\b[^>]*>)([\s\S]*?)(<\/p>)/i, `$1${field}$3`) : field) : inner.replace(/\{\{[^}]*\}\}|_{3,}|\.{5,}/, field);
+    if (token) replaced.push(token[1].toLowerCase());
+    found.push({ key: salaryKey(name), label: `${name} (from the Salary template)`, built_in: true });
+    const cell = cells[1][0];
+    return row.replace(cell, () => `${cell.slice(0, cell.indexOf('>') + 1)}${next}${cell.slice(cell.lastIndexOf('</'))}`);
+  });
+  return { body, replaced, found };
+}
+
 /**
  * @param {string} body letter text (rich-text HTML or plain text)
- * @param {{ builtIn: Set<string>, existing: Array<{key,label,hint}> }} opts
+ * @param {{ builtIn: Set<string>, existing: Array<{key,label,hint}>, salary?: { components: Array<{name}>, key: Function } }} opts
  * @returns {{ body: string, count: number, fields: Array<{key,label,hint,built_in}>, custom_fields: Array }}
  */
-function convert(body, { builtIn, existing = [] }) {
+function convert(body, { builtIn, existing = [], salary = null }) {
   const custom = existing.map((f) => ({ key: f.key, label: f.label, hint: f.hint || null }));
   const taken = new Set([...builtIn, ...custom.map((f) => f.key)]);
   const found = [];
@@ -81,6 +114,10 @@ function convert(body, { builtIn, existing = [] }) {
 
   // "Date:" with nothing after it is the letter's date
   let source = String(body || '');
+  const salaryDone = salary ? fillSalaryRows(source, salary.components, salary.key) : { body: source, replaced: [], found: [] };
+  source = salaryDone.body;
+  count += salaryDone.found.length;
+  found.push(...salaryDone.found);
   if (builtIn.has('date')) {
     const empty = /((?:^|<p[^>]*>|<br\s*\/?>|\n)\s*(?:<(?:strong|b|em|u|span)[^>]*>)*\s*Date\s*:\s*(?:<\/(?:strong|b|em|u|span)>)*)(?=\s*(?:$|<\/p>|<br|\n))/gi;
     source = source.replace(empty, (all) => { count += 1; found.push({ key: 'date', label: 'Date', built_in: true }); return `${all} {{date}}`; });
@@ -130,7 +167,10 @@ function convert(body, { builtIn, existing = [] }) {
     if (/\n/.test(part)) { before = part.slice(part.lastIndexOf('\n') + 1); lastLabel = ''; }
     return text;
   });
-  return { body: out.join(''), count, fields: found, custom_fields: custom };
+  const finalBody = out.join('');
+  // a blank the salary table took over is not a field of the template any more
+  const kept = custom.filter((f) => !salaryDone.replaced.includes(f.key) || new RegExp(`\\{\\{\\s*${f.key}\\s*\\}\\}`, 'i').test(finalBody));
+  return { body: finalBody, count, fields: found, custom_fields: kept };
 }
 
 module.exports = { convert, labelBefore, BLANK };

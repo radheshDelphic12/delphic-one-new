@@ -4,6 +4,7 @@ const render = require('./letters.render');
 const htmlText = require('./letters.html');
 const richText = require('../../lib/richText');
 const blanks = require('./letters.blanks');
+const salaryTemplate = require('../payroll/salaryTemplate.service');
 
 // HR letters (docs/features/HR-LETTERS.md): admin-set templates, a unique serial number per letter, and every letter issued kept with its own text.
 // Letters are per company (the caller's active workspace). A letter is never edited after it is issued: it is cancelled with a reason.
@@ -92,7 +93,7 @@ function checkCustomFields(list) {
   const builtIn = new Set([...render.COMMON_FIELDS, ...render.EMPLOYEE_FIELDS, ...render.RECIPIENT_FIELDS].map(([k]) => k));
   const seen = new Set();
   for (const f of list) {
-    if (builtIn.has(f.key)) return `"${f.key}" is a built-in field that fills itself: choose another name`;
+    if (builtIn.has(f.key) || f.key.startsWith('salary_')) return `"${f.key}" is a built-in field that fills itself: choose another name`;
     if (seen.has(f.key)) return `The field "${f.key}" is listed twice`;
     seen.add(f.key);
   }
@@ -135,9 +136,22 @@ async function updateTemplate(orgId, id, input) {
 
 const builtInKeys = () => new Set([...render.COMMON_FIELDS, ...render.EMPLOYEE_FIELDS, ...render.RECIPIENT_FIELDS].map(([k]) => k));
 
+/** The company's Salary template split into the letter fields it gives: one per component, plus the total. */
+async function salaryFields(orgId) {
+  const t = await salaryTemplate.getTemplate(orgId);
+  return { template: t, fields: [...t.components.map((c) => [render.salaryKey(c.name), `${c.name} per year (${c.percent}% of CTC, from the Salary template)`]), ['salary_total', 'Total per year (the CTC)']] };
+}
+
+/** What the blank converter needs to turn a salary table (Basic / HRA / Special Allowance rows) into salary fields. */
+async function salaryOptions(orgId) {
+  const { template, fields } = await salaryFields(orgId);
+  return { keys: new Set(fields.map(([k]) => k)), salary: { components: template.components, key: render.salaryKey } };
+}
+
 /** The blanks (________) of a letter text turned into {{fields}}; nothing is saved (the editor shows the result first). */
-function blanksPreview(input) {
-  return blanks.convert(input.body, { builtIn: builtInKeys(), existing: Array.isArray(input.custom_fields) ? input.custom_fields : [] });
+async function blanksPreview(orgId, input) {
+  const s = await salaryOptions(orgId);
+  return blanks.convert(input.body, { builtIn: new Set([...builtInKeys(), ...s.keys]), salary: s.salary, existing: Array.isArray(input.custom_fields) ? input.custom_fields : [] });
 }
 
 /**
@@ -146,9 +160,10 @@ function blanksPreview(input) {
  */
 async function convertBlanks(orgId, user, { apply = false, ids } = {}) {
   const rows = await prisma.letterTemplate.findMany({ where: { org_id: orgId, deleted_at: null, ...(ids?.length ? { id: { in: ids } } : {}) }, orderBy: [{ kind: 'asc' }, { name: 'asc' }] });
+  const s = await salaryOptions(orgId);
   const result = [];
   for (const t of rows) {
-    const r = blanks.convert(t.body, { builtIn: builtInKeys(), existing: Array.isArray(t.custom_fields) ? t.custom_fields : [] });
+    const r = blanks.convert(t.body, { builtIn: new Set([...builtInKeys(), ...s.keys]), salary: s.salary, existing: Array.isArray(t.custom_fields) ? t.custom_fields : [] });
     if (!r.count) continue;
     if (apply) {
       await prisma.$transaction([
@@ -174,8 +189,10 @@ async function removeTemplate(orgId, id) {
 }
 
 /** What the editor offers: the fields that fill themselves and the serial tokens. */
-function fieldCatalog() {
+async function fieldCatalog(orgId) {
+  const salary = (await salaryFields(orgId)).fields;
   return {
+    salary: salary.map(([key, label]) => ({ key, label })),
     common: render.COMMON_FIELDS.map(([key, label]) => ({ key, label })),
     employee: render.EMPLOYEE_FIELDS.map(([key, label]) => ({ key, label })),
     recipient: render.RECIPIENT_FIELDS.map(([key, label]) => ({ key, label })),
@@ -258,6 +275,17 @@ async function compose(orgId, input, { serial } = {}) {
     ...Object.fromEntries(Object.entries(typed).filter(([, v]) => String(v).trim() !== '')), // what HR typed wins over the record
     ...(input.joining_date ? { joining_date: render.longDate(input.joining_date) } : {}), // the date picked on the form wins over the record
   };
+  // the salary break-up comes from the Salary template and the annual CTC the letter asks for
+  const usesSalary = render.fieldsIn(template.subject, template.body).some((k) => k.startsWith('salary_'));
+  if (usesSalary) {
+    const ctc = render.amountOf(render.CTC_KEYS.map((k) => values[k]).find((v) => render.amountOf(v) > 0));
+    if (ctc > 0) {
+      const { template: st } = await salaryFields(orgId);
+      const parts = salaryTemplate.componentsFor(st, ctc);
+      for (const c of st.components) values[render.salaryKey(c.name)] = render.rupees(parts[c.name]);
+      values.salary_total = render.rupees(ctc);
+    }
+  }
   const subject = render.fill(template.subject || '', values);
   const body = render.fill(template.body, values);
   const missing = [...new Set([...subject.missing, ...body.missing])].filter((k) => k !== 'serial_number');
@@ -275,7 +303,7 @@ async function compose(orgId, input, { serial } = {}) {
     ...resolved.values, company_name: legalName, company_address: office?.address, office_name: office?.name, office_address: office?.address, date: issuedOn,
     recipient_name: resolved.recipient.name, recipient_email: resolved.recipient.email, recipient_address: resolved.recipient.address,
   };
-  const manual = needs.filter((k) => !['serial_number', 'joining_date'].includes(k) && !String(filled[k] ?? '').trim());
+  const manual = needs.filter((k) => !['serial_number', 'joining_date'].includes(k) && !k.startsWith('salary_') && !String(filled[k] ?? '').trim());
   return { office, letterhead, template, recipient: resolved.recipient, issuedOn, values, subject: subject.text, body: body.text, missing, needs, manual, record_joining_date: resolved.joined_at || null };
 }
 

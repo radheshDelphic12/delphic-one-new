@@ -437,6 +437,31 @@ describe('letter text written in the rich-text editor', () => {
     expect(r.custom_fields.map((f) => [f.key, f.label])).toEqual([['revised_amount', 'Revised Amount'], ['effective_date', 'Effective Date']]);
   });
 
+  test('a salary table (Basic / HRA / Special Allowance rows) fills itself from the Salary template and the revised amount', async () => {
+    const row = (name, cell) => `<tr><td>${name}</td><td>${cell}</td></tr>`;
+    const body = '<p>Dear ____, your annual CTC is revised to Rs. [Revised Amount].</p><table><tr><th>Component Category</th><th>Amount Per Year</th></tr>'
+      + row('Basic (a)', '{{blank_1}}') + row('HRA (b)', '') + row('Special Allowance (c)', '<p></p>') + row('Bonus', '5,000') + '</table>';
+    const t = (await post('/templates', { name: 'Appraisal table', kind: 'appraisal', serial_prefix: 'APR', body, custom_fields: [{ key: 'blank_1', label: 'Blank 1' }] })).body.data;
+    const pre = (await post('/templates/blanks', { body, custom_fields: [{ key: 'blank_1', label: 'Blank 1' }] })).body.data;
+    expect(pre.body).toContain('<td>{{salary_basic}}</td>');
+    expect(pre.body).toContain('<td>{{salary_hra}}</td>');
+    expect(pre.body).toContain('<td><p>{{salary_special_allowance}}</p></td>');
+    expect(pre.body).toContain('<td>5,000</td>'); // a row that is not a component keeps what is written
+    expect(pre.custom_fields.map((f) => f.key)).toEqual(['revised_amount'].filter((k) => pre.custom_fields.some((f) => f.key === k)));
+    expect(pre.custom_fields.some((f) => f.key === 'blank_1')).toBe(false); // the blank the table took over is gone
+    await prisma.letterTemplate.update({ where: { id: t.id }, data: { body: pre.body, custom_fields: pre.custom_fields } });
+
+    // 12,00,000 a year: Basic 30%, HRA 20%, Special Allowance 40%
+    const m = await employee('Asha Rao');
+    const pv = await post('/preview', { template_id: t.id, recipient: { type: 'employee', org_membership_id: m.id }, fields: { revised_amount: 'Rs. 12,00,000' } });
+    expect(pv.status).toBe(200);
+    expect(pv.body.data.body).toContain('<td>3,60,000</td>');
+    expect(pv.body.data.body).toContain('<td>2,40,000</td>');
+    expect(pv.body.data.body).toContain('<td><p>4,80,000</p></td>');
+    expect(pv.body.data.fields_to_type).not.toEqual(expect.arrayContaining(['salary_basic']));
+    expect((await get('/fields')).body.data.salary.map((f) => f.key)).toEqual(expect.arrayContaining(['salary_basic', 'salary_hra', 'salary_special_allowance', 'salary_total']));
+  });
+
   test('only a letters manager can turn blanks into fields', async () => {
     const other = await createUser({ role: 'employee', withOrg: false });
     await createOrgMembership(other.id, org.id, { role: 'employee' });
