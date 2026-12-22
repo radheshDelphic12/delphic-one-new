@@ -22,6 +22,19 @@ const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const signingDir = () => path.join(path.resolve(env.uploadDir), 'signing');
 const uploadRoot = () => path.resolve(env.uploadDir);
 const fileName = (l) => `${l.serial_number.replace(/[^A-Za-z0-9._-]+/g, '-')}.pdf`;
+const norm = (t) => String(t || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+// the document of the employee list (People > Documents > What must be on file) a signed letter counts as: an offer / appointment letter is
+// "Offer / appointment letter", a relieving or experience letter its own entry when the company lists one; none otherwise
+async function slotFor(orgId, l) {
+  if (!l.org_membership_id) return null;
+  const reqs = await prisma.documentRequirement.findMany({ where: { org_id: orgId, kind: 'employee', active: true }, select: { name: true } });
+  const words = { offer: ['appointment', 'offer'], appointment: ['appointment', 'offer'], relieving: ['relieving'], experience: ['experience'] }[String(l.kind || '').toLowerCase()] || [];
+  for (const w of [...words, norm(l.template_name)]) {
+    const hit = w && reqs.find((q) => norm(q.name).includes(w) || w.includes(norm(q.name)));
+    if (hit) return hit.name;
+  }
+  return null;
+}
 const KIND_WORD = (k) => String(k || 'letter').replace(/_/g, ' ');
 const LINK_DAYS = 30;
 // these are normally accepted by the person, so the dialog starts with "they sign it too" ticked
@@ -171,7 +184,7 @@ async function send(orgId, user, letterId, input) {
     data: {
       org_id: orgId, title: `${l.template_name} - ${l.recipient_name}`, tag_kind: l.org_membership_id ? 'employee' : 'other',
       entity_type: l.org_membership_id ? 'org_membership' : null, entity_id: l.org_membership_id || null, entity_name: l.recipient_name,
-      doc_type: l.template_name, note: `Letter ${l.serial_number}. Once signed it is emailed to ${input.to.join(', ')}.`,
+      doc_type: await slotFor(orgId, l), note: `Letter ${l.serial_number}. Once signed it is emailed to ${input.to.join(', ')}.`,
       original_path: original, original_name: fileName(l), original_size: pdf.length,
       signer_user_id: input.signer_user_id, requested_by: user.id,
       letter_id: l.id, auto_send: { to: input.to, cc: input.cc || [], subject: input.subject, message: input.message || '', ...(input.salutation !== undefined ? { salutation: input.salutation } : {}), stamp: Boolean(input.stamp), recipient_sign: Boolean(input.recipient_sign) },

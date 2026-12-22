@@ -45,6 +45,7 @@ test('the dialog starts from the employee\'s company email, the named signatory 
 });
 
 test('HR sends it; the director signs with one click; it is emailed to the employee with the signed PDF and saved on file', async () => {
+  await prisma.documentRequirement.create({ data: { org_id: org.id, kind: 'employee', name: 'Offer / appointment letter' } });
   const sent = await authed(request(app).post(`${L}/${letter.id}/send`), hrToken).send({ signer_user_id: director.id, to: [employee.email], cc: [hr.email], subject: 'Your appointment letter', message: 'Welcome aboard.', stamp: true });
   expect(sent.status).toBe(200);
   expect(sent.body.data.status).toBe('waiting');
@@ -78,6 +79,7 @@ test('HR sends it; the director signs with one click; it is emailed to the emplo
   // saved on the employee's file, the letter shows it was sent, HR is told, and it is audited
   const onFile = await prisma.document.findFirst({ where: { entity_type: 'org_membership', entity_id: employee.id } });
   expect(onFile.label).toMatch(/Appointment letter .* \(signed\)/);
+  expect(onFile.doc_type).toBe('Offer / appointment letter'); // counts as that document being on file in People > Documents
   const after = (await authed(request(app).get(L), hrToken)).body.data.find((l) => l.id === letter.id);
   expect(after).toMatchObject({ sent_to: employee.email, waiting_signature: null });
   expect(after.sent_at).toBeTruthy();

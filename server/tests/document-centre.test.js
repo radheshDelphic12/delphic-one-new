@@ -261,6 +261,30 @@ describe('signing', () => {
     expect((await get('/overview', { kind: 'client' })).body.data.rows.find((r) => r.id === client.id).items[0]).toMatchObject({ state: 'uploaded', document: { label: 'Alpha MSA (signed)' } });
   });
 
+  test('HR says where the signed copy goes: the kind of record, which one and which document (ID proof, a project agreement ...), even when it was sent with no tag', async () => {
+    await authed(request(app).put(`${D}/signatures/me`), signerToken).send({ image: PNG });
+    const emp = await createUser({ role: 'employee', name: 'Hatim Kagdi', withOrg: false });
+    const m = await createOrgMembership(emp.id, org.id, { role: 'employee', employee_code: 'E-9' });
+    const send = async (title) => (await authed(request(app).post(`${D}/sign-requests`), adminToken).field('title', title).field('tag_kind', 'other').field('signer_user_id', signer.id).attach('file', await pdfBytes(1), 'x.pdf')).body.data.id;
+    const signIt = (id) => post(`/sign-requests/${id}/sign`, { placements: [{ page: 1, x: 0.1, y: 0.8, width: 0.2 }] }, signerToken);
+
+    const id = await send('Hatim ID');
+    await signIt(id);
+    expect((await post(`/sign-requests/${id}/attach`)).status).toBe(409); // tagged to nothing and nothing chosen
+    expect((await post(`/sign-requests/${id}/attach`, { tag_kind: 'employee', entity_id: m.id, doc_type: 'Passport' })).status).toBe(400); // not on the employee list
+    expect((await post(`/sign-requests/${id}/attach`, { tag_kind: 'employee', entity_id: m.id, doc_type: 'ID proof' })).status).toBe(201);
+    const emps = (await get('/overview', { kind: 'employee', q: 'Hatim' })).body.data.rows[0];
+    expect(emps.items.find((i) => i.name === 'ID proof')).toMatchObject({ state: 'uploaded' });
+    expect(emps.items.find((i) => i.name === 'Address proof')).toMatchObject({ state: 'missing' });
+
+    // a project: its agreement
+    const project = await account('client', 'Delta Airline', { is_project: true });
+    const id2 = await send('Delta agreement');
+    await signIt(id2);
+    expect((await post(`/sign-requests/${id2}/attach`, { tag_kind: 'project', entity_id: project.id, doc_type: 'Agreement' })).status).toBe(201);
+    expect((await prisma.document.findFirst({ where: { entity_id: project.id } })).doc_type).toBe('Agreement');
+  });
+
   test("a request can be soft deleted: hidden from every list, nobody can open or sign it, the row stays; a waiting one is cancelled first", async () => {
     const id = (await makeRequest()).res.body.data.id;
     const mineBefore = (await get("/sign-requests", { scope: "all" })).body.data.map((r) => r.id);

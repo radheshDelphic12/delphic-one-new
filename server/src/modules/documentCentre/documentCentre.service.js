@@ -17,7 +17,7 @@ const { enqueue } = require('../../lib/email/outbox');
 // Files live in private folders of the uploads directory (signing/, signatures/) and are read only through the routes of this module.
 
 const KINDS = ['client', 'vendor', 'employee', 'project'];
-const TAGS = ['client', 'vendor', 'employee', 'invoice', 'other'];
+const TAGS = ['client', 'vendor', 'employee', 'project', 'invoice', 'other'];
 const DEFAULTS = { client: ['Agreement'], vendor: ['Agreement'], employee: ['Offer / appointment letter', 'ID proof', 'Address proof'], project: ['Agreement'] };
 const WORKING = ['active', 'on_leave', 'notice_period'];
 const MAX_PDF_BYTES = 15 * 1024 * 1024;
@@ -752,20 +752,45 @@ async function remove(orgId, user, id, decide) {
 }
 
 /** The signed PDF becomes a normal document of the client / vendor / employee it was tagged for (so the overview shows it as on file). */
-async function attach(orgId, user, id, decide) {
+/**
+ * Attach the signed copy to a record. The person doing it can say here WHERE it goes (client, vendor, employee or project, which one, and which
+ * document it is: Offer letter, ID proof, Address proof, Agreement ...), so it lands in the right column of People > Documents.
+ * Anything left out falls back to what was chosen when it was sent for signature.
+ */
+async function attach(orgId, user, id, decide, choice = {}) {
   const r = await loadRequest(orgId, id);
   if (!r) return { error: 'not_found' };
   if (r.requested_by !== user.id && !isManager(user, decide)) return { error: 'forbidden' };
   if (r.status !== 'signed' || !r.signed_path || !fs.existsSync(r.signed_path)) return { error: 'not_signed' };
-  if (!r.entity_type || !r.entity_id) return { error: 'no_entity' };
   if (r.attached_document_id) return { error: 'already_attached' };
+  let entity = { type: r.entity_type, id: r.entity_id, name: r.entity_name };
+  let kind = r.tag_kind;
+  if (choice.entity_id) {
+    if (!['client', 'vendor', 'employee', 'project'].includes(choice.tag_kind)) return { error: 'bad_kind' };
+    const resolved = await resolveEntity(orgId, choice.tag_kind === 'employee' ? 'org_membership' : 'account', choice.entity_id);
+    if (resolved.error) return { error: resolved.error };
+    entity = resolved.entity; kind = choice.tag_kind;
+  }
+  if (!entity.type || !entity.id) return { error: 'no_entity' };
+  let docType = r.doc_type || null;
+  if (choice.doc_type !== undefined) {
+    docType = null;
+    if (choice.doc_type) {
+      const reqKind = ['client', 'vendor', 'employee', 'project'].includes(kind) ? kind : (entity.type === 'org_membership' ? 'employee' : 'client');
+      await ensureRequirements(orgId);
+      const reqs = await prisma.documentRequirement.findMany({ where: { org_id: orgId, kind: reqKind }, select: { name: true } });
+      const hit = reqs.find((q) => norm(q.name) === norm(choice.doc_type));
+      if (!hit) return { error: 'bad_doc_type' };
+      docType = hit.name;
+    }
+  }
   ensure(uploadRoot());
   const name = `${Date.now()}-${Math.round(Math.random() * 1e9)}.pdf`;
   fs.copyFileSync(r.signed_path, path.join(uploadRoot(), name));
   const doc = await prisma.document.create({
-    data: { entity_type: r.entity_type, entity_id: r.entity_id, label: `${r.title} (signed)`, file_url: `/uploads/${name}`, file_type: 'application/pdf', file_size_bytes: r.signed_size, uploaded_by: user.id, org_id: orgId, doc_type: r.doc_type || null },
+    data: { entity_type: entity.type, entity_id: entity.id, label: `${r.title} (signed)`, file_url: `/uploads/${name}`, file_type: 'application/pdf', file_size_bytes: r.signed_size, uploaded_by: user.id, org_id: orgId, doc_type: docType },
   });
-  await prisma.signatureRequest.update({ where: { id }, data: { attached_document_id: doc.id } });
+  await prisma.signatureRequest.update({ where: { id }, data: { attached_document_id: doc.id, entity_type: entity.type, entity_id: entity.id, entity_name: entity.name, tag_kind: kind, doc_type: docType } });
   return { document: { id: doc.id, label: doc.label } };
 }
 

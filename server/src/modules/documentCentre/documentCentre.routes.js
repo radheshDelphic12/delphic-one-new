@@ -47,8 +47,10 @@ const ERRORS = {
   no_stamp: [409, 'The company stamp is not set up yet (Documents > Sign documents > Company stamp)'],
   bad_page: [422, 'A signature is placed on a page that does not exist'],
   not_signed: [409, 'This document is not signed yet'],
-  no_entity: [409, 'This request is not tagged to a client, vendor or employee'],
+  no_entity: [409, 'Choose which client, vendor, employee or project to attach it to'],
   already_attached: [409, 'The signed copy is already attached'],
+  bad_kind: [400, 'Choose client, vendor, employee or project'],
+  bad_doc_type: [400, 'That document type is not on the list for this kind. Pick one from the list (People > Documents > What must be on file)'],
   view_only_step: [409, 'Your step is only to read this and confirm. Press "I have seen it"'],
   not_a_viewer: [409, 'Your step is to sign this, not only to read it'],
   no_signing_step: [422, 'Add at least one person who signs'],
@@ -158,7 +160,8 @@ router.delete('/sign-requests/:id', mayUpload, asyncHandler(async (req, res) => 
   return r.error ? problem(res, r) : ok(res, r);
 }));
 router.post('/sign-requests/:id/attach', mayUpload, asyncHandler(async (req, res) => {
-  const r = await service.attach(req.user.org_id, req.user, z.string().uuid().parse(req.params.id), decide);
+  const choice = z.object({ tag_kind: z.enum(['client', 'vendor', 'employee', 'project']).optional(), entity_id: z.string().uuid().optional(), doc_type: z.string().trim().max(80).optional() }).parse(req.body || {});
+  const r = await service.attach(req.user.org_id, req.user, z.string().uuid().parse(req.params.id), decide, choice);
   return r.error ? problem(res, r) : created(res, r.document);
 }));
 

@@ -7,7 +7,7 @@ import { allowed, isAdminUser } from '../../lib/access.js';
 import { useAlerts } from '../../lib/alerts/alertContext.jsx';
 import { apiErrorMessage } from '../../lib/alerts/apiErrorMessage.js';
 import { confirmAction } from '../../lib/confirmAction.js';
-import { useClientAccountOptions, useVendorAccountOptions, useOrgMembershipOptions } from '../../lib/lookups.js';
+import { useClientAccountOptions, useVendorAccountOptions, useOrgMembershipOptions, useProjectOptions } from '../../lib/lookups.js';
 import Drawer from '../../components/ui/Drawer.jsx';
 import Pill from '../../components/ui/Pill.jsx';
 import EmptyState from '../../components/ui/EmptyState.jsx';
@@ -18,7 +18,8 @@ import { isRequestId, withoutRequestId } from './signLinks.js';
 const SigningStudio = lazy(() => import('./SigningStudio.jsx'));
 const FieldPlacer = lazy(() => import('./FieldPlacer.jsx'));
 const API = '/api/v1/document-centre';
-const TAGS = [['client', 'Client'], ['vendor', 'Vendor'], ['employee', 'Employee'], ['invoice', 'Invoice'], ['other', 'Something else']];
+const TAGS = [['client', 'Client'], ['vendor', 'Vendor'], ['employee', 'Employee'], ['project', 'Project'], ['invoice', 'Invoice'], ['other', 'Something else']];
+const KIND_LABEL = { client: 'Client', vendor: 'Vendor', employee: 'Employee', project: 'Project' };
 const STATUS = { pending: ['amber', 'Waiting for signature'], signed: ['green', 'Signed'], declined: ['red', 'Not signed'], cancelled: ['gray', 'Cancelled'] };
 const label = 'block text-xs font-medium text-tertiary-600';
 const input = 'mt-1 w-full rounded-xl border border-tertiary-200 px-3 py-2 text-sm';
@@ -145,6 +146,82 @@ function SignatureCard({ signature, reload, canSign }) {
   );
 }
 
+/**
+ * Attach a signed copy: HR says WHERE it goes. Which kind of record (client, vendor, employee, project), which one, and which document it is
+ * (for an employee: Offer / appointment letter, ID proof, Address proof ...), so it lands in the right column of People > Documents.
+ * What was chosen when the document was sent is filled in already.
+ */
+function AttachDrawer({ request, onClose, onDone }) {
+  const { pushError, pushSuccess } = useAlerts();
+  const open = Boolean(request);
+  const [kind, setKind] = useState('');
+  const [entityId, setEntityId] = useState('');
+  const [docType, setDocType] = useState('');
+  const [reqs, setReqs] = useState([]);
+  const [busy, setBusy] = useState(false);
+  const clients = useClientAccountOptions(open);
+  const vendors = useVendorAccountOptions(open);
+  const people = useOrgMembershipOptions(open);
+  const projects = useProjectOptions(open);
+  useEffect(() => {
+    if (!request) return;
+    const k = KIND_LABEL[request.tag_kind] ? request.tag_kind : '';
+    setKind(k); setEntityId(k && request.entity_id ? request.entity_id : ''); setDocType(request.doc_type || '');
+    apiClient.get('/document-centre/requirements').then(({ data }) => setReqs(data.data || [])).catch(() => setReqs([]));
+  }, [request]);
+  const options = kind === 'client' ? clients : kind === 'vendor' ? vendors : kind === 'employee' ? people : kind === 'project' ? projects : [];
+  const types = reqs.filter((r) => r.kind === kind);
+  // the slot chosen when it was sent only counts if this kind has it
+  const slot = types.some((t) => t.name === docType) ? docType : '';
+  async function save(e) {
+    e.preventDefault();
+    setBusy(true);
+    try {
+      await apiClient.post(`/document-centre/sign-requests/${request.id}/attach`, { tag_kind: kind, entity_id: entityId, doc_type: slot });
+      const who = options.find((o) => o.value === entityId)?.label || request.entity_name || 'the record';
+      pushSuccess(`Attached to ${who}${slot ? ` as ${slot}` : ''}`);
+      onDone();
+      onClose();
+    } catch (err) { pushError(apiErrorMessage(err, 'Could not attach it'), 'Not attached'); } finally { setBusy(false); }
+  }
+  return (
+    <Drawer
+      open={open}
+      onClose={onClose}
+      size="md"
+      tone="edit"
+      title={request ? `Attach the signed copy · ${request.title}` : ''}
+      footer={<><button type="button" className="btn-secondary" onClick={onClose} disabled={busy}>Cancel</button><button type="submit" form="attach-signed-form" className="btn-primary" disabled={busy || !kind || !entityId} data-testid="attach-confirm">{busy ? 'Attaching…' : 'Attach'}</button></>}
+    >
+      <form id="attach-signed-form" onSubmit={save} className="space-y-3" data-testid="attach-signed-form">
+        <p className="text-xs text-tertiary-500">Say where the signed copy goes. It is saved in that record's documents, and counts as the document you pick being on file in People &gt; Documents.</p>
+        <fieldset>
+          <legend className="text-xs font-medium text-tertiary-600">Attach it to a</legend>
+          <div className="mt-1 flex flex-wrap gap-1.5" role="group" aria-label="Kind of record">
+            {Object.entries(KIND_LABEL).map(([k, l]) => (
+              <button key={k} type="button" aria-pressed={kind === k} data-testid={`attach-kind-${k}`} onClick={() => { setKind(k); setEntityId(''); setDocType(''); }} className={`rounded-xl border px-3 py-1.5 text-sm font-medium ${kind === k ? 'border-primary-600 bg-primary-600 text-white' : 'border-tertiary-200 bg-white text-tertiary-700 hover:bg-tertiary-50'}`}>{l}</button>
+            ))}
+          </div>
+        </fieldset>
+        {kind && (
+          <label className={label}>{KIND_LABEL[kind]}
+            <SearchableSelect className="mt-1" ariaLabel="Record to attach to" value={entityId} onChange={setEntityId} placeholder="Choose…" searchPlaceholder="Search…" options={options} />
+          </label>
+        )}
+        {kind && (
+          <label className={label}>Which document is it?
+            <select className={input} value={slot} onChange={(e) => setDocType(e.target.value)} data-testid="attach-doc-type">
+              <option value="">Not one of the listed documents</option>
+              {types.map((t) => <option key={t.id} value={t.name}>{t.name}</option>)}
+            </select>
+            <span className="mt-0.5 block text-[11px] text-tertiary-500">{types.length ? `The list is what must be on file for a ${KIND_LABEL[kind].toLowerCase()} (People > Documents > What must be on file).` : 'Nothing is listed for this kind yet.'}</span>
+          </label>
+        )}
+      </form>
+    </Drawer>
+  );
+}
+
 /** Ask someone to sign a PDF, and tag it: which client, vendor or employee it belongs to and what kind of document it is. */
 function NewRequestDrawer({ open, signers, canStamp, onClose, onCreated }) {
   const { pushError, pushSuccess } = useAlerts();
@@ -157,6 +234,7 @@ function NewRequestDrawer({ open, signers, canStamp, onClose, onCreated }) {
   const clients = useClientAccountOptions(open);
   const vendors = useVendorAccountOptions(open);
   const people = useOrgMembershipOptions(open);
+  const projects = useProjectOptions(open);
   useEffect(() => {
     if (!open) return;
     setFile(null); setF({ title: '', tag_kind: 'client', entity_id: '', doc_type: '', note: '' });
@@ -165,7 +243,7 @@ function NewRequestDrawer({ open, signers, canStamp, onClose, onCreated }) {
     apiClient.get('/document-centre/requirements').then(({ data }) => setReqs(data.data || [])).catch(() => setReqs([]));
   }, [open]);
   const set = (k) => (e) => setF((c) => ({ ...c, [k]: e.target.value, ...(k === 'tag_kind' ? { entity_id: '', doc_type: '' } : {}) }));
-  const entityOptions = f.tag_kind === 'client' ? clients : f.tag_kind === 'vendor' ? vendors : f.tag_kind === 'employee' ? people : [];
+  const entityOptions = f.tag_kind === 'client' ? clients : f.tag_kind === 'vendor' ? vendors : f.tag_kind === 'employee' ? people : f.tag_kind === 'project' ? projects : [];
   const entityType = f.tag_kind === 'employee' ? 'org_membership' : 'account';
   const types = reqs.filter((r) => r.kind === f.tag_kind);
   const setStep = (i, patch) => setSteps((cur) => cur.map((s, k) => (k === i ? { ...s, ...patch } : s)));
@@ -229,8 +307,8 @@ function NewRequestDrawer({ open, signers, canStamp, onClose, onCreated }) {
         <label className={label}>Title<input required={!placing} className={input} value={f.title} maxLength={200} onChange={set('title')} placeholder="e.g. Agreement with Alpha Tech" /></label>
         <div className="grid gap-3 sm:grid-cols-2">
           <label className={label}>What is it for?<select className={input} value={f.tag_kind} onChange={set('tag_kind')} data-testid="sign-tag">{TAGS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></label>
-          {['client', 'vendor', 'employee'].includes(f.tag_kind) ? (
-            <label className={label}>{f.tag_kind === 'employee' ? 'Employee' : f.tag_kind === 'vendor' ? 'Vendor' : 'Client'}
+          {['client', 'vendor', 'employee', 'project'].includes(f.tag_kind) ? (
+            <label className={label}>{KIND_LABEL[f.tag_kind]}
               <SearchableSelect className="mt-1" allowClear ariaLabel="Tagged record" value={f.entity_id} onChange={(v) => setF((c) => ({ ...c, entity_id: v }))} placeholder="Choose…" searchPlaceholder="Search…" options={entityOptions} />
             </label>
           ) : <span />}
@@ -287,6 +365,7 @@ export default function SignTab() {
   const [mine, setMine] = useState(null);
   const [status, setStatus] = useState('');
   const [open, setOpen] = useState(false);
+  const [attaching, setAttaching] = useState(null); // the signed request whose copy is being attached
   const [studio, setStudio] = useState(null);
   const [params, setParams] = useSearchParams();
 
@@ -314,9 +393,6 @@ export default function SignTab() {
   }, [toSign, signature]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const dl = (path, name) => downloadAuthenticatedFile(`${API}${path}`, name).catch((e) => pushError(apiErrorMessage(e, 'Could not download'), 'Download failed'));
-  async function attach(r) {
-    try { await apiClient.post(`/document-centre/sign-requests/${r.id}/attach`); pushSuccess(`Attached to ${r.entity_name}`); load(); } catch (err) { pushError(apiErrorMessage(err, 'Could not attach it'), 'Not attached'); }
-  }
   // a letter from People > Letters: signed in its own signature block and emailed to the person, in one click
   async function signAndSend(r) {
     if (!await confirmAction(`Sign "${r.title}" with your saved signature and email it to ${r.send_to.join(', ')}?`)) return;
@@ -402,7 +478,7 @@ export default function SignTab() {
                           {r.original_available && <button type="button" className="btn-ghost text-xs" onClick={() => dl(`/sign-requests/${r.id}/original`, `${r.title}.pdf`)}>Original</button>}
                           {r.status === 'pending' && r.steps?.some((x) => x.status === 'done' && x.role === 'sign') && <button type="button" className="btn-ghost text-xs" onClick={() => dl(`/sign-requests/${r.id}/current`, `${r.title}-so-far.pdf`)}>Signed so far</button>}
                           {r.status === 'signed' && <button type="button" className="btn-ghost text-xs" data-testid="download-signed-row" onClick={() => dl(`/sign-requests/${r.id}/signed`, `${r.title}-signed.pdf`)}>Signed PDF</button>}
-                          {r.status === 'signed' && r.entity_id && !r.attached && canUpload && <button type="button" className="btn-ghost text-xs text-primary-700" data-testid="attach-signed" onClick={() => attach(r)}>Attach to {r.entity_name}</button>}
+                          {r.status === 'signed' && !r.attached && canUpload && <button type="button" className="btn-ghost text-xs text-primary-700" data-testid="attach-signed" onClick={() => setAttaching(r)}>{r.entity_id ? `Attach to ${r.entity_name}…` : 'Attach to a record…'}</button>}
                           {r.attached && <span className="px-2 text-[11px] text-green-700">Attached</span>}
                           {r.status === 'pending' && canUpload && <button type="button" className="btn-ghost text-xs text-danger-600" onClick={() => cancel(r)}>Cancel</button>}
                           {canUpload && <button type="button" aria-label={`Delete ${r.title}`} title="Delete" className="rounded-lg p-1.5 text-tertiary-400 hover:bg-danger-50 hover:text-danger-600" data-testid="sign-delete" onClick={() => removeRequest(r)}><Trash2 className="h-3.5 w-3.5" /></button>}
@@ -417,6 +493,7 @@ export default function SignTab() {
         )}
       </section>
 
+      <AttachDrawer request={attaching} onClose={() => setAttaching(null)} onDone={load} />
       <NewRequestDrawer open={open} signers={signers} canStamp={seesStamp && Boolean(stamp?.has_stamp)} onClose={() => setOpen(false)} onCreated={load} />
     </div>
   );
