@@ -388,6 +388,17 @@ function TemplateDrawer({ template, catalog, onClose, onSaved }) {
   function defineUsed(key) {
     setV((c) => ({ ...c, custom_fields: [...(c.custom_fields || []), { key, label: key.replace(/_/g, ' ').replace(/^./, (ch) => ch.toUpperCase()), hint: null }] }));
   }
+  const hasBlanks = /_{3,}|\.{5,}|\u2026{2,}/.test(plainOf(v.body));
+  async function blanksToFields() {
+    try {
+      const { data } = await apiClient.post('/letters/templates/blanks', { body: v.body, custom_fields: (v.custom_fields || []).map((x) => ({ key: x.key, label: x.label, hint: x.hint || null })) });
+      const r = data?.data ?? data;
+      if (!r.count) { pushSuccess('No blanks found in the text'); return; }
+      setV((c) => ({ ...c, body: r.body, custom_fields: r.custom_fields }));
+      setLoadKey((k) => k + 1); // the editor loads its text when this changes
+      pushSuccess(`${r.count} blank${r.count === 1 ? '' : 's'} turned into fields. Check the names, then save.`);
+    } catch (err) { pushError(apiErrorMessage(err, 'Could not read the blanks'), 'Not changed'); }
+  }
   const removeField = (key) => setV((c) => ({ ...c, custom_fields: (c.custom_fields || []).filter((x) => x.key !== key) }));
 
   function insert(token) {
@@ -461,6 +472,12 @@ function TemplateDrawer({ template, catalog, onClose, onSaved }) {
             {undefinedNames.length > 0 && (
               <p className="mt-2 text-[11px] text-tertiary-600" data-testid="undefined-fields">Used in the text but not defined (asked when the letter is issued): {undefinedNames.map((k) => <button key={k} type="button" className="mx-0.5 rounded-full border border-warning-200 bg-warning-50 px-2 py-0.5 text-warning-800 hover:bg-warning-100" title="Give it a label" onClick={() => defineUsed(k)}>{k} +</button>)}</p>
             )}
+            {hasBlanks && (
+              <div className="mt-2 flex flex-wrap items-center gap-2 rounded-lg border border-warning-200 bg-warning-50 px-3 py-2" data-testid="blanks-found">
+                <p className="flex-1 text-[11px] text-warning-800">The text has blanks (________). Turn each one into a field, named after the words before it, so the letter fills itself when it is issued.</p>
+                <button type="button" className="btn-secondary text-xs" data-testid="blanks-to-fields" onClick={blanksToFields}>Turn blanks into fields</button>
+              </div>
+            )}
             <div className="mt-2 grid gap-2 sm:grid-cols-[1fr_1fr_auto]">
               <input className={input} aria-label="New field label" placeholder="Field name, e.g. Office location" value={newField.label} maxLength={80} onChange={(e) => setNewField((n) => ({ ...n, label: e.target.value }))} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); addField(newField.label, newField.hint); } }} />
               <input className={input} aria-label="New field hint" placeholder="Help for the person issuing (optional)" value={newField.hint} maxLength={200} onChange={(e) => setNewField((n) => ({ ...n, hint: e.target.value }))} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); addField(newField.label, newField.hint); } }} />
@@ -482,13 +499,28 @@ function Templates({ canManage, catalog }) {
   const { pushError, pushSuccess } = useAlerts();
   const [rows, reload] = useApi('/letters/templates', [], { all: 1 });
   const [editing, setEditing] = useState(null);
+  const [blanksBusy, setBlanksBusy] = useState(false);
+  // every template of the company: look for blanks first, say what would change, then save after a yes
+  async function blanksInAll() {
+    setBlanksBusy(true);
+    try {
+      const { data } = await apiClient.post('/letters/templates/convert-blanks', {});
+      const r = data?.data ?? data;
+      if (!r.blanks) { pushSuccess('No template has a blank (________) left'); return; }
+      const list = r.templates.map((t) => `${t.name}: ${t.fields.map((f) => f.label).join(', ')}`).join('\n');
+      if (!await confirmAction(`${r.blanks} blank${r.blanks === 1 ? '' : 's'} in ${r.templates.length} template${r.templates.length === 1 ? '' : 's'} will become fields:\n\n${list}\n\nThe old text is kept in the audit log. Go ahead?`)) return;
+      await apiClient.post('/letters/templates/convert-blanks', { apply: true });
+      pushSuccess('Blanks turned into fields');
+      reload();
+    } catch (err) { pushError(apiErrorMessage(err, 'Could not turn the blanks into fields'), 'Not changed'); } finally { setBlanksBusy(false); }
+  }
   async function remove(t) {
     if (!await confirmAction(`Delete the template "${t.name}"? Letters already issued from it are kept.`)) return;
     try { await apiClient.delete(`/letters/templates/${t.id}`); pushSuccess('Template deleted'); reload(); } catch (err) { pushError(apiErrorMessage(err, 'Could not delete'), 'Not deleted'); }
   }
   return (
     <div className="space-y-3" data-testid="letter-templates">
-      {canManage && <div className="flex justify-end"><button type="button" className="btn-primary inline-flex items-center gap-2" data-testid="new-template" onClick={() => setEditing({})}><Plus className="h-4 w-4" />New template</button></div>}
+      {canManage && <div className="flex flex-wrap justify-end gap-2"><button type="button" className="btn-secondary" data-testid="blanks-all" disabled={blanksBusy} title="Find the blanks (________) in every template and make each a field" onClick={blanksInAll}>{blanksBusy ? 'Looking…' : 'Turn blanks into fields (all templates)'}</button><button type="button" className="btn-primary inline-flex items-center gap-2" data-testid="new-template" onClick={() => setEditing({})}><Plus className="h-4 w-4" />New template</button></div>}
       {!rows ? <Skeleton className="h-40" /> : rows.length === 0 ? <EmptyState title="No templates yet" description={canManage ? 'Write your first letter template: an offer, appointment or appraisal letter.' : 'An admin has not added any template yet.'} /> : (
         <div className="grid gap-3 md:grid-cols-2">
           {rows.map((t) => (

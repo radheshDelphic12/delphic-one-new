@@ -63,6 +63,9 @@ router.post('/templates', mayManage, asyncHandler(async (req, res) => {
   const r = await service.createTemplate(req.user.org_id, req.user, service.templateSchema.parse(req.body || {}));
   return r.error ? problem(res, r) : created(res, r.template);
 }));
+// blanks (________) of a form turned into {{fields}}: one text (editor button, nothing saved) or all the company's templates
+router.post('/templates/blanks', mayManage, asyncHandler(async (req, res) => ok(res, service.blanksPreview(z.object({ body: z.string().max(2000000), custom_fields: z.array(z.object({ key: z.string(), label: z.string(), hint: z.string().nullable().optional() })).optional() }).parse(req.body || {})))));
+router.post('/templates/convert-blanks', mayManage, asyncHandler(async (req, res) => ok(res, await service.convertBlanks(req.user.org_id, req.user, z.object({ apply: z.boolean().optional(), ids: z.array(uuid).max(200).optional() }).parse(req.body || {})))));
 router.patch('/templates/:id', mayManage, asyncHandler(async (req, res) => {
   const r = await service.updateTemplate(req.user.org_id, uuid.parse(req.params.id), service.templateUpdateSchema.parse(req.body || {}));
   return r.error ? problem(res, r) : ok(res, r.template);

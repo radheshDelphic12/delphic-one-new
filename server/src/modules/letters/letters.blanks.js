@@ -1,0 +1,108 @@
+// Turns the blanks of a letter form ("Date of joining: ________") into {{fields}}, so the letter fills itself when it is issued.
+// A blank is a run of underscores (or dots). The words just before it name the field; a name that matches a field which fills
+// itself from the record (designation, joining date, ...) uses that one, any other becomes a field of the template that HR types.
+
+const BLANK = /_{3,}|\.{5,}|\u2026{2,}/g;
+const BLOCK_TAG = /^<\/?(p|br|li|ul|ol|tr|td|th|table|div|h[1-6]|blockquote|hr)\b/i;
+const STOP = new Set(['the', 'of', 'a', 'an', 'is', 'are', 'was', 'were', 'that', 'this', 'to', 'for', 'with', 'and', 'on', 'in', 'at', 'as', 'by', 'from', 'your', 'our', 'we', 'you', 'us', 'i', 'have', 'has', 'be', 'been', 'will', 'shall', 'per', 'upto', 'up', 'or']);
+const HONORIFIC = /(^|\s)(mr|ms|mrs|miss|shri|smt|dr|sri|mr\.\/ms|mr\/ms)\.?$/i;
+
+// label -> the field that fills itself
+const BUILT_IN = [
+  [/(^|\s)(designation|position|post|role|appointed as|employed as|working as|serving as|engaged as|hereby appointed|appointed)$/i, 'designation'],
+  [/department$/i, 'department'],
+  [/(date of joining|joining date|joined on|joined us on|date of commencement|joining|commencement date)$/i, 'joining_date'],
+  [/(last working day|last day|relieving date|date of relieving|relieved on|date of leaving)$/i, 'last_working_day'],
+  [/(employee (code|id|no|number)|emp\.? ?(code|id|no)|staff (code|id))$/i, 'employee_code'],
+  [/(employee name|name of (the )?employee|candidate name|name of (the )?candidate|^name)$/i, 'employee_name'],
+  [/(reporting (manager|to)|reports to|manager)$/i, 'manager_name'],
+  [/(^date|date of issue|dated|issue date)$/i, 'date'],
+  [/(^address|residential address|address of (the )?employee)$/i, 'recipient_address'],
+];
+
+const decode = (s) => String(s).replace(/&nbsp;/gi, ' ').replace(/&amp;/gi, '&').replace(/&lt;/gi, '<').replace(/&gt;/gi, '>').replace(/&#39;|&apos;/gi, "'").replace(/&quot;/gi, '"').replace(/\s+/g, ' ');
+
+/** The words that name the blank, from the text just before it (the same line or paragraph). */
+function labelBefore(before) {
+  let t = decode(before).trim();
+  t = t.replace(/[\s:\-\u2013\u2014=(,]+$/, '').replace(/\b(rs|inr|usd|aed)\.?$|[\u20b9$]$/i, '').replace(/[\s:\-\u2013\u2014=(,]+$/, '').trim();
+  if (HONORIFIC.test(t)) return 'Name';
+  const clause = t.split(/(?<=[.;!?:,])\s+/).pop() || '';
+  const lastRaw = clause.trim().split(/\s+/).pop().toLowerCase().replace(/[^a-z.]/g, '');
+  if (CONNECTORS[lastRaw]) return CONNECTORS[lastRaw];
+  const words = clause.replace(/[^\p{L}\p{N}\s/.&'-]/gu, ' ').split(/\s+/).filter(Boolean);
+  if (!words.length) return '';
+  let take = words.slice(-4);
+  while (take.length > 1 && STOP.has(take[0].toLowerCase())) take = take.slice(1);
+  while (take.length > 1 && STOP.has(take[take.length - 1].toLowerCase())) take = take.slice(0, -1);
+  const label = take.join(' ').replace(/[.\-/]+$/, '').trim();
+  return label.length > 60 ? label.slice(-60) : label;
+}
+
+// "from ____ to ____": the blank is the date the word points at
+const CONNECTORS = { from: 'From date', 'w.e.f': 'From date', 'w.e.f.': 'From date', to: 'To date', till: 'To date', until: 'To date', as: 'Designation', on: 'Date' };
+
+const cap = (s) => (s ? s.charAt(0).toUpperCase() + s.slice(1) : s);
+const toKey = (label) => {
+  let key = String(label).toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 36);
+  if (!key) return '';
+  if (!/^[a-z]/.test(key)) key = `f_${key}`;
+  return key;
+};
+
+/**
+ * @param {string} body letter text (rich-text HTML or plain text)
+ * @param {{ builtIn: Set<string>, existing: Array<{key,label,hint}> }} opts
+ * @returns {{ body: string, count: number, fields: Array<{key,label,hint,built_in}>, custom_fields: Array }}
+ */
+function convert(body, { builtIn, existing = [] }) {
+  const custom = existing.map((f) => ({ key: f.key, label: f.label, hint: f.hint || null }));
+  const taken = new Set([...builtIn, ...custom.map((f) => f.key)]);
+  const found = [];
+  let before = '';
+  let count = 0;
+  let lastLabel = '';
+
+  const parts = String(body || '').split(/(<[^>]+>)/);
+  const out = parts.map((part) => {
+    if (part.startsWith('<') && part.endsWith('>')) {
+      if (BLOCK_TAG.test(part)) { before = ''; lastLabel = ''; }
+      return part;
+    }
+    // a text piece: blanks inside it are replaced one by one; the text before each gives its name
+    let text = '';
+    let last = 0;
+    for (const m of part.matchAll(BLANK)) {
+      const run = part.slice(last, m.index);
+      const lines = (before + run).split(/\n/);
+      const context = lines[lines.length - 1];
+      let label = labelBefore(context);
+      const stopOnly = label && label.split(' ').every((w) => STOP.has(w.toLowerCase()));
+      if (!label || stopOnly) label = label ? cap(label) : (lastLabel ? `${lastLabel} (2)` : `Blank ${count + 1}`);
+      const norm = decode(label).toLowerCase();
+      const hit = BUILT_IN.find(([re]) => re.test(norm));
+      let key; let builtInHit = false; let hint = null;
+      if (hit && builtIn.has(hit[1])) { key = hit[1]; builtInHit = true; } else {
+        const base = toKey(label) || `field_${count + 1}`;
+        key = base;
+        for (let n = 2; taken.has(key); n += 1) key = `${base}_${n}`;
+        taken.add(key);
+        hint = `The blank after "${decode(context).trim().slice(-50)}" in the form`;
+        custom.push({ key, label: cap(label).slice(0, 80), hint });
+      }
+      found.push({ key, label: cap(label).slice(0, 80), built_in: builtInHit });
+      text += `${run}{{${key}}}`;
+      last = m.index + m[0].length;
+      count += 1;
+      before = ''; // what follows names the next blank
+      lastLabel = label;
+    }
+    text += part.slice(last);
+    before += part.slice(last);
+    if (/\n/.test(part)) { before = part.slice(part.lastIndexOf('\n') + 1); lastLabel = ''; }
+    return text;
+  });
+  return { body: out.join(''), count, fields: found, custom_fields: custom };
+}
+
+module.exports = { convert, labelBefore, BLANK };

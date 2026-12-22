@@ -3,6 +3,7 @@ const prisma = require('../../config/db');
 const render = require('./letters.render');
 const htmlText = require('./letters.html');
 const richText = require('../../lib/richText');
+const blanks = require('./letters.blanks');
 
 // HR letters (docs/features/HR-LETTERS.md): admin-set templates, a unique serial number per letter, and every letter issued kept with its own text.
 // Letters are per company (the caller's active workspace). A letter is never edited after it is issued: it is cancelled with a reason.
@@ -130,6 +131,39 @@ async function updateTemplate(orgId, id, input) {
   if (badField) return { error: 'bad_serial_format', message: badField };
   const row = await prisma.letterTemplate.update({ where: { id }, data: body });
   return { template: viewTemplate(row) };
+}
+
+const builtInKeys = () => new Set([...render.COMMON_FIELDS, ...render.EMPLOYEE_FIELDS, ...render.RECIPIENT_FIELDS].map(([k]) => k));
+
+/** The blanks (________) of a letter text turned into {{fields}}; nothing is saved (the editor shows the result first). */
+function blanksPreview(input) {
+  return blanks.convert(input.body, { builtIn: builtInKeys(), existing: Array.isArray(input.custom_fields) ? input.custom_fields : [] });
+}
+
+/**
+ * Every template of the company at once: with apply=false only says what would change, with apply=true saves it (audited).
+ * Templates without a blank are left alone.
+ */
+async function convertBlanks(orgId, user, { apply = false, ids } = {}) {
+  const rows = await prisma.letterTemplate.findMany({ where: { org_id: orgId, deleted_at: null, ...(ids?.length ? { id: { in: ids } } : {}) }, orderBy: [{ kind: 'asc' }, { name: 'asc' }] });
+  const result = [];
+  for (const t of rows) {
+    const r = blanks.convert(t.body, { builtIn: builtInKeys(), existing: Array.isArray(t.custom_fields) ? t.custom_fields : [] });
+    if (!r.count) continue;
+    if (apply) {
+      await prisma.$transaction([
+        prisma.letterTemplate.update({ where: { id: t.id }, data: { body: r.body, custom_fields: r.custom_fields } }),
+        prisma.auditLog.create({
+          data: {
+            actor_id: user.id, org_id: orgId, action: 'letter_template_blanks_to_fields', entity_type: 'letter_template', entity_id: t.id,
+            reason: `${t.name}: ${r.count} blank(s) turned into fields`, snapshot: { body: t.body, custom_fields: t.custom_fields },
+          },
+        }),
+      ]);
+    }
+    result.push({ id: t.id, name: t.name, kind: t.kind, count: r.count, fields: r.fields });
+  }
+  return { applied: Boolean(apply), templates: result, blanks: result.reduce((n, x) => n + x.count, 0) };
 }
 
 async function removeTemplate(orgId, id) {
@@ -354,5 +388,5 @@ async function remove(orgId, user, id, reason) {
 
 module.exports = {
   KINDS, AUDIENCES, templateSchema, templateUpdateSchema, letterInputSchema, recipientSchema,
-  listTemplates, createTemplate, updateTemplate, removeTemplate, fieldCatalog, searchRecipients, preview, issue, list, get, cancel, remove, viewLetter,
+  listTemplates, createTemplate, updateTemplate, removeTemplate, blanksPreview, convertBlanks, fieldCatalog, searchRecipients, preview, issue, list, get, cancel, remove, viewLetter,
 };

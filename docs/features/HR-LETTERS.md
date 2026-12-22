@@ -22,3 +22,10 @@ Letterhead images and signatures (text signatory only), emailing the letter to t
 
 ## Rich-text letters (2026-11-24)
 The template "Letter text" is a rich-text editor (bold, italic, underline, headings, lists, links, divider, quote). It is stored as sanitised HTML (`lib/richText.js`); values typed at issue time are HTML-escaped when filled in; the PDF draws the formatting (`letters.html.js`). Templates saved before this are plain text and still work (shown in the editor as paragraphs; the PDF keeps the old path for them).
+
+## Blanks of a form become fields (2026-12-22)
+Letter forms written with blanks ("Date of joining: ________") can now fill themselves. **People > Letters > Templates**:
+- **Turn blanks into fields (all templates)**: looks at every template, lists what would change (template: field names), and after a yes saves it. The old text is kept in the audit log (`letter_template_blanks_to_fields`). A template without a blank is left alone, so pressing it again does nothing.
+- In the template editor the same is one template at a time: a yellow bar "The text has blanks" with **Turn blanks into fields**; the text and the field list change in the form, and nothing is saved until **Save template**.
+- How a blank is named: the words just before it ("Offer Letter Reference No:" -> field *Offer Letter Reference No*). Names that match a field which fills itself from the record (designation, department, date of joining, last working day, employee code, name after Mr./Ms., manager, date) use that one; "from ____ to ____" become *From date* / *To date*; "as ____" is the designation. Everything else becomes a field of the template that HR types when issuing.
+- Code: `letters.blanks.js` (`convert`), `POST /letters/templates/blanks` (preview one text) and `POST /letters/templates/convert-blanks` ({apply, ids}), both Letters > manage.

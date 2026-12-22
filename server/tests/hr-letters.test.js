@@ -394,6 +394,45 @@ describe('letter text written in the rich-text editor', () => {
     expect((await pdfOf(letter.body.data.id)).status).toBe(200);
   });
 
+  test('blanks of a form become fields: built-in ones fill themselves, the rest are asked when issuing', async () => {
+    const body = '<p>Date: ________</p><p>This is to certify that Mr./Ms. ________ was employed with us from ________ to ________ as ________.</p><p>Reference No: _____</p>';
+    const t = (await post('/templates', { name: 'Experience form', kind: 'experience', serial_prefix: 'EXP', body })).body.data;
+    expect(t.fields).toEqual([]);
+
+    // the editor button: a preview, nothing saved
+    const pre = await post('/templates/blanks', { body });
+    expect(pre.status).toBe(200);
+    expect(pre.body.data.count).toBe(6);
+    expect(pre.body.data.body).toContain('{{employee_name}}');
+    expect(pre.body.data.body).toContain('{{designation}}');
+    expect(pre.body.data.custom_fields.map((f) => f.key)).toEqual(['from_date', 'to_date', 'reference_no']);
+    expect((await get('/templates')).body.data[0].body).toBe(body);
+
+    // all templates: first what would change, then apply
+    const dry = await post('/templates/convert-blanks', {});
+    expect(dry.body.data).toMatchObject({ applied: false, blanks: 6 });
+    expect((await get('/templates')).body.data[0].fields).toEqual([]);
+    const done = await post('/templates/convert-blanks', { apply: true });
+    expect(done.body.data.applied).toBe(true);
+    const saved = (await get('/templates')).body.data[0];
+    expect(saved.fields).toEqual(expect.arrayContaining(['date', 'employee_name', 'from_date', 'to_date', 'designation', 'reference_no']));
+    expect(saved.custom_fields.map((f) => f.key)).toEqual(['from_date', 'to_date', 'reference_no']);
+    expect(await prisma.auditLog.count({ where: { action: 'letter_template_blanks_to_fields' } })).toBe(1);
+    expect((await post('/templates/convert-blanks', { apply: true })).body.data.blanks).toBe(0); // nothing left to convert
+
+    // the letter now asks for the fields that do not fill themselves
+    const m = await employee('Asha Rao');
+    const pv = await post('/preview', { template_id: t.id, recipient: { type: 'employee', org_membership_id: m.id } });
+    expect(pv.body.data.field_info.map((f) => f.key)).toEqual(expect.arrayContaining(['from_date', 'to_date', 'reference_no']));
+  });
+
+  test('only a letters manager can turn blanks into fields', async () => {
+    const other = await createUser({ role: 'employee', withOrg: false });
+    await createOrgMembership(other.id, org.id, { role: 'employee' });
+    const { access_token: t } = await loginAs(other);
+    expect((await post('/templates/convert-blanks', { apply: true }, t)).status).toBe(403);
+  });
+
   test('the HTML reader splits blocks, lists and styles', () => {
     const { toBlocks } = require('../src/modules/letters/letters.html');
     const b = toBlocks('<h2>Title</h2><p>a <strong>b</strong> <em>c</em></p><ul><li>x</li><li>y</li></ul><ol><li>1</li></ol><hr><blockquote><p>q</p></blockquote>');
