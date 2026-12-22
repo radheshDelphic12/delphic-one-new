@@ -345,3 +345,43 @@ describe('speak up: the incident details, evidence and the reference number', ()
     expect(seen.messages.map((m) => m.author)).toEqual(['Anonymous reporter']);
   });
 });
+
+describe('whistleblower: the group superadmin is mailed on every new complaint', () => {
+  const mailsFor = (orgId) => prisma.emailOutbox.findMany({ where: { org_id: orgId, kind: 'whistleblower_new' }, orderBy: { created_at: 'asc' } });
+
+  test('a confidential and an anonymous complaint each mail only the group superadmins, never the subject, the text or the reporter', async () => {
+    const ctx = await seed();
+    const owner = await createUser({ role: 'admin', name: 'Group Owner' });
+    await prisma.user.update({ where: { id: owner.id }, data: { is_group_superadmin: true } });
+    const formerOwner = await createUser({ role: 'admin', name: 'Former Owner', active: false });
+    await prisma.user.update({ where: { id: formerOwner.id }, data: { is_group_superadmin: true } });
+
+    const confidential = await raise(ctx, ctx.anna);
+    expect(confidential.status).toBe(201);
+    const anonymous = await raise(ctx, ctx.bob, { mode: 'anonymous', subject: 'Petty cash missing', description: 'Cash goes missing from the office box every Friday.' });
+    expect(anonymous.status).toBe(201);
+
+    const mails = await mailsFor(ctx.org.id);
+    expect(mails).toHaveLength(2);
+    for (const m of mails) {
+      expect(m.to_email).toBe(owner.email); // the inactive group superadmin and the company admin are not mailed
+      expect(m.cc_email).toBeNull();
+      const all = `${m.subject}\n${m.body_text}\n${m.body_html}`;
+      for (const secret of ['Wrong deduction', 'salary was cut', 'Petty cash', 'Cash goes missing', 'Anna Reporter', 'Bob Colleague', ctx.anna.user.email, ctx.bob.user.email]) {
+        expect(all).not.toContain(secret);
+      }
+    }
+    expect(mails[0].subject).toContain(confidential.body.data.case.case_no);
+    expect(mails[0].body_text).toContain('Raised as: Confidential');
+    expect(mails[0].body_text).toContain('Category: Salary');
+    expect(mails[1].subject).toContain(anonymous.body.data.case.case_no);
+    expect(mails[1].body_text).toContain('Raised as: Anonymous');
+    expect(mails[1].body_text).toContain('/speak-up?tab=inbox');
+  });
+
+  test('with no group superadmin nothing is mailed and the complaint is still raised', async () => {
+    const ctx = await seed();
+    expect((await raise(ctx, ctx.anna)).status).toBe(201);
+    expect(await mailsFor(ctx.org.id)).toHaveLength(0);
+  });
+});

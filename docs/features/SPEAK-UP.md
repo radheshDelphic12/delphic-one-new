@@ -31,7 +31,8 @@ The application logs (`middleware/requestLogger.js`, `errorHandler.js`) leave ou
 - Menu: Speak Up (shown only while it is on, or to the admins who set it up). Tabs: Raise a complaint, My complaints, Track a complaint, Complaints to handle (handlers), Settings (admins).
 - Dashboard card: raise a complaint, my open complaints, and for handlers new / open / overdue.
 - Settings: on/off, allow anonymous, overdue days, categories (rename, reword, restrict, switch off, add) and their handlers.
-- Notifications: in-app bell only, never by email, and never with the title, the text or the reporter's name ("New complaint received", "SU-2026-0001 - <category>").
+- Notifications: in-app bell to the handlers, never with the title, the text or the reporter's name ("New complaint received", "SU-2026-0001 - <category>").
+- Owner mail: every new complaint, confidential or anonymous, is also emailed (`email_outbox`, kind `whistleblower_new`) to every active group superadmin (`users.is_group_superadmin`; in prod that is Paras only). Same rule as the bell: reference, company, category, mode (Confidential / Anonymous), time and a link to the inbox, never the subject, the details or the reporter. Who receives it is the flag, editable by a superadmin on the user (`PATCH /users/:id`). Only on new complaints, not on replies or status changes. `mailGroupSuperadmins` in `whistleblower.service.js`; it never fails the complaint.
 
 ## Permissions
 `basic.whistleblower` is a default basic access item (everyone, removable per person). Catalogue module `whistleblower`: `view` (see non-restricted complaints), `update` (reply, status, assign), `manage` (settings, categories, handlers). Route rules in `lib/access/routeRules.js`.
@@ -44,7 +45,7 @@ Everyone: `GET /meta`, `GET /summary`, `GET /mine`, `GET /mine/:id`, `POST /mine
 
 ## Not built / limits
 - Delphic Global only; the other company workspaces keep their own role systems and do not have it yet.
-- No automatic escalation job or email: overdue is shown, not pushed.
+- No automatic escalation job or email: overdue is shown, not pushed. (The only email is the owner mail on a new complaint, above.)
 - An anonymous reporter's attached files are listed but cannot be downloaded back by them (the download needs a sign-in).
 - Cases are never deleted, only closed.
 
