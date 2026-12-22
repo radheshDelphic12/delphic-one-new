@@ -177,12 +177,19 @@ export default function DelphicOnePerformancePage() {
               <table className="min-w-full text-sm">
                 <thead className="bg-canvas-muted"><tr><th className={th}>Person</th>{rep.metrics.map((x) => <th key={x.key} className={thr} title={x.hint}>{x.label}</th>)}</tr></thead>
                 <tbody>
-                  {m.people.map((p) => (
-                    <tr key={p.id} className="border-t border-tertiary-100" data-testid="perf-month-person">
-                      <td className={`${td} font-medium`}>{p.name}<span className="block text-[11px] font-normal uppercase text-tertiary-500">{p.role || ''}</span></td>
-                      {rep.metrics.map((x) => <td key={x.key} className={tdr}><Count value={p[x.key]} onClick={() => open(x.key, x.label, { from: m.from, to: m.to, user_id: p.id }, `${p.name}, ${monthLabel(m.month)}`)} /></td>)}
-                    </tr>
-                  ))}
+                  {[['bda', 'BDA: bring the leads'], ['sales', 'Sales: work the leads and manage customers'], ['', 'Others']].map(([role, head]) => {
+                    const group = m.people.filter((p) => (role ? p.role === role : !['bda', 'sales'].includes(p.role)));
+                    if (group.length === 0) return null;
+                    return [
+                      <tr key={`h-${role}`} className="bg-primary-50/50"><td colSpan={rep.metrics.length + 1} className="px-3 py-1 text-[11px] font-semibold uppercase tracking-wide text-primary-700" data-testid="perf-month-group">{head}</td></tr>,
+                      ...group.map((p) => (
+                        <tr key={p.id} className="border-t border-tertiary-100" data-testid="perf-month-person">
+                          <td className={`${td} font-medium`}>{p.name}</td>
+                          {rep.metrics.map((x) => <td key={x.key} className={tdr}><Count value={p[x.key]} onClick={() => open(x.key, x.label, { from: m.from, to: m.to, user_id: p.id }, `${p.name}, ${monthLabel(m.month)}`)} /></td>)}
+                        </tr>
+                      )),
+                    ];
+                  })}
                   <tr className="border-t-2 border-tertiary-200 bg-canvas-muted font-semibold">
                     <td className={td}>Total</td>
                     {rep.metrics.map((x) => <td key={x.key} className={tdr}><Count value={m.totals[x.key]} onClick={() => open(x.key, x.label, { from: m.from, to: m.to }, monthLabel(m.month))} /></td>)}
