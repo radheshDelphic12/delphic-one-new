@@ -193,6 +193,25 @@ async function undoWithin(tx, { orgId, user, kind, referenceId, paymentId, reaso
  * Every live payment of the given companies in a date range (Group Dashboard > Book Keeping > Payments): what was paid, its rate and INR
  * value, bank charges and deductions with their notes, the net, and the wallet it was tracked in (if any). Totals per currency + in INR.
  */
+/** What a payment was for (the invoice, claim, vendor ...), so the Payments list can say it and open it: { title, detail } by payment id. */
+async function referencesOf(rows) {
+  const ids = (kind) => [...new Set(rows.filter((r) => r.kind === kind && r.reference_id).map((r) => r.reference_id))];
+  const monthName = (m, y) => (m && y ? `${['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][m - 1]} ${y}` : null);
+  const [invoices, claims, vendors, groupExp] = await Promise.all([
+    ids('client_invoice').length ? prisma.clientInvoice.findMany({ where: { id: { in: ids('client_invoice') } }, select: { id: true, invoice_number: true, period_month: true, period_year: true, client_account: { select: { name: true } } } }) : [],
+    ids('expense').length ? prisma.expenseClaim.findMany({ where: { id: { in: ids('expense') } }, select: { id: true, description: true, category: true, org_membership: { select: { person: { select: { name: true } } } } } }) : [],
+    ids('vendor_payment').length ? prisma.vendorPayment.findMany({ where: { id: { in: ids('vendor_payment') } }, select: { id: true, vendor_name: true } }) : [],
+    ids('group_expense').length ? prisma.groupExpense.findMany({ where: { id: { in: ids('group_expense') } }, select: { id: true, title: true, vendor_name: true } }) : [],
+  ]);
+  const by = {
+    client_invoice: new Map(invoices.map((x) => [x.id, { title: x.invoice_number || 'Client invoice', detail: [x.client_account?.name, monthName(x.period_month, x.period_year)].filter(Boolean).join(' · ') }])),
+    expense: new Map(claims.map((x) => [x.id, { title: x.description || x.category || 'Expense claim', detail: x.org_membership?.person?.name || '' }])),
+    vendor_payment: new Map(vendors.map((x) => [x.id, { title: x.vendor_name, detail: 'Vendor payment' }])),
+    group_expense: new Map(groupExp.map((x) => [x.id, { title: x.title, detail: x.vendor_name || 'Group expense' }])),
+  };
+  return new Map(rows.map((r) => [r.id, by[r.kind]?.get(r.reference_id) || null]));
+}
+
 async function report(orgIds, { from, to, kind, direction, org_id } = {}) {
   const date = {};
   if (from) date.gte = toDate(from);
@@ -205,6 +224,7 @@ async function report(orgIds, { from, to, kind, direction, org_id } = {}) {
   const txIds = rows.map((r) => r.wallet_transaction_id).filter(Boolean);
   const txs = txIds.length ? await prisma.walletTransaction.findMany({ where: { id: { in: txIds } }, include: { wallet: { select: { name: true } } } }) : [];
   const walletOf = new Map(txs.map((t) => [t.id, t.wallet.name]));
+  const refs = await referencesOf(rows);
   const byCurrency = {};
   let inrIn = calc.ZERO;
   let inrOut = calc.ZERO;
@@ -220,6 +240,7 @@ async function report(orgIds, { from, to, kind, direction, org_id } = {}) {
       amount: money(r.amount), currency: r.currency, exchange_rate: r.exchange_rate === null ? null : D(r.exchange_rate).toString(), inr_amount: money(r.inr_amount),
       bank_charges: money(r.bank_charges), other_deductions: money(r.other_deductions), deduction_notes: r.deduction_notes, net_amount: money(net), notes: r.notes,
       wallet: r.wallet_transaction_id ? walletOf.get(r.wallet_transaction_id) || null : null,
+      reference_id: r.reference_id, reference: refs.get(r.id) || null, recorded_at: r.created_at,
     };
   });
   const totals = Object.fromEntries(Object.entries(byCurrency).map(([c, t]) => [c, { in: money(t.in), out: money(t.out), bank_charges: money(t.bank_charges), deductions: money(t.deductions) }]));

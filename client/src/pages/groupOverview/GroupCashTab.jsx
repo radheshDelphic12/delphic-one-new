@@ -557,6 +557,7 @@ function PaymentsReportView({ options }) {
   const saved = useSaved();
   const paymentDialog = usePaymentDialog();
   const [undoing, setUndoing] = useState(null);
+  const [opened, setOpened] = useState(null); // the payment whose details are open
   const [f, setF] = useState({ from: '', to: '', org_id: '', kind: '', direction: '' });
   const params = Object.fromEntries(Object.entries(f).filter(([, x]) => x));
   const data = useLiveData(() => api('/payments', params), { deps: [f.from, f.to, f.org_id, f.kind, f.direction] });
@@ -580,6 +581,32 @@ function PaymentsReportView({ options }) {
   return (
     <div className="space-y-4">
       {paymentDialog.dialog}
+      <Drawer open={Boolean(opened)} onClose={() => setOpened(null)} size="md" title={opened ? `${opened.label} · ${opened.paid_on}` : ''}>
+        {opened && (
+          <div className="space-y-3 text-sm" data-testid="payment-detail">
+            <dl className="grid grid-cols-[9rem_1fr] gap-x-3 gap-y-2">
+              <dt className="text-tertiary-500">Company</dt><dd className="font-medium text-tertiary-900">{opened.company}</dd>
+              <dt className="text-tertiary-500">Money</dt><dd>{opened.direction === 'in' ? 'Money in' : 'Money out'}</dd>
+              <dt className="text-tertiary-500">For</dt><dd>{opened.reference ? <><span className="font-medium text-tertiary-900">{opened.reference.title}</span>{opened.reference.detail ? <span className="text-tertiary-600"> · {opened.reference.detail}</span> : null}</> : <span className="text-tertiary-500">{opened.label}</span>}</dd>
+              <dt className="text-tertiary-500">Amount</dt><dd><Money value={opened.amount} currency={opened.currency} /></dd>
+              <dt className="text-tertiary-500">Rate</dt><dd>{opened.exchange_rate || '—'}</dd>
+              <dt className="text-tertiary-500">INR value</dt><dd><Money value={opened.inr_amount} currency="INR" /></dd>
+              <dt className="text-tertiary-500">Bank charges</dt><dd>{Number(opened.bank_charges) ? <Money value={opened.bank_charges} currency={opened.currency} /> : '—'}</dd>
+              <dt className="text-tertiary-500">Deductions</dt><dd>{Number(opened.other_deductions) ? <><Money value={opened.other_deductions} currency={opened.currency} />{opened.deduction_notes ? <span className="text-tertiary-500"> · {opened.deduction_notes}</span> : null}</> : '—'}</dd>
+              <dt className="text-tertiary-500">Net</dt><dd className="font-medium"><Money value={opened.net_amount} currency={opened.currency} /></dd>
+              <dt className="text-tertiary-500">Wallet</dt><dd>{opened.wallet || <span className="text-tertiary-500">not tracked in a wallet</span>}</dd>
+              {opened.notes && <><dt className="text-tertiary-500">Note</dt><dd>{opened.notes}</dd></>}
+              {opened.recorded_at && <><dt className="text-tertiary-500">Recorded</dt><dd>{new Date(opened.recorded_at).toLocaleString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' })}</dd></>}
+            </dl>
+            {!OWN_STATUS_KINDS.has(opened.kind) && (
+              <div className="flex gap-2 border-t border-tertiary-100 pt-3">
+                <button type="button" className="btn-secondary inline-flex items-center gap-1 text-xs" onClick={() => { const r = opened; setOpened(null); editPayment(r); }}><Pencil className="h-3.5 w-3.5" />Edit</button>
+                <button type="button" className="btn-ghost inline-flex items-center gap-1 text-xs text-danger-600" onClick={() => { const r = opened; setOpened(null); setUndoing(r); }}><Trash2 className="h-3.5 w-3.5" />Undo</button>
+              </div>
+            )}
+          </div>
+        )}
+      </Drawer>
       <UndoReasonModal
         open={Boolean(undoing)}
         title="Undo this payment"
@@ -616,10 +643,10 @@ function PaymentsReportView({ options }) {
               <thead className="bg-tertiary-50 text-left text-xs text-tertiary-500"><tr><th className="p-2">Date</th><th className="p-2">Company</th><th className="p-2">Type</th><th className="p-2 text-right">Amount</th><th className="p-2 text-right">Rate</th><th className="p-2 text-right">INR value</th><th className="p-2 text-right">Bank charges</th><th className="p-2 text-right">Deductions</th><th className="p-2 text-right">Net</th><th className="p-2">Wallet</th><th className="p-2" /></tr></thead>
               <tbody>
                 {d.rows.map((r) => (
-                  <tr key={r.id} className="border-t border-tertiary-100">
+                  <tr key={r.id} className="cursor-pointer border-t border-tertiary-100 hover:bg-primary-50/40" onClick={() => setOpened(r)} data-testid="payment-row">
                     <td className="whitespace-nowrap p-2">{r.paid_on}</td>
                     <td className="p-2">{r.company}</td>
-                    <td className="p-2">{r.label}<span className="ml-1 text-[11px] text-tertiary-400">{r.direction === 'in' ? 'in' : 'out'}</span>{r.notes && <p className="text-xs text-tertiary-500">{r.notes}</p>}</td>
+                    <td className="p-2"><button type="button" className="text-left font-medium text-primary-700 hover:underline" onClick={(e) => { e.stopPropagation(); setOpened(r); }} title="Open this payment">{r.label}</button><span className="ml-1 text-[11px] text-tertiary-400">{r.direction === 'in' ? 'in' : 'out'}</span>{r.reference && <p className="text-xs text-tertiary-700">{r.reference.title}{r.reference.detail ? <span className="text-tertiary-500"> · {r.reference.detail}</span> : null}</p>}{r.notes && <p className="text-xs text-tertiary-500">{r.notes}</p>}</td>
                     <td className="p-2 text-right"><Money value={r.amount} currency={r.currency} /></td>
                     <td className="p-2 text-right">{r.exchange_rate || '—'}</td>
                     <td className="p-2 text-right"><Money value={r.inr_amount} currency="INR" /></td>
@@ -627,7 +654,7 @@ function PaymentsReportView({ options }) {
                     <td className="p-2 text-right">{Number(r.other_deductions) ? <span title={r.deduction_notes || ''}><Money value={r.other_deductions} currency={r.currency} /></span> : '—'}</td>
                     <td className="p-2 text-right"><Money value={r.net_amount} currency={r.currency} /></td>
                     <td className="p-2">{r.wallet || <span className="text-tertiary-400">not tracked</span>}</td>
-                    <td className="whitespace-nowrap p-2 text-right">
+                    <td className="whitespace-nowrap p-2 text-right" onClick={(e) => e.stopPropagation()}>
                       {!OWN_STATUS_KINDS.has(r.kind) && (
                         <>
                           <button type="button" title="Edit" className="rounded p-1 text-tertiary-400 hover:text-primary-600" onClick={() => editPayment(r)}><Pencil className="h-4 w-4" /></button>

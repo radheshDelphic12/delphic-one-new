@@ -307,6 +307,10 @@ describe('the group payments report (Group Dashboard > Book Keeping > Payments)'
     expect(all.totals.USD).toMatchObject({ in: '100.00', bank_charges: '4.00', deductions: '6.00' });
     const usd = all.rows.find((r) => r.currency === 'USD');
     expect(usd).toMatchObject({ company: 'Delphic Global', label: 'Client invoice', inr_amount: '8000.00', net_amount: '90.00', deduction_notes: 'TDS', wallet: 'Delphic INR' });
+    // each row says what it was for, so it can be opened (the invoice here; a payment kind with no record of its own has none)
+    expect(usd.reference_id).toBe(inv.id);
+    expect(usd.reference).toMatchObject({ title: expect.any(String) });
+    expect(all.rows.find((r) => r.kind === 'salary').reference).toBeNull();
     expect((await authed(request(app).get(R).query({ kind: 'salary' }), superToken)).body.data.rows).toHaveLength(1);
     expect((await authed(request(app).get(R).query({ direction: 'in' }), superToken)).body.data.rows).toHaveLength(1);
     expect((await authed(request(app).get(R).query({ from: '2999-01-01' }), superToken)).body.data.rows).toHaveLength(0);
