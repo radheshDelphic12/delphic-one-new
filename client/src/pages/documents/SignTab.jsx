@@ -194,7 +194,7 @@ function AttachDrawer({ request, onClose, onDone }) {
       footer={<><button type="button" className="btn-secondary" onClick={onClose} disabled={busy}>Cancel</button><button type="submit" form="attach-signed-form" className="btn-primary" disabled={busy || !kind || !entityId} data-testid="attach-confirm">{busy ? 'Attaching…' : 'Attach'}</button></>}
     >
       <form id="attach-signed-form" onSubmit={save} className="space-y-3" data-testid="attach-signed-form">
-        <p className="text-xs text-tertiary-500">Say where the signed copy goes. It is saved in that record's documents, and counts as the document you pick being on file in People &gt; Documents.</p>
+        <p className="text-xs text-tertiary-500">Say where the signed copy goes. It is saved in the documents of that record, and counts as the document you pick being on file in People &gt; Documents.</p>
         <fieldset>
           <legend className="text-xs font-medium text-tertiary-600">Attach it to a</legend>
           <div className="mt-1 flex flex-wrap gap-1.5" role="group" aria-label="Kind of record">
