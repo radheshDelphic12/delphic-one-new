@@ -79,6 +79,17 @@ async function seedInvoices() {
 }
 
 describe('GST & TDS tracking', () => {
+  test('a group invoice is listed under the company it is tagged for, not the company of its legal entity', async () => {
+    await seedInvoices();
+    const acconcy = await createOrg({ name: 'Acconcy Finance', org_group_id: alpha.org_group_id });
+    await prisma.groupInvoice.updateMany({ where: { number: 'GI-1' }, data: { workspace_id: acconcy.id } });
+    const row = (await get('/invoices', RANGE)).body.data.rows.find((r) => r.number === 'GI-1');
+    expect(row).toMatchObject({ company: 'Acconcy Finance', org_id: acconcy.id });
+    // the company filter follows the tag too
+    expect((await get('/invoices', { ...RANGE, org_id: acconcy.id })).body.data.rows.map((r) => r.number)).toEqual(['GI-1']);
+    expect((await get('/invoices', { ...RANGE, org_id: alpha.id })).body.data.rows.map((r) => r.number)).not.toContain('GI-1');
+  });
+
   test('invoice-wise base / GST / TDS / payable / paid, totals per currency, no GST / TDS on a foreign-currency invoice, drafts left out', async () => {
     await seedInvoices();
     const res = await get('/invoices', RANGE);

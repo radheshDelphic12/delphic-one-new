@@ -58,8 +58,10 @@ async function linkTargetExists(groupId, id) {
 }
 
 /** Checks a body against the legal entity and works the totals out. Shared by issuing an invoice and by editing one. */
-async function build(entity, body, issuedSeller = null) {
-  if (body.workspace_id && !(await prisma.org.findFirst({ where: { id: body.workspace_id, org_group_id: entity.org_group_id }, select: { id: true } }))) return { error: 'workspace_not_found' };
+// the company tag may be any company of the caller's groups (an invoice of one group can be for a company of another group the caller also looks after)
+async function build(entity, body, issuedSeller = null, groupIds = null) {
+  const tagGroups = [...new Set([entity.org_group_id, ...(groupIds || [])])];
+  if (body.workspace_id && !(await prisma.org.findFirst({ where: { id: body.workspace_id, org_group_id: { in: tagGroups } }, select: { id: true } }))) return { error: 'workspace_not_found' };
   const currency = body.type === 'usd_export' ? body.currency || 'USD' : 'INR';
   const wallet = await prisma.wallet.findFirst({ where: {
       id: body.receiving_wallet_id,
@@ -121,7 +123,7 @@ async function create(groupIds, userId, body) {
   if (!entity) return { error: 'entity_not_found' };
   if (!entity.active) return { error: 'entity_inactive' };
   if (!entity.invoice_prefix) return { error: 'prefix_required' };
-  const built = await build(entity, body);
+  const built = await build(entity, body, null, groupIds);
   if (built.error) return built;
   const series = invCalc.financialYear(body.invoice_date);
   const typed = body.number || null;
@@ -150,7 +152,7 @@ async function update(groupIds, userId, id, body) {
   const entity = await prisma.legalEntity.findFirst({ where: { id: inv.legal_entity_id, ...scope(groupIds) } });
   if (invCalc.financialYear(body.invoice_date) !== inv.series) return { error: 'date_outside_series' };
   const livePayments = inv.payments.filter((p) => !p.deleted_at);
-  const built = await build(entity, { ...body, legal_entity_id: inv.legal_entity_id }, inv.seller);
+  const built = await build(entity, { ...body, legal_entity_id: inv.legal_entity_id }, inv.seller, groupIds);
   if (built.error) return built;
   if (livePayments.length && (built.currency !== inv.currency || built.wallet.id !== inv.receiving_wallet_id)) return { error: 'has_payments_locked' };
   const paid = livePayments.reduce((acc, p) => acc.plus(D(p.amount)), calc.ZERO);

@@ -133,7 +133,7 @@ function NewInvoiceDrawer({ open, options, entities, invoice, defaultEntityId, o
           <label className={labelCls}>Invoice date<input required type="date" className={inputCls} value={v.invoice_date} onChange={set('invoice_date')} /></label>
           <label className={labelCls}>Due date (optional)<input type="date" className={inputCls} value={v.due_date} onChange={set('due_date')} /><DateShortcuts value={v.due_date} onPick={(d) => set('due_date')({ target: { value: d } })} /></label>
           <label className={labelCls}>For company (optional tag)
-            <select className={inputCls} value={v.workspace_id} onChange={set('workspace_id')}><option value="">None</option>{(options?.workspaces || []).filter((w) => !entity?.org_group_id || !w.org_group_id || w.org_group_id === entity.org_group_id).map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}</select>
+            <select className={inputCls} value={v.workspace_id} onChange={set('workspace_id')}><option value="">None</option>{(options?.workspaces || []).map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}</select>
           </label>
           <label className={labelCls}>Invoice no.
             <input className={inputCls} maxLength={50} placeholder={invoice ? '' : 'Leave blank for the next number'} value={v.number} onChange={set('number')} />

@@ -197,7 +197,7 @@ async function loadInvoices(groupIds, { orgId, from, to, currency, allTimeUntilE
   // The Book Keeping invoice generator: GST lines and the TDS the buyer deducts.
   const gRange = (start || end) ? { invoice_date: { ...(start && !allTimeUntilEnd ? { gte: start } : {}), ...(end ? { lte: end } : {}) } } : {};
   const groupRows = await prisma.groupInvoice.findMany({
-    where: { org_group_id: { in: groupIds }, status: 'issued', ...(currency ? { currency } : {}), ...gRange, ...(Array.isArray(orgId) ? (orgId.length ? { legal_entity: { workspace_id: { in: orgId } } } : {}) : orgId ? { legal_entity: { workspace_id: orgId } } : {}) },
+    where: { org_group_id: { in: groupIds }, status: 'issued', ...(currency ? { currency } : {}), ...gRange, ...(Array.isArray(orgId) ? (orgId.length ? { OR: [{ workspace_id: { in: orgId } }, { workspace_id: null, legal_entity: { workspace_id: { in: orgId } } }] } : {}) : orgId ? { OR: [{ workspace_id: orgId }, { workspace_id: null, legal_entity: { workspace_id: orgId } }] } : {}) },
     include: { payments: { where: { deleted_at: null }, select: { amount: true } }, legal_entity: { select: { name: true, workspace_id: true } } },
     orderBy: { invoice_date: 'desc' },
   });
@@ -211,9 +211,10 @@ async function loadInvoices(groupIds, { orgId, from, to, currency, allTimeUntilE
       key: `group_invoice:${g.id}`,
       kind: 'group_invoice',
       id: g.id,
-      org_id: g.legal_entity?.workspace_id || null,
-      // the company the legal entity belongs to, named like the company's own invoices (one name per company), else the legal entity's name
-      company: orgName.get(g.legal_entity?.workspace_id) || g.legal_entity?.name || '',
+      // the company the invoice is tagged with ("For company"), else the company the legal entity belongs to
+      org_id: g.workspace_id || g.legal_entity?.workspace_id || null,
+      // named like the company's own invoices (one name per company), else the legal entity's name
+      company: orgName.get(g.workspace_id) || orgName.get(g.legal_entity?.workspace_id) || g.legal_entity?.name || '',
       number: g.number,
       client: g.buyer_name,
       project: null,
