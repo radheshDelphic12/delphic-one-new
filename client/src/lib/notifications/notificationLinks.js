@@ -7,6 +7,8 @@ export function entityLink({ entity_type, entity_id, metadata } = {}) {
   switch (entity_type) {
     case 'account':
       return entity_id ? `/accounts/${entity_id}` : '/accounts';
+    case 'dox_lead':
+      return entity_id ? `/delphic-one/leads?open=${entity_id}` : '/delphic-one/leads';
     case 'requirement':
       return entity_id ? `/requirements/${entity_id}` : '/requirements';
     case 'submission':

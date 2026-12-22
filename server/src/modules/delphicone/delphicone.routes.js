@@ -13,11 +13,13 @@ const passwordReset = require('../platform/passwordReset.service');
 
 // The Delphic One workspace (module key `delphic_one`). Roles come from the org membership: admin does everything, sales / bda work customers and
 // leads and read the invoices; everyone else has no access here.
-const ALL = ['dashboard', 'customers', 'customersEdit', 'leads', 'leadsEdit', 'invoices', 'invoicesEdit', 'delete', 'team'];
+const ALL = ['dashboard', 'customers', 'customersEdit', 'leads', 'leadsEdit', 'assign', 'performance', 'invoices', 'invoicesEdit', 'delete', 'team'];
 const CAPS = {
   admin: ALL,
-  sales: ['dashboard', 'customers', 'customersEdit', 'leads', 'leadsEdit', 'invoices'],
-  bda: ['dashboard', 'customers', 'customersEdit', 'leads', 'leadsEdit', 'invoices'],
+  // Sales works the leads assigned to them and manages their customers; a BDA brings leads, logs the work on them and reads the customers that came from them.
+  // Which records each one sees is decided in the service (leadScope / customerScope); the Performance report shows a person only their own row.
+  sales: ['dashboard', 'customers', 'customersEdit', 'leads', 'leadsEdit', 'performance', 'invoices'],
+  bda: ['dashboard', 'customers', 'leads', 'leadsEdit', 'assign', 'performance'],
 };
 
 async function access(req, res, next) {
@@ -39,6 +41,18 @@ router.use(authenticate, requireOrgMembership, access);
 
 const ERRORS = {
   not_found: [404, 'Not found'],
+  locked: [423, 'This lead is Not active and locked. Reactivate it (with a reason) to work on it again'],
+  reason_required: [422, 'Give the reason'],
+  meeting_fields_required: [422, 'A planned meeting or demo needs the mode (online or offline) and the date and time'],
+  meeting_location_required: [422, 'An offline meeting needs the place'],
+  not_lost: [409, 'Only a Not active lead can be reactivated'],
+  bad_stage: [422, 'Pick an open stage to bring the lead back to'],
+  bad_assignee: [422, 'Pick an active BDA (for the BDA) or Sales person (for Sales) of this company'],
+  admin_only_bda: [403, 'Only the admin can change who the BDA of a lead is'],
+  not_allowed: [403, 'You cannot assign leads'],
+  bad_range: [422, 'The From date must not be after the To date'],
+  range_too_long: [422, 'Pick at most one year at a time'],
+  bad_metric: [422, 'Unknown measure'],
   customer_not_found: [404, 'That customer was not found'],
   has_invoices: [409, 'This customer has invoices: mark them churned instead of deleting'],
   already_won: [409, 'A won lead cannot be moved back'],
@@ -62,13 +76,13 @@ router.get('/summary', need('dashboard'), asyncHandler(async (req, res) => ok(re
 
 // customers
 router.get('/customers', need('customers'), asyncHandler(async (req, res) => {
-  const query = z.object({ status: z.enum([...service.CUSTOMER_STATUS, 'deleted']).optional(), q: z.string().max(100).optional() }).parse(req.query);
+  const query = z.object({ status: z.enum([...service.CUSTOMER_STATUS, 'deleted']).optional(), q: z.string().max(100).optional(), owner: z.union([uuid, z.literal('none')]).optional() }).parse(req.query);
   // the Deleted view (soft-deleted customers, to restore them) is for the owner group's super admins only
   if (query.status === 'deleted') {
     if (!(await deletion.isOwnerSuperAdmin(req.user.id))) return fail(res, 403, 'Only a super admin can see deleted customers');
-    return ok(res, await service.listCustomers(req.user.org_id, { q: query.q, deleted: true }));
+    return ok(res, await service.listCustomers(req.user.org_id, req.user, { q: query.q, deleted: true }));
   }
-  return ok(res, await service.listCustomers(req.user.org_id, query));
+  return ok(res, await service.listCustomers(req.user.org_id, req.user, query));
 }));
 
 // Team: the people of the Delphic One company itself (admin only). Reuses the People > Users service; only members of this company are ever touched.
@@ -147,7 +161,7 @@ for (const [path, action] of [['delete', 'delete'], ['restore', 'restore']]) {
 
 router.post('/customers', need('customersEdit'), asyncHandler(async (req, res) => created(res, (await service.createCustomer(req.user.org_id, req.user, service.customerSchema.parse(req.body || {}))).customer)));
 router.patch('/customers/:id', need('customersEdit'), asyncHandler(async (req, res) => {
-  const r = await service.updateCustomer(req.user.org_id, uuid.parse(req.params.id), service.customerUpdateSchema.parse(req.body || {}));
+  const r = await service.updateCustomer(req.user.org_id, req.user, uuid.parse(req.params.id), service.customerUpdateSchema.parse(req.body || {}));
   return r.error ? problem(res, r) : ok(res, r.customer);
 }));
 // Create the customer's own workspace (a new trial group with one clean company, 15 days, 2 users). Off unless SAAS_CUSTOMER_PROVISIONING=true; Delphic One admins only.
@@ -181,27 +195,78 @@ router.patch('/lead-form', need('leadsEdit'), asyncHandler(async (req, res) => {
 }));
 
 // leads
-router.get('/leads', need('leads'), asyncHandler(async (req, res) => ok(res, await service.listLeads(req.user.org_id, z.object({ stage: z.enum(service.LEAD_STAGES).optional(), q: z.string().max(100).optional(), followup: z.enum(['due']).optional() }).parse(req.query)))));
-router.post('/leads', need('leadsEdit'), asyncHandler(async (req, res) => created(res, (await service.createLead(req.user.org_id, req.user, service.leadSchema.parse(req.body || {}))).lead)));
+router.get('/leads', need('leads'), asyncHandler(async (req, res) => ok(res, await service.listLeads(req.user.org_id, req.user, z.object({
+  stage: z.enum(service.LEAD_STAGES).optional(), q: z.string().max(100).optional(), followup: z.enum(['due']).optional(),
+  bda: z.union([uuid, z.literal('none')]).optional(), sales: z.union([uuid, z.literal('none')]).optional(), unassigned: z.enum(['bda', 'sales']).optional(), stuck: z.enum(['stuck', 'not_stuck']).optional(),
+}).parse(req.query)))));
+// planned meetings and demos, soonest first (the Delphic One calendar)
+router.get('/schedule', need('leads'), asyncHandler(async (req, res) => ok(res, await service.schedule(req.user.org_id, req.user, z.object({ from: z.string().max(10).optional(), to: z.string().max(10).optional() }).parse(req.query)))));
+// who a lead can be given to, for the Assign and filter dropdowns
+router.get('/people', need('leads', 'customers'), asyncHandler(async (req, res) => ok(res, await service.people(req.user.org_id))));
+// give one or more leads a BDA and / or a Sales person (admin: either; a BDA: the Sales person, on the leads they brought)
+router.post('/leads/assign', need('assign'), asyncHandler(async (req, res) => {
+  const r = await service.assignLeads(req.user.org_id, req.user, service.assignSchema.parse(req.body || {}));
+  return r.error ? problem(res, r) : ok(res, r);
+}));
+router.post('/leads', need('leadsEdit'), asyncHandler(async (req, res) => {
+  const r = await service.createLead(req.user.org_id, req.user, service.leadSchema.parse(req.body || {}));
+  return r.error ? problem(res, r) : created(res, r.lead);
+}));
 router.patch('/leads/:id', need('leadsEdit'), asyncHandler(async (req, res) => {
   const r = await service.updateLead(req.user.org_id, req.user, uuid.parse(req.params.id), service.leadUpdateSchema.parse(req.body || {}));
   return r.error ? problem(res, r) : ok(res, r.lead);
 }));
 router.get('/leads/:id/notes', need('leads'), asyncHandler(async (req, res) => {
-  const r = await service.listLeadNotes(req.user.org_id, uuid.parse(req.params.id));
+  const r = await service.listLeadNotes(req.user.org_id, req.user, uuid.parse(req.params.id));
   return r.error ? problem(res, r) : ok(res, r.notes);
 }));
 router.post('/leads/:id/notes', need('leadsEdit'), asyncHandler(async (req, res) => {
   const r = await service.addLeadNote(req.user.org_id, req.user, uuid.parse(req.params.id), service.leadNoteSchema.parse(req.body || {}));
   return r.error ? problem(res, r) : created(res, r);
 }));
-router.post('/leads/:id/convert', need('customersEdit', 'leadsEdit'), asyncHandler(async (req, res) => {
+// change a meeting or demo in place: its details, its attendees, planned -> done / cancelled
+router.patch('/leads/:id/notes/:noteId', need('leadsEdit'), asyncHandler(async (req, res) => {
+  const r = await service.updateLeadNote(req.user.org_id, req.user, uuid.parse(req.params.id), uuid.parse(req.params.noteId), service.noteUpdateSchema.parse(req.body || {}));
+  return r.error ? problem(res, r) : ok(res, r.note);
+}));
+// bring a Not active lead back (with a reason)
+router.post('/leads/:id/reactivate', need('leadsEdit'), asyncHandler(async (req, res) => {
+  const r = await service.reactivateLead(req.user.org_id, req.user, uuid.parse(req.params.id), service.reactivateSchema.parse(req.body || {}));
+  return r.error ? problem(res, r) : ok(res, r.lead);
+}));
+router.post('/leads/:id/convert', need('customersEdit'), asyncHandler(async (req, res) => {
   const r = await service.convertLead(req.user.org_id, req.user, uuid.parse(req.params.id), service.convertSchema.parse(req.body || {}));
   return r.error ? problem(res, r) : created(res, r);
 }));
 router.delete('/leads/:id', need('delete'), asyncHandler(async (req, res) => {
   const r = await service.removeLead(req.user.org_id, uuid.parse(req.params.id));
   return r.error ? problem(res, r) : ok(res, r);
+}));
+
+// Performance: per BDA / Sales person and per day, what was done with leads (the admin sees everyone, others only themselves)
+const performance = require('./performance.service');
+const perfQuery = z.object({ from: z.string().max(10).optional(), to: z.string().max(10).optional(), user_id: uuid.optional() });
+router.get('/performance', need('performance'), asyncHandler(async (req, res) => {
+  const r = await performance.report(req.user.org_id, req.user, perfQuery.parse(req.query));
+  return r.error ? problem(res, r) : ok(res, r);
+}));
+router.get('/performance/details', need('performance'), asyncHandler(async (req, res) => {
+  const r = await performance.details(req.user.org_id, req.user, perfQuery.extend({ metric: z.string().max(40), day: z.string().max(10).optional() }).parse(req.query));
+  return r.error ? problem(res, r) : ok(res, r);
+}));
+router.get('/performance/export.pdf', need('performance'), asyncHandler(async (req, res) => {
+  const r = await performance.exportPdf(req.user.org_id, req.user, perfQuery.parse(req.query));
+  if (r.error) return problem(res, r);
+  res.set({ 'Content-Type': 'application/pdf', 'Content-Disposition': `attachment; filename="delphic-one-performance-${r.from}-to-${r.to}.pdf"`, 'Cache-Control': 'private, no-store' });
+  r.doc.pipe(res);
+  return undefined;
+}));
+router.get('/performance/export', need('performance'), asyncHandler(async (req, res) => {
+  const r = await performance.exportWorkbook(req.user.org_id, req.user, perfQuery.parse(req.query));
+  if (r.error) return problem(res, r);
+  res.set({ 'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'Content-Disposition': `attachment; filename="delphic-one-performance-${r.from}-to-${r.to}.xlsx"`, 'Cache-Control': 'private, no-store' });
+  await r.workbook.xlsx.write(res);
+  return res.end();
 }));
 
 // invoices, payments and collection follow-ups

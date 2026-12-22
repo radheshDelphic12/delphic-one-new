@@ -390,6 +390,9 @@ enum NotificationType {
   escalation_raised
   escalation_updated
   escalation_overdue
+  dox_lead_assigned
+  dox_lead_active
+  dox_meeting_scheduled
 }
 
 enum NotificationEntityType {
@@ -405,6 +408,7 @@ enum NotificationEntityType {
   vendor_bank_change_request
   asset_ticket
   escalation
+  dox_lead
 }
 
 enum HistoryEntityType {
@@ -10377,10 +10381,15 @@ model DoxLead {
   contact_email      String?
   contact_phone      String?
   source             String    @default("website") // website | referral | outbound | event | partner | other
-  stage              String    @default("new") // new | contacted | demo | trial | won | lost
+  stage              String    @default("new") // new | contacted | first_meeting | second_meeting | follow_up | demo | trial | won (shown "Active") | lost (shown "Not active")
   expected_value     Decimal   @default(0) @db.Decimal(14, 2) // expected recurring revenue per 30 days
   users_expected     Int?
-  owner_user_id      String?   @db.Uuid
+  owner_user_id      String?   @db.Uuid // legacy: kept equal to sales_user_id
+  bda_user_id        String?   @db.Uuid // the BDA who brought the lead (responsible for bringing it)
+  sales_user_id      String?   @db.Uuid // the Sales person who works the lead and manages the customer
+  last_activity_at   DateTime?
+  is_locked          Boolean   @default(false) // a Not active lead is locked until it is reactivated with a reason
+  origin_user_id     String?   @db.Uuid // who first brought the lead; the credit for bringing it never moves
   next_followup_date DateTime? @db.Date
   notes              String?
   customer_id        String?   @db.Uuid
@@ -10391,6 +10400,9 @@ model DoxLead {
   deleted_at         DateTime?
 
   @@index([org_id, stage])
+  @@index([org_id, bda_user_id])
+  @@index([org_id, sales_user_id])
+  @@index([org_id, created_at])
   @@map("dox_leads")
 }
 
@@ -10401,10 +10413,23 @@ model DoxLeadNote {
   lead_id    String   @db.Uuid
   note       String
   stage_to   String? // set when the note moved the lead to another stage
+  kind       String   @default("note") // note | call | meeting | follow_up | demo | trial | email | stage | assign | edit
+  status     String   @default("done") // done | scheduled | cancelled (for a meeting or demo that is only planned)
+  on_date    DateTime? @db.Date // the day it happened (done) or is planned for (scheduled)
+  was_planned Boolean @default(false) // it was planned before it happened: still counts as scheduled once done
+  meeting_mode String? // online | offline (meetings and demos)
+  meeting_at DateTime? // date and time of the meeting or demo
+  location   String?
+  duration_minutes Int?
+  attendee_ids String[] @db.Uuid @default([]) // team members who attend
+  updated_at DateTime?
   created_by String?  @db.Uuid
   created_at DateTime @default(now())
 
   @@index([lead_id])
+  @@index([org_id, created_at])
+  @@index([org_id, kind])
+  @@index([org_id, meeting_at])
   @@map("dox_lead_notes")
 }
 

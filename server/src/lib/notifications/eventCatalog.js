@@ -26,6 +26,10 @@ const TIMESHEET_ROLES = ['employee', 'bda', 'sales', 'recruiter', 'admin'];
 
 const ROLE_EVENT_MATRIX = {
   account_activated: { roles: ['bda', 'sales', 'admin'], defaultInApp: true },
+  // Delphic One leads (the product-selling company): given to you, became Active, a meeting or demo you are tagged on is planned
+  dox_lead_assigned: { roles: ['bda', 'sales', 'admin'], defaultInApp: true },
+  dox_lead_active: { roles: ['bda', 'sales', 'admin'], defaultInApp: true },
+  dox_meeting_scheduled: { roles: ['bda', 'sales', 'admin'], defaultInApp: true },
   requirement_created: { roles: ['bda', 'sales', 'admin'], defaultInApp: true },
   requirement_assigned: { roles: ['recruiter', 'sales', 'admin'], defaultInApp: true },
   requirement_unassigned: { roles: ['recruiter', 'sales', 'admin'], defaultInApp: true },
@@ -87,6 +91,9 @@ function defaultEmailFor(type, role) {
 // One-line human labels + descriptions for the preferences UI.
 const NOTIFICATION_LABELS = {
   account_activated: ['Account activated', 'A client account you own moves to Active.'],
+  dox_lead_assigned: ['Lead assigned', 'A Delphic One lead is given to you (as BDA or as Sales).'],
+  dox_lead_active: ['Lead became Active', 'A Delphic One lead you brought or work becomes a customer.'],
+  dox_meeting_scheduled: ['Meeting or demo planned', 'A meeting or demo you are tagged on is planned for a Delphic One lead.'],
   requirement_created: ['Requirement created', 'A new requirement is opened on an account you own.'],
   requirement_assigned: ['Assigned to a requirement', 'You are assigned to a requirement.'],
   requirement_unassigned: ['Removed from a requirement', 'You are unassigned from a requirement.'],
@@ -159,6 +166,12 @@ function renderNotification(type, ctx = {}) {
         `${actorPrefix(ctx)}moved ${account} to Active.`,
         'account', ctx.accountId, ctx
       );
+    case 'dox_lead_assigned':
+      return envelope('Lead assigned to you', `${actorPrefix(ctx)}gave you ${ctx.leadName || 'a lead'}${ctx.as ? ` as ${ctx.as}` : ''}.`, 'dox_lead', ctx.leadId, ctx);
+    case 'dox_lead_active':
+      return envelope('Lead became Active', `${ctx.leadName || 'A lead'} is now an Active customer${ctx.actorName ? ` (${ctx.actorName})` : ''}.`, 'dox_lead', ctx.leadId, ctx);
+    case 'dox_meeting_scheduled':
+      return envelope(`${ctx.kindLabel === 'demo' ? 'Demo' : 'Meeting'} planned`, `${actorPrefix(ctx)}planned a ${ctx.kindLabel || 'meeting'} with ${ctx.leadName || 'a lead'}${ctx.whenLabel ? ` on ${ctx.whenLabel}` : ''} and tagged you.`, 'dox_lead', ctx.leadId, ctx);
     case 'requirement_created':
       return envelope(
         'New requirement',

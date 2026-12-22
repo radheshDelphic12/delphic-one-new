@@ -15,9 +15,9 @@ import { confirmAction } from '../../lib/confirmAction.js';
 
 const STATUS = { trial: ['blue', 'Trial'], active: ['green', 'Active'], read_only: ['amber', 'Read-only'], churned: ['gray', 'Churned'] };
 const DELETED_STATUS = ['red', 'Deleted'];
-const EMPTY = { name: '', contact_name: '', contact_email: '', contact_phone: '', gstin: '', address: '', status: 'trial', plan_name: '', users_count: 0, monthly_value: 0, trial_ends_on: '', started_on: '', notes: '' };
+const EMPTY = { name: '', contact_name: '', contact_email: '', contact_phone: '', gstin: '', address: '', status: 'trial', plan_name: '', users_count: 0, monthly_value: 0, trial_ends_on: '', started_on: '', notes: '', owner_user_id: '' };
 
-function CustomerDrawer({ customer, onClose, onSaved }) {
+function CustomerDrawer({ customer, people, isAdmin, onClose, onSaved }) {
   const save = useSave();
   const [v, setV] = useState(EMPTY);
   const [busy, setBusy] = useState(false);
@@ -26,7 +26,8 @@ function CustomerDrawer({ customer, onClose, onSaved }) {
   async function submit(e) {
     e.preventDefault();
     setBusy(true);
-    const body = { ...v, users_count: Number(v.users_count) || 0, monthly_value: Number(v.monthly_value) || 0, trial_ends_on: v.trial_ends_on || null, started_on: v.started_on || null };
+    const body = { ...v, users_count: Number(v.users_count) || 0, monthly_value: Number(v.monthly_value) || 0, trial_ends_on: v.trial_ends_on || null, started_on: v.started_on || null, owner_user_id: v.owner_user_id || null };
+    if (!isAdmin) delete body.owner_user_id; // only the admin names who manages a customer
     const r = await save(() => (customer.id ? doxApi.updateCustomer(customer.id, body) : doxApi.createCustomer(body)), 'Customer saved', 'Could not save the customer');
     setBusy(false);
     if (r) { onSaved(); onClose(); }
@@ -51,6 +52,7 @@ function CustomerDrawer({ customer, onClose, onSaved }) {
         <label className={labelCls}>Recurring revenue per 30 days (₹, before GST)<input type="number" min="0" step="0.01" className={inputCls} value={v.monthly_value} onChange={set('monthly_value')} /></label>
         <label className={labelCls}>Started on<input type="date" className={inputCls} value={v.started_on} onChange={set('started_on')} /></label>
         <label className={labelCls}>Trial ends on<input type="date" className={inputCls} value={v.trial_ends_on} onChange={set('trial_ends_on')} /></label>
+        {isAdmin && <label className={`${labelCls} sm:col-span-2`}>Managed by (Sales)<select className={inputCls} aria-label="Managed by" value={v.owner_user_id} onChange={set('owner_user_id')}><option value="">Not assigned</option>{(people || []).filter((p) => p.role === 'sales' || p.role === 'admin').map((p) => <option key={p.id} value={p.id}>{p.name}{p.role === 'admin' ? ' (admin)' : ''}</option>)}</select></label>}
         <label className={`${labelCls} sm:col-span-2`}>Notes<textarea rows={3} className={inputCls} value={v.notes} onChange={set('notes')} /></label>
       </form>
     </Drawer>
@@ -94,6 +96,7 @@ export default function DelphicOneCustomersPage() {
   };
   const [filters, setFilters] = useState({ status: '', q: '' });
   const [rows, reload] = useLoad(() => doxApi.customers(filters), [filters.status, filters.q], []);
+  const [people] = useLoad(() => doxApi.people(), [], []);
   const [editing, setEditing] = useState(null);
   const set = (k) => (e) => setFilters((f) => ({ ...f, [k]: e.target.value }));
   return (
@@ -106,12 +109,13 @@ export default function DelphicOneCustomersPage() {
       {!rows ? <Skeleton className="h-40" /> : rows.length === 0 ? <EmptyState title="No customers yet" description="A lead becomes a customer when you convert it, or add one here." /> : (
         <div className="overflow-x-auto rounded-2xl border border-tertiary-100 bg-white shadow-card">
           <table className="min-w-full text-sm">
-            <thead className="bg-canvas-muted"><tr><th className={th}>Customer</th><th className={th}>Status</th><th className={th}>Plan</th><th className={thr}>Users</th><th className={thr}>Per 30 days</th><th className={thr}>Owes</th><th className={th}>Trial ends</th><th className={th}><span className="sr-only">Actions</span></th></tr></thead>
+            <thead className="bg-canvas-muted"><tr><th className={th}>Customer</th><th className={th}>Status</th><th className={th}>Managed by</th><th className={th}>Plan</th><th className={thr}>Users</th><th className={thr}>Per 30 days</th><th className={thr}>Owes</th><th className={th}>Trial ends</th><th className={th}><span className="sr-only">Actions</span></th></tr></thead>
             <tbody>
               {rows.map((c) => (
                 <tr key={c.id} className="border-t border-tertiary-100" data-testid="customer-row">
                   <td className={`${td} font-medium`}>{c.name}<span className="block text-[11px] font-normal text-tertiary-500">{[c.contact_name, c.contact_email].filter(Boolean).join(' · ')}</span></td>
                   <td className={td}><Pill tone={c.deleted_at ? DELETED_STATUS[0] : STATUS[c.status][0]}>{c.deleted_at ? DELETED_STATUS[1] : STATUS[c.status][1]}</Pill></td>
+                  <td className={`${td} text-xs`}>{c.owner_name || <span className="text-tertiary-400">—</span>}</td>
                   <td className={td}>{c.plan_name || '—'}</td>
                   <td className={tdr}>{c.users_count}</td>
                   <td className={tdr}>{rupees(c.monthly_value)}</td>
@@ -124,7 +128,7 @@ export default function DelphicOneCustomersPage() {
           </table>
         </div>
       )}
-      <CustomerDrawer customer={editing} onClose={() => setEditing(null)} onSaved={reload} />
+      <CustomerDrawer customer={editing} people={people} isAdmin={me?.role === 'admin'} onClose={() => setEditing(null)} onSaved={reload} />
       <WorkspaceResult result={workspace} onClose={() => setWorkspace(null)} />
       <PasswordResultDrawer result={shown} onClose={() => setShown(null)} />
       <CustomerModulesDrawer customer={modulesFor} onClose={() => { setModulesFor(null); reload(); }} />

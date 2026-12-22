@@ -164,6 +164,8 @@ import { isDelphicOneOrg } from '../lib/delphicone/useDelphicOne.js';
 const DelphicOneHomePage = lazyPage(() => import('../pages/delphicone/DelphicOneHomePage.jsx'));
 const DelphicOneCustomersPage = lazyPage(() => import('../pages/delphicone/DelphicOneCustomersPage.jsx'));
 const DelphicOneLeadsPage = lazyPage(() => import('../pages/delphicone/DelphicOneLeadsPage.jsx'));
+const DelphicOneSchedulePage = lazyPage(() => import('../pages/delphicone/DelphicOneSchedulePage.jsx'));
+const DelphicOnePerformancePage = lazyPage(() => import('../pages/delphicone/DelphicOnePerformancePage.jsx'));
 const DelphicOneInvoicesPage = lazyPage(() => import('../pages/delphicone/DelphicOneInvoicesPage.jsx'));
 const DelphicOneTeamPage = lazyPage(() => import('../pages/delphicone/DelphicOneTeamPage.jsx'));
 const PlatformPage = lazyPage(() => import('../pages/platform/PlatformPage.jsx'));
@@ -562,6 +564,8 @@ export default function App() {
         <Route path="delphic-one" element={<RequireDelphicOne><DelphicOneHomePage /></RequireDelphicOne>} />
         <Route path="delphic-one/customers" element={<RequireDelphicOne><DelphicOneCustomersPage /></RequireDelphicOne>} />
         <Route path="delphic-one/leads" element={<RequireDelphicOne><DelphicOneLeadsPage /></RequireDelphicOne>} />
+        <Route path="delphic-one/schedule" element={<RequireDelphicOne><DelphicOneSchedulePage /></RequireDelphicOne>} />
+        <Route path="delphic-one/performance" element={<RequireDelphicOne><DelphicOnePerformancePage /></RequireDelphicOne>} />
         <Route path="delphic-one/invoices" element={<RequireDelphicOne><DelphicOneInvoicesPage /></RequireDelphicOne>} />
         <Route path="delphic-one/team" element={<RequireDelphicOne><DelphicOneTeamPage /></RequireDelphicOne>} />
         {/* SaaS platform administration: reached by address only; the page checks the platform-admin list itself */}
