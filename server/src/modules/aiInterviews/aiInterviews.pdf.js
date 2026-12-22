@@ -118,7 +118,7 @@ function interviewReportPdf(data, { compress = true } = {}) {
 
   pairs(doc, [
     ['Candidate', r.candidate_name], ['Email', data.candidate_email],
-    ['Role', data.role_title], ['Client', data.client_name],
+    ['Role', data.role_title],
     ['Sent by', r.created_by_name], ['Sent on', when(r.invited_at)],
     ['Started', when(data.started_at)], ['Finished', when(r.completed_at)],
     ['Level', scores.level ? `${scores.level.label}${scores.level.years != null ? ` (${scores.level.years} yrs)` : ''}` : null],
