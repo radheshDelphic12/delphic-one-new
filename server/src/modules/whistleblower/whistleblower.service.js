@@ -3,6 +3,8 @@ const path = require('path');
 const fs = require('fs');
 const prisma = require('../../config/db');
 const env = require('../../config/env');
+const logger = require('../../config/logger');
+const emailOutbox = require('../../lib/email/outbox');
 const { adminPower } = require('../../lib/access/guard');
 const { WORKING_STATUSES } = require('../../lib/employmentStatus');
 const { DEFAULT_CATEGORIES, STATUSES, STATUS_LABEL } = require('./whistleblower.constants');
@@ -167,6 +169,45 @@ async function notifyUsers(orgId, userIds, { type, title, body, caseId, audience
   await prisma.notification.createMany({ data: unique.map((user_id) => ({ user_id, type, title, body, entity_type: 'whistle_case', entity_id: caseId, org_id: orgId, metadata: { audience } })) });
 }
 
+/**
+ * Every new complaint (confidential or anonymous) is also mailed to the group superadmins (`users.is_group_superadmin`, the owner who
+ * sits above every company). Like the bell, the mail never carries the subject, the text or the reporter: only the reference, the
+ * company, the category, the mode and a link to the inbox. A superadmin edits who holds the flag (PATCH /users/:id). Never throws.
+ */
+async function mailGroupSuperadmins(c, category, anonymous) {
+  try {
+    const [owners, org] = await Promise.all([
+      prisma.user.findMany({ where: { is_group_superadmin: true, active: true }, select: { email: true, name: true } }),
+      prisma.org.findUnique({ where: { id: c.org_id }, select: { name: true } }),
+    ]);
+    const to = owners.filter((o) => o.email);
+    if (!to.length) return;
+    const company = org?.name || 'a company';
+    const appUrl = String(env.corsOrigin || '').split(',')[0].trim().replace(/\/$/, '');
+    const lines = [
+      'A new complaint was raised on Speak Up.',
+      '',
+      `Reference: ${c.case_no}`,
+      `Company: ${company}`,
+      `Category: ${category.name}`,
+      `Raised as: ${anonymous ? 'Anonymous' : 'Confidential'}`,
+      `Raised on: ${new Date(c.created_at || Date.now()).toISOString().replace('T', ' ').slice(0, 16)} UTC`,
+      '',
+      'For confidentiality this mail does not carry the subject, the details or who raised it.',
+      `Open it in ${company}'s Speak Up inbox: ${appUrl}/speak-up?tab=inbox`,
+    ];
+    await emailOutbox.enqueue(prisma, {
+      orgId: c.org_id,
+      kind: 'whistleblower_new',
+      to: to.map((o) => ({ email: o.email, name: o.name })),
+      subject: `Speak Up: new complaint ${c.case_no} (${company})`,
+      text: lines.join('\n'),
+    });
+  } catch (err) {
+    logger.error('whistleblower_owner_mail_failed', { case_id: c.id, err });
+  }
+}
+
 /** Who should hear about a case: its category's handlers (or the admins), minus anyone involved and minus the person acting. */
 async function handlerUserIds(c, cat, exceptMembershipId = null) {
   const named = idsOf(cat.handler_membership_ids);
@@ -244,6 +285,7 @@ async function createCase(user, body, files = []) {
 
   const recipients = await handlerUserIds(created, category, anonymous ? null : user.org_membership_id);
   await notifyUsers(user.org_id, recipients, { type: 'whistleblower_new', title: 'New complaint received', body: `${created.case_no} - ${category.name}`, caseId: created.id });
+  await mailGroupSuperadmins(created, category, anonymous);
   return { case: { id: created.id, case_no: created.case_no, is_anonymous: anonymous }, access_code: access?.code || null };
 }
 
