@@ -414,8 +414,8 @@ async function position(groupIds, q = {}) {
 /** Pick-lists for the forms: entities, workspaces, accounts and wallets. */
 async function options(groupIds) {
   const [entities, workspaces, accounts, wallets, contracts] = await Promise.all([
-    prisma.legalEntity.findMany({ where: { org_group_id: { in: groupIds } }, select: { id: true, name: true, workspace_id: true, active: true }, orderBy: { name: 'asc' } }),
-    prisma.org.findMany({ where: { org_group_id: { in: groupIds }, status: 'active' }, select: { id: true, name: true }, orderBy: { name: 'asc' } }),
+    prisma.legalEntity.findMany({ where: { org_group_id: { in: groupIds } }, select: { id: true, name: true, workspace_id: true, active: true, org_group_id: true }, orderBy: { name: 'asc' } }),
+    prisma.org.findMany({ where: { org_group_id: { in: groupIds }, status: 'active' }, select: { id: true, name: true, org_group_id: true }, orderBy: { name: 'asc' } }),
     prisma.bankAccount.findMany({ where: { active: true, ...grp(groupIds) }, select: { id: true, name: true, type: true, currency: true, legal_entity_id: true, declared_opening_balance: true, minimum_balance: true, opening_date: true, payment_instructions: true }, orderBy: { name: 'asc' } }),
     prisma.wallet.findMany({ where: { active: true, hidden: false, ...grp(groupIds) }, include: walletInclude, orderBy: { name: 'asc' } }),
     require('../groupInvoices/invoices.service').linkTargets(groupIds),

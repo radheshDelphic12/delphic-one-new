@@ -264,6 +264,15 @@ describe('group cash: invoices', () => {
     expect(plain).toMatchObject({ contract_id: null, contract_month: null, contract_year: null });
     // options list the contracts of the group
     expect(d(await get('/options')).contracts.map((c) => c.id)).toContain(contract.id);
+    // the options carry the group of every company and legal entity, so the invoice form offers only the companies of the issuing entity's group
+    const opts = d(await get('/options'));
+    expect(opts.workspaces.find((w) => w.id === org.id).org_group_id).toBe(org.org_group_id);
+    expect(opts.entities.find((e) => e.id === entity.id).org_group_id).toBe(org.org_group_id);
+    // tagging an invoice with a company of another group is refused (what the form used to offer)
+    const stranger = await prisma.org.findFirst({ where: { org_group_id: { not: org.org_group_id } } }) || await prisma.org.create({ data: { name: 'Elsewhere Co', slug: 'elsewhere', org_group_id: (await prisma.orgGroup.create({ data: { name: 'Other Group' } })).id } });
+    const refused = await invoice({ workspace_id: stranger.id });
+    expect(refused.status).toBe(422);
+    expect(refused.body.message || JSON.stringify(refused.body)).toMatch(/not in this group/i);
 
     const linked = await invoice({ contract_id: contract.id, contract_month: 10, contract_year: 2026 });
     expect(linked.status).toBe(201);
