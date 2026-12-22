@@ -122,6 +122,7 @@ export default function SkillsTrend() {
   const [client, setClient] = useSavedState('reports.skillsTrend.client', '');
   const [source, setSource] = useSavedState('reports.skillsTrend.source', '');
   const [metric, setMetric] = useSavedState('reports.skillsTrend.metric', 'requirements');
+  const [lineStyle, setLineStyle] = useSavedState('reports.skillsTrend.style', 'line'); // how the skills are drawn: line, dotted line or dots only
   const [hidden, setHidden] = useState([]); // skills switched off in the chart by clicking their legend entry
   const [records, setRecords] = useState(null);
   const [debounced, setDebounced] = useState(search);
@@ -198,12 +199,19 @@ export default function SkillsTrend() {
             <>
               <ChartCard
                 title={`${m.label} ${m.blurb} per month, by skill`}
-                subtitle="Each line is a skill. Click a legend name to hide or show it; click a point to see its records."
+                subtitle="Each line is a skill (switch Line / Dotted / Dots only above). Click a legend name to hide or show it; click a point to see its records."
                 action={
+                  <div className="flex flex-wrap items-center justify-end gap-2">
+                  <div className="inline-flex rounded-xl border border-tertiary-100 bg-white p-0.5 text-xs" role="group" aria-label="Chart style">
+                    {[['line', 'Line'], ['dotted', 'Dotted'], ['dots', 'Dots only']].map(([k, l]) => (
+                      <button key={k} type="button" aria-pressed={lineStyle === k} data-testid={`skills-style-${k}`} onClick={() => setLineStyle(k)} className={`rounded-[10px] px-3 py-1.5 font-medium ${lineStyle === k ? 'bg-primary-600 text-white' : 'text-tertiary-600 hover:bg-tertiary-50'}`}>{l}</button>
+                    ))}
+                  </div>
                   <div className="inline-flex rounded-xl border border-tertiary-100 bg-white p-0.5 text-xs" role="tablist" aria-label="What to chart">
                     {Object.entries(METRICS).map(([k, v]) => (
                       <button key={k} type="button" role="tab" aria-selected={metric === k} data-testid={`skills-metric-${k}`} onClick={() => setMetric(k)} className={`rounded-[10px] px-3 py-1.5 font-medium ${metric === k ? 'bg-primary-600 text-white' : 'text-tertiary-600 hover:bg-tertiary-50'}`}>{v.label}</button>
                     ))}
+                  </div>
                   </div>
                 }
               >
@@ -216,7 +224,7 @@ export default function SkillsTrend() {
                       <Tooltip contentStyle={chartTooltipStyle} />
                       <Legend wrapperStyle={{ fontSize: 12, cursor: 'pointer' }} onClick={(e) => setHidden((h) => (h.includes(e.dataKey) ? h.filter((x) => x !== e.dataKey) : [...h, e.dataKey]))} />
                       {data.skills.map((s, i) => (
-                        <Line key={s.key} type="linear" dataKey={s.key} name={s.label} stroke={colorOf(i)} strokeWidth={2} dot={{ r: 3 }} hide={hidden.includes(s.key)}
+                        <Line key={s.key} type="linear" dataKey={s.key} name={s.label} stroke={colorOf(i)} strokeWidth={lineStyle === 'dots' ? 0 : 2} strokeDasharray={lineStyle === 'dotted' ? '1 6' : undefined} strokeLinecap="round" dot={{ r: lineStyle === 'line' ? 3 : 4, fill: colorOf(i), strokeWidth: 0 }} hide={hidden.includes(s.key)}
                           activeDot={{ r: 6, cursor: 'pointer', onClick: (_e, p) => open(`${s.label} · ${m.label} ${m.blurb} in ${p.payload.label}`, { metric, skill: s.key, month: p.payload.month }) }} />
                       ))}
                     </LineChart>
