@@ -2,7 +2,7 @@
 
 Reverse-chronological log of what's been done. Newest entry on top. See [TODO.md](TODO.md) for what's next and [AGENTS.md](../AGENTS.md) for project context.
 
-## 2026-12-22 - Speak Up: new complaints mailed to the group superadmin (branch `feat/speakup-superadmin-mail`, local, not pushed)
+## 2026-12-22 - Speak Up: new complaints mailed to the group superadmin (live on main)
 
 - Every new Speak Up complaint, confidential or anonymous, is emailed to every active group superadmin (`users.is_group_superadmin`; in prod only Paras). The mail carries the reference, company, category, mode, time and an inbox link, never the subject, the details or the reporter. Bell notifications to the handlers are unchanged. See [SPEAK-UP.md](../features/SPEAK-UP.md).
 - No migration. Tests: `tests/whistleblower.test.js` (19 pass, 2 new).
