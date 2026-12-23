@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowRight, CalendarClock, CloudSun, Moon, Sun } from 'lucide-react';
+import { ArrowRight, CalendarClock, CloudSun, Moon, Snowflake, Sun, TreePine } from 'lucide-react';
 import apiClient from '../../lib/apiClient.js';
 import { useAuth } from '../../lib/authContext.jsx';
 import { usePermissions } from '../../lib/permissions.js';
 import { quickLinksFor } from './quickLinks.js';
+import { isChristmasSeason } from './christmas.js';
 
 const TODAY_LABEL = { present: 'Present', absent: 'Absent', half_day: 'Half day', leave: 'On leave', holiday: 'Holiday', wfh: 'Working from home' };
 const TODAY_TONE = { present: 'bg-green-50 text-green-700', absent: 'bg-red-50 text-red-700', half_day: 'bg-amber-50 text-amber-700', leave: 'bg-purple-50 text-purple-700', holiday: 'bg-cyan-50 text-cyan-700', wfh: 'bg-blue-50 text-blue-700' };
@@ -47,6 +48,20 @@ const MOODS = {
   afternoon: { hello: 'Good afternoon', line: 'Hope your day is going well.', icon: CloudSun, bg: 'from-primary-600 via-primary-700 to-primary-800', glow: 'bg-sky-300/30', iconCls: 'text-sky-100' },
   evening: { hello: 'Good evening', line: 'Wrapping up? Do not forget to check out.', icon: Moon, bg: 'from-indigo-900 via-primary-900 to-primary-800', glow: 'bg-indigo-300/25', iconCls: 'text-indigo-100' },
 };
+// 20 to 25 December 2026 only (christmas.js): deep green and red, falling snow and a Santa hat on the clock; the usual mood is back on the 26th.
+const CHRISTMAS = { hello: 'Merry Christmas', line: 'Wishing you and your family joy, warmth and a wonderful holiday.', icon: TreePine, bg: 'from-emerald-800 via-emerald-900 to-red-900', glow: 'bg-red-400/30', iconCls: 'text-emerald-100' };
+const SNOW = Array.from({ length: 16 }, (_, i) => ({ left: `${(i * 37 + 8) % 96}%`, size: 3 + (i % 3), dur: 8 + (i % 5) * 1.6, delay: -((i * 1.7) % 9), drift: (i % 2 ? 1 : -1) * (10 + (i % 4) * 6), rest: `${12 + (i * 17) % 70}%` }));
+/** A small Santa hat, drawn here so nothing is downloaded. */
+function SantaHat({ className = '' }) {
+  return (
+    <svg viewBox="0 0 64 48" className={className} aria-hidden="true">
+      <path d="M8 38 C10 14 30 4 46 10 C50 12 52 18 51 24 C50 30 52 34 56 38 Z" fill="#dc2626" />
+      <path d="M8 38 C10 14 30 4 46 10 C40 14 34 22 36 38 Z" fill="#b91c1c" opacity="0.55" />
+      <rect x="4" y="34" width="56" height="11" rx="5.5" fill="#fff" />
+      <circle cx="50" cy="10" r="6" fill="#fff" />
+    </svg>
+  );
+}
 const moodOf = (h) => (h < 12 ? 'morning' : h < 17 ? 'afternoon' : 'evening');
 
 // Small stars for the evening banner (decoration only).
@@ -69,7 +84,8 @@ function useNow() {
  */
 export default function HeroBanner({ orgName, firstName, todayLabel, todayTone, links }) {
   const now = useNow();
-  const mood = MOODS[moodOf(now.getHours())];
+  const festive = isChristmasSeason(now);
+  const mood = festive ? CHRISTMAS : MOODS[moodOf(now.getHours())];
   const MoodIcon = mood.icon;
   const time = now.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: true });
   const dateLabel = now.toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
@@ -82,7 +98,9 @@ export default function HeroBanner({ orgName, firstName, todayLabel, todayTone, 
         <div className={`pointer-events-none absolute -right-10 -top-16 h-64 w-64 rounded-full ${mood.glow} blur-3xl`} aria-hidden="true" />
         <div className="pointer-events-none absolute -bottom-24 left-1/3 h-52 w-72 rounded-full bg-white/10 blur-3xl" aria-hidden="true" />
         <MoodIcon className={`pointer-events-none absolute -bottom-10 right-[22%] hidden h-44 w-44 opacity-[0.12] lg:block ${mood.iconCls}`} strokeWidth={1.25} aria-hidden="true" />
-        {moodOf(now.getHours()) === 'evening' && STARS.map((s, i) => <span key={i} className="pointer-events-none absolute h-1 w-1 rounded-full bg-white/70 motion-safe:animate-pulse" style={s} aria-hidden="true" />)}
+        {festive && SNOW.map((f, i) => <span key={i} className="snowflake pointer-events-none" style={{ left: f.left, width: f.size, height: f.size, '--dur': `${f.dur}s`, '--delay': `${f.delay}s`, '--drift': `${f.drift}px`, '--rest': f.rest }} aria-hidden="true" />)}
+        {festive && <Snowflake className="pointer-events-none absolute -bottom-8 right-[24%] hidden h-40 w-40 text-white opacity-[0.07] lg:block" strokeWidth={1} aria-hidden="true" />}
+        {!festive && moodOf(now.getHours()) === 'evening' && STARS.map((s, i) => <span key={i} className="pointer-events-none absolute h-1 w-1 rounded-full bg-white/70 motion-safe:animate-pulse" style={s} aria-hidden="true" />)}
 
         <div className="relative flex flex-col gap-4 px-5 py-6 sm:gap-6 sm:px-7 sm:py-8 md:px-9 lg:flex-row lg:items-center lg:justify-between">
           <div className="min-w-0">
@@ -103,8 +121,9 @@ export default function HeroBanner({ orgName, firstName, todayLabel, todayTone, 
             </div>
           </div>
 
-          <div className="shrink-0 rounded-2xl bg-gradient-to-b from-white/20 to-white/5 px-6 py-3 shadow-lg shadow-primary-900/20 sm:max-lg:flex sm:max-lg:flex-wrap sm:max-lg:items-baseline sm:max-lg:justify-start sm:max-lg:gap-x-4 sm:max-lg:py-3 text-center ring-1 ring-inset ring-white/20 backdrop-blur-sm sm:py-4 lg:min-w-[220px]">
+          <div className="relative shrink-0 rounded-2xl bg-gradient-to-b from-white/20 to-white/5 px-6 py-3 shadow-lg shadow-primary-900/20 sm:max-lg:flex sm:max-lg:flex-wrap sm:max-lg:items-baseline sm:max-lg:justify-start sm:max-lg:gap-x-4 sm:max-lg:py-3 text-center ring-1 ring-inset ring-white/20 backdrop-blur-sm sm:py-4 lg:min-w-[220px]">
             <p className="flex items-center justify-center gap-2 text-[10px] font-semibold uppercase tracking-[0.18em] text-white/70 sm:max-lg:hidden"><span className="h-1.5 w-1.5 rounded-full bg-emerald-300 motion-safe:animate-pulse" aria-hidden="true" />Local time</p>
+            {festive && <SantaHat className="pointer-events-none absolute -left-4 -top-6 hidden h-11 w-14 -rotate-12 drop-shadow sm:block" />}
             <p className="font-heading text-3xl font-semibold sm:mt-1 sm:text-4xl tabular-nums tracking-tight">{time}</p>
             <p className="mt-1 text-xs font-medium text-white/75 sm:max-lg:mt-0 sm:max-lg:text-sm">{dateLabel}</p>
           </div>
