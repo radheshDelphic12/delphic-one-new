@@ -5,3 +5,7 @@ export const CHRISTMAS_FROM = new Date(2026, 11, 20, 0, 0, 0, 0);
 export const CHRISTMAS_TO = new Date(2026, 11, 25, 23, 59, 59, 999);
 
 export const isChristmasSeason = (now = new Date()) => now >= CHRISTMAS_FROM && now <= CHRISTMAS_TO;
+
+/** The festive look is for Delphic Global only (the other companies keep their own screens). */
+export const isDelphicGlobalOrg = (user) => user?.active_org?.slug === 'delphic';
+export const showChristmas = (user, now = new Date()) => isChristmasSeason(now) && isDelphicGlobalOrg(user);

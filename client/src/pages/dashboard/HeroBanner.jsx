@@ -5,7 +5,7 @@ import apiClient from '../../lib/apiClient.js';
 import { useAuth } from '../../lib/authContext.jsx';
 import { usePermissions } from '../../lib/permissions.js';
 import { quickLinksFor } from './quickLinks.js';
-import { isChristmasSeason } from './christmas.js';
+import { useChristmas, SantaHat } from './ChristmasDecor.jsx';
 
 const TODAY_LABEL = { present: 'Present', absent: 'Absent', half_day: 'Half day', leave: 'On leave', holiday: 'Holiday', wfh: 'Working from home' };
 const TODAY_TONE = { present: 'bg-green-50 text-green-700', absent: 'bg-red-50 text-red-700', half_day: 'bg-amber-50 text-amber-700', leave: 'bg-purple-50 text-purple-700', holiday: 'bg-cyan-50 text-cyan-700', wfh: 'bg-blue-50 text-blue-700' };
@@ -50,26 +50,13 @@ const MOODS = {
 };
 // 20 to 25 December 2026 only (christmas.js): the usual banner colours stay; the greeting changes and snow and a Santa hat are added.
 const CHRISTMAS = { hello: 'Merry Christmas', line: 'Wishing you and your family joy, warmth and a wonderful holiday.' };
-// a string of lights along the top edge and three baubles hanging near the clock (decoration only)
-const BULB_COLOURS = [['#f87171', 'rgba(248,113,113,0.7)'], ['#fbbf24', 'rgba(251,191,36,0.7)'], ['#4ade80', 'rgba(74,222,128,0.6)'], ['#ffffff', 'rgba(255,255,255,0.6)'], ['#60a5fa', 'rgba(96,165,250,0.7)']];
-const BULBS = Array.from({ length: 26 }, (_, i) => ({ left: `${2 + i * 3.85}%`, top: i % 2 ? 9 : 3, c: BULB_COLOURS[i % BULB_COLOURS.length], dur: 1.8 + (i % 4) * 0.6, delay: -(i * 0.37) }));
+// three baubles hanging near the clock (decoration only); the string of lights and the Santa hat are in ChristmasDecor.jsx
 const BAUBLES = [
   { right: '31%', len: 34, size: 26, from: '#fca5a5', to: '#b91c1c', dur: 4.2, delay: 0 },
   { right: '27%', len: 58, size: 20, from: '#fde68a', to: '#d97706', dur: 3.6, delay: -1.2 },
   { right: '23.5%', len: 40, size: 24, from: '#dbeafe', to: '#3b82f6', dur: 4.8, delay: -2.1 },
 ];
 const SNOW = Array.from({ length: 30 }, (_, i) => ({ left: `${(i * 37 + 8) % 96}%`, size: 2 + (i % 5), dur: 8 + (i % 5) * 1.6, delay: -((i * 1.7) % 9), drift: (i % 2 ? 1 : -1) * (10 + (i % 4) * 6), rest: `${12 + (i * 17) % 70}%` }));
-/** A small Santa hat, drawn here so nothing is downloaded. */
-function SantaHat({ className = '' }) {
-  return (
-    <svg viewBox="0 0 64 48" className={className} aria-hidden="true">
-      <path d="M8 38 C10 14 30 4 46 10 C50 12 52 18 51 24 C50 30 52 34 56 38 Z" fill="#dc2626" />
-      <path d="M8 38 C10 14 30 4 46 10 C40 14 34 22 36 38 Z" fill="#b91c1c" opacity="0.55" />
-      <rect x="4" y="34" width="56" height="11" rx="5.5" fill="#fff" />
-      <circle cx="50" cy="10" r="6" fill="#fff" />
-    </svg>
-  );
-}
 const moodOf = (h) => (h < 12 ? 'morning' : h < 17 ? 'afternoon' : 'evening');
 
 // Small stars for the evening banner (decoration only).
@@ -92,7 +79,7 @@ function useNow() {
  */
 export default function HeroBanner({ orgName, firstName, todayLabel, todayTone, links }) {
   const now = useNow();
-  const festive = isChristmasSeason(now);
+  const festive = useChristmas(); // Delphic Global only, 20 to 25 December 2026
   const mood = { ...MOODS[moodOf(now.getHours())], ...(festive ? CHRISTMAS : {}) };
   const MoodIcon = mood.icon;
   const time = now.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: true });
@@ -106,12 +93,6 @@ export default function HeroBanner({ orgName, firstName, todayLabel, todayTone, 
         <div className={`pointer-events-none absolute -right-10 -top-16 h-64 w-64 rounded-full ${mood.glow} blur-3xl`} aria-hidden="true" />
         <div className="pointer-events-none absolute -bottom-24 left-1/3 h-52 w-72 rounded-full bg-white/10 blur-3xl" aria-hidden="true" />
         <MoodIcon className={`pointer-events-none absolute -bottom-10 right-[22%] hidden h-44 w-44 opacity-[0.12] lg:block ${mood.iconCls}`} strokeWidth={1.25} aria-hidden="true" />
-        {festive && (
-          <div className="pointer-events-none absolute inset-x-0 top-0 h-5" aria-hidden="true">
-            <div className="absolute inset-x-3 top-[3px] h-px bg-white/30" />
-            {BULBS.map((b, i) => <span key={i} className="xmas-bulb" style={{ left: b.left, top: b.top, '--c': b.c[0], '--glow': b.c[1], '--dur': `${b.dur}s`, '--delay': `${b.delay}s` }} />)}
-          </div>
-        )}
         {festive && BAUBLES.map((b, i) => (
           <div key={i} className="xmas-hang pointer-events-none hidden lg:block" style={{ right: b.right, '--dur': `${b.dur}s`, '--delay': `${b.delay}s` }} aria-hidden="true">
             <div className="mx-auto w-px bg-white/50" style={{ height: b.len }} />
