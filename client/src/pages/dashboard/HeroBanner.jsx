@@ -5,7 +5,7 @@ import apiClient from '../../lib/apiClient.js';
 import { useAuth } from '../../lib/authContext.jsx';
 import { usePermissions } from '../../lib/permissions.js';
 import { quickLinksFor } from './quickLinks.js';
-import { useChristmas, SantaHat } from './ChristmasDecor.jsx';
+import { useChristmas, Garland, SantaHat } from './ChristmasDecor.jsx';
 
 const TODAY_LABEL = { present: 'Present', absent: 'Absent', half_day: 'Half day', leave: 'On leave', holiday: 'Holiday', wfh: 'Working from home' };
 const TODAY_TONE = { present: 'bg-green-50 text-green-700', absent: 'bg-red-50 text-red-700', half_day: 'bg-amber-50 text-amber-700', leave: 'bg-purple-50 text-purple-700', holiday: 'bg-cyan-50 text-cyan-700', wfh: 'bg-blue-50 text-blue-700' };
@@ -93,6 +93,7 @@ export default function HeroBanner({ orgName, firstName, todayLabel, todayTone, 
         <div className={`pointer-events-none absolute -right-10 -top-16 h-64 w-64 rounded-full ${mood.glow} blur-3xl`} aria-hidden="true" />
         <div className="pointer-events-none absolute -bottom-24 left-1/3 h-52 w-72 rounded-full bg-white/10 blur-3xl" aria-hidden="true" />
         <MoodIcon className={`pointer-events-none absolute -bottom-10 right-[22%] hidden h-44 w-44 opacity-[0.12] lg:block ${mood.iconCls}`} strokeWidth={1.25} aria-hidden="true" />
+        {festive && <Garland />}
         {festive && BAUBLES.map((b, i) => (
           <div key={i} className="xmas-hang pointer-events-none hidden lg:block" style={{ right: b.right, '--dur': `${b.dur}s`, '--delay': `${b.delay}s` }} aria-hidden="true">
             <div className="mx-auto w-px bg-white/50" style={{ height: b.len }} />
