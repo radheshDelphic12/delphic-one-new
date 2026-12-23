@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, Navigate } from 'react-router-dom';
-import { AlarmClock, CalendarClock, Check, HardHat, Kanban, List, Pencil, Plus, RotateCcw, Trash2, X } from 'lucide-react';
+import { AlarmClock, CalendarClock, Check, HardHat, Kanban, List, Pencil, Plus, RotateCcw, Sparkles, Trash2, X } from 'lucide-react';
 import { useAlerts } from '../../lib/alerts/alertContext.jsx';
 import { zephyrApi, zephyrError } from '../../lib/zephyr/api.js';
 import { useZephyr, zxCan } from '../../lib/zephyr/useZephyr.js';
@@ -12,6 +12,7 @@ import Pill from '../../components/ui/Pill.jsx';
 import StatCard from '../../components/ui/StatCard.jsx';
 import FilterBar from '../../components/zephyr/FilterBar.jsx';
 import ZephyrDocuments from '../../components/zephyr/ZephyrDocuments.jsx';
+import ProspectsTab from '../../components/zephyr/ProspectsTab.jsx';
 import { confirmAction, promptAction } from '../../lib/confirmAction.js';
 import DateShortcuts from '../../components/ui/DateShortcuts.jsx';
 
@@ -300,6 +301,7 @@ export default function ZephyrLeadsPage() {
   const [saving, setSaving] = useState(false);
   const [lostFor, setLostFor] = useState(null);
   const [lostReason, setLostReason] = useState('');
+  const [toReview, setToReview] = useState(0); // automated leads waiting for a person to review them
   const reqId = useRef(0);
 
   useEffect(() => {
@@ -340,8 +342,10 @@ export default function ZephyrLeadsPage() {
     zephyrApi.leadOwners().then(setOwners, () => setOwners([]));
     zephyrApi.parties({ status: 'active', limit: 200 }).then((r) => setParties(r.data.filter((p) => p.kind !== 'vendor')), () => setParties([]));
     zephyrApi.people({ status: 'active' }).then(setPeople, () => setPeople([]));
+    zephyrApi.prospectSummary().then((s) => setToReview(s?.by_status?.new ?? 0), () => setToReview(0));
   }, []);
 
+  const onProspectSummary = useCallback((s) => setToReview(s?.by_status?.new ?? 0), []);
   const employees = useMemo(() => people.filter((p) => p.kind === 'employee'), [people]);
   const contractors = useMemo(() => people.filter((p) => p.kind === 'contractor'), [people]);
   const boardStages = filters.stage ? LEAD_STAGES.filter((s) => s.key === filters.stage) : LEAD_STAGES;
@@ -442,14 +446,14 @@ export default function ZephyrLeadsPage() {
 
   return (
     <div className="mt-4 space-y-4">
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+      {view !== 'prospects' && <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <StatCard label="Open pipeline" value={`₹${compact(summary?.open_value)}`} hint={`${summary?.open_count ?? 0} open leads`} />
         <StatCard label="Won value" value={`₹${compact(summary?.won_value)}`} />
         <StatCard label="Win rate" value={summary?.win_rate == null ? '—' : `${summary.win_rate}%`} hint="won / (won + dropped)" />
         <StatCard label="Follow-ups due" value={summary?.follow_ups_due ?? 0} hint="today and overdue" tone={summary?.follow_ups_due ? 'warning' : undefined} />
-      </div>
+      </div>}
 
-      {followUps.length > 0 && (
+      {view !== 'prospects' && followUps.length > 0 && (
         <section className="rounded-2xl border bg-white p-3 shadow-soft">
           <h3 className="mb-2 flex items-center gap-2 font-heading text-sm font-semibold text-tertiary-900"><AlarmClock className="h-4 w-4 text-primary-600" />Follow-ups due in the next 7 days</h3>
           <ul className="grid gap-2 md:grid-cols-2">
@@ -469,11 +473,11 @@ export default function ZephyrLeadsPage() {
 
       <div className="flex flex-wrap items-start gap-3">
         <div className="inline-flex overflow-hidden rounded-xl border bg-white text-sm">
-          {[['board', 'Board', Kanban], ['list', 'List', List]].map(([key, label, Icon]) => (
-            <button key={key} type="button" onClick={() => setView(key)} className={`inline-flex items-center gap-1.5 px-3 py-1.5 ${view === key ? 'bg-primary-600 text-white' : 'text-tertiary-600 hover:bg-primary-50'}`}><Icon className="h-4 w-4" />{label}</button>
+          {[['board', 'Board', Kanban], ['list', 'List', List], ['prospects', 'Automated leads', Sparkles]].map(([key, label, Icon]) => (
+            <button key={key} type="button" onClick={() => setView(key)} className={`inline-flex items-center gap-1.5 px-3 py-1.5 ${view === key ? 'bg-primary-600 text-white' : 'text-tertiary-600 hover:bg-primary-50'}`}><Icon className="h-4 w-4" />{label}{key === 'prospects' && toReview > 0 && <span className={`rounded-full px-1.5 text-xs ${view === key ? 'bg-white/25' : 'bg-primary-100 text-primary-700'}`}>{toReview}</span>}</button>
           ))}
         </div>
-        <div className="min-w-0 flex-1">
+        {view !== 'prospects' && <div className="min-w-0 flex-1">
           <FilterBar
             q={q}
             onQ={setQ}
@@ -494,10 +498,12 @@ export default function ZephyrLeadsPage() {
           >
             <button type="button" className="btn-primary inline-flex items-center gap-1.5" onClick={() => setDrawer({ mode: 'create' })}><Plus className="h-4 w-4" />New lead</button>
           </FilterBar>
-        </div>
+        </div>}
       </div>
 
-      {view === 'board' ? (
+      {view === 'prospects' ? (
+        <ProspectsTab services={activeServices} canDelete={canDelete} onLeadCreated={load} onSummary={onProspectSummary} />
+      ) : view === 'board' ? (
         <div className="flex gap-3 overflow-x-auto pb-2">
           {boardStages.map((s) => (
             <section key={s.key} className="w-64 shrink-0 rounded-2xl border bg-primary-50/40 p-2.5">

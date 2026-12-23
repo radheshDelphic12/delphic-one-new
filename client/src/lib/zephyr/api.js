@@ -63,6 +63,13 @@ export const zephyrApi = {
   updateLeadActivity: (id, activityId, body) => apiClient.patch(`/zephyr/leads/${id}/activities/${activityId}`, body).then(unwrap),
   deleteLeadActivity: (id, activityId) => apiClient.delete(`/zephyr/leads/${id}/activities/${activityId}`).then(unwrap),
   setFollowUpDone: (id, activityId, done) => apiClient.patch(`/zephyr/leads/${id}/activities/${activityId}`, { follow_up_done: done }).then(unwrap),
+  // Automated lead prospects (n8n lead generation): reviewed here, then moved to Leads.
+  prospects: (params) => apiClient.get('/zephyr/prospects', { params }).then(unwrap),
+  prospectSummary: () => apiClient.get('/zephyr/prospects/summary').then(unwrap),
+  updateProspect: (id, body) => apiClient.patch(`/zephyr/prospects/${id}`, body).then(unwrap),
+  prospectAction: (body) => apiClient.post('/zephyr/prospects/bulk-action', body).then(unwrap),
+  promoteProspect: (id, body) => apiClient.post(`/zephyr/prospects/${id}/promote`, body).then(unwrap),
+  deleteProspect: (id) => apiClient.delete(`/zephyr/prospects/${id}`).then(unwrap),
   projects: (params) => apiClient.get('/zephyr/projects', { params }).then(unwrap),
   projectSummary: () => apiClient.get('/zephyr/projects/summary').then(unwrap),
   project: (id) => apiClient.get(`/zephyr/projects/${id}`).then(unwrap),

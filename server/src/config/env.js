@@ -91,6 +91,12 @@ const env = {
   gifs: {
     apiKey: process.env.GIPHY_API_KEY || null,
   },
+  // Zephyr lead automation (n8n). The workflow sends AI-found prospects to /api/v1/public/zephyr-automation with this key in the
+  // x-automation-key header. Unset or shorter than 32 characters = the endpoints answer 404 as if they did not exist.
+  zephyrAutomation: {
+    key: process.env.ZEPHYR_AUTOMATION_KEY && process.env.ZEPHYR_AUTOMATION_KEY.length >= 32 ? process.env.ZEPHYR_AUTOMATION_KEY : null,
+    orgSlug: process.env.ZEPHYR_AUTOMATION_ORG_SLUG || 'zephyr',
+  },
   // Marketing website control (modules/website). Each URL is one Apps Script
   // web app (…/exec) the website already uses; the secret must equal the
   // PLATFORM_SECRET script property on every one of them. Any value unset →

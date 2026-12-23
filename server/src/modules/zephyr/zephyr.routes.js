@@ -6,6 +6,7 @@ const env = require('../../config/env');
 const parties = require('./parties.service');
 const documents = require('./documents.service');
 const leads = require('./leads.service');
+const prospects = require('./prospects.service');
 const projects = require('./projects.service');
 const people = require('./people.service');
 const usersSvc = require('./users.service');
@@ -372,6 +373,51 @@ router.delete(
   asyncHandler(async (req, res) => {
     const result = await leads.removeActivity(orgId(req), req.params.id, req.params.activityId);
     return result.error ? failLead(res, result) : ok(res, { id: req.params.activityId });
+  })
+);
+
+// --- Automated lead prospects (n8n lead generation; reviewed here, then moved to Leads) ---
+const PROSPECT_ERRORS = {
+  not_found: [404, 'Prospect not found'],
+  promoted: [409, 'This prospect is already a lead; edit it under Leads'],
+  duplicate: [409, 'Another prospect already has that company and person'],
+  already_promoted: [409, 'This prospect was already moved to Leads'],
+  rejected: [409, 'A rejected prospect cannot be moved to Leads; restore it first'],
+};
+function failProspect(res, result) {
+  if (result.error === 'invalid') return fail(res, 422, result.message || 'Validation failed');
+  const mapped = PROSPECT_ERRORS[result.error] || LEAD_ERRORS[result.error];
+  return mapped ? fail(res, mapped[0], mapped[1]) : fail(res, 500, 'Unexpected error');
+}
+router.get('/prospects/summary', leadsCap, asyncHandler(async (req, res) => ok(res, await prospects.summary(orgId(req)))));
+router.get('/prospects', leadsCap, asyncHandler(async (req, res) => ok(res, await prospects.list(orgId(req), prospects.listQuerySchema.parse(req.query)))));
+router.post(
+  '/prospects/bulk-action',
+  leadsCap,
+  asyncHandler(async (req, res) => ok(res, await prospects.bulkAction(orgId(req), req.user.id, prospects.bulkActionSchema.parse(req.body))))
+);
+router.patch(
+  '/prospects/:id',
+  leadsCap,
+  asyncHandler(async (req, res) => {
+    const result = await prospects.update(orgId(req), req.user.id, req.params.id, prospects.editSchema.parse(req.body));
+    return result.error ? failProspect(res, result) : ok(res, result.prospect);
+  })
+);
+router.post(
+  '/prospects/:id/promote',
+  leadsCap,
+  asyncHandler(async (req, res) => {
+    const result = await prospects.promote(orgId(req), req.user.id, req.params.id, prospects.promoteSchema.parse(req.body));
+    return result.error ? failProspect(res, result) : created(res, result);
+  })
+);
+router.delete(
+  '/prospects/:id',
+  zxAuthorize('delete'),
+  asyncHandler(async (req, res) => {
+    const result = await prospects.remove(orgId(req), req.user.id, req.params.id);
+    return result.error ? failProspect(res, result) : ok(res, { id: req.params.id });
   })
 );
 

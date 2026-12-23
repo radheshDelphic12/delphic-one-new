@@ -150,6 +150,7 @@ const ORG_SCOPED_ON_CREATE = new Set([
   'ZxDocument',
   'ZxLead',
   'ZxLeadActivity',
+  'ZxLeadProspect',
   'ZxProject',
   'ZxMilestone',
   'ZxWorkOrder',

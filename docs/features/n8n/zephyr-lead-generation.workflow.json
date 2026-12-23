@@ -1,0 +1,273 @@
+{
+  "name": "Zephyr lead generation (Gemini)",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "days",
+              "daysInterval": 1,
+              "triggerAtHour": 10
+            }
+          ]
+        }
+      },
+      "id": "a1000001-0000-4000-8000-000000000001",
+      "name": "Schedule Trigger",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "a1000001-0000-4000-8000-000000000002",
+      "name": "Run manually",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        180
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// One target per day, rotating through these metro cities and two kinds of real estate company. Edit the lists as you like.\nconst cities = ['Gurugram', 'Delhi', 'Noida', 'Mumbai', 'Bengaluru', 'Hyderabad', 'Chennai', 'Pune', 'Kolkata', 'Ahmedabad'];\nconst industries = ['real estate developers and builders', 'commercial real estate and property management firms'];\nconst targets = industries.flatMap((industry) => cities.map((city) => ({ industry, city })));\nconst day = Math.floor(Date.now() / 86400000);\nconst t = targets[day % targets.length];\nreturn [{ json: {\n  ...t,\n  count: 5,                                  // keep small on the free Gemini plan\n  model: 'gemini-4-hydrogen',                // the model name shown in Google AI Studio (Get code)\n  zephyr_base: 'http://localhost:4000',      // use http://host.docker.internal:4000 when n8n runs in Docker\n} }];"
+      },
+      "id": "a1000001-0000-4000-8000-000000000003",
+      "name": "Form",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        240,
+        90
+      ]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $json.zephyr_base }}/api/v1/public/zephyr-automation/prospects?limit=500",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth"
+      },
+      "id": "a1000001-0000-4000-8000-000000000004",
+      "name": "Known companies",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        480,
+        90
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const f = $('Form').first().json;\nconst known = [...new Set(($json.data || []).map((r) => r.company).filter(Boolean))].slice(0, 150);\nlet prompt = `List ${f.count} real, established ${f.industry} with a main office in ${f.city}, India. Prefer mid-size and large companies. For each, give the CEO, MD or Founder: full name, role, company website, LinkedIn URL if public, and a public email or phone ONLY if it is officially listed (otherwise write none). Also give the web page URL where you found that person's name and role. Include only people you actually found on a web page. Do not guess.`;\nif (known.length) prompt += `\\n\\nDo not include any of these companies, we already have them: ${known.join('; ')}.`;\nreturn [{ json: { body: { contents: [{ parts: [{ text: prompt }] }], tools: [{ google_search: {} }] } } }];"
+      },
+      "id": "a1000001-0000-4000-8000-000000000005",
+      "name": "Build search request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        720,
+        90
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://generativelanguage.googleapis.com/v1beta/models/{{ $('Form').first().json.model }}:generateContent",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.body) }}",
+        "options": {
+          "timeout": 180000
+        }
+      },
+      "id": "a1000001-0000-4000-8000-000000000006",
+      "name": "Gemini search",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        960,
+        90
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const parts = $json.candidates?.[0]?.content?.parts || [];\nconst text = parts.map((p) => p.text || '').join('\\n').trim();\nif (!text) return []; // Gemini returned nothing usable: stop quietly\nconst body = {\n  contents: [{ parts: [{ text: `Convert the text below into JSON. Add nothing that is not in the text. Use none for missing values.\\n\\n${text}` }] }],\n  generationConfig: {\n    responseMimeType: 'application/json',\n    responseSchema: {\n      type: 'ARRAY',\n      items: {\n        type: 'OBJECT',\n        properties: {\n          company: { type: 'STRING' }, website: { type: 'STRING' }, person_name: { type: 'STRING' }, role: { type: 'STRING' },\n          email: { type: 'STRING' }, phone: { type: 'STRING' }, linkedin_url: { type: 'STRING' }, source_url: { type: 'STRING' },\n        },\n        required: ['company', 'person_name', 'source_url'],\n      },\n    },\n  },\n};\nreturn [{ json: { body } }];"
+      },
+      "id": "a1000001-0000-4000-8000-000000000007",
+      "name": "Build JSON request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1200,
+        90
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://generativelanguage.googleapis.com/v1beta/models/{{ $('Form').first().json.model }}:generateContent",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.body) }}",
+        "options": {
+          "timeout": 180000
+        }
+      },
+      "id": "a1000001-0000-4000-8000-000000000008",
+      "name": "Gemini to JSON",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1440,
+        90
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const parts = $json.candidates?.[0]?.content?.parts || [];\nlet rows;\ntry { rows = JSON.parse(parts.map((p) => p.text || '').join('')); } catch (e) { return []; }\nif (!Array.isArray(rows)) return [];\nconst bad = (v) => !v || /^(none|n\\/a|not found|unknown)$/i.test(String(v).trim());\nconst url = (v) => (/^https?:\\/\\//i.test(v || '') ? v : null);\nconst form = $('Form').first().json;\n// Companies Zephyr already has (any status, also rejected ones): never sent again, even if Gemini ignored the skip list.\nconst norm = (v) => String(v || '').toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').split(' ').filter((w) => w && !['pvt', 'private', 'ltd', 'limited', 'llp', 'inc', 'india', 'the'].includes(w)).join('');\nconst have = new Set((($('Known companies').first().json.data) || []).map((r) => norm(r.company)));\nconst prospects = rows\n  .filter((r) => r && url(r.source_url) && !bad(r.person_name) && !bad(r.company)) // no source link = not stored\n  .filter((r) => !have.has(norm(r.company))) // already in Zephyr = not searched or stored again\n  .map((r) => ({\n    company: r.company, website: bad(r.website) ? null : r.website, person_name: r.person_name,\n    role: bad(r.role) ? null : r.role,\n    email: !bad(r.email) && String(r.email).includes('@') ? r.email : null,\n    phone: bad(r.phone) ? null : r.phone,\n    linkedin_url: url(r.linkedin_url), source_url: r.source_url,\n  }));\nif (!prospects.length) return [];\nreturn [{ json: { run_id: `run-${new Date().toISOString().slice(0, 16)}`, industry: form.industry, city: form.city, prospects } }];"
+      },
+      "id": "a1000001-0000-4000-8000-000000000009",
+      "name": "Check",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1680,
+        90
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('Form').first().json.zephyr_base }}/api/v1/public/zephyr-automation/prospects/bulk",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json) }}"
+      },
+      "id": "a1000001-0000-4000-8000-000000000010",
+      "name": "Save in Zephyr",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1920,
+        90
+      ]
+    }
+  ],
+  "connections": {
+    "Schedule Trigger": {
+      "main": [
+        [
+          {
+            "node": "Form",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run manually": {
+      "main": [
+        [
+          {
+            "node": "Form",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Form": {
+      "main": [
+        [
+          {
+            "node": "Known companies",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Known companies": {
+      "main": [
+        [
+          {
+            "node": "Build search request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build search request": {
+      "main": [
+        [
+          {
+            "node": "Gemini search",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gemini search": {
+      "main": [
+        [
+          {
+            "node": "Build JSON request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build JSON request": {
+      "main": [
+        [
+          {
+            "node": "Gemini to JSON",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gemini to JSON": {
+      "main": [
+        [
+          {
+            "node": "Check",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check": {
+      "main": [
+        [
+          {
+            "node": "Save in Zephyr",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "active": false
+}

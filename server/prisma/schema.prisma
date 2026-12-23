@@ -2524,6 +2524,7 @@ model Org {
   zx_parties                 ZxParty[]
   zx_documents               ZxDocument[]
   zx_leads                   ZxLead[]
+  zx_lead_prospects         ZxLeadProspect[]
   zx_lead_activities         ZxLeadActivity[]
   zx_projects                ZxProject[]
   zx_milestones              ZxMilestone[]
@@ -4608,6 +4609,43 @@ model ZxLeadActivity {
   @@index([lead_id, created_at])
   @@index([org_id, follow_up_date])
   @@map("zx_lead_activities")
+}
+
+// Automated lead prospects (n8n lead-generation workflow, 2026-12). AI-found companies and decision makers, kept apart from the
+// sales pipeline until a person reviews them: "Move to Leads" creates a normal zx_leads row. status: new | reviewed | mailed |
+// replied | bounced | rejected | promoted. dedupe_key = company (domain or name) + person, so one person is never stored twice.
+model ZxLeadProspect {
+  id                String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  org_id            String    @db.Uuid
+  org               Org       @relation(fields: [org_id], references: [id], onDelete: Cascade)
+  run_id            String?
+  company           String
+  website           String?
+  person_name       String?
+  role              String?
+  email             String?
+  phone             String?
+  linkedin_url      String?
+  source_url        String?
+  city              String?
+  industry          String?
+  dedupe_key        String
+  status            String    @default("new")
+  channel           String?
+  last_contacted_at DateTime?
+  notes             String?
+  lead_id           String?   @db.Uuid
+  reviewed_by       String?   @db.Uuid
+  reviewed_at       DateTime?
+  created_at        DateTime  @default(now())
+  updated_at        DateTime  @default(now()) @updatedAt
+  deleted_at        DateTime?
+
+  @@unique([org_id, dedupe_key])
+  @@index([org_id, status])
+  @@index([org_id, email])
+  @@index([org_id, run_id])
+  @@map("zx_lead_prospects")
 }
 
 // Z3: a Zephyr project. kind: self (own-developed) | client. status: planning | active |
