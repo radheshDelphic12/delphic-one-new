@@ -276,20 +276,22 @@ async function compose(orgId, input, { serial } = {}) {
     ...(input.joining_date ? { joining_date: render.longDate(input.joining_date) } : {}), // the date picked on the form wins over the record
   };
   // the salary break-up comes from the Salary template and the annual CTC the letter asks for
-  const usesSalary = render.fieldsIn(template.subject, template.body).some((k) => k.startsWith('salary_'));
+  // a salary table (Basic / HRA / Special Allowance rows) that was never converted still fills itself: no "Turn blanks into fields" step needed
+  const { template: st } = await salaryFields(orgId);
+  const tableBody = blanks.fillSalaryRows(template.body || '', st.components, render.salaryKey).body;
+  const usesSalary = render.fieldsIn(template.subject, tableBody).some((k) => k.startsWith('salary_'));
   if (usesSalary) {
     const ctc = render.amountOf(render.CTC_KEYS.map((k) => values[k]).find((v) => render.amountOf(v) > 0));
     if (ctc > 0) {
-      const { template: st } = await salaryFields(orgId);
       const parts = salaryTemplate.componentsFor(st, ctc);
       for (const c of st.components) values[render.salaryKey(c.name)] = render.rupees(parts[c.name]);
       values.salary_total = render.rupees(ctc);
     }
   }
   const subject = render.fill(template.subject || '', values);
-  const body = render.fill(template.body, values);
+  const body = render.fill(tableBody, values);
   const missing = [...new Set([...subject.missing, ...body.missing])].filter((k) => k !== 'serial_number');
-  const needs = render.fieldsIn(template.subject, template.body);
+  const needs = render.fieldsIn(template.subject, tableBody);
   // what goes on the letterhead, kept on the letter so it reads the same years later
   const letterhead = {
     legal_name: legalName || null,

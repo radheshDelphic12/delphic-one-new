@@ -462,6 +462,20 @@ describe('letter text written in the rich-text editor', () => {
     expect((await get('/fields')).body.data.salary.map((f) => f.key)).toEqual(expect.arrayContaining(['salary_basic', 'salary_hra', 'salary_special_allowance', 'salary_total']));
   });
 
+  test('an Appraisal template that was never converted still fills its salary table when the letter is made', async () => {
+    const row = (name, cell) => `<tr><td>${name}</td><td>${cell}</td></tr>`;
+    const body = '<p>Your annual CTC is revised to Rs. {{revised_amount}}.</p><table><tr><th>Component Category</th><th>Amount Per Year</th></tr>'
+      + row('Basic (a)', '{{blank_1}}') + row('HRA (b)', '') + row('Special Allowance (c)', '') + '</table>';
+    const t = (await post('/templates', { name: 'Appraisal old', kind: 'appraisal', serial_prefix: 'APO', body, custom_fields: [{ key: 'revised_amount', label: 'Revised amount' }, { key: 'blank_1', label: 'Blank 1' }] })).body.data;
+    const m = await employee('Ravi Kumar');
+    const pv = await post('/preview', { template_id: t.id, recipient: { type: 'employee', org_membership_id: m.id }, fields: { revised_amount: '12,00,000' } });
+    expect(pv.status).toBe(200);
+    expect(pv.body.data.body).toContain('<td>3,60,000</td>');
+    expect(pv.body.data.body).toContain('<td>2,40,000</td>');
+    expect(pv.body.data.body).toContain('<td>4,80,000</td>');
+    expect(pv.body.data.fields_to_type).toEqual(['revised_amount']); // HR types only the revised amount, not the table rows
+  });
+
   test('only a letters manager can turn blanks into fields', async () => {
     const other = await createUser({ role: 'employee', withOrg: false });
     await createOrgMembership(other.id, org.id, { role: 'employee' });

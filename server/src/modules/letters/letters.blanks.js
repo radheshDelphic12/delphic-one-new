@@ -173,4 +173,4 @@ function convert(body, { builtIn, existing = [], salary = null }) {
   return { body: finalBody, count, fields: found, custom_fields: kept };
 }
 
-module.exports = { convert, labelBefore, BLANK };
+module.exports = { convert, labelBefore, fillSalaryRows, BLANK };
