@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowRight, CalendarClock, CloudSun, Moon, Snowflake, Sun, TreePine } from 'lucide-react';
+import { ArrowRight, CalendarClock, CloudSun, Moon, Sun } from 'lucide-react';
 import apiClient from '../../lib/apiClient.js';
 import { useAuth } from '../../lib/authContext.jsx';
 import { usePermissions } from '../../lib/permissions.js';
@@ -48,8 +48,8 @@ const MOODS = {
   afternoon: { hello: 'Good afternoon', line: 'Hope your day is going well.', icon: CloudSun, bg: 'from-primary-600 via-primary-700 to-primary-800', glow: 'bg-sky-300/30', iconCls: 'text-sky-100' },
   evening: { hello: 'Good evening', line: 'Wrapping up? Do not forget to check out.', icon: Moon, bg: 'from-indigo-900 via-primary-900 to-primary-800', glow: 'bg-indigo-300/25', iconCls: 'text-indigo-100' },
 };
-// 20 to 25 December 2026 only (christmas.js): deep green and red, falling snow and a Santa hat on the clock; the usual mood is back on the 26th.
-const CHRISTMAS = { hello: 'Merry Christmas', line: 'Wishing you and your family joy, warmth and a wonderful holiday.', icon: TreePine, bg: 'from-emerald-800 via-emerald-900 to-red-900', glow: 'bg-red-400/30', iconCls: 'text-emerald-100' };
+// 20 to 25 December 2026 only (christmas.js): the usual banner colours stay; the greeting changes and snow and a Santa hat are added.
+const CHRISTMAS = { hello: 'Merry Christmas', line: 'Wishing you and your family joy, warmth and a wonderful holiday.' };
 const SNOW = Array.from({ length: 16 }, (_, i) => ({ left: `${(i * 37 + 8) % 96}%`, size: 3 + (i % 3), dur: 8 + (i % 5) * 1.6, delay: -((i * 1.7) % 9), drift: (i % 2 ? 1 : -1) * (10 + (i % 4) * 6), rest: `${12 + (i * 17) % 70}%` }));
 /** A small Santa hat, drawn here so nothing is downloaded. */
 function SantaHat({ className = '' }) {
@@ -85,7 +85,7 @@ function useNow() {
 export default function HeroBanner({ orgName, firstName, todayLabel, todayTone, links }) {
   const now = useNow();
   const festive = isChristmasSeason(now);
-  const mood = festive ? CHRISTMAS : MOODS[moodOf(now.getHours())];
+  const mood = { ...MOODS[moodOf(now.getHours())], ...(festive ? CHRISTMAS : {}) };
   const MoodIcon = mood.icon;
   const time = now.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: true });
   const dateLabel = now.toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
@@ -99,8 +99,7 @@ export default function HeroBanner({ orgName, firstName, todayLabel, todayTone, 
         <div className="pointer-events-none absolute -bottom-24 left-1/3 h-52 w-72 rounded-full bg-white/10 blur-3xl" aria-hidden="true" />
         <MoodIcon className={`pointer-events-none absolute -bottom-10 right-[22%] hidden h-44 w-44 opacity-[0.12] lg:block ${mood.iconCls}`} strokeWidth={1.25} aria-hidden="true" />
         {festive && SNOW.map((f, i) => <span key={i} className="snowflake pointer-events-none" style={{ left: f.left, width: f.size, height: f.size, '--dur': `${f.dur}s`, '--delay': `${f.delay}s`, '--drift': `${f.drift}px`, '--rest': f.rest }} aria-hidden="true" />)}
-        {festive && <Snowflake className="pointer-events-none absolute -bottom-8 right-[24%] hidden h-40 w-40 text-white opacity-[0.07] lg:block" strokeWidth={1} aria-hidden="true" />}
-        {!festive && moodOf(now.getHours()) === 'evening' && STARS.map((s, i) => <span key={i} className="pointer-events-none absolute h-1 w-1 rounded-full bg-white/70 motion-safe:animate-pulse" style={s} aria-hidden="true" />)}
+        {moodOf(now.getHours()) === 'evening' && STARS.map((s, i) => <span key={i} className="pointer-events-none absolute h-1 w-1 rounded-full bg-white/70 motion-safe:animate-pulse" style={s} aria-hidden="true" />)}
 
         <div className="relative flex flex-col gap-4 px-5 py-6 sm:gap-6 sm:px-7 sm:py-8 md:px-9 lg:flex-row lg:items-center lg:justify-between">
           <div className="min-w-0">
