@@ -149,9 +149,15 @@ main tbody tr { transition: background-color 0.15s ease; }
   12% { opacity: 0.9; }
   100% { transform: translate3d(var(--drift, 14px), 260px, 0); opacity: 0; }
 }
+@keyframes xmas-twinkle { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: 0.35; transform: scale(0.8); } }
+@keyframes xmas-swing { 0%, 100% { transform: rotate(-4deg); } 50% { transform: rotate(4deg); } }
+.xmas-bulb { position: absolute; width: 9px; height: 12px; border-radius: 50% 50% 55% 55%; animation: xmas-twinkle var(--dur, 2.4s) ease-in-out var(--delay, 0s) infinite; box-shadow: 0 0 10px 2px var(--glow); background: var(--c); }
+.xmas-bulb::before { content: ''; position: absolute; left: 50%; top: -4px; width: 5px; height: 4px; transform: translateX(-50%); background: rgba(255, 255, 255, 0.55); border-radius: 1px; }
+.xmas-hang { position: absolute; top: 0; transform-origin: top center; animation: xmas-swing var(--dur, 4s) ease-in-out var(--delay, 0s) infinite; }
 .snowflake { position: absolute; top: 0; border-radius: 9999px; background: rgba(255, 255, 255, 0.9); animation: snow-fall var(--dur, 9s) linear var(--delay, 0s) infinite; }
 @media (prefers-reduced-motion: reduce) {
   .snowflake { animation: none; opacity: 0.55; top: var(--rest, 30%); }
+  .xmas-bulb, .xmas-hang { animation: none; }
   .page-enter { animation: none; }
   .btn { transition: none; }
   .btn:active { transform: none; }
