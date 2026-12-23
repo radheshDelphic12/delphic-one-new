@@ -28,7 +28,7 @@ the person can change or clear it.
 ## Performance (Delphic One > Performance)
 Filters: From / To (Today, Last 7 days, This month, Last month, Last 3 months, Last 6 months, This year), Person (admin), Excel download. Three tabs: **By person**, **By month** and **By day**.
 
-**By month** is the monthly performance report: one table per month the range touches (newest first), one row per BDA / Sales person and a total row, with the same columns. A month at the edge of the range counts only the days inside it and shows its dates. Every count opens the records of that person and month. The Excel has a **By month** sheet. The admin and super admin see everyone; a BDA or Sales person sees only their own row.
+**By month** is the monthly performance report, laid out like Delphic Global's monthly review: one card per person (BDAs first, then Sales, then admins), one row per month the range touches (newest first), each metric a pill with its count. Opening the tab widens a one-month range to the last 3 months. A month at the edge of the range counts only the days inside it and shows its dates. Every count opens the records of that person and month. The Excel has a **By month** sheet. The admin and super admin see everyone; a BDA or Sales person sees only their own row.
 Every number opens the records behind it. Days are Indian calendar days.
 
 | Column | Counts |

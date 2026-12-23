@@ -35,7 +35,7 @@
     },
     {
       "parameters": {
-        "jsCode": "// One target per day, rotating through these metro cities and two kinds of real estate company. Edit the lists as you like.\nconst cities = ['Gurugram', 'Delhi', 'Noida', 'Mumbai', 'Bengaluru', 'Hyderabad', 'Chennai', 'Pune', 'Kolkata', 'Ahmedabad'];\nconst industries = ['real estate developers and builders', 'commercial real estate and property management firms'];\nconst targets = industries.flatMap((industry) => cities.map((city) => ({ industry, city })));\nconst day = Math.floor(Date.now() / 86400000);\nconst t = targets[day % targets.length];\nreturn [{ json: {\n  ...t,\n  count: 5,                                  // keep small on the free Gemini plan\n  model: 'gemini-4-hydrogen',                // the model name shown in Google AI Studio (Get code)\n  zephyr_base: 'http://localhost:4000',      // use http://host.docker.internal:4000 when n8n runs in Docker\n} }];"
+        "jsCode": "// One target per day, rotating through these metro cities and two kinds of real estate company. Edit the lists as you like.\nconst cities = ['Gurugram', 'Delhi', 'Noida', 'Mumbai', 'Bengaluru', 'Hyderabad', 'Chennai', 'Pune', 'Kolkata', 'Ahmedabad'];\nconst industries = ['real estate developers and builders', 'commercial real estate and property management firms'];\nconst targets = industries.flatMap((industry) => cities.map((city) => ({ industry, city })));\nconst day = Math.floor(Date.now() / 86400000);\nconst t = targets[day % targets.length];\n// ===== CHOOSE WHERE TO SAVE: 'local', 'staging' or 'prod' =====\nconst env = 'staging';\n// Paste each key between the quotes (never share these). The Gemini key stays in the n8n credential.\nconst targetsEnv = {\n  local:   { zephyr_base: 'http://localhost:4000',                        zephyr_key: 'PASTE_LOCAL_KEY' },\n  staging: { zephyr_base: 'https://delphic-one-new-staging.onrender.com', zephyr_key: 'PASTE_STAGING_KEY' },\n  prod:    { zephyr_base: 'https://one.delphic.in',                       zephyr_key: 'PASTE_PROD_KEY' },\n};\nreturn [{ json: {\n  ...t,\n  env,\n  ...targetsEnv[env],\n  count: 5,                                  // keep small on the free Gemini plan (use 3 for the first test)\n  model: 'gemini-4-hydrogen',                // the model name shown in Google AI Studio (Get code)\n} }];"
       },
       "id": "a1000001-0000-4000-8000-000000000003",
       "name": "Form",
@@ -50,8 +50,15 @@
       "parameters": {
         "method": "GET",
         "url": "={{ $json.zephyr_base }}/api/v1/public/zephyr-automation/prospects?limit=500",
-        "authentication": "genericCredentialType",
-        "genericAuthType": "httpHeaderAuth"
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "x-automation-key",
+              "value": "={{ $('Form').first().json.zephyr_key }}"
+            }
+          ]
+        }
       },
       "id": "a1000001-0000-4000-8000-000000000004",
       "name": "Known companies",
@@ -149,8 +156,15 @@
       "parameters": {
         "method": "POST",
         "url": "={{ $('Form').first().json.zephyr_base }}/api/v1/public/zephyr-automation/prospects/bulk",
-        "authentication": "genericCredentialType",
-        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "x-automation-key",
+              "value": "={{ $('Form').first().json.zephyr_key }}"
+            }
+          ]
+        },
         "sendBody": true,
         "specifyBody": "json",
         "jsonBody": "={{ JSON.stringify($json) }}"
