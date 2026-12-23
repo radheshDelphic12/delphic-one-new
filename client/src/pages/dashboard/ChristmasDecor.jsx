@@ -2,8 +2,9 @@ import { useEffect, useState } from 'react';
 import { useAuth } from '../../lib/authContext.jsx';
 import { showChristmas } from './christmas.js';
 
-// The Christmas pieces shared by the dashboard banner and the whole Delphic Global panel (20 to 25 December 2026, christmas.js).
-// Decoration only: nothing here can be clicked, and the animations stop for people who ask for less motion (styles/global.css).
+// The Christmas pieces of the Delphic Global panel (20 to 25 December 2026, christmas.js): a quiet winter night scene inside the dashboard
+// banner, a slim gold line along the top of every other page and a Santa hat on the logo. Decoration only: nothing here is clickable and
+// nothing covers the work; the movement stops for people who ask for less motion (styles/global.css).
 
 /** True while the Christmas look is on for the signed-in person (Delphic Global, inside the dates). Checked every minute, so it ends on its own. */
 export function useChristmas() {
@@ -16,53 +17,68 @@ export function useChristmas() {
   return showChristmas(user, now);
 }
 
-const BULB_COLOURS = [['#f87171', 'rgba(248,113,113,0.75)'], ['#fbbf24', 'rgba(251,191,36,0.75)'], ['#4ade80', 'rgba(74,222,128,0.65)'], ['#ffffff', 'rgba(255,255,255,0.65)'], ['#60a5fa', 'rgba(96,165,250,0.75)']];
-
-// One swag of the garland: a drooping pine rope with needles, red berries and a gold bauble where two swags meet. Drawn once as an image
-// (nothing is downloaded) and repeated along the top; the lights hang from it and are the only part that moves.
-const TILE = 128;
-const DEPTH = 14; // how far the rope droops
-const ropeAt = (t) => ({ x: TILE * t, y: (1 - t) * (1 - t) * 2 + 2 * (1 - t) * t * (2 + 2 * DEPTH) + t * t * 2 });
-function swagImage() {
-  const needles = [];
-  for (let k = 0; k <= 34; k += 1) {
-    const t = k / 34;
-    const { x, y } = ropeAt(t);
-    const slope = (ropeAt(Math.min(1, t + 0.01)).y - ropeAt(Math.max(0, t - 0.01)).y) / (TILE * 0.02);
-    const a = Math.atan(slope);
-    for (const side of [-1, 1]) {
-      const ang = a + side * 0.9;
-      const len = 6.5 + (k % 3);
-      needles.push(`<line x1="${x.toFixed(1)}" y1="${y.toFixed(1)}" x2="${(x + Math.cos(ang) * len).toFixed(1)}" y2="${(y + Math.sin(ang) * len + 1).toFixed(1)}" stroke="${k % 2 ? '#15803d' : '#166534'}" stroke-width="2" stroke-linecap="round"/>`);
-    }
-  }
-  const berries = [0.22, 0.28, 0.72, 0.78].map((t, n) => { const { x, y } = ropeAt(t); return `<circle cx="${x.toFixed(1)}" cy="${(y + 1.5 + (n % 2) * 2).toFixed(1)}" r="2.6" fill="#dc2626"/><circle cx="${(x - 0.8).toFixed(1)}" cy="${(y + 0.8 + (n % 2) * 2).toFixed(1)}" r="0.8" fill="#fecaca"/>`; }).join('');
-  const rope = `M0,2 Q${TILE / 2},${2 + 2 * DEPTH} ${TILE},2`;
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${TILE}" height="${DEPTH + 16}" viewBox="0 0 ${TILE} ${DEPTH + 16}"><path d="${rope}" fill="none" stroke="#14532d" stroke-width="3.2" stroke-linecap="round"/>${needles.join('')}${berries}<circle cx="0" cy="3.5" r="4.4" fill="#f59e0b"/><circle cx="${TILE}" cy="3.5" r="4.4" fill="#f59e0b"/><circle cx="-1" cy="2.4" r="1.2" fill="#fef3c7"/><circle cx="${TILE - 1}" cy="2.4" r="1.2" fill="#fef3c7"/></svg>`;
-  return `url("data:image/svg+xml,${encodeURIComponent(svg)}")`;
-}
-const SWAG = swagImage();
-const TILES = Array.from({ length: 22 }, (_, n) => [0.2, 0.5, 0.8].map((t, k) => {
-  const { x, y } = ropeAt(t);
-  return { x: x - 4.5, y: y + 4, c: BULB_COLOURS[(n * 3 + k) % BULB_COLOURS.length], dur: 1.8 + ((n + k) % 4) * 0.6, delay: -((n * 3 + k) * 0.37) };
-}));
-
-/** The garland along the top edge of the box it is placed in (the dashboard banner), with twinkling lights hanging from it. Decoration only. */
-export function Garland() {
-  return (
-    <div className="pointer-events-none absolute inset-x-0 top-0 flex h-[34px] overflow-hidden" aria-hidden="true" data-testid="christmas-garland">
-      {TILES.map((bulbs, n) => (
-        <div key={n} className="relative h-full shrink-0" style={{ width: TILE, backgroundImage: SWAG, backgroundRepeat: 'no-repeat' }}>
-          {bulbs.map((b, k) => <span key={k} className="xmas-bulb" style={{ left: b.x, top: b.y, '--c': b.c[0], '--glow': b.c[1], '--dur': `${b.dur}s`, '--delay': `${b.delay}s` }} />)}
-        </div>
-      ))}
-    </div>
-  );
-}
-
-/** On every other page only a slim festive line along the very top: it never covers anything the person works with. */
+/** On every other page only a slim gold line along the very top: it never covers anything the person works with. */
 export function FestiveStripe() {
   return <div className="pointer-events-none fixed inset-x-0 top-0 z-30 h-[3px] xmas-stripe" aria-hidden="true" data-testid="christmas-stripe" />;
+}
+
+// ---- the winter night scene of the banner ------------------------------------------------------------------------------------------
+const W = 1200;
+const H = 280;
+
+/** A pine tree: three tiers with a snow cap on each and a small trunk. Returns the shapes of one tree. */
+function pine({ cx, base, h, w, fill, cap, key }) {
+  const tiers = [0, 1, 2].map((i) => {
+    const top = base - h + i * h * 0.27;
+    const bottom = top + h * 0.47;
+    const half = (w / 2) * (0.55 + i * 0.25);
+    const snowY = top + (bottom - top) * 0.34;
+    const snowHalf = half * 0.34;
+    return (
+      <g key={i}>
+        <polygon points={`${cx},${top} ${cx + half},${bottom} ${cx - half},${bottom}`} fill={fill} />
+        <polygon points={`${cx},${top} ${cx + snowHalf},${snowY} ${cx + snowHalf * 0.35},${snowY - 3} ${cx},${snowY + 3} ${cx - snowHalf * 0.35},${snowY - 3} ${cx - snowHalf},${snowY}`} fill={cap} />
+      </g>
+    );
+  });
+  return <g key={key}><rect x={cx - w * 0.06} y={base - h * 0.08} width={w * 0.12} height={h * 0.1} fill={fill} />{tiers}</g>;
+}
+
+// back row (lighter, further away) and front row (deeper), left to right
+const BACK = [[660, 262, 120, 62], [760, 262, 150, 76], [870, 262, 110, 56], [1010, 262, 140, 70], [1100, 262, 120, 62]];
+const FRONT = [[700, 280, 170, 88], [810, 280, 215, 108, 'tall'], [925, 280, 150, 76], [1045, 280, 190, 96], [1150, 280, 140, 72]];
+// warm lights on the two tallest trees: [x, y]
+const LIGHTS = [[797, 120], [826, 134], [782, 160], [838, 168], [768, 190], [850, 200], [1040, 138], [1063, 152], [1026, 176], [1070, 184], [1012, 208], [1082, 214]];
+
+/** Hills of snow, trees, a bright star and trees lit with warm lights, behind the banner text. */
+export function WinterScene() {
+  return (
+    <div className="pointer-events-none absolute inset-0 overflow-hidden" aria-hidden="true" data-testid="christmas-scene">
+      <div className="absolute inset-0 bg-gradient-to-t from-indigo-950/40 via-transparent to-transparent" />
+      {/* soft golden bokeh lights, drifting slowly */}
+      {[['8%', '22%', 38, 0], ['27%', '70%', 26, -3], ['46%', '16%', 30, -5], ['63%', '56%', 44, -2], ['78%', '12%', 28, -6], ['91%', '48%', 34, -4]].map(([l, t, s, d], i) => (
+        <span key={i} className="xmas-bokeh" style={{ left: l, top: t, width: s, height: s, '--delay': `${d}s`, '--dur': `${9 + i}s` }} />
+      ))}
+      <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="xMaxYMax slice" className="absolute inset-0 h-full w-full">
+        <defs>
+          <radialGradient id="xmas-star-glow"><stop offset="0%" stopColor="#fde68a" stopOpacity="0.95" /><stop offset="45%" stopColor="#fbbf24" stopOpacity="0.28" /><stop offset="100%" stopColor="#fbbf24" stopOpacity="0" /></radialGradient>
+        </defs>
+        {/* the trees are drawn tall and scaled down about the bottom edge, so the star at the top is never cut off by a short banner */}
+        <g className="hidden lg:inline" transform="translate(1000 280) scale(0.76) translate(-1000 -280)">
+          {BACK.map(([cx, base, h, w], i) => pine({ cx, base, h, w, fill: '#1e56a0', cap: '#cfe3fb', key: `b${i}` }))}
+        </g>
+        <path d="M0,226 C220,200 400,238 620,218 S1000,198 1200,222 L1200,280 L0,280 Z" fill="#fff" fillOpacity="0.1" />
+        <g className="hidden lg:inline" transform="translate(1000 280) scale(0.76) translate(-1000 -280)">
+          {FRONT.map(([cx, base, h, w], i) => pine({ cx, base, h, w, fill: '#0b2f66', cap: '#f1f7ff', key: `f${i}` }))}
+          {LIGHTS.map(([x, y], i) => <circle key={i} cx={x} cy={y} r="3" fill={i % 3 === 0 ? '#fca5a5' : '#fde68a'} className="xmas-lit" style={{ '--delay': `${-i * 0.45}s`, '--dur': `${2 + (i % 3) * 0.7}s` }} />)}
+          <circle cx="810" cy="62" r="46" fill="url(#xmas-star-glow)" className="xmas-lit" style={{ '--dur': '3.4s' }} />
+          <path d="M810,44 L815,57 L829,58 L818,67 L822,81 L810,73 L798,81 L802,67 L791,58 L805,57 Z" fill="#fde68a" stroke="#fbbf24" strokeWidth="1" />
+        </g>
+        <path d="M0,250 C260,232 460,262 720,246 S1060,234 1200,250 L1200,280 L0,280 Z" fill="#fff" fillOpacity="0.2" />
+        <path d="M0,266 C300,254 520,278 800,262 S1080,258 1200,268 L1200,280 L0,280 Z" fill="#fff" fillOpacity="0.32" />
+      </svg>
+    </div>
+  );
 }
 
 /** A small Santa hat, drawn here so nothing is downloaded. */

@@ -150,15 +150,14 @@ main tbody tr { transition: background-color 0.15s ease; }
   100% { transform: translate3d(var(--drift, 14px), 260px, 0); opacity: 0; }
 }
 @keyframes xmas-twinkle { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: 0.35; transform: scale(0.8); } }
-@keyframes xmas-swing { 0%, 100% { transform: rotate(-4deg); } 50% { transform: rotate(4deg); } }
-.xmas-bulb { position: absolute; width: 9px; height: 12px; border-radius: 50% 50% 55% 55%; animation: xmas-twinkle var(--dur, 2.4s) ease-in-out var(--delay, 0s) infinite; box-shadow: 0 0 10px 2px var(--glow); background: var(--c); }
-.xmas-bulb::before { content: ''; position: absolute; left: 50%; top: -4px; width: 5px; height: 4px; transform: translateX(-50%); background: rgba(255, 255, 255, 0.55); border-radius: 1px; }
-.xmas-hang { position: absolute; top: 0; transform-origin: top center; animation: xmas-swing var(--dur, 4s) ease-in-out var(--delay, 0s) infinite; }
-.xmas-stripe { background: repeating-linear-gradient(90deg, #b91c1c 0 28px, #f59e0b 28px 36px, #15803d 36px 64px, #f59e0b 64px 72px); opacity: 0.9; }
+@keyframes xmas-float { 0%, 100% { transform: translateY(0); opacity: 0.55; } 50% { transform: translateY(-8px); opacity: 0.9; } }
+.xmas-bokeh { position: absolute; border-radius: 9999px; background: radial-gradient(circle, rgba(253, 230, 138, 0.55), rgba(253, 230, 138, 0) 70%); filter: blur(2px); animation: xmas-float var(--dur, 10s) ease-in-out var(--delay, 0s) infinite; }
+.xmas-lit { transform-box: fill-box; transform-origin: center; animation: xmas-twinkle var(--dur, 2.4s) ease-in-out var(--delay, 0s) infinite; }
+.xmas-stripe { background: linear-gradient(90deg, #92400e, #fbbf24 22%, #fef3c7 50%, #fbbf24 78%, #92400e); opacity: 0.95; }
 .snowflake { position: absolute; top: 0; border-radius: 9999px; background: rgba(255, 255, 255, 0.9); animation: snow-fall var(--dur, 9s) linear var(--delay, 0s) infinite; }
 @media (prefers-reduced-motion: reduce) {
   .snowflake { animation: none; opacity: 0.55; top: var(--rest, 30%); }
-  .xmas-bulb, .xmas-hang { animation: none; }
+  .xmas-bokeh, .xmas-lit { animation: none; }
   .page-enter { animation: none; }
   .btn { transition: none; }
   .btn:active { transform: none; }

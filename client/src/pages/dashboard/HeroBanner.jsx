@@ -5,7 +5,7 @@ import apiClient from '../../lib/apiClient.js';
 import { useAuth } from '../../lib/authContext.jsx';
 import { usePermissions } from '../../lib/permissions.js';
 import { quickLinksFor } from './quickLinks.js';
-import { useChristmas, Garland, SantaHat } from './ChristmasDecor.jsx';
+import { useChristmas, WinterScene, SantaHat } from './ChristmasDecor.jsx';
 
 const TODAY_LABEL = { present: 'Present', absent: 'Absent', half_day: 'Half day', leave: 'On leave', holiday: 'Holiday', wfh: 'Working from home' };
 const TODAY_TONE = { present: 'bg-green-50 text-green-700', absent: 'bg-red-50 text-red-700', half_day: 'bg-amber-50 text-amber-700', leave: 'bg-purple-50 text-purple-700', holiday: 'bg-cyan-50 text-cyan-700', wfh: 'bg-blue-50 text-blue-700' };
@@ -50,12 +50,6 @@ const MOODS = {
 };
 // 20 to 25 December 2026 only (christmas.js): the usual banner colours stay; the greeting changes and snow and a Santa hat are added.
 const CHRISTMAS = { hello: 'Merry Christmas', line: 'Wishing you and your family joy, warmth and a wonderful holiday.' };
-// three baubles hanging near the clock (decoration only); the string of lights and the Santa hat are in ChristmasDecor.jsx
-const BAUBLES = [
-  { right: '31%', len: 34, size: 26, from: '#fca5a5', to: '#b91c1c', dur: 4.2, delay: 0 },
-  { right: '27%', len: 58, size: 20, from: '#fde68a', to: '#d97706', dur: 3.6, delay: -1.2 },
-  { right: '23.5%', len: 40, size: 24, from: '#dbeafe', to: '#3b82f6', dur: 4.8, delay: -2.1 },
-];
 const SNOW = Array.from({ length: 30 }, (_, i) => ({ left: `${(i * 37 + 8) % 96}%`, size: 2 + (i % 5), dur: 8 + (i % 5) * 1.6, delay: -((i * 1.7) % 9), drift: (i % 2 ? 1 : -1) * (10 + (i % 4) * 6), rest: `${12 + (i * 17) % 70}%` }));
 const moodOf = (h) => (h < 12 ? 'morning' : h < 17 ? 'afternoon' : 'evening');
 
@@ -92,14 +86,7 @@ export default function HeroBanner({ orgName, firstName, todayLabel, todayTone, 
         <div className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-white/50 to-transparent" aria-hidden="true" />
         <div className={`pointer-events-none absolute -right-10 -top-16 h-64 w-64 rounded-full ${mood.glow} blur-3xl`} aria-hidden="true" />
         <div className="pointer-events-none absolute -bottom-24 left-1/3 h-52 w-72 rounded-full bg-white/10 blur-3xl" aria-hidden="true" />
-        <MoodIcon className={`pointer-events-none absolute -bottom-10 right-[22%] hidden h-44 w-44 opacity-[0.12] lg:block ${mood.iconCls}`} strokeWidth={1.25} aria-hidden="true" />
-        {festive && <Garland />}
-        {festive && BAUBLES.map((b, i) => (
-          <div key={i} className="xmas-hang pointer-events-none hidden lg:block" style={{ right: b.right, '--dur': `${b.dur}s`, '--delay': `${b.delay}s` }} aria-hidden="true">
-            <div className="mx-auto w-px bg-white/50" style={{ height: b.len }} />
-            <div className="rounded-full shadow-lg shadow-black/25" style={{ width: b.size, height: b.size, background: `radial-gradient(circle at 32% 28%, ${b.from}, ${b.to})` }} />
-          </div>
-        ))}
+        {festive ? <WinterScene /> : <MoodIcon className={`pointer-events-none absolute -bottom-10 right-[22%] hidden h-44 w-44 opacity-[0.12] lg:block ${mood.iconCls}`} strokeWidth={1.25} aria-hidden="true" />}
         {festive && SNOW.map((f, i) => <span key={i} className="snowflake pointer-events-none" style={{ left: f.left, width: f.size, height: f.size, '--dur': `${f.dur}s`, '--delay': `${f.delay}s`, '--drift': `${f.drift}px`, '--rest': f.rest }} aria-hidden="true" />)}
         {moodOf(now.getHours()) === 'evening' && STARS.map((s, i) => <span key={i} className="pointer-events-none absolute h-1 w-1 rounded-full bg-white/70 motion-safe:animate-pulse" style={s} aria-hidden="true" />)}
 
@@ -109,7 +96,7 @@ export default function HeroBanner({ orgName, firstName, todayLabel, todayTone, 
               <MoodIcon className={`h-3.5 w-3.5 ${mood.iconCls}`} aria-hidden="true" />{orgName}
             </span>
             {festive && <span className="ml-2 inline-flex items-center gap-1.5 rounded-full bg-amber-300/20 px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.12em] text-amber-100 ring-1 ring-inset ring-amber-200/40"><TreePine className="h-3.5 w-3.5" aria-hidden="true" />Happy Holidays</span>}
-            <h1 className={`mt-3 font-heading text-2xl font-bold tracking-tight sm:text-3xl md:text-[38px] md:leading-tight ${festive ? 'drop-shadow-[0_2px_14px_rgba(251,191,36,0.35)]' : ''}`}>{mood.hello}{firstName ? `, ${firstName}` : ''}</h1>
+            <h1 className={`mt-3 font-heading text-2xl font-bold tracking-tight sm:text-3xl md:text-[38px] md:leading-tight ${festive ? 'drop-shadow-[0_2px_16px_rgba(251,191,36,0.3)]' : ''}`}>{festive ? <span className="bg-gradient-to-r from-amber-100 via-white to-amber-200 bg-clip-text text-transparent">{mood.hello}</span> : mood.hello}{firstName ? `, ${firstName}` : ''}</h1>
             <p className="mt-2 text-[15px] text-white/80">{mood.line}</p>
             <div className="mt-4 flex flex-wrap items-center justify-between gap-x-3 gap-y-2 sm:mt-5 sm:justify-start sm:gap-5">
               <span className="inline-flex items-center gap-2 rounded-full bg-white/10 px-3.5 py-2 text-sm ring-1 ring-inset ring-white/20 max-[400px]:px-3">
@@ -123,7 +110,7 @@ export default function HeroBanner({ orgName, firstName, todayLabel, todayTone, 
             </div>
           </div>
 
-          <div className="relative shrink-0 rounded-2xl bg-gradient-to-b from-white/20 to-white/5 px-6 py-3 shadow-lg shadow-primary-900/20 sm:max-lg:flex sm:max-lg:flex-wrap sm:max-lg:items-baseline sm:max-lg:justify-start sm:max-lg:gap-x-4 sm:max-lg:py-3 text-center ring-1 ring-inset ring-white/20 backdrop-blur-sm sm:py-4 lg:min-w-[220px]">
+          <div className="relative shrink-0 rounded-2xl bg-gradient-to-b from-white/20 to-white/5 px-6 py-3 shadow-lg shadow-primary-900/20 sm:max-lg:flex sm:max-lg:flex-wrap sm:max-lg:items-baseline sm:max-lg:justify-start sm:max-lg:gap-x-4 sm:max-lg:py-3 text-center ring-1 ring-inset ring-white/20 backdrop-blur-md sm:py-4 lg:min-w-[220px]">
             <p className="flex items-center justify-center gap-2 text-[10px] font-semibold uppercase tracking-[0.18em] text-white/70 sm:max-lg:hidden"><span className="h-1.5 w-1.5 rounded-full bg-emerald-300 motion-safe:animate-pulse" aria-hidden="true" />Local time</p>
             {festive && <SantaHat className="pointer-events-none absolute -left-4 -top-6 hidden h-11 w-14 -rotate-12 drop-shadow sm:block" />}
             <p className="font-heading text-3xl font-semibold sm:mt-1 sm:text-4xl tabular-nums tracking-tight">{time}</p>
