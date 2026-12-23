@@ -447,3 +447,46 @@ describe('Financials (records): payments count once the month is locked', () => 
   });
 });
 
+describe('the optional confirmation email of a payment', () => {
+  const P = '/api/v1/payments';
+  const notice = (body, t = adminToken) => authed(request(app).post(`${P}/notice`), t).send(body);
+
+  test('a payment received mails the payer, a payment made mails the payee; the details are in the mail and the sender gets a copy', async () => {
+    const received = await notice({ direction: 'in', currency: 'INR', amount: '50000', date: '2026-12-20', bank_charges: '100', other_deductions: '5000', deduction_notes: 'TDS', title: 'Payment received · INV-0042', to_name: 'Acme Client', to: ['accounts@acme.test'], message: 'Thank you for the quick payment.' });
+    expect(received.status).toBe(201);
+    const row = await prisma.emailOutbox.findFirst({ where: { kind: 'payment_received' } });
+    expect(row.to_email).toBe('accounts@acme.test');
+    expect(row.cc_email).toBe(adminUser.email.toLowerCase());
+    expect(row.org_id).toBe(org.id);
+    expect(row.subject).toContain('Payment received: INR 50,000.00');
+    expect(row.subject).toContain('INV-0042');
+    expect(row.body_text).toContain('Dear Acme Client,');
+    expect(row.body_text).toContain('We have received your payment');
+    expect(row.body_text).toContain('Bank charges: INR 100.00');
+    expect(row.body_text).toContain('Deductions: INR 5,000.00 (TDS)');
+    expect(row.body_text).toContain('Net received: INR 44,900.00');
+    expect(row.body_text).toContain('Date: 20 December 2026');
+    expect(row.body_text).toContain('Thank you for the quick payment.');
+
+    expect((await notice({ direction: 'out', currency: 'USD', amount: '1200.5', title: 'Pay Pixel Studio', to: ['a@pixel.test', 'b@pixel.test'] })).status).toBe(201);
+    const made = await prisma.emailOutbox.findFirst({ where: { kind: 'payment_made' } });
+    expect(made.to_email).toBe('a@pixel.test, b@pixel.test');
+    expect(made.body_text).toContain('A payment has been made to you');
+    expect(made.body_text).toContain('Amount: USD 1,200.50');
+    expect(made.body_text).not.toContain('Net paid'); // no charges, no net line
+  });
+
+  test('a bad address, no address, too many addresses or a bad amount are refused; a person who may not record payments cannot send', async () => {
+    const ok = { direction: 'in', amount: '10', to: ['x@y.test'] };
+    expect((await notice({ ...ok, to: ['not-an-email'] })).status).toBe(422);
+    expect((await notice({ ...ok, to: [] })).status).toBe(422);
+    expect((await notice({ ...ok, to: ['1@a.test', '2@a.test', '3@a.test', '4@a.test', '5@a.test', '6@a.test'] })).status).toBe(422);
+    expect((await notice({ ...ok, amount: '10.123' })).status).toBe(422);
+    const staff = await createUser({ role: 'employee', withOrg: false });
+    await createOrgMembership(staff.id, org.id, { role: 'employee' });
+    const { access_token: staffToken } = await loginAs(staff);
+    expect((await notice(ok, staffToken)).status).toBe(403);
+    expect(await prisma.emailOutbox.count({ where: { kind: { in: ['payment_received', 'payment_made'] } } })).toBe(0);
+  });
+});
+

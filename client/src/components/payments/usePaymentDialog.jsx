@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import apiClient from '../../lib/apiClient.js';
 import { apiErrorMessage } from '../../lib/alerts/apiErrorMessage.js';
 import Modal from '../ui/Modal.jsx';
+import { useAlerts } from '../../lib/alerts/alertContext.jsx';
 
 const MODES = [['neft', 'NEFT'], ['rtgs', 'RTGS'], ['imps', 'IMPS'], ['upi', 'UPI'], ['cheque', 'Cheque'], ['cash', 'Cash'], ['swift', 'SWIFT'], ['other', 'Other']];
 const inputCls = 'mt-1 w-full rounded-xl border border-tertiary-200 px-3 py-2 text-sm focus:border-primary-500 focus:outline-none focus:ring-2 focus:ring-primary-100';
@@ -25,7 +26,15 @@ const lastWalletKey = (orgId) => `payment.lastWallet.${orgId || 'active'}`;
 const readLastWallet = (orgId) => { try { return window.localStorage.getItem(lastWalletKey(orgId)) || ''; } catch { return ''; } };
 const rememberWallet = (orgId, id) => { try { window.localStorage.setItem(lastWalletKey(orgId), id); } catch { /* private window: nothing to remember */ } };
 
+// The addresses last used for a party, so the confirmation email to the same vendor / client / person is one click next time.
+const noticeKey = (party) => `payment.noticeTo.${String(party || '').toLowerCase().trim()}`;
+const readNoticeTo = (party) => { try { return party ? window.localStorage.getItem(noticeKey(party)) || '' : ''; } catch { return ''; } };
+const rememberNoticeTo = (party, text) => { try { if (party) window.localStorage.setItem(noticeKey(party), text); } catch { /* nothing to remember */ } };
+const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const emailsOf = (text) => String(text || '').split(/[,;\s]+/).map((x) => x.trim().toLowerCase()).filter(Boolean);
+
 function PaymentDialog({ config, onSubmit, onCancel }) {
+  const { pushInfo, pushError } = useAlerts();
   const open = Boolean(config);
   const currency = config?.currency || 'INR';
   const foreign = currency !== 'INR';
@@ -39,6 +48,7 @@ function PaymentDialog({ config, onSubmit, onCancel }) {
     setError('');
     setV({ amount: config.initialAmount !== undefined ? String(config.initialAmount) : config.amount ? String(config.amount) : '', date: today(), exchange_rate: '', bank_charges: '', other_deductions: '', deduction_notes: '', notes: '', track: Boolean(config.defaultTrack), wallet_id: '', mode: 'neft', ...(config.initial || {}) });
     setSaving(false);
+    setV((c) => ({ ...c, notify: false, notice_to: readNoticeTo(config.party) || (Array.isArray(config.noticeTo) ? config.noticeTo.join(', ') : config.noticeTo || ''), notice_message: '' }));
     // The wallets belong to the company the popup is opened in. This popup is mounted once for the whole app, so a list kept from
     // an earlier opening (another company, before a switch) must never be reused: load it again on every opening.
     setWallets(null);
@@ -84,7 +94,10 @@ function PaymentDialog({ config, onSubmit, onCancel }) {
     : foreign && !num(v.exchange_rate) ? 'Enter the exchange rate.'
     : charges > amount ? 'Charges and deductions cannot be more than the amount.'
     : v.track && !v.wallet_id ? 'Choose the wallet.'
+    : v.notify && !emailsOf(v.notice_to).length ? 'Enter the email address to send the confirmation to.'
+    : v.notify && (emailsOf(v.notice_to).some((e) => !EMAIL.test(e)) || emailsOf(v.notice_to).length > 5) ? 'Check the email addresses (at most 5, separated by commas).'
     : '';
+  const canEmail = !config?.initial && !config?.noEmail; // an edit of a saved payment does not offer to mail it again
 
   async function submit() {
     setSaving(true);
@@ -98,7 +111,28 @@ function PaymentDialog({ config, onSubmit, onCancel }) {
       ...(v.track ? { wallet_payment: { wallet_id: v.wallet_id, mode: v.mode, ...(v.date ? { date: v.date } : {}) } } : {}),
     };
     setError('');
-    try { await onSubmit(body); if (v.track && v.wallet_id) rememberWallet(config?.orgId, v.wallet_id); } catch (err) { setError(apiErrorMessage(err, 'Could not save the payment')); } finally { setSaving(false); }
+    try {
+      await onSubmit(body);
+      if (v.track && v.wallet_id) rememberWallet(config?.orgId, v.wallet_id);
+    } catch (err) { setError(apiErrorMessage(err, 'Could not save the payment')); setSaving(false); return; }
+    setSaving(false);
+    if (canEmail && v.notify) await sendNotice();
+  }
+
+  // After the payment is saved: the optional confirmation email. A mail that cannot be queued never undoes the payment.
+  async function sendNotice() {
+    const to = emailsOf(v.notice_to);
+    const named = config.noticeName || (config.direction === 'out' && config.party && !config.party.includes(' \u00b7 ') ? config.party : '');
+    try {
+      await apiClient.post('/payments/notice', {
+        direction: config.direction === 'in' ? 'in' : 'out', currency, amount: String(config.fixedAmount ? config.amount : v.amount), date: v.date || undefined,
+        ...(num(v.bank_charges) ? { bank_charges: String(v.bank_charges) } : {}),
+        ...(num(v.other_deductions) ? { other_deductions: String(v.other_deductions), deduction_notes: v.deduction_notes || undefined } : {}),
+        title: config.title || undefined, to_name: named || undefined, to, message: v.notice_message?.trim() || undefined, ...(config.orgId ? { org_id: config.orgId } : {}),
+      });
+      rememberNoticeTo(config.party, to.join(', '));
+      pushInfo(`Confirmation email queued for ${to.join(', ')}`);
+    } catch (err) { pushError(apiErrorMessage(err, 'The email could not be sent'), 'Payment saved, email not sent'); }
   }
 
   return (
@@ -174,6 +208,23 @@ function PaymentDialog({ config, onSubmit, onCancel }) {
               </div>
             ))}
           </div>
+          {canEmail && (
+            <div className="rounded-xl border border-tertiary-100 bg-tertiary-50/50 p-3" data-testid="payment-email">
+              <p className="text-xs font-medium text-tertiary-700">{config.direction === 'in' ? 'Email a payment received confirmation?' : 'Email a payment made confirmation?'}</p>
+              <div className="mt-2 flex gap-4 text-sm">
+                <label className="inline-flex items-center gap-1.5"><input type="radio" name="notify" checked={!v.notify} onChange={() => setV((c) => ({ ...c, notify: false }))} />No</label>
+                <label className="inline-flex items-center gap-1.5"><input type="radio" name="notify" checked={Boolean(v.notify)} onChange={() => setV((c) => ({ ...c, notify: true }))} />Yes</label>
+              </div>
+              {!v.notify && <p className="mt-1.5 text-xs text-tertiary-500">No: nothing is sent. Choose Yes to tell {config.direction === 'in' ? 'the payer' : 'the person or company paid'} by email.</p>}
+              {v.notify && (
+                <div className="mt-2 space-y-2">
+                  <label className={labelCls}>Send to (email, separate several with commas)<input className={inputCls} type="text" inputMode="email" aria-label="Send the confirmation to" value={v.notice_to || ''} onChange={set('notice_to')} placeholder="name@company.com" /></label>
+                  <label className={labelCls}>Message (optional)<input className={inputCls} value={v.notice_message || ''} maxLength={1000} onChange={set('notice_message')} /></label>
+                  <p className="text-xs text-tertiary-500">The email states the amount, date and any charges or deductions, and you get a copy. The payment is saved even if the email cannot be sent.</p>
+                </div>
+              )}
+            </div>
+          )}
           {(error || problem) && <p className="text-xs text-danger-600">{error || problem}</p>}
         </div>
       )}

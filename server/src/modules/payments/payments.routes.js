@@ -5,6 +5,7 @@ const { authenticate, authorizeGroupSuperadmin, requireOrgMembership } = require
 const { ok, created, fail } = require('../../utils/response');
 const asyncHandler = require('../../utils/asyncHandler');
 const payments = require('./payments.service');
+const notice = require('./payments.notice');
 const { trackAccess, resolveTargetOrg } = require('./payments.access');
 const cashService = require('../cashPosition/cash.service');
 const cashCalc = require('../cashPosition/cash.calc');
@@ -46,6 +47,16 @@ router.post('/track', trackAccess, asyncHandler(async (req, res) => {
   if (prepared.error) { const m = payments.PAYMENT_ERRORS[prepared.error] || [400, 'Bad request']; return fail(res, m[0], m[1]); }
   const payment = await prisma.$transaction((tx) => prepared.commit(tx));
   return created(res, payments.serialize(payment, null));
+}));
+
+// The optional confirmation email of a payment (the popup's "Email a confirmation?"), sent after the payment itself was saved.
+router.post('/notice', trackAccess, asyncHandler(async (req, res) => {
+  const body = notice.noticeSchema.parse(req.body || {});
+  const target = await resolveTargetOrg(req.user, body.org_id);
+  if (target.error) return fail(res, 403, target.error);
+  const r = await notice.send(target.orgId, req.user, body);
+  if (r.error) return fail(res, 502, 'The email could not be queued');
+  return created(res, r);
 }));
 
 router.get('/track', trackAccess, asyncHandler(async (req, res) => {

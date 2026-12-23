@@ -97,3 +97,9 @@ Verified with Playwright on staging (as the group admin, dummy rows tagged ZZ PW
 
 Not testable on staging: vendor payments (disabled by config; jest covers the API and undo). Checked by the wrapper test only, not in a browser: Zephyr rent / group expense / ledger, Gulati, Acconcy, Novarex, Foundation, Zklyrera, Valterra (the same popup host was proven in Zephyr, Group Debt and payroll).
 
+## Optional confirmation email (2026-12-23)
+The one payment popup (`usePaymentDialog.jsx`) has a third question under the wallet one: **Email a payment received / payment made confirmation? No / Yes** (default No). With Yes the person types the email address(es) (up to 5, comma separated) and an optional message. The addresses used last for the same party are remembered in the browser and offered next time.
+- It is on every screen that uses the popup: client invoice payments (Finance > Invoicing, Client invoices), vendor payments and vendor invoice payments, expense reimbursement, and the "track in a wallet" popup that follows rent, EMI, salary, group expense and the other company workspaces' payments. It is not shown when editing a saved payment.
+- The popup saves the payment first, then calls `POST /payments/notice` (same access as recording a payment: `payments.routes.js`, `payments.notice.js`). The mail goes through the email outbox (kind `payment_received` for money in, `payment_made` for money out), states the amount, date, bank charges / deductions with the note and the net, carries the message, and the sender gets a copy (CC). A mail that cannot be queued shows "Payment saved, email not sent"; the payment is never undone by it.
+- Not built: addresses are not prefilled from the vendor / client / employee record (the lists do not carry them); the mail has no attachment; the outside-team CC list of Settings > Company is not added (a salary mail must not copy the team).
+
