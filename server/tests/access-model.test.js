@@ -305,7 +305,7 @@ describe('granting permissions (Settings > Permissions)', () => {
   });
 
   test('only the Super Admin and the Admin can grant; employees never can, even holding a permission themselves', async () => {
-    const everything = Object.fromEntries(ALL_KEYS.map((k) => [k, true]));
+    const everything = Object.fromEntries(ALL_KEYS.filter((k) => k !== 'permissions.grant').map((k) => [k, true]));
     const boss = await mkSet('Everything', everything, 'admin');
     const holder = await person('Holds Everything', { set: boss });
     const target = await person('Target');
@@ -313,6 +313,48 @@ describe('granting permissions (Settings > Permissions)', () => {
     expect((await put(`/access/people/${target.m.id}`, holder.token, { grants: { 'payroll.view': true } })).status).toBe(403);
     expect((await post('/roles', holder.token, { name: 'Sneaky', permissions: {} })).status).toBe(403);
     expect((await put(`/access/people/${target.m.id}`, superToken, { grants: { 'payroll.view': true } })).status).toBe(200);
+  });
+
+  test('an employee the Admin allows to give permissions can hand out only what they hold: never more, never to an Admin, never the right itself', async () => {
+    const hrSet = await mkSet('HR giver', { 'people.view': 'all', 'people.update': 'team', 'letters.view': true, 'permissions.grant': true });
+    const small = await mkSet('Letters only', { 'letters.view': true });
+    const big = await mkSet('Payroll set', { 'payroll.view': true });
+    const giver = await person('HR Giver', { set: hrSet });
+    const target = await person('Target');
+    const other = await person('Other Giver', { set: hrSet });
+
+    // opens the screen and the list of sets
+    expect((await get('/access/people', giver.token)).status).toBe(200);
+    expect((await get('/access/sets', giver.token)).status).toBe(200);
+    expect((await get('/roles', giver.token)).status).toBe(403); // creating or editing sets stays with the Admin
+
+    // gives what they hold, at their level or narrower
+    const ok1 = await put(`/access/people/${target.m.id}`, giver.token, { grants: { 'people.view': 'team', 'letters.view': true } });
+    expect(ok1.status).toBe(200);
+    expect((await get(`/access/people/${target.m.id}`, adminToken)).body.data.grants).toEqual(expect.arrayContaining([{ key: 'people.view', value: 'team' }, { key: 'letters.view', value: true }]));
+    const log = await prisma.permissionGrant.findFirst({ where: { org_membership_id: target.m.id, key: 'people.view' } });
+    expect(log.granted_by).toBe(giver.user.id); // the change log shows who gave it
+
+    // not more than they hold: a wider scope, a permission they lack
+    expect((await put(`/access/people/${target.m.id}`, giver.token, { grants: { 'people.update': 'all' } })).status).toBe(403);
+    expect((await put(`/access/people/${target.m.id}`, giver.token, { grants: { 'payroll.view': true } })).status).toBe(403);
+    // not the right itself, not a set that holds more than they do, not their own access
+    expect((await put(`/access/people/${target.m.id}`, giver.token, { grants: { 'permissions.grant': true } })).status).toBe(403);
+    expect((await put(`/access/people/${target.m.id}`, giver.token, { set_id: big.id })).status).toBe(403);
+    expect((await put(`/access/people/${target.m.id}`, giver.token, { set_id: small.id })).status).toBe(200);
+    expect((await put(`/access/people/${giver.m.id}`, giver.token, { grants: { 'letters.view': true } })).status).toBe(403);
+    // not an Admin
+    const adminMember = await prisma.orgMembership.findFirst({ where: { person_id: admin.id, org_id: org.id } });
+    expect((await put(`/access/people/${adminMember.id}`, giver.token, { grants: { 'letters.view': true } })).status).toBe(422);
+    // cannot take away what the Admin gave them beyond their own reach
+    await put(`/access/people/${target.m.id}`, adminToken, { grants: { 'payroll.view': true, 'letters.view': true } });
+    expect((await put(`/access/people/${target.m.id}`, giver.token, { grants: { 'letters.view': true } })).status).toBe(403);
+    // a person who was not given the right still cannot
+    expect((await put(`/access/people/${target.m.id}`, other.token === giver.token ? target.token : target.token, { grants: { 'letters.view': true } })).status).toBe(403);
+  });
+
+  test('the right to give permissions does not make a person an admin: the plain role stays derived from the other permissions', () => {
+    expect(deriveLegacyRole({ level: 'employee', setBaseRole: 'employee', permissions: { 'permissions.grant': true } })).toBe('employee');
   });
 
   test('the Super Admin and the Admin cannot be edited here, and bad keys or scopes are ignored', async () => {

@@ -102,6 +102,7 @@ function deriveLegacyRole({ level, setBaseRole, permissions }) {
     if (!mod) continue;
     // Being able to look at a module implies no role; doing things in it does.
     if (key.endsWith('.view') && !ADMIN_CATEGORIES.has(mod.category)) continue;
+    if (mod.module === 'permissions') continue; // the right to give permissions is not a plain role; it must never turn into the admin role
     if (ADMIN_CATEGORIES.has(mod.category) || mod.module === 'website') roles.add('admin');
     else if (mod.module === 'requirements') roles.add('sales');
     else if (RECRUITER_MODULES.has(mod.module)) roles.add('recruiter');

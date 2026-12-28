@@ -122,6 +122,43 @@ async function runInterview(token, answerText = FULL_ANSWER) {
 }
 
 describe('invite', () => {
+  test('the sourcer defaults to whoever added the profile, can be chosen at invite time, changed later, and filtered in the report', async () => {
+    const recruiter = await prisma.user.findUnique({ where: { id: recruiterId }, select: { name: true } });
+    const first = await invite();
+    expect(first.status).toBe(201);
+    expect(first.body.data.sourcer_id).toBe(recruiterId);
+    expect(first.body.data.sourcer_name).toBe(recruiter.name);
+
+    // a person outside the company cannot be the sourcer
+    const otherOrgUser = await createUser({ role: 'recruiter', withOrg: false });
+    const bad = await authed(request(app).post('/api/v1/ai-interviews'), recruiterToken).send({ submission_id: submissionId, sourcer_id: otherOrgUser.id });
+    expect(bad.status).toBe(422);
+
+    // a colleague is chosen as the sourcer of a new link
+    const colleague = await createUser({ role: 'recruiter', name: 'Sourcing Sam' });
+    await loginAs(colleague); // gives them their place in the company
+    const chosen = await authed(request(app).post('/api/v1/ai-interviews'), recruiterToken).send({ submission_id: submissionId, sourcer_id: colleague.id });
+    expect(chosen.status).toBe(201);
+    expect(chosen.body.data.sourcer_name).toBe('Sourcing Sam');
+
+    // changed afterwards, and cleared
+    const other = await createUser({ role: 'recruiter', name: 'Later Lee' });
+    await loginAs(other);
+    const patched = await authed(request(app).patch(`/api/v1/ai-interviews/${chosen.body.data.id}/sourcer`), recruiterToken).send({ sourcer_id: other.id });
+    expect(patched.status).toBe(200);
+    expect(patched.body.data.sourcer_name).toBe('Later Lee');
+    expect((await prisma.auditLog.findMany({ where: { action: 'ai_interview_sourcer', entity_id: chosen.body.data.id } })).length).toBe(1);
+
+    // the report shows it, lists the people to filter by, and filters
+    const all = (await authed(request(app).get('/api/v1/ai-interviews/report'), adminToken)).body.data;
+    expect(all.rows.find((r) => r.id === chosen.body.data.id).sourcer_name).toBe('Later Lee');
+    expect(all.sourcer_options.map((o) => o.name)).toEqual(expect.arrayContaining(['Later Lee']));
+    const only = (await authed(request(app).get(`/api/v1/ai-interviews/report?sourcer_id=${other.id}`), adminToken)).body.data;
+    expect(only.rows.map((r) => r.sourcer_name)).toEqual(['Later Lee']);
+    const cleared = await authed(request(app).patch(`/api/v1/ai-interviews/${chosen.body.data.id}/sourcer`), recruiterToken).send({ sourcer_id: null });
+    expect(cleared.body.data.sourcer_name).toBeNull();
+  });
+
   test('a recruiter gets a public link; a second invite replaces the unopened one', async () => {
     const a = await invite();
     expect(a.status).toBe(201);

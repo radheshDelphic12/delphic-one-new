@@ -36,6 +36,13 @@ const describe = (diff, labelOf) => [
 /** One person: their set, the default basic access (with removals), and their own grants. Review before saving. */
 function PersonEditor({ membershipId, catalog, sets, onSaved }) {
   const { pushError, pushSuccess } = useAlerts();
+  const { user } = useAuth();
+  // an employee the Admin allowed to give permissions can only give what they hold themselves (the server checks it too)
+  const limit = useMemo(() => {
+    if (user?.access?.level !== 'employee') return undefined;
+    const { 'permissions.grant': _own, ...held } = user.access.permissions || {};
+    return held;
+  }, [user]);
   const [detail, setDetail] = useState(null);
   const [setId, setSetId] = useState('');
   const [grants, setGrants] = useState({});
@@ -122,7 +129,7 @@ function PersonEditor({ membershipId, catalog, sets, onSaved }) {
         <label className={`${labelCls} mt-3 max-w-sm`}>Permission set
           <select className={inputCls} value={setId} onChange={(e) => { setSetId(e.target.value); setReview(null); }}>
             <option value="">None (default basic access only)</option>
-            {sets.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+            {sets.filter((s) => !limit || Object.entries(s.permissions || {}).every(([k, v]) => !v || (limit[k] && rankOf(limit[k]) >= rankOf(v)))).map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
           </select>
         </label>
         {detail.legacy_role && <p className="mt-2 text-xs text-tertiary-500">Before the move this person was <strong>{detail.legacy_role}</strong>{detail.legacy_locked_until ? ` (kept read-only until ${new Date(detail.legacy_locked_until).toLocaleDateString()})` : ''}.</p>}
@@ -143,7 +150,8 @@ function PersonEditor({ membershipId, catalog, sets, onSaved }) {
 
       <div className={box}>
         <h3 className="mb-2 font-heading text-sm font-semibold text-tertiary-900">Permissions</h3>
-        <PermissionGrid categories={catalog.categories} value={effective} fromSet={setPerms} onChange={toggleKey} />
+        {limit && <p className="mb-2 text-xs text-tertiary-500">You can give or take back only the permissions you hold yourself, at your own level or narrower. Greyed-out items are not yours to give; ask the Admin for those.</p>}
+        <PermissionGrid categories={catalog.categories} value={effective} fromSet={setPerms} onChange={toggleKey} limit={limit} />
       </div>
 
       {review && (
@@ -276,7 +284,7 @@ function SetsTab({ catalog, sets, reload }) {
 }
 
 /**
- * Settings > Permissions. Only the Super Admin and the company Admin open it. In a company that has moved to permissions it edits
+ * Settings > Permissions. The Super Admin and the company Admin open it, and an employee the Admin gave "Giving permissions to other staff" (People tab only). In a company that has moved to permissions it edits
  * people and sets; the Super Admin also gets the Migration tab (backup, preview, approve, apply, restore) in every company.
  */
 export default function PermissionsPanel() {
@@ -288,14 +296,15 @@ export default function PermissionsPanel() {
   const [catalog, setCatalog] = useState(null);
   const [sets, setSets] = useState([]);
   const loadSets = useCallback(() => {
-    apiClient.get('/roles').then(({ data }) => setSets(data.data || [])).catch((err) => pushError(apiErrorMessage(err, 'Failed to load permission sets'), 'Something went wrong'));
+    apiClient.get('/access/sets').then(({ data }) => setSets(data.data || [])).catch((err) => pushError(apiErrorMessage(err, 'Failed to load permission sets'), 'Something went wrong'));
   }, [pushError]);
   useEffect(() => {
     apiClient.get('/access/catalog').then(({ data }) => setCatalog(data.data)).catch(() => {});
     loadSets();
   }, [loadSets]);
 
-  const tabs = [...(moved ? [['people', 'People'], ['sets', 'Permission sets']] : []), ...(superAdmin ? [['migration', 'Migration']] : [])];
+  const delegate = user?.access?.level === 'employee';
+  const tabs = [...(moved ? [['people', 'People'], ...(delegate ? [] : [['sets', 'Permission sets']])] : []), ...(superAdmin ? [['migration', 'Migration']] : [])];
   if (!catalog) return <div className={box}>Loading…</div>;
   return (
     <div className="space-y-4">

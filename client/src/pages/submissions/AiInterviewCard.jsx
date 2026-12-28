@@ -95,6 +95,8 @@ export default function AiInterviewCard({ submissionId, submission, user }) {
   const [enabled, setEnabled] = useState(false);
   const [state, setState] = useState({ items: [], live_id: null });
   const [busy, setBusy] = useState(false);
+  const [people, setPeople] = useState([]); // the team, for the Sourcer choice
+  const [sourcerId, setSourcerId] = useState(''); // '' = whoever added the profile
   const [pdfFor, setPdfFor] = useState(null); // the interview whose PDF is being made
   const [review, setReview] = useState(null);
   const [override, setOverride] = useState({ outcome: 'pass', reason: '' });
@@ -112,6 +114,10 @@ export default function AiInterviewCard({ submissionId, submission, user }) {
     apiClient.get('/ai-interviews/settings').then(({ data }) => setEnabled(!!data.data.is_enabled)).catch(() => setEnabled(false));
   }, []);
   useEffect(() => { if (enabled) load(); }, [enabled, load]);
+  useEffect(() => {
+    if (!enabled) return;
+    apiClient.get('/users/directory', { params: { active: 'true' } }).then(({ data }) => setPeople(data.data || [])).catch(() => setPeople([]));
+  }, [enabled]);
 
   if (!enabled) return null;
   const live = state.items.find((i) => i.id === state.live_id) || null;
@@ -128,10 +134,18 @@ export default function AiInterviewCard({ submissionId, submission, user }) {
   };
 
   const send = () => run(async () => {
-    const { data } = await apiClient.post('/ai-interviews', { submission_id: submissionId });
+    const { data } = await apiClient.post('/ai-interviews', { submission_id: submissionId, ...(sourcerId ? { sourcer_id: sourcerId } : {}) });
+    setSourcerId('');
     await load();
     copy(data.data.link);
   }, 'Could not create the AI interview link');
+
+  // Who sourced the candidate, for an interview that was already sent.
+  const changeSourcer = (interviewId, value) => run(async () => {
+    await apiClient.patch(`/ai-interviews/${interviewId}/sourcer`, { sourcer_id: value || null });
+    await load();
+    pushSuccess(value ? 'The sourcer was saved.' : 'The sourcer was cleared.', 'Saved');
+  }, 'Could not save the sourcer');
 
   // The same link again (email + copy); an expired link gets a new validity period. The candidate carries on where they stopped.
   const resend = () => run(async () => {
@@ -301,6 +315,14 @@ export default function AiInterviewCard({ submissionId, submission, user }) {
           {canResend && <button type="button" className="btn-secondary inline-flex items-center gap-1 text-xs" disabled={busy} onClick={resend}><Send className="h-3.5 w-3.5" />Resend link</button>}
           {canResend && live.view_status === 'in_progress' && <button type="button" className="btn-secondary inline-flex items-center gap-1 text-xs" disabled={busy} onClick={restart}><RotateCcw className="h-3.5 w-3.5" />Restart with a new link</button>}
           {canRetake && <button type="button" className="btn-primary inline-flex items-center gap-1 text-xs" data-testid="ai-retake" disabled={busy} onClick={retake}><RotateCcw className="h-3.5 w-3.5" />Send again (re-take)</button>}
+          {canSend && (
+            <label className="flex items-center gap-1 text-xs text-violet-800">Sourcer
+              <select className="rounded-lg border border-violet-200 bg-white px-2 py-1 text-xs text-tertiary-800" aria-label="Sourcer" value={sourcerId} onChange={(e) => setSourcerId(e.target.value)} disabled={busy}>
+                <option value="">Default (who added the profile)</option>
+                {people.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+              </select>
+            </label>
+          )}
           {canSend && <button type="button" className="btn-primary text-xs" disabled={busy} onClick={send}>{live ? 'Send a new link' : 'Send AI interview link'}</button>}
         </div>
       </div>
@@ -317,6 +339,13 @@ export default function AiInterviewCard({ submissionId, submission, user }) {
                 {i.integrity?.total > 0 && <span className="rounded-full bg-warning-100 px-2 py-0.5 text-[11px] font-medium text-warning-800" title="Logged by the interview page">{[i.integrity.tab_switches ? `left the page ${i.integrity.tab_switches}x` : '', i.integrity.copy_paste ? `copy/paste blocked ${i.integrity.copy_paste}x` : '', i.integrity.camera_off ? `camera off ${i.integrity.camera_off}x` : '', ...Object.entries(i.integrity.proctor || {}).filter(([, n]) => n > 0).map(([k, n]) => `${k.replace(/_/g, ' ')} ${n}x`), i.integrity.monitoring_off ? 'face watching was off' : ''].filter(Boolean).join(' · ')}</span>}
                 {i.score_percent != null && <span className="text-xs text-tertiary-700">AI score <strong>{i.score_percent}%</strong> (pass mark {i.pass_percentage}%)</span>}
                 <span className="text-xs text-tertiary-400">Sent {when(i.invited_at)}{i.created_by_name ? ` by ${i.created_by_name}` : ''}</span>
+                <label className="flex items-center gap-1 text-xs text-tertiary-500">Sourcer
+                  <select className="rounded-lg border border-tertiary-200 bg-white px-1.5 py-0.5 text-xs text-tertiary-800" aria-label={`Sourcer of the interview sent ${when(i.invited_at)}`} value={i.sourcer_id || ''} disabled={busy || locked || i.view_status === 'superseded'} onChange={(e) => changeSourcer(i.id, e.target.value)}>
+                    <option value="">Not named</option>
+                    {i.sourcer_id && !people.some((p) => p.id === i.sourcer_id) && <option value={i.sourcer_id}>{i.sourcer_name}</option>}
+                    {people.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+                  </select>
+                </label>
               </div>
               {i.auto_reject_note && <p className={`basis-full text-xs ${i.auto_rejected_at ? 'font-medium text-danger-700' : 'text-tertiary-500'}`}>{i.auto_reject_note}</p>}
               <div className="flex items-center gap-1">

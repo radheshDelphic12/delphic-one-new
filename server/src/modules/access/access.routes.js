@@ -5,6 +5,7 @@ const { ok, fail } = require('../../utils/response');
 const asyncHandler = require('../../utils/asyncHandler');
 const service = require('./access.service');
 const migration = require('./migration.service');
+const rolesService = require('../roles/roles.service');
 
 // Settings > Permissions. Reading your own access and the catalogue is for everyone signed in; changing anyone's access is for the
 // Super Admin (any company) and the company Admin (their own company) only. The moving of a company to this model is Super Admin only.
@@ -14,7 +15,8 @@ router.use(authenticate, requireOrgMembership);
 async function manager(req, res, next) {
   try {
     const level = await service.actorLevel(req.user.id, req.user.role);
-    if (level === 'employee') return fail(res, 403, 'Only the Super Admin or the company Admin can change permissions');
+    // an employee the Admin gave "Giving permissions to other staff" may open it too (savePerson limits what they can hand out)
+    if (level === 'employee' && !service.canDelegate(req.user)) return fail(res, 403, 'Only the Super Admin, the company Admin or someone the Admin allowed can change permissions');
     req.actorLevel = level;
     return next();
   } catch (err) {
@@ -23,7 +25,10 @@ async function manager(req, res, next) {
 }
 
 const ERRORS = {
-  forbidden: [403, 'Only the Super Admin or the company Admin can change permissions'],
+  forbidden: [403, 'Only the Super Admin, the company Admin or someone the Admin allowed can change permissions'],
+  beyond_own: [403, 'You can only give or take back permissions you hold yourself, at the same level or narrower. Ask the Admin for the rest.'],
+  own_access: [403, 'You cannot change your own access'],
+  admin_only_key: [403, 'Only the Admin can give someone the right to give permissions'],
   not_migrated: [409, 'This company has not moved to permissions yet. Review and apply the migration first.'],
   membership_not_found: [404, 'Person not found in this company'],
   contractor: [422, 'Contractors use the contractor portal and have no permissions'],
@@ -56,6 +61,7 @@ const applyBody = z.object({
 router.get('/catalog', asyncHandler(async (req, res) => ok(res, service.catalog())));
 router.get('/me', asyncHandler(async (req, res) => ok(res, service.me(req.user))));
 
+router.get('/sets', manager, asyncHandler(async (req, res) => ok(res, await rolesService.list(req.user.org_id))));
 router.get('/people', manager, asyncHandler(async (req, res) => ok(res, await service.people(req.user.org_id))));
 router.get('/people/:id', manager, asyncHandler(async (req, res) => respond(res, await service.person(req.user.org_id, req.params.id))));
 router.post('/people/:id/preview', manager, asyncHandler(async (req, res) => respond(res, await service.savePerson(req.user.org_id, req.user, req.params.id, personBody.parse(req.body), { dryRun: true }))));

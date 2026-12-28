@@ -313,7 +313,7 @@ export default function SettingsPage() {
   const onPermissions = isPermissionMode(user);
   const canManageRoles = !onPermissions && user?.role === 'admin';
   // Permissions: the Super Admin and the company Admin (in a company that moved); the Super Admin also in a company that has not yet (Migration).
-  const canManagePermissions = onPermissions ? isAdminUser(user) : Boolean(user?.access?.level === 'super_admin');
+  const canManagePermissions = onPermissions ? (isAdminUser(user) || Boolean(user?.access?.permissions?.['permissions.grant'])) : Boolean(user?.access?.level === 'super_admin');
   // Resignations: a manager sees their team's requests; HR (People edit) sees everyone's.
   const canHrResign = isAdminUser(user) || userCan(user, 'people.update');
   const [hasTeamResignations, setHasTeamResignations] = useState(false);

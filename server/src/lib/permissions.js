@@ -82,7 +82,8 @@ const CATALOG = [
   { module: 'settings', category: 'administration', label: 'Settings (company)', adminDefault: true, actions: [A('settings', 'view', 'View'), A('settings', 'update', 'Edit')] },
   { module: 'deleted_records', category: 'administration', label: 'Deleted records', adminDefault: true, actions: [A('deleted_records', 'view', 'View'), A('deleted_records', 'restore', 'Restore')] },
   { module: 'logs', category: 'administration', label: 'Logs', adminDefault: true, actions: [A('logs', 'view', 'View')] },
-  // The permission editor itself is never a grantable permission: employees cannot grant, even holding every other permission.
+  // Giving permissions to other staff: the Admin hands this to a person (an HR lead, say) who can then give other employees only what they hold themselves.
+  { module: 'permissions', category: 'administration', adminDefault: true, label: 'Giving permissions to other staff', actions: [A('permissions', 'grant', 'Give other employees permissions (only ones this person holds, never to an Admin, never this right itself)')] },
 ];
 
 /** Items every employee has with no setup. Super Admin / Admin can add to them per person, or remove one from a person. */

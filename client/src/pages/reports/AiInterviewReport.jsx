@@ -74,6 +74,7 @@ export default function AiInterviewReport() {
   const [from, setFrom] = useSavedState('reports.aiInterviews.from', '');
   const [to, setTo] = useSavedState('reports.aiInterviews.to', '');
   const [requirementId, setRequirementId] = useSavedState('reports.aiInterviews.requirementId', '');
+  const [sourcerId, setSourcerId] = useSavedState('reports.aiInterviews.sourcerId', '');
   const [status, setStatus] = useSavedState('reports.aiInterviews.status', '');
   const [outcome, setOutcome] = useSavedState('reports.aiInterviews.outcome', '');
   const [submissionStage, setSubmissionStage] = useSavedState('reports.aiInterviews.submissionStage', '');
@@ -89,10 +90,11 @@ export default function AiInterviewReport() {
     () => ({
       ...(from ? { from } : {}), ...(to ? { to } : {}),
       ...(requirementId ? { requirement_id: requirementId } : {}),
+      ...(sourcerId ? { sourcer_id: sourcerId } : {}),
       ...(status ? { status } : {}), ...(outcome ? { outcome } : {}), ...(submissionStage ? { submission_stage: submissionStage } : {}),
       ...(attempted ? { attempted: 'yes' } : {}), ...(hideReplaced ? { include_replaced: 'no' } : {}), ...(q.trim() ? { q: q.trim() } : {}),
     }),
-    [from, to, requirementId, status, outcome, submissionStage, attempted, hideReplaced, q]
+    [from, to, requirementId, sourcerId, status, outcome, submissionStage, attempted, hideReplaced, q]
   );
 
   useEffect(() => {
@@ -163,8 +165,8 @@ export default function AiInterviewReport() {
   function exportCsv() {
     if (!data) return;
     saveCsv('ai-interviews.csv', [
-      ['Candidate', 'Email', 'Requirement', 'Client', 'Interview Status', 'Submission Status', 'Score %', 'Result', 'Tab switches', 'Overridden', 'Link sent', 'Attempt started', 'Completed'],
-      ...data.rows.map((r) => [r.candidate_name, r.candidate_email, r.requirement_title, r.client_name, STATUS[r.view_status]?.label, SUBMISSION_STATUS_OPTIONS.find((o) => o.value === r.submission_stage)?.label || '', r.score_percent, OUTCOME[r.outcome]?.label || '', r.tab_switches, r.overridden ? 'Yes' : '', csvStamp(r.invited_at), csvStamp(r.started_at), csvStamp(r.completed_at)]),
+      ['Candidate', 'Email', 'Requirement', 'Client', 'Sourcer', 'Interview Status', 'Submission Status', 'Score %', 'Result', 'Tab switches', 'Overridden', 'Link sent', 'Attempt started', 'Completed'],
+      ...data.rows.map((r) => [r.candidate_name, r.candidate_email, r.requirement_title, r.client_name, r.sourcer_name || '', STATUS[r.view_status]?.label, SUBMISSION_STATUS_OPTIONS.find((o) => o.value === r.submission_stage)?.label || '', r.score_percent, OUTCOME[r.outcome]?.label || '', r.tab_switches, r.overridden ? 'Yes' : '', csvStamp(r.invited_at), csvStamp(r.started_at), csvStamp(r.completed_at)]),
     ]);
   }
 
@@ -174,6 +176,7 @@ export default function AiInterviewReport() {
         <label className="text-xs font-medium text-tertiary-600">Sent from<input type="date" className={`${field} mt-1 block`} value={from} max={to || undefined} onChange={(e) => setFrom(e.target.value)} /></label>
         <label className="text-xs font-medium text-tertiary-600">Sent to<input type="date" className={`${field} mt-1 block`} value={to} min={from || undefined} onChange={(e) => setTo(e.target.value)} /></label>
         <label className="text-xs font-medium text-tertiary-600">Requirement<select className={`${field} mt-1 block w-64`} value={requirementId} onChange={(e) => setRequirementId(e.target.value)}><option value="">All requirements</option>{requirements.map((r) => <option key={r.id} value={r.id}>{r.title}{r.client_name ? ` · ${r.client_name}` : ''}</option>)}{data && requirementId && !requirements.some((r) => r.id === requirementId) && <option value={requirementId}>Saved requirement (nothing in this period)</option>}</select></label>
+        <label className="text-xs font-medium text-tertiary-600">Sourcer<select className={`${field} mt-1 block`} aria-label="Sourcer" value={sourcerId} onChange={(e) => setSourcerId(e.target.value)}><option value="">All sourcers</option>{(data?.sourcer_options || []).map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}<option value="none">No sourcer named</option></select></label>
         <label className="text-xs font-medium text-tertiary-600">Interview status<select className={`${field} mt-1 block`} value={status} onChange={(e) => setStatus(e.target.value)}><option value="">All</option>{Object.entries(STATUS).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}</select></label>
         <label className="text-xs font-medium text-tertiary-600">Submission status<select className={`${field} mt-1 block`} aria-label="Submission status" value={submissionStage} onChange={(e) => setSubmissionStage(e.target.value)}><option value="">All</option>{SUBMISSION_STATUS_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}</select></label>
         <label className="text-xs font-medium text-tertiary-600">Result<select className={`${field} mt-1 block`} value={outcome} onChange={(e) => setOutcome(e.target.value)}><option value="">All</option>{Object.entries(OUTCOME).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}<option value="none">No result yet</option></select></label>
@@ -220,12 +223,13 @@ export default function AiInterviewReport() {
       <div className="overflow-auto rounded-2xl border border-tertiary-100 bg-white shadow-card" style={{ maxHeight: '60vh' }}>
         <div className="sticky left-0 border-b px-3 py-2 text-sm font-semibold text-tertiary-800">Candidates{data ? ` (${data.rows.length})` : ''}</div>
         <table className="min-w-full text-sm">
-          <thead className="sticky top-0 bg-tertiary-50"><tr><th className={th}>Candidate</th><th className={th}>Requirement</th><th className={th}>Interview Status</th><th className={th}>Submission Status</th><th className={`${th} text-right`}>Score</th><th className={th}>Result</th><th className={th}>Notes</th><th className={th}>Link sent</th><th className={th}>Attempt started</th><th className={th}>Completed</th><th className={th} /></tr></thead>
+          <thead className="sticky top-0 bg-tertiary-50"><tr><th className={th}>Candidate</th><th className={th}>Requirement</th><th className={th}>Sourcer</th><th className={th}>Interview Status</th><th className={th}>Submission Status</th><th className={`${th} text-right`}>Score</th><th className={th}>Result</th><th className={th}>Notes</th><th className={th}>Link sent</th><th className={th}>Attempt started</th><th className={th}>Completed</th><th className={th} /></tr></thead>
           <tbody>
             {(data?.rows || []).map((r) => (
               <tr key={r.id} className="border-t hover:bg-primary-50/40">
                 <td className="px-3 py-2"><span className="font-medium text-tertiary-900">{r.candidate_name}</span>{r.candidate_email && <span className="block text-xs text-tertiary-500"><EmailLink email={r.candidate_email} /></span>}</td>
                 <td className="px-3 py-2"><span className="text-tertiary-800">{r.requirement_title || '—'}</span>{r.client_name && <span className="block text-xs text-tertiary-500">{r.client_name}</span>}</td>
+                <td className="px-3 py-2 text-tertiary-700" data-testid="ai-sourcer">{r.sourcer_name || '—'}</td>
                 <td className="px-3 py-2"><Pill tone={STATUS[r.view_status]?.tone}>{STATUS[r.view_status]?.label}</Pill></td>
                 <td className="px-3 py-2" data-testid="submission-status">{r.submission_stage ? <Badge value={r.submission_stage} /> : '—'}</td>
                 <td className="px-3 py-2 text-right tabular-nums">{r.score_percent != null ? `${r.score_percent}%` : '—'}</td>

@@ -208,3 +208,13 @@ Face watching (client/src/lib/aiProctor.js) was too forgiving: candidates could 
 
 The reminder is not counted: it shows at once so the candidate can correct it, and goes away by itself after 8 s. A blink or one missed frame (under 0.7 s) does not restart the clock.
 The warning is always shown, even when the server could not be reached to count it. A warning is one per episode, then at least 10 s before the next.
+
+## Sourcer (2026-12-28)
+
+Each AI interview records the **sourcer**: the recruiter who sourced the candidate.
+
+- When the link is sent (Submission > AI interview), the **Sourcer** box lists the team. Left as "Who added the profile" it takes the person who added the candidate's profile. A new link for the same candidate (re-take, restart) keeps the sourcer already on record unless another one is chosen.
+- For an interview already sent, change it from the **Sourcer** box on that interview's row (`PATCH /ai-interviews/:id/sourcer`; audit action `ai_interview_sourcer`). "Not named" clears it.
+- It is stored as `ai_interviews.sourcer_id` and `sourcer_name` (the name as it was on the day), shown in the interview list, the PDF report ("Sourcer") and Reports > AI interview (column, a Sourcer filter, search, Excel/CSV column).
+- A person outside the company cannot be named (422).
+- Interviews sent before this change show "Not named" until someone sets it.

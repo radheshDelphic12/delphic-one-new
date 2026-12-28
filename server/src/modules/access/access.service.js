@@ -1,8 +1,19 @@
 const prisma = require('../../config/db');
-const { CATEGORIES, CATALOG, BASIC_ITEMS, BASIC_SET, ACTIONS, SCOPES } = require('../../lib/permissions');
+const { CATEGORIES, CATALOG, BASIC_ITEMS, BASIC_SET, ACTIONS, SCOPES, rank } = require('../../lib/permissions');
 const { levelOf, effectivePermissions, deriveLegacyRole } = require('../../lib/access/effective');
 
 const WORKING = ['active', 'on_leave', 'notice_period'];
+const GRANT_KEY = 'permissions.grant';
+
+/** An employee the Admin gave the right to give permissions (a company on permissions only). */
+const canDelegate = (user) => Boolean(user?.access?.mode === 'permissions' && user.access.level === 'employee' && user.access.permissions?.[GRANT_KEY]);
+
+/** Does the person hold this permission at least at this scope ('true' means a plain yes/no permission)? */
+function holds(held, key, scope) {
+  const have = held?.[key];
+  if (!have) return false;
+  return rank(have) >= rank(scope === 'true' ? true : scope);
+}
 
 /** The catalogue as the permission editor shows it: categories > modules > actions, plus the default basic access. */
 function catalog() {
@@ -98,7 +109,8 @@ const labelFor = (key) => {
  */
 async function savePerson(orgId, actor, membershipId, body, { dryRun = false } = {}) {
   const level = await actorLevel(actor.id, actor.role);
-  if (level === 'employee') return { error: 'forbidden' };
+  const delegate = level === 'employee';
+  if (delegate && !canDelegate(actor)) return { error: 'forbidden' };
   const org = await prisma.org.findUnique({ where: { id: orgId }, select: { access_mode: true } });
   if (org?.access_mode !== 'permissions') return { error: 'not_migrated' };
   const target = await loadTarget(orgId, membershipId);
@@ -106,6 +118,7 @@ async function savePerson(orgId, actor, membershipId, body, { dryRun = false } =
   if (target.worker_type === 'contractor') return { error: 'contractor' };
   const targetLevel = levelOf(target.person, target.role);
   if (targetLevel !== 'employee') return { error: 'target_is_admin' };
+  if (delegate && target.person.id === actor.id) return { error: 'own_access' };
 
   let setRow = target.custom_role;
   if (body.set_id !== undefined) {
@@ -126,6 +139,24 @@ async function savePerson(orgId, actor, membershipId, body, { dryRun = false } =
   for (const key of currentGrant.keys()) if (!wanted.has(key)) diff.revoked.push({ key });
   for (const key of gone) if (!currentGone.has(key)) diff.removed.push({ key });
   for (const key of currentGone) if (!gone.has(key)) diff.restored.push({ key });
+
+  if (delegate) {
+    // A person with the right to give permissions can only hand out (or take back) what they hold themselves, at the same scope or
+    // narrower. The right itself, anything above their own level and anything about an Admin stay with the Admin.
+    const held = actor.access.permissions;
+    const basicHeld = new Set(actor.access.basic || []);
+    const touchable = (key, scope) => (BASIC_SET.has(key) ? basicHeld.has(key) : holds(held, key, scope));
+    const asked = [...diff.granted, ...diff.changed.map((c) => ({ key: c.key, scope: c.to }))];
+    if (asked.some((g) => g.key === GRANT_KEY) || diff.revoked.some((g) => g.key === GRANT_KEY)) return { error: 'admin_only_key' };
+    if (asked.some((g) => !touchable(g.key, g.scope))) return { error: 'beyond_own' };
+    if (diff.changed.some((c) => !touchable(c.key, c.from))) return { error: 'beyond_own' };
+    const levelOfKey = (k) => (currentGrant.has(k.key) ? currentGrant.get(k.key) : (() => { const v = target.custom_role?.permissions?.[k.key]; return v === true ? 'true' : v || 'own'; })());
+    if ([...diff.revoked, ...diff.removed, ...diff.restored].some((k) => !touchable(k.key, levelOfKey(k)))) return { error: 'beyond_own' };
+    if (diff.set.from !== diff.set.to) {
+      const within = (perms) => Object.entries(perms || {}).every(([key, value]) => !value || (key !== GRANT_KEY && holds(held, key, value === true ? 'true' : value)));
+      if (!within(setRow?.permissions) || !within(target.custom_role?.permissions)) return { error: 'beyond_own' };
+    }
+  }
 
   const grantsAfter = [...wanted].map(([key, scope]) => ({ key, scope, effect: 'grant' })).concat([...gone].map((key) => ({ key, scope: 'true', effect: 'deny' })));
   const after = effectivePermissions({ level: 'employee', setPermissions: setRow?.permissions, grants: grantsAfter, isLeaveManager: target.is_leave_manager });
@@ -153,4 +184,4 @@ async function savePerson(orgId, actor, membershipId, body, { dryRun = false } =
   return { ...result, saved: true };
 }
 
-module.exports = { WORKING, catalog, me, actorLevel, people, person, savePerson };
+module.exports = { WORKING, GRANT_KEY, canDelegate, catalog, me, actorLevel, people, person, savePerson };

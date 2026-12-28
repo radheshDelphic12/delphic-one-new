@@ -65,7 +65,7 @@ What is done: roles/flags are read-only in a company on permissions from the mom
 | Admin grants only inside their own company? | Yes. No cross-company reporting-line grants. |
 | Field-level control? | No per-field editor. Module + action + scope, plus a fixed rule: without `people.view` only directory fields are returned. |
 | Default basic access same in all companies? | Yes, one global list (`BASIC_ITEMS`); per-person removal exists, a per-company default is not built. |
-| Employees granting? | Never. |
+| Employees granting? | Only if the Admin gives that person **Administration > Giving permissions to other staff** (2026-12-28, see below). Otherwise never, even holding every other permission. |
 | Is the default list right? | We added **own expense claims** (employees file claims today; without it they would lose the screen). Remove it from `BASIC_ITEMS` if Paras disagrees. |
 | Diksha and Biswajit? | Their current working access as the HR Lead / Sales Team sets, shown in the preview with every lost permission listed (Finance, Payroll, Live Analytics, Financials go). |
 | Modules only the Super Admin sees? | The Administration category (settings, deleted records, logs) is admin-default; Group Dashboard / company switcher / Offices overview are Super Admin only. Financials, Projections and Valuation are ordinary grantable permissions (`financials.*`). |
@@ -82,3 +82,18 @@ What is done: roles/flags are read-only in a company on permissions from the mom
 ## Tests
 
 `cd server && npx jest --runInBand tests/access-model.test.js` (24 tests: levels, effective permissions, derived role, route coverage, enforcement for basic / set / grant / removal / legacy company, field stripping, Super Admin protection, grant authority, change log, migration preview/apply/restore/clean-up). Use a private DB (`TEST_DATABASE_URL`): `cleanDatabase` truncates.
+
+## Delegated granting: "Giving permissions to other staff" (2026-12-28)
+
+The Admin (or Super Admin) can let a person, an HR lead say, give permissions to other staff. It is one new permission, `permissions.grant` (Settings > Permissions > a person > Administration > Giving permissions to other staff).
+
+A person who holds it sees Settings > Permissions with the **People** tab only (no Permission sets tab, no Migration). `GET /access/sets` lists the sets they may assign; creating or editing a set (`/roles`) stays with the Admin. What they can do is limited on the server (`access.service.js` `savePerson`), not only in the screen:
+
+- They can give or take back only a permission they **hold themselves**, at the **same scope or narrower** (they hold People "team", they cannot give People "all").
+- They can assign a permission set only when every permission in it (and in the set it replaces) is within what they hold.
+- They can never give the right itself (`permissions.grant`), never touch an Admin or the Super Admin, never change their own access, and never take back something the Admin gave beyond their own reach.
+- Default basic access items can be taken or given back only if they still have that item.
+- Every change is in the change log with the delegate as the actor (`granted_by`), exactly like an Admin's change.
+- The right does not make the person an admin for the older role checks (`deriveLegacyRole` ignores this module).
+
+Tests: `server/tests/access-model.test.js` ("an employee the Admin allows to give permissions ...").

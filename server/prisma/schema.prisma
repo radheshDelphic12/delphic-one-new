@@ -9166,6 +9166,9 @@ model AiInterview {
   auto_reject_note     String?
   // Tab switches, copy / paste attempts and similar, logged by the candidate page: [{ type, at, seconds_away? }].
   integrity_events     Json      @default("[]")
+  // The recruiter who sourced the candidate (a user of the company; the name is kept as it was on the day). Defaults to whoever added the profile.
+  sourcer_id           String?   @db.Uuid
+  sourcer_name         String?
 
   @@index([submission_id])
   @@index([org_id, status])

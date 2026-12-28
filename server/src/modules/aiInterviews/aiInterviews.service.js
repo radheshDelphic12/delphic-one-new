@@ -129,6 +129,8 @@ function toTeamView(a, names = new Map(), user = null, seesAll = false) {
     pass_percentage: a.pass_percentage,
     invited_at: a.invited_at,
     created_by_name: names.get(a.invited_by) || null,
+    sourcer_id: a.sourcer_id || null,
+    sourcer_name: a.sourcer_name || null,
     expires_at: a.expires_at,
     completed_at: a.completed_at,
     recording_on: a.recording_on,
@@ -157,7 +159,7 @@ async function contextFor(submissionId) {
     where: { id: submissionId },
     select: {
       profile_id: true,
-      profile: { select: { name: true, email: true, current_designation: true, current_company: true, total_experience_years: true, primary_skills: true, secondary_skills: true, education: true } },
+      profile: { select: { added_by: true, name: true, email: true, current_designation: true, current_company: true, total_experience_years: true, primary_skills: true, secondary_skills: true, education: true } },
       seat: { select: { requirement: { select: { id: true, ai_interview_enabled: true, title: true, description: true, job_description: true, primary_tech_stack: true, secondary_tech_stack: true, experience_min: true, experience_max: true } } } },
     },
   });
@@ -168,6 +170,7 @@ async function contextFor(submissionId) {
   const max = r?.experience_max != null ? Number(r.experience_max) : null;
   return {
     profile_id: sub.profile_id,
+    profile_added_by: p?.added_by || null,
     requirement_id: r?.id || null,
     requirement_switch: r?.ai_interview_enabled ?? null,
     candidate_name: p?.name || 'Candidate',
@@ -207,7 +210,17 @@ async function loadResume(profileId) {
 }
 
 // ---- team side ----
-async function invite({ submissionId, restart = false, retake = false }, user) {
+/** The sourcer of an interview: the person chosen, else the one who added the profile. Returns { id, name } or { error }. */
+async function resolveSourcer(orgId, chosenId, fallbackId) {
+  const id = chosenId || fallbackId;
+  if (!id) return { id: null, name: null };
+  const person = await prisma.user.findUnique({ where: { id }, select: { id: true, name: true, ...(orgId ? { org_memberships: { where: { org_id: orgId }, select: { id: true }, take: 1 } } : {}) } });
+  const inCompany = person && (!orgId || (person.org_memberships || []).length > 0);
+  if (!inCompany) return chosenId ? { error: 'sourcer_not_found' } : { id: null, name: null };
+  return { id: person.id, name: person.name };
+}
+
+async function invite({ submissionId, restart = false, retake = false, sourcerId = null }, user) {
   const settings = await getSettings(user.org_id);
   if (!settings.is_enabled) return { error: 'disabled' };
   const ctx = await contextFor(submissionId);
@@ -224,6 +237,11 @@ async function invite({ submissionId, restart = false, retake = false }, user) {
   // a candidate in the middle of the interview keeps it, unless the sender chooses to restart it with a new link
   if (live.some((a) => a.status === 'started') && !restart) return { error: 'in_progress' };
 
+  // a new link for the same candidate keeps the sourcer already on record unless another one is chosen
+  const earlier = existing.slice().sort((a, b) => b.invited_at - a.invited_at).find((a) => a.sourcer_id)?.sourcer_id || null;
+  const sourcer = await resolveSourcer(user.org_id, sourcerId, earlier || ctx.profile_added_by);
+  if (sourcer.error) return { error: sourcer.error };
+
   const token = crypto.randomBytes(24).toString('hex');
   const row = await prisma.$transaction(async (tx) => {
     if (live.length) await tx.aiInterview.updateMany({ where: { id: { in: live.map((a) => a.id) } }, data: { superseded_at: new Date() } });
@@ -233,7 +251,7 @@ async function invite({ submissionId, restart = false, retake = false }, user) {
       data: {
         token, submission_id: submissionId, org_id: user.org_id || null, template_round_id: roundId,
         candidate_name: ctx.candidate_name, candidate_email: ctx.candidate_email, role_title: ctx.role_title,
-        pass_percentage: settings.pass_percentage, invited_by: user.id,
+        pass_percentage: settings.pass_percentage, invited_by: user.id, sourcer_id: sourcer.id, sourcer_name: sourcer.name,
         expires_at: new Date(Date.now() + settings.link_valid_days * 86400000),
       },
     });
@@ -728,6 +746,8 @@ async function report(q, user) {
       tab_switches: tabSwitchesOf(a),
       recording: Boolean(a.recording_on && a.recording_path && !a.recording_deleted_at),
       invited_by_name: names.get(a.invited_by) || null,
+      sourcer_id: a.sourcer_id || null,
+      sourcer_name: a.sourcer_name || null,
       invited_at: a.invited_at,
       started_at: a.started_at,
       completed_at: a.completed_at,
@@ -736,15 +756,17 @@ async function report(q, user) {
   // The requirement picker: every requirement in the period, whatever else is filtered, so a chosen one can always be changed back.
   const requirementOptions = [...new Map(rows.filter((r) => r.requirement_id).map((r) => [r.requirement_id, { id: r.requirement_id, title: r.requirement_title, client_name: r.client_name }])).values()]
     .sort((a, b) => String(a.title).localeCompare(String(b.title)));
+  const allRows = rows; // the sourcer picker lists everyone in the period, whatever else is filtered
   if (q.requirement_id) rows = rows.filter((r) => r.requirement_id === q.requirement_id);
   if (q.client_id) rows = rows.filter((r) => r.client_id === q.client_id);
+  if (q.sourcer_id) rows = rows.filter((r) => (q.sourcer_id === 'none' ? !r.sourcer_id : r.sourcer_id === q.sourcer_id));
   if (q.status) rows = rows.filter((r) => r.view_status === q.status);
   if (q.outcome) rows = rows.filter((r) => (q.outcome === 'none' ? !r.outcome : r.outcome === q.outcome));
   if (q.attempted === 'yes') rows = rows.filter((r) => r.attempted);
   if (q.submission_stage) rows = rows.filter((r) => (q.submission_stage === 'not_submitted' ? NOT_SUBMITTED.includes(r.submission_stage) : r.submission_stage === q.submission_stage));
   if (q.q) {
     const needle = q.q.toLowerCase();
-    rows = rows.filter((r) => [r.candidate_name, r.candidate_email, r.requirement_title, r.client_name].some((v) => v && v.toLowerCase().includes(needle)));
+    rows = rows.filter((r) => [r.candidate_name, r.candidate_email, r.requirement_title, r.client_name, r.sourcer_name].some((v) => v && v.toLowerCase().includes(needle)));
   }
   const count = (fn) => rows.filter(fn).length;
   const scores = rows.map((r) => r.score_percent).filter((n) => n != null);
@@ -783,6 +805,7 @@ async function report(q, user) {
       .map(({ scoreSum, scoreN, ...g }) => ({ ...g, average_score: scoreN ? Math.round((scoreSum / scoreN) * 10) / 10 : null }))
       .sort((a, b) => b.sent - a.sent),
     requirement_options: requirementOptions,
+    sourcer_options: [...new Map(allRows.filter((r) => r.sourcer_id).map((r) => [r.sourcer_id, { id: r.sourcer_id, name: r.sourcer_name }])).values()].sort((a, b) => String(a.name).localeCompare(String(b.name))),
     rows,
   };
 }
@@ -1044,6 +1067,20 @@ async function diskStatus() {
 }
 
 
+/** Names (or changes) the sourcer of an interview already sent. null clears it. */
+async function setSourcer(id, sourcerId, user) {
+  const a = await prisma.aiInterview.findFirst({ where: { id, deleted_at: null, org_id: user.org_id || null } });
+  if (!a) return { error: 'not_found' };
+  const sourcer = sourcerId ? await resolveSourcer(user.org_id, sourcerId, null) : { id: null, name: null };
+  if (sourcer.error) return { error: sourcer.error };
+  if ((a.sourcer_id || null) === sourcer.id) return { interview: toTeamView(a, await userNames([a.invited_by]), user, await seesAllRecordings(user)) };
+  const row = await prisma.$transaction(async (tx) => {
+    await audit(tx, user, 'ai_interview_sourcer', a, `Sourcer changed: ${a.sourcer_name || 'none'} -> ${sourcer.name || 'none'}`);
+    return tx.aiInterview.update({ where: { id }, data: { sourcer_id: sourcer.id, sourcer_name: sourcer.name } });
+  });
+  return { interview: toTeamView(row, await userNames([row.invited_by]), user, await seesAllRecordings(user)) };
+}
+
 // Re-sends the SAME link (the candidate carries on where they stopped) by email, and gives the link back to copy. A link that has
 // expired or is about to is given a fresh validity period.
 async function resend(id, user) {
@@ -1125,7 +1162,7 @@ async function recordEvent(token, { type, seconds_away: secondsAway }) {
 
 module.exports = {
   OUTCOMES, DEFAULTS, getSettings, updateSettings,
-  invite, resend, recordEvent, list, review, reportPdf, override, remove, setRequirementSwitch, analytics, report, REPORT_STATUSES, REPORT_OUTCOMES, REPORT_SUBMISSION_STAGES,
+  invite, resend, setSourcer, recordEvent, list, review, reportPdf, override, remove, setRequirementSwitch, analytics, report, REPORT_STATUSES, REPORT_OUTCOMES, REPORT_SUBMISSION_STAGES,
   openForCandidate, startForCandidate, answerForCandidate,
   saveRecordingChunk, shareRecording, unshareRecording, sharedRecording, sharedRecordingFile, recordingFor, recordingLink, recordingForStream, purgeExpiredRecordings, moveRecordingsToSharePoint, sweepSharePointRecordings, diskStatus, MAX_RECORDING_DAYS,
 };

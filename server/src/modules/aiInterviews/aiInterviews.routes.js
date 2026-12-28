@@ -38,6 +38,7 @@ const ERRORS = {
   recording_expired: [410, 'The recording was deleted after its retention period'],
   no_recording: [404, 'There is no recording for this interview'],
   share_gone: [410, 'This recording link is no longer available. Ask the person who sent it for a new one'],
+  sourcer_not_found: [422, 'Choose a sourcer from the company\'s team'],
   recording_unavailable: [502, 'The recording is stored on SharePoint and could not be reached right now. Try again in a minute'],
   ai_unavailable: [503, 'The interviewer is not available right now. Please try again in a few minutes'],
 };
@@ -81,9 +82,16 @@ router.use(authenticate, requireMasterWorkspace);
 
 router.get('/', asyncHandler(async (req, res) => ok(res, await service.list({ submissionId: z.string().uuid().parse(req.query.submission_id) }, req.user))));
 router.post('/', authorize('admin', 'recruiter', 'sales'), asyncHandler(async (req, res) => {
-  const body = z.object({ submission_id: z.string().uuid(), restart: z.boolean().optional(), retake: z.boolean().optional() }).parse(req.body);
-  const r = await service.invite({ submissionId: body.submission_id, restart: body.restart, retake: body.retake }, req.user);
+  const body = z.object({ submission_id: z.string().uuid(), restart: z.boolean().optional(), retake: z.boolean().optional(), sourcer_id: z.string().uuid().nullable().optional() }).parse(req.body);
+  const r = await service.invite({ submissionId: body.submission_id, restart: body.restart, retake: body.retake, sourcerId: body.sourcer_id || null }, req.user);
   return r.error ? mapError(res, r.error) : created(res, { ...r.interview, link: r.link, superseded: r.superseded });
+}));
+
+// Name (or change) the sourcer of an interview that was already sent.
+router.patch('/:id/sourcer', authorize('admin', 'recruiter', 'sales'), asyncHandler(async (req, res) => {
+  const body = z.object({ sourcer_id: z.string().uuid().nullable() }).parse(req.body);
+  const r = await service.setSourcer(z.string().uuid().parse(req.params.id), body.sourcer_id, req.user);
+  return r.error ? mapError(res, r.error) : ok(res, r.interview);
 }));
 
 // Send the same link again (email + link to copy); an expired link gets a new validity period.
@@ -109,7 +117,7 @@ router.get('/report', asyncHandler(async (req, res) => {
   const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
   const empty = (s) => z.preprocess((v) => (v === '' ? undefined : v), s.optional());
   const q = z.object({
-    from: empty(day), to: empty(day), requirement_id: empty(z.string().uuid()), client_id: empty(z.string().uuid()),
+    from: empty(day), to: empty(day), requirement_id: empty(z.string().uuid()), client_id: empty(z.string().uuid()), sourcer_id: empty(z.union([z.string().uuid(), z.literal('none')])),
     status: empty(z.enum(service.REPORT_STATUSES)), outcome: empty(z.enum(service.REPORT_OUTCOMES)), submission_stage: empty(z.enum(service.REPORT_SUBMISSION_STAGES)), attempted: empty(z.enum(['yes'])), include_replaced: empty(z.enum(['yes', 'no'])), q: empty(z.string().trim().max(100)),
   }).parse(req.query);
   return ok(res, await service.report(q, req.user));
