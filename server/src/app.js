@@ -40,6 +40,7 @@ const employeeEmailRoutes = require('./modules/employeeEmails/employeeEmails.rou
 const locationCheckinRoutes = require('./modules/locationCheckin/locationCheckin.routes');
 const contractorCheckinRoutes = require('./modules/contractorCheckin/contractorCheckin.routes');
 const employeeFeedbackRoutes = require('./modules/employeeFeedback/employeeFeedback.routes');
+const teamFeedbackRoutes = require('./modules/teamFeedback/teamFeedback.routes');
 const aiClientSuggestionsRoutes = require('./modules/aiClientSuggestions/aiClientSuggestions.routes');
 const { router: whistleblowerRoutes, publicRouter: publicWhistleblowerRoutes } = require('./modules/whistleblower/whistleblower.routes');
 const leaveRoutes = require('./modules/leave/leave.routes');
@@ -181,6 +182,7 @@ app.use('/api/v1/location-checkin', locationCheckinRoutes);
 app.use('/api/v1/contractor-checkin', contractorCheckinRoutes);
 app.use('/api/v1/whistleblower', whistleblowerRoutes);
 app.use('/api/v1/employee-feedback', employeeFeedbackRoutes);
+app.use('/api/v1/team-feedback', teamFeedbackRoutes);
 app.use('/api/v1/lead-suggestions', aiClientSuggestionsRoutes);
 app.use('/api/v1/leave', leaveRoutes);
 app.use('/api/v1/designations', designationsRoutes);

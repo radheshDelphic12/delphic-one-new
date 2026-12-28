@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { AlarmClockPlus, CalendarCheck, CalendarClock, CalendarDays, ClipboardCheck, ClipboardList, CalendarRange, ListChecks, LogIn, MapPin, UserCheck, Lock, Users, FileClock } from 'lucide-react';
+import { AlarmClockPlus, CalendarCheck, CalendarClock, CalendarDays, ClipboardCheck, ClipboardList, CalendarRange, ListChecks, LogIn, MapPin, UserCheck, Lock, Users, FileClock, MessagesSquare } from 'lucide-react';
 import apiClient from '../../lib/apiClient.js';
 import { useAuth } from '../../lib/authContext.jsx';
 import { allowed, isAdminUser } from '../../lib/access.js';
@@ -9,6 +9,7 @@ import LeavePage from '../leave/LeavePage.jsx';
 import ApprovalsTab from './ApprovalsTab.jsx';
 import AttendanceDashboard from './AttendanceDashboard.jsx';
 import TeamAvailability from './TeamAvailability.jsx';
+import TeamFeedbackPage from '../teamFeedback/TeamFeedbackPage.jsx';
 import LocationCheckinTab from './LocationCheckinTab.jsx';
 import ContractorCheckinTab from './ContractorCheckinTab.jsx';
 import ItTimesheetAdminView from './ItTimesheetAdminView.jsx';
@@ -47,8 +48,11 @@ const BASE_TABS = [
 // Where people check in from (office, home, away) and who is late: a separate record, never feeds attendance or pay. Delphic Global only.
 // One line under the tab bar for tabs whose page draws no heading of its own.
 const TAB_HELP = {
+  'team-feedback': 'Give feedback about a colleague. Only the people the admin has chosen can read it, and the person it is about never sees it.',
   'contractor-checkin': 'In and out times of contractors. Separate from attendance and pay.',
 };
+// Feedback about a colleague, next to Team availability. Delphic Global only.
+const TEAM_FEEDBACK_TAB = { key: 'team-feedback', label: 'Team feedback', icon: MessagesSquare, need: 'basic.team_feedback' };
 const LOCATION_CHECKIN_TAB = { key: 'location-checkin', label: 'Workplace Check-in', icon: MapPin, need: 'basic.attendance' };
 // Contractors' plain check-in / check-out (no location): report for HR / admin. Delphic Global only.
 const CONTRACTOR_CHECKIN_TAB = { key: 'contractor-checkin', label: 'Contractor Check-in', icon: LogIn, need: 'basic.attendance' };
@@ -83,7 +87,9 @@ export default function TimeAttendanceHubPage() {
   const TABS = [
     ...BASE_TABS.slice(0, 2),
     ...(isIt ? [LOG_TAB] : []),
-    ...BASE_TABS.slice(2),
+    ...BASE_TABS.slice(2, 4),
+    ...(user?.active_org?.is_master_workspace ? [TEAM_FEEDBACK_TAB] : []),
+    ...BASE_TABS.slice(4),
     // Employees check in from the dashboard; this tab is only the report / settings for those who manage it.
     ...(user?.active_org?.is_master_workspace && (allowed(user, 'location_checkin.view', isAdmin) || allowed(user, 'hr_settings.update', isAdmin)) ? [LOCATION_CHECKIN_TAB, CONTRACTOR_CHECKIN_TAB] : []),
     ...(isApprover && !isAdmin ? [APPROVALS_TAB] : []),
@@ -114,6 +120,7 @@ export default function TimeAttendanceHubPage() {
       {/* {section === 'dashboard' && <TimesheetDashboard />} */}
       {section === 'attendance-dashboard' && <AttendanceDashboard />}
       {section === 'team-availability' && <TeamAvailability />}
+      {section === 'team-feedback' && has('team-feedback') && <TeamFeedbackPage />}
       {section === 'location-checkin' && has('location-checkin') && <LocationCheckinTab />}
       {section === 'contractor-checkin' && has('contractor-checkin') && <ContractorCheckinTab canEdit={allowed(user, 'hr_settings.update', isAdmin)} />}
       {section === 'project-calendar' && <ProjectCalendarDashboard />}

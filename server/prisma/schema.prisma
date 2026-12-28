@@ -10261,6 +10261,36 @@ model EmployeeFeedbackBoardMember {
   @@map("employee_feedback_board")
 }
 
+// Team Feedback (Delphic Global): any colleague (team member, HR, the founders) gives feedback ABOUT another colleague; only the people an admin names
+// (team_feedback_viewer) and the admins who manage it read it. The person it is about never sees it.
+model TeamFeedback {
+  id                  String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  org_id              String   @db.Uuid
+  about_membership_id String   @db.Uuid
+  from_membership_id  String   @db.Uuid
+  kind                String   @default("appreciation") // appreciation | improvement | concern | other
+  kind_other          String? // the giver's own label when kind = other
+  rating              Int? // 1 to 5, optional
+  message             String
+  created_at          DateTime @default(now())
+
+  @@index([org_id, created_at])
+  @@index([about_membership_id])
+  @@index([from_membership_id])
+  @@map("team_feedback")
+}
+
+model TeamFeedbackViewer {
+  id                String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  org_id            String   @db.Uuid
+  org_membership_id String   @db.Uuid
+  added_by          String?  @db.Uuid
+  created_at        DateTime @default(now())
+
+  @@unique([org_id, org_membership_id])
+  @@map("team_feedback_viewer")
+}
+
 // Group Dashboard > Book Keeping > Receivables: a per-group switch (off by default) for the "money to collect" view of every client invoice from
 // `since_month` on, picked by the invoice's BILLING month. Switched on only for the group that wants it (e.g. Gulati Industries Group).
 model GroupReceivableSetting {

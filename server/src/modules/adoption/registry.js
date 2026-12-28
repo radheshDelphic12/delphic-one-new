@@ -87,6 +87,7 @@ F('wb.sign-documents', 'Sign documents', WB, 'all', 'E', 'M', { w: 'Sign documen
 F('wb.offices', 'Offices', WB, 'group', 'G', 'O', { w: 'Offices', s: ['/offices'] });
 F('wb.speak-up', 'Speak Up (confidential reporting)', WB, 'master', 'E', 'O', { w: 'Speak Up', r: rec('WhistleCase', 'm:reporter_membership_id', 'created_at'), s: ['/speak-up'] });
 F('wb.employee-feedback', 'Employee Feedback', WB, 'master', 'E', 'M', { w: 'Employee Feedback', r: rec('EmployeeFeedback', 'm:submitter_membership_id', 'created_at'), s: ['/employee-feedback'] });
+F('wb.team-feedback', 'Team Feedback', WB, 'master', 'E', 'M', { w: 'Time & Attendance > Team feedback', r: rec('TeamFeedback', 'm:from_membership_id', 'created_at'), s: ['/attendance?section=team-feedback'] });
 F('wb.settings-account', 'Settings: Account', WB, 'all', 'E', 'O', { w: 'Settings > Account', s: ['/settings', '/settings?tab=account'] });
 F('wb.settings-details', 'Settings: My details', WB, 'all', 'E', 'O', { w: 'Settings > My details', s: ['/settings?tab=details'] });
 F('wb.settings-security', 'Settings: Security', WB, 'all', 'E', 'O', { w: 'Settings > Security', s: ['/settings?tab=security'] });

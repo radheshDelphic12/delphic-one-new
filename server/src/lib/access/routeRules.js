@@ -106,6 +106,10 @@ const RULES = [
   // service. Naming the board needs Employee Feedback > manage.
   [/^\/employee-feedback\/board$/, 'employee_feedback.manage'],
   [/^\/employee-feedback(\/|$)/, 'basic.employee_feedback'],
+  // Team Feedback (Delphic Global): everyone may give feedback about a colleague; only the viewers an admin names (and the admins who manage it) read it,
+  // decided in the service. Naming the viewers needs Team Feedback > manage.
+  [/^\/team-feedback\/viewers$/, 'team_feedback.manage'],
+  [/^\/team-feedback(\/|$)/, 'basic.team_feedback'],
 
   [/^\/leave\/(types|day-status|balances\/me|requests\/me)$/, { GET: 'open', '*': 'leave.update' }],
   // the employee's own leave history and weekend-holiday comp offs

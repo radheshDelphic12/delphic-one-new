@@ -1,9 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { Building2, ChevronLeft, ChevronRight, Clock3, Home, Info, MapPin, Moon, Plane, Search, SunMedium, UserX, Users, X } from 'lucide-react';
 import apiClient from '../../lib/apiClient.js';
 import { useAlerts } from '../../lib/alerts/alertContext.jsx';
 import { apiErrorMessage } from '../../lib/alerts/apiErrorMessage.js';
 import EmptyState from '../../components/ui/EmptyState.jsx';
+import { useAuth } from '../../lib/authContext.jsx';
+import { allowed } from '../../lib/access.js';
 
 // Time & Attendance > Team availability: whether your manager, your reports and your teammates are in, working remotely or on leave, today
 // or any other day, with the week around it. A status only: hours and check-in places are never shown, and the leave type (Sick, Casual ...)
@@ -137,7 +140,7 @@ function Legend() {
   );
 }
 
-function PersonName({ person }) {
+function PersonName({ person, onFeedback }) {
   const subtitle = [person.designation, person.team || person.department].filter(Boolean).join(' - ');
   return (
     <div className="min-w-0">
@@ -148,12 +151,19 @@ function PersonName({ person }) {
         {person.on_notice && <span className="rounded-full bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-700">Serving notice</span>}
       </div>
       {subtitle && <div className="truncate text-xs text-tertiary-500">{subtitle}</div>}
+      {onFeedback && !person.is_me && <button type="button" onClick={() => onFeedback(person)} className="mt-0.5 text-xs font-medium text-primary-700 hover:underline" aria-label={`Give feedback about ${person.name}`}>Give feedback</button>}
     </div>
   );
 }
 
 export default function TeamAvailability() {
   const { pushError } = useAlerts();
+  const { user } = useAuth();
+  const navigate = useNavigate();
+  // Team feedback lives next to this tab (Delphic Global only); the button opens its form with this colleague already picked.
+  const feedbackFor = user?.active_org?.is_master_workspace && allowed(user, 'basic.team_feedback', true)
+    ? (p) => navigate(`/attendance?section=team-feedback&tab=give&about=${p.org_membership_id}`)
+    : null;
   const [date, setDate] = useState(null); // null = today (the server says which day that is)
   const [scope, setScope] = useState('team');
   const [data, setData] = useState(null);
@@ -322,7 +332,7 @@ export default function TeamAvailability() {
                 const day = dayOf(p);
                 return (
                   <li key={p.org_membership_id} className="grid grid-cols-[minmax(0,20rem)_minmax(0,1fr)_auto] items-center gap-4 px-5 py-3 hover:bg-tertiary-50/40" data-testid="team-person">
-                    <div className="flex min-w-0 items-center gap-3"><PersonAvatar name={p.name} statusKey={day.key} /><PersonName person={p} /></div>
+                    <div className="flex min-w-0 items-center gap-3"><PersonAvatar name={p.name} statusKey={day.key} /><PersonName person={p} onFeedback={feedbackFor} /></div>
                     <div><StatusBadge day={day} future={isFuture} /></div>
                     <WeekStrip person={p} selected={selected} todayIso={todayIso} onPick={setDate} />
                   </li>
@@ -336,7 +346,7 @@ export default function TeamAvailability() {
                   <li key={p.org_membership_id} className="space-y-3 px-4 py-4" data-testid="team-person-card">
                     <div className="flex items-start gap-3">
                       <PersonAvatar name={p.name} statusKey={day.key} size="sm" />
-                      <div className="min-w-0 flex-1"><PersonName person={p} /></div>
+                      <div className="min-w-0 flex-1"><PersonName person={p} onFeedback={feedbackFor} /></div>
                       <div className="shrink-0"><StatusBadge day={day} future={isFuture} /></div>
                     </div>
                     <WeekStrip person={p} selected={selected} todayIso={todayIso} onPick={setDate} wide />

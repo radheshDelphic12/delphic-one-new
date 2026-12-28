@@ -620,6 +620,7 @@ export default function App() {
         <Route path="offices" element={<RequireGroupSuperadmin><OfficesPage /></RequireGroupSuperadmin>} />
         <Route path="internal-jobs" element={<RequireMasterWorkspace><RequireAccess need="basic.internal_jobs"><InternalJobsPage /></RequireAccess></RequireMasterWorkspace>} />
         <Route path="speak-up" element={<RequireMasterWorkspace><RequireAccess need="basic.whistleblower"><SpeakUpPage /></RequireAccess></RequireMasterWorkspace>} />
+        <Route path="team-feedback" element={<Navigate to="/attendance?section=team-feedback" replace />} />
         <Route path="employee-feedback" element={<RequireMasterWorkspace><RequireAccess need="basic.employee_feedback"><EmployeeFeedbackPage /></RequireAccess></RequireMasterWorkspace>} />
         <Route path="people/:id" element={<RequireAccess need="basic.people_directory"><EmployeeProfilePage /></RequireAccess>} />
         {/* Merged into the People / Time & Attendance hubs — keep old links working. */}
