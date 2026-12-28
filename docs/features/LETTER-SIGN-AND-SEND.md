@@ -7,7 +7,7 @@ the signed PDF and email it by hand. Now it is one click.
 1. **People > Letters > Sign & send** on an issued letter. The dialog is filled in already:
    - **Signed by**: the signatory named on the letter when they have a saved signature (else the first person with one);
    - **company stamp** beside the signature (ticked when a stamp is uploaded);
-   - **Send to**: the employee's company (login) email, else the email on the letter; **CC**: the sender; subject and message.
+   - **Send to**: the employee's company (login) email, else the email on the letter (a personal address can be typed instead); **CC**: the sender; subject and message.
 2. **If you are not the signatory** ("Send to Paras to sign"): a signature request goes to the signatory (email + Documents > Sign
    documents > "Waiting for your signature", marked "Letter: once you sign, it is emailed to ..."). The letter row shows
    "Waiting for <name>". The signatory presses **Sign & send** (one click, no placing): the letter PDF is made again with their saved
