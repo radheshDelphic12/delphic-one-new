@@ -57,6 +57,9 @@ services:
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       AI_INTERVIEW_MODEL: ${AI_INTERVIEW_MODEL:-}
       ANTHROPIC_WORKSPACE_ID: ${ANTHROPIC_WORKSPACE_ID:-}
+      # Zephyr lead automation (n8n machine API): the key must be 32+ characters, unset keeps the endpoint off (404).
+      ZEPHYR_AUTOMATION_KEY: ${ZEPHYR_AUTOMATION_KEY:-}
+      ZEPHYR_AUTOMATION_ORG_SLUG: ${ZEPHYR_AUTOMATION_ORG_SLUG:-}
       # Email (vendor emails, interview invites, ...). Unset keeps queued mail 'skipped'. See docs/guides/EMAIL-SMTP-PRODUCTION.md.
       NOTIFICATIONS_EMAIL_FROM: ${NOTIFICATIONS_EMAIL_FROM:-}
       NOTIFICATIONS_SMTP_URL: ${NOTIFICATIONS_SMTP_URL:-}
