@@ -143,3 +143,50 @@ test('delete: the raiser while nobody has taken it, an admin at any time; a dele
   expect((await remove(taken, admin.token)).status).toBe(200);
   expect(await service.tick(new Date(Date.now() + 600 * 60000))).toMatchObject({ escalated: 0, overdue: 0, reminded: 0 });
 });
+
+test('an escalation can be linked to several clients, projects, contracts and resources; the list, detail and mail show them and the linked people are mailed', async () => {
+  const client = await prisma.account.create({ data: { type: 'client', name: 'Acme Corp', stage: 'active', owner_id: admin.u.id, org_id: org.id } });
+  const project = await prisma.account.create({ data: { type: 'client', name: 'Acme Portal', project_name: 'Acme Portal', is_project: true, client_account_id: client.id, stage: 'active', owner_id: admin.u.id, org_id: org.id, agreement_start_date: new Date('2026-01-01'), agreement_end_date: new Date('2026-12-31') } });
+  const contract = await prisma.contract.create({ data: { org_id: org.id, kind: 'service', title: 'Support contract', counterparty_name: 'Acme Corp', start_date: new Date('2026-01-01'), created_by: admin.u.id } });
+  await prisma.projectMemberAssignment.create({ data: { org_id: org.id, account_id: project.id, org_membership_id: bob.m.id, created_by: admin.u.id, start_date: new Date('2026-01-01') } });
+
+  const options = (await get('/links', ann.token)).body.data;
+  expect(options.client.map((o) => o.label)).toContain('Acme Corp');
+  expect(options.project.map((o) => o.label)).toContain('Acme Portal');
+  expect(options.contract.map((o) => o.label)).toEqual(expect.arrayContaining(['Support contract - Acme Corp', 'Acme Portal - agreement 2026-01-01 to 2026-12-31']));
+  expect(options.resource.map((o) => o.id)).toContain(boss.m.id);
+
+  const links = [{ kind: 'client', id: client.id }, { kind: 'project', id: project.id }, { kind: 'contract', id: contract.id }, { kind: 'contract', id: project.id }, { kind: 'resource', id: boss.m.id }, { kind: 'resource', id: boss.m.id }];
+  const res = await raise(ann.token, { priority: 'P2', links });
+  expect(res.status).toBe(201);
+
+  const row = (await get('/', ann.token)).body.data.find((r) => r.id === res.body.data.id);
+  const labels = row.links.map((l) => `${l.kind}:${l.label}`);
+  expect(labels).toEqual(expect.arrayContaining(['client:Acme Corp', 'project:Acme Portal', 'contract:Support contract - Acme Corp', 'contract:Acme Portal - agreement 2026-01-01 to 2026-12-31']));
+  expect(labels.filter((l) => l.startsWith('resource:'))).toHaveLength(1);
+  expect(row.links).toHaveLength(5); // the same resource twice counts once
+  expect((await get(`/${res.body.data.id}`, ann.token)).body.data.links).toHaveLength(5);
+
+  // the mail names everything it is about; the project's allocated person and the linked resource are on it
+  const mail = (await mails()).pop();
+  expect(mail.body_text).toContain('About: Client: Acme Corp; Project: Acme Portal;');
+  expect(mail.body_text).toContain('Resource:');
+  expect(mail.to_email).toContain(bob.u.email);
+  expect(mail.to_email).toContain(boss.u.email);
+
+  // something that is not in the lists is refused, and nothing is saved
+  const before = await prisma.escalation.count();
+  expect((await raise(ann.token, { links: [{ kind: 'project', id: contract.id }] })).status).toBe(422);
+  expect((await raise(ann.token, { links: [{ kind: 'resource', id: '00000000-0000-4000-8000-000000000000' }] })).status).toBe(422);
+  expect(await prisma.escalation.count()).toBe(before);
+});
+
+test('the old single project / client link still works and is counted as a link', async () => {
+  const client = await prisma.account.create({ data: { type: 'client', name: 'Beta Ltd', stage: 'active', owner_id: admin.u.id, org_id: org.id } });
+  const res = await raise(ann.token, { link_type: 'client', link_id: client.id });
+  expect(res.status).toBe(201);
+  const row = (await get('/', ann.token)).body.data[0];
+  expect(row).toMatchObject({ link_type: 'client', link_label: 'Beta Ltd' });
+  expect(row.links).toEqual([expect.objectContaining({ kind: 'client', id: client.id, label: 'Beta Ltd' })]);
+  expect((await mails()).pop().body_text).toContain('About: Client: Beta Ltd');
+});

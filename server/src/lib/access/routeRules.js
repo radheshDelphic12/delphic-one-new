@@ -110,6 +110,10 @@ const RULES = [
   // decided in the service. Naming the viewers needs Team Feedback > manage.
   [/^\/team-feedback\/viewers$/, 'team_feedback.manage'],
   [/^\/team-feedback(\/|$)/, 'basic.team_feedback'],
+  // Employee projects (People): a view-only register with no money. Anyone may ask whether they can open it; the service decides who reads it
+  // (admins, plus the people an admin names). Naming those people needs Employee projects > manage.
+  [/^\/employee-projects\/viewers$/, 'employee_projects.manage'],
+  [/^\/employee-projects(\/|$)/, 'basic.employee_projects'],
 
   [/^\/leave\/(types|day-status|balances\/me|requests\/me)$/, { GET: 'open', '*': 'leave.update' }],
   // the employee's own leave history and weekend-holiday comp offs

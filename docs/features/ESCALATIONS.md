@@ -22,6 +22,9 @@ A job runs every minute (`jobs/escalations.js`): unanswered past the respond tim
 
 Who may do what: everyone in the company can view, raise, post updates and attach files; the owner or an admin starts, resolves, reassigns and changes priority; the raiser can also close, reopen and add people; settings are admin only. Delete (hidden everywhere, kept in the table): an admin at any time, the raiser while nobody has accepted it; people are mailed that no action is needed (migration `20261231570000_escalation_delete`).
 
+## Links and report summary
+An escalation can be linked to any number of clients, projects, contracts and resources involved (Raise > "Linked to"). Contracts are the Contracts module rows plus project agreements. Linked people join the people mailed. The list shows what each escalation is about and filters by client, project, contract or resource. Report has a headline summary and tables by priority, category, client, project, contract and resource; every number opens exactly those records; "Export summary CSV" downloads it. Table `escalation_links` (migration `20261231800000_escalation_links`, additive; old single client/project links are copied over).
+
 ## Technical
 - Tables `escalations`, `escalation_events`, `escalation_attachments`, `escalation_settings` (migration `20261231550000_escalations`, additive).
 - API `/api/v1/escalations` (`/meta`, `/links`, list, `/:id`, `/:id/actions`, `/:id/attachments`, `/settings`). Route rule `open`; the route checks the company switch and the record rights.

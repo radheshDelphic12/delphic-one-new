@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useAlerts } from '../../lib/alerts/alertContext.jsx';
 import { apiErrorMessage } from '../../lib/alerts/apiErrorMessage.js';
-import { duration, escalationApi, LINK_TYPE_LABEL } from '../../lib/escalations.js';
+import { ABOUT_TYPES, duration, escalationApi, LINK_KINDS, LINK_KIND_LABEL, LINK_TYPE_LABEL } from '../../lib/escalations.js';
 import Drawer from '../../components/ui/Drawer.jsx';
 import SearchableSelect from '../../components/ui/SearchableSelect.jsx';
 import MultiSelectDropdown from '../../components/ui/MultiSelectDropdown.jsx';
@@ -9,10 +9,12 @@ import MultiSelectDropdown from '../../components/ui/MultiSelectDropdown.jsx';
 const INPUT = 'mt-1 w-full rounded-xl border px-3 py-2 text-sm';
 const LABEL = 'block text-xs font-medium text-tertiary-600';
 const BLANK = { title: '', description: '', impact: '', priority: 'P2', category: '', link_type: 'general', link_id: '', owner_id: '', extra_user_ids: [], notify_everyone: false };
+const NO_LINKS = { client: [], project: [], contract: [], resource: [] };
 
 export default function RaiseEscalation({ meta, onClose, onCreated }) {
   const { pushError, pushSuccess } = useAlerts();
   const [f, setF] = useState(BLANK);
+  const [picked, setPicked] = useState(NO_LINKS);
   const [links, setLinks] = useState(null);
   const [saving, setSaving] = useState(false);
   const set = (key, value) => setF((cur) => ({ ...cur, [key]: value }));
@@ -30,6 +32,8 @@ export default function RaiseEscalation({ meta, onClose, onCreated }) {
     setSaving(true);
     try {
       const body = Object.fromEntries(Object.entries(f).filter(([, v]) => v !== '' && !(Array.isArray(v) && !v.length)));
+      const chosen = LINK_KINDS.flatMap((kind) => picked[kind].map((id) => ({ kind, id })));
+      if (chosen.length) body.links = chosen;
       const created = await escalationApi.create(body);
       pushSuccess(`${created.code} is raised and the team is being emailed`, 'Raised');
       onCreated(created);
@@ -72,9 +76,25 @@ export default function RaiseEscalation({ meta, onClose, onCreated }) {
             {meta.categories.map((c) => <option key={c} value={c}>{c}</option>)}
           </select>
         </label>
-        <label className={LABEL}>About
+        <fieldset className="grid gap-3 rounded-xl border border-tertiary-100 p-3 sm:col-span-2 sm:grid-cols-2" data-testid="escalation-links">
+          <legend className="px-1 text-xs font-medium text-tertiary-600">Linked to (pick as many as apply)</legend>
+          {LINK_KINDS.map((kind) => (
+            <div key={kind} className={LABEL}>{LINK_KIND_LABEL[kind]}
+              <div className="mt-1 font-normal">
+                <MultiSelectDropdown
+                  value={picked[kind]}
+                  onChange={(v) => setPicked((cur) => ({ ...cur, [kind]: v }))}
+                  options={(links?.[kind] || []).map((o) => ({ id: o.id, label: o.label }))}
+                  placeholder={links ? `Add ${LINK_KIND_LABEL[kind].toLowerCase()}` : 'Loading…'}
+                  emptyMessage="Nothing to pick yet."
+                />
+              </div>
+            </div>
+          ))}
+        </fieldset>
+        <label className={LABEL}>Also about
           <select className={INPUT} value={f.link_type} onChange={(e) => setF((cur) => ({ ...cur, link_type: e.target.value, link_id: '' }))}>
-            {Object.entries(LINK_TYPE_LABEL).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+            {ABOUT_TYPES.map((value) => <option key={value} value={value}>{LINK_TYPE_LABEL[value]}</option>)}
           </select>
         </label>
         {f.link_type !== 'general' ? (

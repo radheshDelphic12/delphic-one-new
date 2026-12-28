@@ -108,6 +108,7 @@ F('pe.my-assets', 'My assets', PE, 'all', 'E', 'O', { w: 'People > My assets', s
 F('pe.asset-requests', 'Asset requests (tickets)', PE, 'all', 'E', 'O', { w: 'People > Asset requests', r: rec('AssetTicket', 'u:raised_by', 'created_at'), s: hub('/people', 'asset-requests') });
 F('pe.assets', 'Assets register', PE, 'all', 'A', 'M', { w: 'People > Assets', s: hub('/people', 'assets') });
 F('pe.capacity', 'Capacity and Allocation', PE, 'all', 'AM', 'W', { w: 'People > Capacity & Allocation (6 views)', s: hub('/people', 'capacity') });
+F('pe.employee-projects', 'Employee projects (view only)', PE, 'all', 'AM', 'O', { w: 'People > Employee projects', s: hub('/people', 'employee-projects') });
 F('pe.allocation', 'Assign people to projects', PE, 'all', 'AM', 'W', { w: 'Capacity / Projects', r: rec('ProjectMemberAssignment', 'u:created_by', 'created_at') });
 F('pe.users', 'Users and logins', PE, 'all', 'A', 'W', { w: 'People > Users', s: [...hub('/people', 'users'), '/users'] });
 F('pe.letters', 'Letters (templates, issue, sign)', PE, 'all', 'A', 'W', { w: 'People > Letters', r: rec('Letter', 'u:created_by', 'created_at'), s: hub('/people', 'letters') });

@@ -7,7 +7,7 @@ import { apiErrorMessage } from '../../lib/alerts/apiErrorMessage.js';
 import { confirmAction } from '../../lib/confirmAction.js';
 import useSavedState from '../../lib/useSavedState.js';
 import { saveCsv } from '../../lib/saveCsv.js';
-import { ACTIVE_STATUSES, deleteQuestion, escalationApi, PRIORITY_TONE, STATUS_LABEL, STATUS_TONE, dateTime, timeLeft } from '../../lib/escalations.js';
+import { aboutText, ACTIVE_STATUSES, deleteQuestion, escalationApi, linksOf, PRIORITY_TONE, STATUS_LABEL, STATUS_TONE, dateTime, timeLeft } from '../../lib/escalations.js';
 import Pill from '../../components/ui/Pill.jsx';
 import SectionTabs from '../../components/ui/SectionTabs.jsx';
 import Skeleton from '../../components/ui/Skeleton.jsx';
@@ -15,6 +15,7 @@ import RaiseEscalation from './RaiseEscalation.jsx';
 import EscalationDrawer from './EscalationDrawer.jsx';
 import EscalationReport from './EscalationReport.jsx';
 import EscalationSettings from './EscalationSettings.jsx';
+import LinkFilters, { matchesLinks, NO_LINK_FILTER } from './LinkFilters.jsx';
 
 const INPUT = 'h-9 rounded-lg border border-tertiary-200 bg-white px-3 text-sm';
 
@@ -37,6 +38,7 @@ export default function EscalationsPage() {
   const [status, setStatus] = useSavedState('escalations.status', 'active');
   const [priority, setPriority] = useSavedState('escalations.priority', '');
   const [q, setQ] = useState('');
+  const [linkFilter, setLinkFilter] = useState(NO_LINK_FILTER);
   // a number clicked on a card or in the report: exactly those records, shown with a chip that clears it
   const [picked, setPicked] = useState(null);
   const openId = params.get('open');
@@ -64,10 +66,11 @@ export default function EscalationsPage() {
     if (status === 'active') list = list.filter((r) => ACTIVE_STATUSES.includes(r.status));
     else if (status) list = list.filter((r) => r.status === status);
     if (priority) list = list.filter((r) => r.priority === priority);
+    list = list.filter((r) => matchesLinks(r, linkFilter));
     const needle = q.trim().toLowerCase();
-    if (needle) list = list.filter((r) => [r.code, r.title, r.category, r.link_label, r.owner_name, r.raised_by_name].some((v) => v && v.toLowerCase().includes(needle)));
+    if (needle) list = list.filter((r) => [r.code, r.title, r.category, aboutText(r), r.owner_name, r.raised_by_name].some((v) => v && v.toLowerCase().includes(needle)));
     return list;
-  }, [rows, picked, status, priority, q]);
+  }, [rows, picked, status, priority, q, linkFilter]);
 
   if (!meta) return <Skeleton className="h-40 w-full" />;
 
@@ -90,8 +93,8 @@ export default function EscalationsPage() {
   }
 
   const exportCsv = () => saveCsv('escalations.csv', [
-    ['No.', 'Title', 'Priority', 'Status', 'Category', 'About', 'Raised by', 'Raised', 'Owner', 'Acknowledged', 'Resolved', 'Responded late', 'Resolved late', 'Resolution', 'Root cause', 'Prevention'],
-    ...shown.map((r) => [r.code, r.title, r.priority, STATUS_LABEL[r.status], r.category, r.link_label, r.raised_by_name, dateTime(r.created_at), r.owner_name, dateTime(r.acknowledged_at), dateTime(r.resolved_at), r.ack_late ? 'Yes' : 'No', r.resolve_late ? 'Yes' : 'No', r.resolution, r.root_cause, r.prevention]),
+    ['No.', 'Title', 'Priority', 'Status', 'Category', 'Clients', 'Projects', 'Contracts', 'Resources', 'Also about', 'Raised by', 'Raised', 'Owner', 'Acknowledged', 'Resolved', 'Responded late', 'Resolved late', 'Resolution', 'Root cause', 'Prevention'],
+    ...shown.map((r) => [r.code, r.title, r.priority, STATUS_LABEL[r.status], r.category, linksOf(r, 'client').map((l) => l.label).join('; '), linksOf(r, 'project').map((l) => l.label).join('; '), linksOf(r, 'contract').map((l) => l.label).join('; '), linksOf(r, 'resource').map((l) => l.label).join('; '), r.link_label && !['project', 'client'].includes(r.link_type) ? r.link_label : '', r.raised_by_name, dateTime(r.created_at), r.owner_name, dateTime(r.acknowledged_at), dateTime(r.resolved_at), r.ack_late ? 'Yes' : 'No', r.resolve_late ? 'Yes' : 'No', r.resolution, r.root_cause, r.prevention]),
   ]);
 
   return (
@@ -132,6 +135,8 @@ export default function EscalationsPage() {
                   {meta.priorities.map((p) => <option key={p.key} value={p.key}>{p.key} {p.name}</option>)}
                 </select>
                 <input className={`${INPUT} w-56`} placeholder="Search…" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search" />
+                <LinkFilters rows={rows || []} value={linkFilter} onChange={setLinkFilter} />
+                {(status !== 'active' || priority || q || Object.values(linkFilter).some(Boolean)) && <button type="button" className="text-sm text-primary-700 hover:underline" onClick={() => { setStatus('active'); setPriority(''); setQ(''); setLinkFilter(NO_LINK_FILTER); }}>Clear all filters</button>}
               </>
             )}
             <button type="button" className="btn-secondary ml-auto" onClick={exportCsv} disabled={!shown.length}>Export CSV</button>
@@ -149,7 +154,8 @@ export default function EscalationsPage() {
                     <tr key={r.id} className="cursor-pointer border-t hover:bg-primary-50/40" onClick={() => setOpenId(r.id)} data-testid="escalation-row">
                       <td className="px-4 py-2.5">
                         <button type="button" className="text-left font-medium text-tertiary-900" onClick={() => setOpenId(r.id)}>{r.title}</button>
-                        <span className="block text-xs text-tertiary-500">{r.code} · {r.category}{r.link_label ? ` · ${r.link_label}` : ''}</span>
+                        <span className="block text-xs text-tertiary-500">{r.code} · {r.category}</span>
+                        {aboutText(r) && <span className="block max-w-md truncate text-xs text-tertiary-600" title={aboutText(r)} data-testid="escalation-about">{aboutText(r)}</span>}
                       </td>
                       <td className="px-4 py-2.5"><Pill tone={PRIORITY_TONE[r.priority]}>{r.priority}</Pill></td>
                       <td className="px-4 py-2.5"><Pill tone={STATUS_TONE[r.status]}>{STATUS_LABEL[r.status]}</Pill></td>

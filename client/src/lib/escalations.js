@@ -27,6 +27,13 @@ export const STATUS_LABEL = { open: 'Open', acknowledged: 'Acknowledged', in_pro
 export const STATUS_TONE = { open: 'red', acknowledged: 'amber', in_progress: 'blue', resolved: 'green', closed: 'gray' };
 export const ACTIVE_STATUSES = ['open', 'acknowledged', 'in_progress'];
 export const LINK_TYPE_LABEL = { general: 'General', project: 'Project', pm_project: 'Project Management project', pm_ticket: 'Project Management ticket', requirement: 'Requirement', client: 'Client' };
+// What an escalation is linked to, any number of each. The "About" menu keeps the rest (a Project Management project or ticket, a requirement).
+export const LINK_KINDS = ['client', 'project', 'contract', 'resource'];
+export const LINK_KIND_LABEL = { client: 'Clients', project: 'Projects', contract: 'Contracts', resource: 'Resources involved' };
+export const ABOUT_TYPES = ['general', 'pm_project', 'pm_ticket', 'requirement'];
+export const linksOf = (row, kind) => (row.links || []).filter((l) => l.kind === kind);
+/** Everything a row is about, as short text: the linked clients, projects, contracts and resources, then the old single link when it is a different kind. */
+export const aboutText = (row) => [...(row.links || []).map((l) => l.label), ...(row.link_label && !['project', 'client'].includes(row.link_type) ? [row.link_label] : [])].join(', ');
 export const GROUP_LABEL = { it_team: 'IT team', management: 'Management', project_team: 'Project team', project_leads: 'Project leads', manager: 'Reporting manager' };
 
 export const dateTime = (v) => (v ? new Date(v).toLocaleString(undefined, { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '');

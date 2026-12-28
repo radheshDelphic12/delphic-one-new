@@ -4,7 +4,7 @@ import { useAlerts } from '../../lib/alerts/alertContext.jsx';
 import { apiErrorMessage } from '../../lib/alerts/apiErrorMessage.js';
 import { confirmAction } from '../../lib/confirmAction.js';
 import { downloadFile } from '../../lib/downloadFile.js';
-import { dateTime, deleteQuestion, escalationApi, PRIORITY_TONE, STATUS_LABEL, STATUS_TONE, timeLeft } from '../../lib/escalations.js';
+import { dateTime, deleteQuestion, escalationApi, LINK_KINDS, LINK_KIND_LABEL, linksOf, PRIORITY_TONE, STATUS_LABEL, STATUS_TONE, timeLeft } from '../../lib/escalations.js';
 import Drawer from '../../components/ui/Drawer.jsx';
 import Pill from '../../components/ui/Pill.jsx';
 import Skeleton from '../../components/ui/Skeleton.jsx';
@@ -108,11 +108,23 @@ export default function EscalationDrawer({ id, meta, onClose, onChanged }) {
             <Fact label="Raised by">{e.raised_by_name}<span className="block text-xs text-tertiary-500">{dateTime(e.created_at)}</span></Fact>
             <Fact label="Owner">{e.owner_name || 'Nobody yet'}</Fact>
             <Fact label="Category">{e.category}</Fact>
-            <Fact label="About">{e.link_label || 'General'}</Fact>
+            {(e.link_label && !['project', 'client'].includes(e.link_type)) || !(e.links || []).length ? <Fact label="About">{e.link_label && !['project', 'client'].includes(e.link_type) ? e.link_label : 'General'}</Fact> : null}
             <Fact label="Respond by">{dateTime(e.ack_due_at)}</Fact>
             <Fact label="Resolve by">{dateTime(e.resolve_due_at)}</Fact>
             {e.impact && <Fact label="Impact">{e.impact}</Fact>}
           </dl>
+
+          {(e.links || []).length > 0 && (
+            <div className="space-y-2 rounded-xl border border-tertiary-100 px-4 py-3" data-testid="escalation-linked">
+              <p className="text-xs font-medium uppercase text-tertiary-500">Linked to</p>
+              {LINK_KINDS.filter((k) => linksOf(e, k).length).map((k) => (
+                <div key={k} className="flex flex-wrap items-center gap-1.5 text-sm">
+                  <span className="w-36 shrink-0 text-xs text-tertiary-500">{LINK_KIND_LABEL[k]}</span>
+                  {linksOf(e, k).map((l) => <span key={l.id} className="rounded-full bg-tertiary-100 px-2.5 py-0.5 text-xs text-tertiary-800">{l.label}</span>)}
+                </div>
+              ))}
+            </div>
+          )}
 
           {e.resolution && (
             <div className="rounded-xl border border-green-100 bg-green-50 px-4 py-3 text-sm text-tertiary-800">

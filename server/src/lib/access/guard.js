@@ -38,6 +38,7 @@ const OPEN_MODULES = [
   [/^\/whistleblower/, ['whistleblower']],
   [/^\/employee-feedback/, ['employee_feedback']],
   [/^\/team-feedback/, ['team_feedback']],
+  [/^\/employee-projects/, ['employee_projects']],
   [/^\/calendars/, ['holidays', 'project_calendar']],
   [/^\/(documents|comments|interviews|seats|interview-rounds)/, ['accounts', 'requirements', 'profiles', 'submissions', 'applicants', 'pipeline', 'meetings']],
   [/^\/(policies|departments|designations|teams)/, ['hr_settings']],

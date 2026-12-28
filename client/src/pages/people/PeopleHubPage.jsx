@@ -1,8 +1,9 @@
 import HubTabs from '../../components/layout/HubTabs.jsx';
 import HubHeading from '../../components/layout/HubHeading.jsx';
 import { useSearchParams } from 'react-router-dom';
-import { useState } from 'react';
-import { Armchair, DoorOpen, LifeBuoy, Wrench, FilePenLine, FileText, FolderCheck, Gauge, Laptop, Megaphone, Network, Settings2, UserCog, UsersRound } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { Armchair, Briefcase, DoorOpen, LifeBuoy, Wrench, FilePenLine, FileText, FolderCheck, Gauge, Laptop, Megaphone, Network, Settings2, UserCog, UsersRound } from 'lucide-react';
+import apiClient from '../../lib/apiClient.js';
 import { useAuth } from '../../lib/authContext.jsx';
 import { allowed, isAdminUser } from '../../lib/access.js';
 import PeopleListPage from './PeopleListPage.jsx';
@@ -18,6 +19,7 @@ import SeatingPage from './SeatingPage.jsx';
 import MeetingRoomsPage from './MeetingRoomsPage.jsx';
 import { AssetRequestsPage, MyAssetsPage } from './AssetTicketsPage.jsx';
 import AnnouncementsCard from '../dashboard/AnnouncementsCard.jsx';
+import EmployeeProjectsPage from './EmployeeProjectsPage.jsx';
 
 const BASE_TABS = [
   { key: 'directory', label: 'Directory', icon: UsersRound, need: 'basic.people_directory' },
@@ -56,9 +58,12 @@ const TAB_HELP = {
   documents: 'Agreements and other documents on file for every client, vendor and employee, documents to sign, and storage.',
   rooms: 'Meeting rooms of each office: see who has booked them when, book a free slot and cancel your own booking.',
   seating: 'Desks and cabins of each office: who sits where, who is in today, free places and the room left for hiring.',
+  'employee-projects': 'Which employee is on which project, since when and until when, with their team and department. View only: no salary, cost, billing or profit.',
   'hr-settings': 'Holiday calendars and other HR configuration.',
 };
 const SELF_HEADED = new Set(['policies', 'announcements']);
+// A view-only register of who is on which project (no money). Shown to admins and the people an admin lets view it; the server decides.
+const EMPLOYEE_PROJECTS_TAB = { key: 'employee-projects', label: 'Employee projects', icon: Briefcase };
 const ANNOUNCEMENTS_TAB = { key: 'announcements', label: 'Announcements', icon: Megaphone, need: 'basic.home' };
 
 function AnnouncementsSection() {
@@ -86,7 +91,13 @@ export default function PeopleHubPage() {
   const modern = !isGroupSuperadmin;
   const isAdmin = isAdminUser(user);
   // A tab shows only when the person has View on it (a company on permissions); elsewhere the admin role decides, as before.
-  const tabs = [...BASE_TABS.filter((t) => allowed(user, t.need, true)), ...ADMIN_TABS.filter((t) => allowed(user, t.need, isAdmin)), ...(allowed(user, ANNOUNCEMENTS_TAB.need, true) ? [ANNOUNCEMENTS_TAB] : [])];
+  // Employee projects opens only for the admins and the people an admin named; the server says whether this person is one of them.
+  const [projectsMeta, setProjectsMeta] = useState(null);
+  useEffect(() => {
+    apiClient.get('/employee-projects/meta').then(({ data }) => setProjectsMeta(data.data)).catch(() => setProjectsMeta(null));
+  }, []);
+  const showProjects = Boolean(projectsMeta?.can_view);
+  const tabs = [...BASE_TABS.filter((t) => allowed(user, t.need, true)), ...ADMIN_TABS.filter((t) => allowed(user, t.need, isAdmin)), ...(showProjects ? [EMPLOYEE_PROJECTS_TAB] : []), ...(allowed(user, ANNOUNCEMENTS_TAB.need, true) ? [ANNOUNCEMENTS_TAB] : [])];
   const [params, setParams] = useSearchParams();
   const requested = params.get('section') || 'directory';
   const section = tabs.some((t) => t.key === requested) ? requested : (tabs[0]?.key || 'directory');
@@ -107,6 +118,7 @@ export default function PeopleHubPage() {
       {section === 'rooms' && <MeetingRoomsPage />}
       {section === 'my-assets' && <MyAssetsPage />}
       {section === 'asset-requests' && tabs.some((t) => t.key === 'asset-requests') && <AssetRequestsPage />}
+      {section === 'employee-projects' && showProjects && <EmployeeProjectsPage />}
       {section === 'seating' && tabs.some((t) => t.key === 'seating') && <SeatingPage />}
       {section === 'hr-settings' && tabs.some((t) => t.key === 'hr-settings') && <HrSettingsPage />}
     </div>

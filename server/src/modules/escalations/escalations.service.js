@@ -7,6 +7,7 @@ const logger = require('../../config/logger');
 const outbox = require('../../lib/email/outbox');
 const { isMasterWorkspace } = require('../../middleware/requireMasterWorkspace');
 const { projectListWhere } = require('../../lib/projectScope');
+const { WORKING_STATUSES } = require('../../lib/employmentStatus');
 const { addMinutes } = require('./clock');
 
 // Escalations: something needs immediate attention. It has a priority with time limits, an owner ("I'm on it"), and every step is
@@ -16,6 +17,8 @@ const PRIORITIES = ['P1', 'P2', 'P3', 'P4'];
 const PRIORITY_NAMES = { P1: 'Critical', P2: 'High', P3: 'Medium', P4: 'Low' };
 const GROUPS = ['it_team', 'management', 'project_team', 'project_leads', 'manager'];
 const LINK_TYPES = ['general', 'project', 'pm_project', 'pm_ticket', 'requirement', 'client'];
+// What an escalation can be linked to, any number of each: the client, the projects, the contracts and the resources (people) involved.
+const LINK_KINDS = ['client', 'project', 'contract', 'resource'];
 const OPEN_STATUSES = ['open', 'acknowledged', 'in_progress'];
 const DEFAULT_CATEGORIES = ['Server / app down', 'Security', 'Deployment failed', 'Data issue', 'Access', 'Client complaint', 'Delivery delay', 'Other'];
 const DEFAULT_RULES = {
@@ -36,6 +39,7 @@ const createSchema = z.object({
   category: text(60).min(1),
   link_type: z.enum(LINK_TYPES).default('general'),
   link_id: z.string().uuid().optional(),
+  links: z.array(z.object({ kind: z.enum(LINK_KINDS), id: z.string().uuid() })).max(80).optional(),
   owner_id: z.string().uuid().optional(),
   extra_user_ids: uuidList.optional(),
   notify_everyone: z.boolean().optional(),
@@ -107,39 +111,66 @@ async function members(orgId) {
   return rows.map((m) => ({ membership_id: m.id, user_id: m.person.id, name: m.person.name, email: m.person.email, role: m.role, manager_id: m.manager_id }));
 }
 
-// Who belongs to what the escalation is about: { team, leads } as user ids.
+// Who belongs to what the escalation is about: { team, leads } as user ids. Every link counts: the old single link and each client, project,
+// contract and resource linked to it.
 async function linkPeople(orgId, e, all) {
   const byMembership = new Map(all.map((m) => [m.membership_id, m.user_id]));
+  const active = new Set(all.map((m) => m.user_id));
   const userOf = (ids) => unique(ids.map((id) => byMembership.get(id)));
-  const none = { team: [], leads: [] };
-  if (!e.link_id) return none;
-  if (e.link_type === 'pm_project' || e.link_type === 'pm_ticket') {
+  const team = [];
+  const leads = [];
+  const add = (r) => { team.push(...r.team); leads.push(...r.leads); };
+
+  const ofAccounts = async (accountIds) => {
+    if (!accountIds.length) return { team: [], leads: [] };
+    const accounts = await prisma.account.findMany({ where: { id: { in: accountIds }, org_id: orgId }, select: { owner_id: true } });
+    const assigned = await prisma.projectMemberAssignment.findMany({ where: { org_id: orgId, account_id: { in: accountIds } }, select: { org_membership_id: true } });
+    const lead = unique(accounts.map((a) => a.owner_id)).filter((id) => active.has(id));
+    return { team: unique([...userOf(assigned.map((a) => a.org_membership_id)), ...lead]), leads: lead };
+  };
+
+  const rows = e.id ? await prisma.escalationLink.findMany({ where: { escalation_id: e.id }, select: { kind: true, ref_id: true } }) : [];
+  const links = [...rows.map((r) => ({ kind: r.kind, id: r.ref_id })), ...(e.link_id && ['project', 'client'].includes(e.link_type) ? [{ kind: e.link_type, id: e.link_id }] : [])];
+  const idsOf = (kind) => unique(links.filter((l) => l.kind === kind).map((l) => l.id));
+
+  const projectIds = idsOf('project');
+  add(await ofAccounts(projectIds));
+  // a client: its owner and everybody allocated to any of its projects
+  const clientIds = idsOf('client');
+  if (clientIds.length) {
+    const projects = await prisma.account.findMany({ where: { org_id: orgId, client_account_id: { in: clientIds } }, select: { id: true } });
+    add(await ofAccounts(unique([...clientIds, ...projects.map((p) => p.id)])));
+  }
+  // a contract: the contract's lead, or (a project's own contract) that project's people
+  const contractIds = idsOf('contract');
+  if (contractIds.length) {
+    const contracts = await prisma.contract.findMany({ where: { id: { in: contractIds }, org_id: orgId }, select: { lead_id: true } });
+    const leadUsers = unique(contracts.map((c) => c.lead_id)).filter((id) => active.has(id));
+    add({ team: leadUsers, leads: leadUsers });
+    add(await ofAccounts(contractIds));
+  }
+  // the resources involved are part of the team
+  team.push(...userOf(idsOf('resource')));
+
+  if (e.link_id && (e.link_type === 'pm_project' || e.link_type === 'pm_ticket')) {
     let projectId = e.link_id;
     let assignee = [];
     if (e.link_type === 'pm_ticket') {
       const t = await prisma.pmTicket.findFirst({ where: { id: e.link_id, org_id: orgId }, select: { project_id: true, assignee_membership_id: true } });
-      if (!t) return none;
-      projectId = t.project_id;
-      assignee = [t.assignee_membership_id];
+      if (t) { projectId = t.project_id; assignee = [t.assignee_membership_id]; }
+      else projectId = null;
     }
-    const project = await prisma.pmProject.findFirst({ where: { id: projectId, org_id: orgId }, select: { owner_membership_id: true, members: { select: { membership_id: true, role: true } } } });
-    const team = project?.members || [];
-    const leads = userOf([project?.owner_membership_id, ...team.filter((m) => m.role === 'lead').map((m) => m.membership_id), ...assignee]);
-    return { team: unique([...userOf(team.map((m) => m.membership_id)), ...leads]), leads };
+    const project = projectId ? await prisma.pmProject.findFirst({ where: { id: projectId, org_id: orgId }, select: { owner_membership_id: true, members: { select: { membership_id: true, role: true } } } }) : null;
+    const members = project?.members || [];
+    const projectLeads = userOf([project?.owner_membership_id, ...members.filter((m) => m.role === 'lead').map((m) => m.membership_id), ...assignee]);
+    add({ team: unique([...userOf(members.map((m) => m.membership_id)), ...projectLeads]), leads: projectLeads });
   }
-  if (e.link_type === 'project' || e.link_type === 'client') {
-    const account = await prisma.account.findFirst({ where: { id: e.link_id, org_id: orgId }, select: { owner_id: true } });
-    const assigned = await prisma.projectMemberAssignment.findMany({ where: { org_id: orgId, account_id: e.link_id }, select: { org_membership_id: true } });
-    const active = new Set(all.map((m) => m.user_id));
-    const leads = unique([account?.owner_id]).filter((id) => active.has(id));
-    return { team: unique([...userOf(assigned.map((a) => a.org_membership_id)), ...leads]), leads };
+  if (e.link_id && e.link_type === 'requirement') {
+    const reqRows = await prisma.requirementAssignment.findMany({ where: { requirement_id: e.link_id, unassigned_at: null }, select: { user_id: true } });
+    const ids = unique(reqRows.map((r) => r.user_id));
+    add({ team: ids, leads: ids });
   }
-  if (e.link_type === 'requirement') {
-    const rows = await prisma.requirementAssignment.findMany({ where: { requirement_id: e.link_id, unassigned_at: null }, select: { user_id: true } });
-    const ids = unique(rows.map((r) => r.user_id));
-    return { team: ids, leads: ids };
-  }
-  return none;
+  return { team: unique(team), leads: unique(leads) };
 }
 
 async function groupsFor(orgId, e, settings, all) {
@@ -170,9 +201,18 @@ async function recipientsOf(orgId, e, settings, all) {
 const stamp = (d) => new Date(d).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: true });
 const appUrl = () => String(env.corsOrigin || '').split(',')[0].trim().replace(/\/$/, '');
 
+const KIND_NAME = { client: 'Client', project: 'Project', contract: 'Contract', resource: 'Resource' };
+/** The things an escalation is about, as short lines: each linked client / project / contract / resource, then the old single link when it is not a copy of one. */
+function aboutOf(e, links = []) {
+  const lines = links.map((l) => `${KIND_NAME[l.kind] || l.kind}: ${l.label}`);
+  if (e.link_label && !['project', 'client'].includes(e.link_type)) lines.push(e.link_label);
+  return lines;
+}
+
 /** One mail for the whole list (so a reply reaches everyone) and a bell notification each. Never throws. */
 async function tell(e, { all, to, cc = [], headline, note, type = 'escalation_updated', actorId = null }) {
   try {
+    const links = await prisma.escalationLink.findMany({ where: { escalation_id: e.id }, orderBy: { created_at: 'asc' }, select: { kind: true, label: true } });
     const byUser = new Map(all.map((m) => [m.user_id, m]));
     const toList = unique(to).map((id) => byUser.get(id)).filter(Boolean);
     if (!toList.length) return;
@@ -183,7 +223,7 @@ async function tell(e, { all, to, cc = [], headline, note, type = 'escalation_up
       `${code(e.number)}: ${e.title}`,
       `Priority: ${e.priority} ${PRIORITY_NAMES[e.priority]}`,
       `Category: ${e.category}`,
-      ...(e.link_label ? [`About: ${e.link_label}`] : []),
+      ...(aboutOf(e, links).length ? [`About: ${aboutOf(e, links).join('; ')}`] : []),
       `Raised by: ${nameOf(e.raised_by) || 'Unknown'} on ${stamp(e.created_at)} IST`,
       `Owner: ${nameOf(e.owner_id) || 'Nobody yet'}`,
       ...(e.status === 'open' ? [`Please respond by: ${stamp(e.ack_due_at)} IST`] : []),
@@ -215,7 +255,7 @@ async function tell(e, { all, to, cc = [], headline, note, type = 'escalation_up
 
 // ---- reading
 
-function view(e, names, now = new Date()) {
+function view(e, names, now = new Date(), links = []) {
   const open = OPEN_STATUSES.includes(e.status);
   return {
     id: e.id,
@@ -230,6 +270,7 @@ function view(e, names, now = new Date()) {
     link_type: e.link_type,
     link_id: e.link_id,
     link_label: e.link_label,
+    links: links.map((l) => ({ kind: l.kind, id: l.ref_id, label: l.label })),
     raised_by: e.raised_by,
     raised_by_name: names.get(e.raised_by) || 'Unknown',
     owner_id: e.owner_id,
@@ -257,9 +298,12 @@ async function namesFor(ids) {
 async function list(orgId, actor) {
   const rows = await prisma.escalation.findMany({ where: { org_id: orgId, deleted_at: null }, orderBy: { created_at: 'desc' }, take: 2000 });
   const names = await namesFor(rows.flatMap((r) => [r.raised_by, r.owner_id]));
+  const linkRows = await prisma.escalationLink.findMany({ where: { org_id: orgId, escalation_id: { in: rows.map((r) => r.id) } }, orderBy: { created_at: 'asc' } });
+  const linksBy = new Map();
+  for (const l of linkRows) linksBy.set(l.escalation_id, [...(linksBy.get(l.escalation_id) || []), l]);
   const rank = (r) => (OPEN_STATUSES.includes(r.status) ? 0 : 1);
   // open ones first, most urgent on top; the rest newest first
-  return rows.map((r) => ({ ...view(r, names), can_delete: rightsOf(r, actor).delete })).sort((a, b) => rank(a) - rank(b) || (rank(a) === 0 ? a.priority.localeCompare(b.priority) || a.resolve_due_at - b.resolve_due_at : b.created_at - a.created_at));
+  return rows.map((r) => ({ ...view(r, names, new Date(), linksBy.get(r.id) || []), can_delete: rightsOf(r, actor).delete })).sort((a, b) => rank(a) - rank(b) || (rank(a) === 0 ? a.priority.localeCompare(b.priority) || a.resolve_due_at - b.resolve_due_at : b.created_at - a.created_at));
 }
 
 function rightsOf(e, actor) {
@@ -282,14 +326,14 @@ function rightsOf(e, actor) {
 }
 
 async function detail(orgId, id, actor) {
-  const e = await prisma.escalation.findFirst({ where: { id, org_id: orgId, deleted_at: null }, include: { events: { orderBy: { created_at: 'asc' } }, attachments: { orderBy: { created_at: 'asc' } } } });
+  const e = await prisma.escalation.findFirst({ where: { id, org_id: orgId, deleted_at: null }, include: { events: { orderBy: { created_at: 'asc' } }, attachments: { orderBy: { created_at: 'asc' } }, links: { orderBy: { created_at: 'asc' } } } });
   if (!e) return null;
   const settings = await settingsOf(orgId);
   const all = await members(orgId);
   const mailed = await recipientsOf(orgId, e, settings, all);
   const names = await namesFor([e.raised_by, e.owner_id, ...mailed, ...e.events.map((v) => v.actor_id), ...e.attachments.map((a) => a.uploaded_by)]);
   return {
-    ...view(e, names),
+    ...view(e, names, new Date(), e.links),
     people: mailed.map((userId) => ({ user_id: userId, name: names.get(userId) || 'Unknown' })),
     events: e.events.map((v) => ({ id: v.id, action: v.action, note: v.note, by: v.actor_id ? names.get(v.actor_id) || 'Unknown' : 'Delphic One', created_at: v.created_at })),
     attachments: e.attachments.map((a) => ({ id: a.id, name: a.name, by: names.get(a.uploaded_by) || 'Unknown', created_at: a.created_at })),
@@ -299,19 +343,26 @@ async function detail(orgId, id, actor) {
 
 // What an escalation can be about.
 async function linkOptions(orgId) {
-  const [projects, pmProjects, pmTickets, requirements, clients] = await Promise.all([
-    prisma.account.findMany({ where: projectListWhere(orgId), select: { id: true, name: true, project_name: true }, orderBy: { name: 'asc' }, take: 1000 }),
+  const [projects, pmProjects, pmTickets, requirements, clients, contracts, resources] = await Promise.all([
+    prisma.account.findMany({ where: projectListWhere(orgId), select: { id: true, name: true, project_name: true, agreement_start_date: true, agreement_end_date: true, contract_status: true }, orderBy: { name: 'asc' }, take: 1000 }),
     prisma.pmProject.findMany({ where: { org_id: orgId }, select: { id: true, code: true, name: true }, orderBy: { code: 'asc' } }),
     prisma.pmTicket.findMany({ where: { org_id: orgId, resolved_at: null }, select: { id: true, number: true, title: true, project: { select: { code: true } } }, orderBy: { created_at: 'desc' }, take: 500 }),
     prisma.requirement.findMany({ where: { org_id: orgId, status: 'open' }, select: { id: true, title: true, account: { select: { name: true } } }, orderBy: { title: 'asc' }, take: 1000 }),
     prisma.account.findMany({ where: { org_id: orgId, type: 'client' }, select: { id: true, name: true }, orderBy: { name: 'asc' }, take: 2000 }),
+    prisma.contract.findMany({ where: { org_id: orgId }, select: { id: true, title: true, counterparty_name: true }, orderBy: { title: 'asc' }, take: 1000 }),
+    prisma.orgMembership.findMany({ where: { org_id: orgId, employment_status: { in: WORKING_STATUSES } }, select: { id: true, employee_code: true, person: { select: { name: true } } }, take: 3000 }),
   ]);
+  const day = (d) => d.toISOString().slice(0, 10);
+  // A project's own contract is the client agreement it runs under (its start / end dates), plus any contract kept in the Contracts module.
+  const agreements = projects.filter((p) => p.agreement_start_date).map((p) => ({ id: p.id, label: `${p.project_name || p.name} - agreement ${day(p.agreement_start_date)}${p.agreement_end_date ? ` to ${day(p.agreement_end_date)}` : ''}${p.contract_status === 'completed' ? ' (completed)' : p.contract_status === 'on_hold' ? ' (on hold)' : ''}` }));
   return {
     project: projects.map((p) => ({ id: p.id, label: p.project_name || p.name })),
     pm_project: pmProjects.map((p) => ({ id: p.id, label: `${p.code} ${p.name}` })),
     pm_ticket: pmTickets.map((t) => ({ id: t.id, label: `${t.project.code}-${t.number} ${t.title}` })),
     requirement: requirements.map((r) => ({ id: r.id, label: r.account?.name ? `${r.title} (${r.account.name})` : r.title })),
     client: clients.map((c) => ({ id: c.id, label: c.name })),
+    contract: [...contracts.map((c) => ({ id: c.id, label: `${c.title} - ${c.counterparty_name}` })), ...agreements].sort((a, b) => a.label.localeCompare(b.label)),
+    resource: resources.filter((m) => m.person?.name).map((m) => ({ id: m.id, label: m.employee_code ? `${m.person.name} (${m.employee_code})` : m.person.name })).sort((a, b) => a.label.localeCompare(b.label)),
   };
 }
 
@@ -332,6 +383,16 @@ async function create(orgId, actor, body, now = new Date()) {
     const found = (await linkOptions(orgId))[body.link_type].find((o) => o.id === body.link_id);
     if (!found) return { error: 'link_not_found' };
     link = { link_type: body.link_type, link_id: found.id, link_label: found.label };
+  }
+  // every client / project / contract / resource it is about (the old single project / client link counts too)
+  const wanted = [...(body.links || []), ...(['project', 'client'].includes(body.link_type) && body.link_id ? [{ kind: body.link_type, id: body.link_id }] : [])];
+  const options = wanted.length ? await linkOptions(orgId) : null;
+  const linkRows = [];
+  for (const w of wanted) {
+    if (linkRows.some((r) => r.kind === w.kind && r.ref_id === w.id)) continue;
+    const found = options[w.kind].find((o) => o.id === w.id);
+    if (!found) return { error: 'link_not_found' };
+    linkRows.push({ org_id: orgId, kind: w.kind, ref_id: found.id, label: found.label });
   }
   const counter = await prisma.escalationSetting.upsert({ where: { org_id: orgId }, create: { org_id: orgId, seq: 1 }, update: { seq: { increment: 1 } } });
   const extra = unique([...(body.extra_user_ids || []), ...(body.notify_everyone ? all.map((m) => m.user_id) : [])]).filter((id) => known.has(id));
@@ -354,6 +415,7 @@ async function create(orgId, actor, body, now = new Date()) {
       last_update_at: now,
     },
   });
+  if (linkRows.length) await prisma.escalationLink.createMany({ data: linkRows.map((r) => ({ ...r, escalation_id: e.id })) });
   await addEvent(e, actor.userId, 'raised', null);
   await tell(e, { all, to: await recipientsOf(orgId, e, settings, all), cc: [actor.userId], headline: `${actor.name} raised an escalation that needs attention.`, type: 'escalation_raised', actorId: actor.userId });
   return { id: e.id };

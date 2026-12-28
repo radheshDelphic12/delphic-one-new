@@ -10295,6 +10295,19 @@ model TeamFeedbackViewer {
   @@map("team_feedback_viewer")
 }
 
+// Employee projects (People): a view-only register of which employee is on which project (team, department, start / end, running). It shows no money.
+// These are the people an admin lets read it; admins and the group superadmin always can.
+model EmployeeProjectViewer {
+  id                String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  org_id            String   @db.Uuid
+  org_membership_id String   @db.Uuid
+  added_by          String?  @db.Uuid
+  created_at        DateTime @default(now())
+
+  @@unique([org_id, org_membership_id])
+  @@map("employee_project_viewer")
+}
+
 // Group Dashboard > Book Keeping > Receivables: a per-group switch (off by default) for the "money to collect" view of every client invoice from
 // `since_month` on, picked by the invoice's BILLING month. Switched on only for the group that wants it (e.g. Gulati Industries Group).
 model GroupReceivableSetting {
@@ -11722,6 +11735,7 @@ model Escalation {
 
   events      EscalationEvent[]
   attachments EscalationAttachment[]
+  links       EscalationLink[]
 
   @@unique([org_id, number])
   @@index([org_id, status])
@@ -11740,6 +11754,22 @@ model EscalationEvent {
 
   @@index([escalation_id, created_at])
   @@map("escalation_events")
+}
+
+// What an escalation is about: several clients, projects, contracts and resources (people involved). ref_id is the account / contract / membership id.
+model EscalationLink {
+  id            String     @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  org_id        String     @db.Uuid
+  escalation_id String     @db.Uuid
+  escalation    Escalation @relation(fields: [escalation_id], references: [id], onDelete: Cascade)
+  kind          String // client | project | contract | resource
+  ref_id        String     @db.Uuid
+  label         String
+  created_at    DateTime   @default(now())
+
+  @@unique([escalation_id, kind, ref_id])
+  @@index([org_id, kind, ref_id])
+  @@map("escalation_links")
 }
 
 model EscalationAttachment {
