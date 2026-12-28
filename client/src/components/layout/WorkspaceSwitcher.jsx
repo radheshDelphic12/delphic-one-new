@@ -7,7 +7,7 @@ import { apiErrorMessage } from '../../lib/alerts/apiErrorMessage.js';
 import WorkspaceLogo from '../ui/WorkspaceLogo.jsx';
 import { isPermissionMode } from '../../lib/access.js';
 import { orgLogo } from '../../lib/orgLogo.js';
-import { SantaHat, useChristmas } from '../../pages/dashboard/ChristmasDecor.jsx';
+import { SantaHat, PartyHat, useChristmas, useNewYear } from '../../pages/dashboard/ChristmasDecor.jsx';
 
 const SEARCH_THRESHOLD = 6;
 
@@ -30,6 +30,7 @@ export default function WorkspaceSwitcher({ collapsed = false, onCreate }) {
   // On the Group Dashboard the switcher says so, instead of showing whichever company happens to be active underneath.
   const groupMode = isGroupSuperadmin && pathname.startsWith('/group-overview');
   const christmas = useChristmas();
+  const newYear = useNewYear();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [switchingId, setSwitchingId] = useState(null);
@@ -86,6 +87,7 @@ export default function WorkspaceSwitcher({ collapsed = false, onCreate }) {
       <span className="relative shrink-0">
         <WorkspaceLogo name={groupMode ? 'All Companies' : activeOrg.name} logoUrl={groupMode ? '/group-logo.svg' : orgLogo(activeOrg)} size="md" />
         {christmas && !groupMode && <SantaHat className="pointer-events-none absolute -left-2 -top-3 h-5 w-6 -rotate-12 drop-shadow" />}
+        {newYear && !groupMode && <PartyHat className="pointer-events-none absolute -left-2 -top-3.5 h-5 w-5 -rotate-12 drop-shadow" />}
       </span>
       {!collapsed && (
         <span className="min-w-0 flex-1 text-left">

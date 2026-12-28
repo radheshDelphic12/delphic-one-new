@@ -20,3 +20,14 @@ test('it is for Delphic Global only', async () => {
   assert.equal(showChristmas(null, day), false);
   assert.equal(showChristmas({ active_org: { slug: 'delphic' } }, new Date(2026, 11, 26, 0, 0)), false);
 });
+
+test('the New Year banner runs from 26 December 2026 to 23:59 on 1 January 2027, for Delphic Global only', async () => {
+  const { isNewYearSeason, showNewYear } = await import('./newyear.js');
+  assert.equal(isNewYearSeason(new Date(2026, 11, 25, 23, 59, 59)), false);
+  assert.equal(isNewYearSeason(new Date(2026, 11, 26, 0, 0, 0)), true);
+  assert.equal(isNewYearSeason(new Date(2027, 0, 1, 23, 59, 59)), true);
+  assert.equal(isNewYearSeason(new Date(2027, 0, 2, 0, 0, 0)), false);
+  const day = new Date(2026, 11, 31, 10, 0);
+  assert.equal(showNewYear({ active_org: { slug: 'delphic' } }, day), true);
+  assert.equal(showNewYear({ active_org: { slug: 'zephyr' } }, day), false);
+});

@@ -1,5 +1,5 @@
 import { Fragment, Suspense, useEffect, useMemo, useRef, useState } from 'react';
-import { FestiveStripe, useChristmas } from '../../pages/dashboard/ChristmasDecor.jsx';
+import { FestiveStripe, useFestive } from '../../pages/dashboard/ChristmasDecor.jsx';
 import { Link, Navigate, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import { ArrowLeft, ChevronDown, ChevronLeft, ChevronRight, LayoutDashboard, LogOut, Menu, MoreVertical, Network, Settings, UserPlus, X } from 'lucide-react';
@@ -132,7 +132,7 @@ const GROUP_NAV_ITEM = { to: '/group-overview', label: 'Group Dashboard', icon: 
 export default function AppLayout() {
   const { user, logout, isGroupSuperadmin, memberships, switchOrg } = useAuth();
   const { pushInfo } = useAlerts();
-  const christmas = useChristmas(); // Delphic Global, 20 to 25 December 2026: a slim festive line along the top of every page
+  const christmas = useFestive(); // Delphic Global, 20 December to 1 January: a slim festive line along the top of every page
   const { pathname, search } = useLocation();
   const navigate = useNavigate();
   // Adoption dashboard: every screen the person opens is counted once (path and tab only)

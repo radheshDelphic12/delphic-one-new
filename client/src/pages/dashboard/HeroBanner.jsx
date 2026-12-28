@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowRight, CalendarClock, CloudSun, Moon, Sun, TreePine } from 'lucide-react';
+import { ArrowRight, CalendarClock, CloudSun, Moon, PartyPopper, Sun, TreePine } from 'lucide-react';
 import apiClient from '../../lib/apiClient.js';
 import { useAuth } from '../../lib/authContext.jsx';
 import { usePermissions } from '../../lib/permissions.js';
 import { quickLinksFor } from './quickLinks.js';
-import { useChristmas, WinterScene, SantaHat } from './ChristmasDecor.jsx';
+import { useChristmas, useNewYear, WinterScene, NewYearScene, Confetti, AnimatedYear, SantaHat, PartyHat } from './ChristmasDecor.jsx';
+import { NEWYEAR_YEAR } from './newyear.js';
 
 const TODAY_LABEL = { present: 'Present', absent: 'Absent', half_day: 'Half day', leave: 'On leave', holiday: 'Holiday', wfh: 'Working from home' };
 const TODAY_TONE = { present: 'bg-green-50 text-green-700', absent: 'bg-red-50 text-red-700', half_day: 'bg-amber-50 text-amber-700', leave: 'bg-purple-50 text-purple-700', holiday: 'bg-cyan-50 text-cyan-700', wfh: 'bg-blue-50 text-blue-700' };
@@ -50,6 +51,15 @@ const MOODS = {
 };
 // 20 to 25 December 2026 only (christmas.js): the usual banner colours stay; the greeting changes and snow and a Santa hat are added.
 const CHRISTMAS = { hello: 'Merry Christmas', line: 'Wishing you and your family joy, warmth and a wonderful holiday.' };
+// 26 December 2026 to 1 January 2027 (newyear.js): the same banner with a new greeting, fireworks over a skyline and confetti.
+const NEWYEAR = { hello: 'Happy New Year', line: 'Wishing you and your family health, happiness and a successful year ahead.', icon: PartyPopper, bg: 'from-[#050a22] via-[#0f1b4d] to-[#1d2f7a]', glow: 'bg-amber-300/25', iconCls: 'text-amber-200' };
+/** Time left to the first minute of the new year, e.g. '3d 5h 12m'; null once it has begun. */
+const untilNewYear = (now) => {
+  const ms = new Date(NEWYEAR_YEAR, 0, 1).getTime() - now.getTime();
+  if (ms <= 0) return null;
+  const m = Math.floor(ms / 60000);
+  return `${Math.floor(m / 1440)}d ${Math.floor((m % 1440) / 60)}h ${m % 60}m`;
+};
 const SNOW = Array.from({ length: 30 }, (_, i) => ({ left: `${(i * 37 + 8) % 96}%`, size: 2 + (i % 5), dur: 8 + (i % 5) * 1.6, delay: -((i * 1.7) % 9), drift: (i % 2 ? 1 : -1) * (10 + (i % 4) * 6), rest: `${12 + (i * 17) % 70}%` }));
 const moodOf = (h) => (h < 12 ? 'morning' : h < 17 ? 'afternoon' : 'evening');
 
@@ -73,8 +83,10 @@ function useNow() {
  */
 export default function HeroBanner({ orgName, firstName, todayLabel, todayTone, links }) {
   const now = useNow();
-  const festive = useChristmas(); // Delphic Global only, 20 to 25 December 2026
-  const mood = { ...MOODS[moodOf(now.getHours())], ...(festive ? CHRISTMAS : {}) };
+  const xmas = useChristmas(); // Delphic Global only, 20 to 25 December 2026
+  const newYear = useNewYear(); // Delphic Global only, 26 December 2026 to 1 January 2027
+  const festive = xmas || newYear;
+  const mood = { ...MOODS[moodOf(now.getHours())], ...(xmas ? CHRISTMAS : {}), ...(newYear ? NEWYEAR : {}) };
   const MoodIcon = mood.icon;
   const time = now.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: true });
   const dateLabel = now.toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
@@ -86,8 +98,9 @@ export default function HeroBanner({ orgName, firstName, todayLabel, todayTone, 
         <div className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-white/50 to-transparent" aria-hidden="true" />
         <div className={`pointer-events-none absolute -right-10 -top-16 h-64 w-64 rounded-full ${mood.glow} blur-3xl`} aria-hidden="true" />
         <div className="pointer-events-none absolute -bottom-24 left-1/3 h-52 w-72 rounded-full bg-white/10 blur-3xl" aria-hidden="true" />
-        {festive ? <WinterScene /> : <MoodIcon className={`pointer-events-none absolute -bottom-10 right-[22%] hidden h-44 w-44 opacity-[0.12] lg:block ${mood.iconCls}`} strokeWidth={1.25} aria-hidden="true" />}
-        {festive && SNOW.map((f, i) => <span key={i} className="snowflake pointer-events-none" style={{ left: f.left, width: f.size, height: f.size, '--dur': `${f.dur}s`, '--delay': `${f.delay}s`, '--drift': `${f.drift}px`, '--rest': f.rest }} aria-hidden="true" />)}
+        {xmas ? <WinterScene /> : newYear ? <NewYearScene /> : <MoodIcon className={`pointer-events-none absolute -bottom-10 right-[22%] hidden h-44 w-44 opacity-[0.12] lg:block ${mood.iconCls}`} strokeWidth={1.25} aria-hidden="true" />}
+        {newYear && <Confetti />}
+        {xmas && SNOW.map((f, i) => <span key={i} className="snowflake pointer-events-none" style={{ left: f.left, width: f.size, height: f.size, '--dur': `${f.dur}s`, '--delay': `${f.delay}s`, '--drift': `${f.drift}px`, '--rest': f.rest }} aria-hidden="true" />)}
         {moodOf(now.getHours()) === 'evening' && STARS.map((s, i) => <span key={i} className="pointer-events-none absolute h-1 w-1 rounded-full bg-white/70 motion-safe:animate-pulse" style={s} aria-hidden="true" />)}
 
         <div className="relative flex flex-col gap-4 px-5 py-6 sm:gap-6 sm:px-7 sm:py-8 md:px-9 lg:flex-row lg:items-center lg:justify-between">
@@ -95,8 +108,8 @@ export default function HeroBanner({ orgName, firstName, todayLabel, todayTone, 
             <span className="inline-flex items-center gap-2 rounded-full bg-white/15 px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.12em] text-white/90 ring-1 ring-inset ring-white/20">
               <MoodIcon className={`h-3.5 w-3.5 ${mood.iconCls}`} aria-hidden="true" />{orgName}
             </span>
-            {festive && <span className="ml-2 inline-flex items-center gap-1.5 rounded-full bg-amber-300/20 px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.12em] text-amber-100 ring-1 ring-inset ring-amber-200/40"><TreePine className="h-3.5 w-3.5" aria-hidden="true" />Happy Holidays</span>}
-            <h1 className={`mt-3 font-heading text-2xl font-bold tracking-tight sm:text-3xl md:text-[38px] md:leading-tight ${festive ? 'drop-shadow-[0_2px_16px_rgba(251,191,36,0.3)]' : ''}`}>{festive ? <span className="bg-gradient-to-r from-amber-100 via-white to-amber-200 bg-clip-text text-transparent">{mood.hello}</span> : mood.hello}{firstName ? `, ${firstName}` : ''}</h1>
+            {festive && <span className="ml-2 inline-flex items-center gap-1.5 rounded-full bg-amber-300/20 px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.12em] text-amber-100 ring-1 ring-inset ring-amber-200/40">{newYear ? <PartyPopper className="h-3.5 w-3.5" aria-hidden="true" /> : <TreePine className="h-3.5 w-3.5" aria-hidden="true" />}{newYear ? (untilNewYear(now) ? `${NEWYEAR_YEAR} in ${untilNewYear(now)}` : `${NEWYEAR_YEAR} has begun`) : 'Happy Holidays'}</span>}
+            <h1 className={`mt-3 font-heading text-2xl font-bold tracking-tight sm:text-3xl md:text-[38px] md:leading-tight ${festive ? 'drop-shadow-[0_2px_16px_rgba(251,191,36,0.3)]' : ''}`}>{festive ? <span className="bg-gradient-to-r from-amber-100 via-white to-amber-200 bg-clip-text text-transparent">{mood.hello}</span> : mood.hello}{newYear && <> <AnimatedYear /></>}{firstName ? `, ${firstName}` : ''}</h1>
             <p className="mt-2 text-[15px] text-white/80">{mood.line}</p>
             <div className="mt-4 flex flex-wrap items-center justify-between gap-x-3 gap-y-2 sm:mt-5 sm:justify-start sm:gap-5">
               <span className="inline-flex items-center gap-2 rounded-full bg-white/10 px-3.5 py-2 text-sm ring-1 ring-inset ring-white/20 max-[400px]:px-3">
@@ -112,7 +125,8 @@ export default function HeroBanner({ orgName, firstName, todayLabel, todayTone, 
 
           <div className="relative shrink-0 rounded-2xl bg-gradient-to-b from-white/20 to-white/5 px-6 py-3 shadow-lg shadow-primary-900/20 sm:max-lg:flex sm:max-lg:flex-wrap sm:max-lg:items-baseline sm:max-lg:justify-start sm:max-lg:gap-x-4 sm:max-lg:py-3 text-center ring-1 ring-inset ring-white/20 backdrop-blur-md sm:py-4 lg:min-w-[220px]">
             <p className="flex items-center justify-center gap-2 text-[10px] font-semibold uppercase tracking-[0.18em] text-white/70 sm:max-lg:hidden"><span className="h-1.5 w-1.5 rounded-full bg-emerald-300 motion-safe:animate-pulse" aria-hidden="true" />Local time</p>
-            {festive && <SantaHat className="pointer-events-none absolute -left-4 -top-6 hidden h-11 w-14 -rotate-12 drop-shadow sm:block" />}
+            {xmas && <SantaHat className="pointer-events-none absolute -left-4 -top-6 hidden h-11 w-14 -rotate-12 drop-shadow sm:block" />}
+            {newYear && <PartyHat className="pointer-events-none absolute -left-3 -top-8 hidden h-11 w-11 -rotate-12 drop-shadow sm:block" />}
             <p className="font-heading text-3xl font-semibold sm:mt-1 sm:text-4xl tabular-nums tracking-tight">{time}</p>
             <p className="mt-1 text-xs font-medium text-white/75 sm:max-lg:mt-0 sm:max-lg:text-sm">{dateLabel}</p>
           </div>
