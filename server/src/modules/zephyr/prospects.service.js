@@ -22,8 +22,10 @@ const emailField = z.preprocess(
   z.string().email().max(200).nullable().optional()
 );
 
+const KINDS = ['company', 'individual'];
 const prospectFields = {
-  company: z.string().trim().min(1).max(200),
+  kind: z.enum(KINDS).default('company'),
+  company: clean(200),
   website: clean(300),
   person_name: clean(200),
   role: clean(200),
@@ -33,9 +35,15 @@ const prospectFields = {
   source_url: urlField,
   city: clean(120),
   industry: clean(120),
+  investor_type: clean(120),
+  interest: clean(500),
+};
+// A company is named by its company, an individual by the person: the other one is not needed.
+const needsName = (r, ctx) => {
+  if (r.kind === 'individual' ? !r.person_name : !r.company) ctx.addIssue({ code: 'custom', path: [r.kind === 'individual' ? 'person_name' : 'company'], message: r.kind === 'individual' ? 'an individual needs the person name' : 'a company needs the company name' });
 };
 // One row of an automation batch. A row without a source link is refused: that is how wrong AI answers are kept out.
-const rowSchema = z.object(prospectFields);
+const rowSchema = z.object(prospectFields).superRefine(needsName);
 const ingestSchema = z.object({
   run_id: clean(80),
   industry: clean(120),
@@ -59,6 +67,7 @@ const listQuerySchema = z.object({
   run_id: z.string().trim().max(80).optional(),
   q: z.string().trim().max(100).optional(),
   city: z.string().trim().max(120).optional(),
+  kind: z.enum(KINDS).optional(),
   needs_contact: z.preprocess((v) => v === 'true' || v === '1' || v === true, z.boolean()).optional(),
   limit: z.coerce.number().int().min(1).max(500).default(200),
 });
@@ -71,11 +80,16 @@ function domainOf(website) {
   const host = String(website).trim().toLowerCase().replace(/^[a-z]+:\/\//, '').replace(/^www\./, '').split(/[/?#]/)[0];
   return host && host.includes('.') ? host : null;
 }
-// One company + one person = one prospect.
-const dedupeKey = (row) => `${domainOf(row.website) || slug(row.company)}|${slug(row.person_name) || '-'}`;
+// One company + one person = one prospect. An individual investor is one person: the same LinkedIn profile, else the same name in the same city.
+const linkedinId = (u) => String(u || '').toLowerCase().replace(/^[a-z]+:\/\/(www\.)?/, '').replace(/[?#].*$/, '').replace(/\/+$/, '');
+const dedupeKey = (row) => (row.kind === 'individual'
+  ? `person|${linkedinId(row.linkedin_url) ? slug(linkedinId(row.linkedin_url)) : `${slug(row.person_name)}-${slug(row.city) || '-'}`}`
+  : `${domainOf(row.website) || slug(row.company)}|${slug(row.person_name) || '-'}`);
 
+// What the list shows as the name: the company, or for an individual investor the person.
+const displayName = (p) => (p.kind === 'individual' ? p.person_name : p.company) || p.company || p.person_name || '';
 function view(p) {
-  return { ...p, needs_contact: !p.email };
+  return { ...p, display_name: displayName(p), needs_contact: !p.email };
 }
 
 /** Add a batch from the automation. Returns counts and, per refused row, the reason; one bad row never fails the batch. */
@@ -105,7 +119,7 @@ async function ingest(orgId, input) {
     if (existing) {
       // Fill only what is still empty; a person's edits and the review status are never overwritten.
       const fill = {};
-      for (const f of ['website', 'person_name', 'role', 'email', 'phone', 'linkedin_url', 'city', 'industry']) {
+      for (const f of ['company', 'website', 'person_name', 'role', 'email', 'phone', 'linkedin_url', 'city', 'industry', 'investor_type', 'interest']) {
         if (!existing[f] && row[f]) fill[f] = row[f];
       }
       if (existing.deleted_at || !Object.keys(fill).length) {
@@ -133,9 +147,10 @@ function whereFor(orgId, query) {
     deleted_at: null,
     ...(query.status === 'open' ? { status: { in: ['new', 'reviewed'] } } : query.status ? { status: query.status } : {}),
     ...(query.run_id ? { run_id: query.run_id } : {}),
+    ...(query.kind ? { kind: query.kind } : {}),
     ...(query.city ? { city: { contains: query.city, mode: 'insensitive' } } : {}),
     ...(query.needs_contact ? { email: null } : {}),
-    ...(query.q ? { OR: ['company', 'person_name', 'role', 'email', 'city', 'industry'].map((f) => ({ [f]: { contains: query.q, mode: 'insensitive' } })) } : {}),
+    ...(query.q ? { OR: ['company', 'person_name', 'role', 'email', 'city', 'industry', 'investor_type'].map((f) => ({ [f]: { contains: query.q, mode: 'insensitive' } })) } : {}),
   };
 }
 
@@ -149,7 +164,9 @@ async function summary(orgId) {
   const by_status = Object.fromEntries(STATUSES.map((s) => [s, 0]));
   for (const g of groups) by_status[g.status] = g._count._all;
   const needs_contact = await prisma.zxLeadProspect.count({ where: { org_id: orgId, deleted_at: null, email: null, status: { in: ['new', 'reviewed'] } } });
-  return { total: Object.values(by_status).reduce((a, b) => a + b, 0), by_status, needs_contact };
+  const kinds = await prisma.zxLeadProspect.groupBy({ by: ['kind'], where: { org_id: orgId, deleted_at: null, status: { in: ['new', 'reviewed'] } }, _count: { _all: true } });
+  const by_kind = { company: 0, individual: 0, ...Object.fromEntries(kinds.map((k) => [k.kind, k._count._all])) };
+  return { total: Object.values(by_status).reduce((a, b) => a + b, 0), by_status, needs_contact, by_kind };
 }
 
 async function findOne(orgId, id) {
@@ -162,8 +179,10 @@ async function update(orgId, actorId, id, input) {
   if (!before) return { error: 'not_found' };
   if (before.status === 'promoted') return { error: 'promoted' };
   const data = { ...input };
-  if (data.company !== undefined || data.website !== undefined || data.person_name !== undefined) {
-    data.dedupe_key = dedupeKey({ company: data.company ?? before.company, website: data.website !== undefined ? data.website : before.website, person_name: data.person_name !== undefined ? data.person_name : before.person_name });
+  const next = { kind: data.kind ?? before.kind, company: data.company !== undefined ? data.company : before.company, person_name: data.person_name !== undefined ? data.person_name : before.person_name };
+  if (next.kind === 'individual' ? !next.person_name : !next.company) return { error: 'name_required' };
+  if (['kind', 'company', 'website', 'person_name', 'linkedin_url', 'city'].some((f) => data[f] !== undefined)) {
+    data.dedupe_key = dedupeKey({ ...next, website: data.website !== undefined ? data.website : before.website, linkedin_url: data.linkedin_url !== undefined ? data.linkedin_url : before.linkedin_url, city: data.city !== undefined ? data.city : before.city });
   }
   try {
     const row = await prisma.zxLeadProspect.update({ where: { id }, data });
@@ -224,11 +243,14 @@ async function promote(orgId, actorId, id, input) {
     prospect.linkedin_url && { label: 'LinkedIn', value: prospect.linkedin_url },
     prospect.website && { label: 'Website', value: prospect.website },
     prospect.industry && { label: 'Industry', value: prospect.industry },
+    prospect.investor_type && { label: 'Investor type', value: prospect.investor_type },
+    prospect.interest && { label: 'Real estate interest', value: prospect.interest },
+    { label: 'Type', value: prospect.kind === 'individual' ? 'Individual investor' : 'Company' },
   ].filter(Boolean);
   const payload = leads.createLeadSchema.safeParse({
-    name: prospect.company,
+    name: displayName(prospect),
     service_type: input.service_type,
-    company: prospect.company,
+    company: prospect.company || undefined,
     contact_name: prospect.person_name,
     phone: prospect.phone,
     email: prospect.email,
@@ -252,12 +274,12 @@ async function remove(orgId, actorId, id) {
   const before = await findOne(orgId, id);
   if (!before) return { error: 'not_found' };
   await prisma.zxLeadProspect.update({ where: { id }, data: { deleted_at: new Date() } });
-  await writeAudit(null, { orgId, actorId, entity: 'prospect', entityId: id, action: 'delete', before: { company: before.company, person_name: before.person_name, status: before.status } });
+  await writeAudit(null, { orgId, actorId, entity: 'prospect', entityId: id, action: 'delete', before: { kind: before.kind, company: before.company, person_name: before.person_name, status: before.status } });
   return { ok: true };
 }
 
 module.exports = {
-  STATUSES, MAX_BATCH,
+  STATUSES, KINDS, MAX_BATCH,
   ingestSchema, editSchema, automationPatchSchema, listQuerySchema, bulkActionSchema, promoteSchema,
   ingest, list, summary, update, automationUpdate, bulkAction, promote, remove,
 };

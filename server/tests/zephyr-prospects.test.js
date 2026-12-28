@@ -133,6 +133,54 @@ describe('automation report-back', () => {
   });
 });
 
+describe('real estate investors: companies and individuals', () => {
+  const investor = (over = {}) => ({ kind: 'individual', person_name: 'Rohan Mehta', role: 'Angel investor', investor_type: 'HNI', interest: 'Bought two Grade A office floors in BKC (2025)', source_url: 'https://news.example/rohan-bkc', linkedin_url: 'https://www.linkedin.com/in/rohan-mehta/', city: 'Mumbai', ...over });
+
+  test('an individual investor needs no company, a company still needs one, and the type is kept', async () => {
+    const { token } = await setupZephyr();
+    const res = await bot.post('/prospects/bulk', { prospects: [investor(), { kind: 'individual', source_url: 'https://x.example/a' }, { kind: 'company', person_name: 'No Company', source_url: 'https://x.example/b' }, row({ company: 'Fund One', kind: 'company', investor_type: 'Fund', interest: 'REIT sponsor' })] });
+    expect(res.status).toBe(201);
+    expect(res.body.data.created).toBe(2);
+    expect(res.body.data.rejected.map((r) => r.reason).join(' ')).toMatch(/person name/);
+    expect(res.body.data.rejected.map((r) => r.reason).join(' ')).toMatch(/company name/);
+    const list = (await api(token).get('/prospects')).body.data;
+    const person = list.find((r) => r.kind === 'individual');
+    expect(person).toMatchObject({ company: null, display_name: 'Rohan Mehta', investor_type: 'HNI', interest: expect.stringMatching(/BKC/) });
+    expect(list.find((r) => r.kind === 'company').display_name).toBe('Fund One');
+    expect((await api(token).get('/prospects?kind=individual')).body.data).toHaveLength(1);
+    expect((await api(token).get('/prospects/summary')).body.data.by_kind).toEqual({ company: 1, individual: 1 });
+    expect((await api(token).get('/prospects?q=HNI')).body.data).toHaveLength(1);
+  });
+
+  test('the same individual is never stored twice: same LinkedIn profile, or the same name in the same city', async () => {
+    await setupZephyr();
+    const first = await bot.post('/prospects/bulk', { prospects: [investor()] });
+    expect(first.body.data.created).toBe(1);
+    // same profile written differently; same name and city without a profile; another city is another person
+    const again = await bot.post('/prospects/bulk', { prospects: [investor({ linkedin_url: 'https://linkedin.com/in/rohan-mehta?utm=1' })] });
+    expect(again.body.data.created).toBe(0);
+    expect(again.body.data.duplicates).toBe(1);
+    const noProfile = await bot.post('/prospects/bulk', { prospects: [investor({ person_name: 'Priya Shah', linkedin_url: undefined }), investor({ person_name: 'Priya Shah', linkedin_url: undefined, source_url: 'https://other.example/p' }), investor({ person_name: 'Priya Shah', linkedin_url: undefined, city: 'Pune', source_url: 'https://other.example/q' })] });
+    expect(noProfile.body.data.created).toBe(2);
+    expect(noProfile.body.data.duplicates).toBe(1);
+  });
+
+  test('an old row without a kind is still a company; moving an individual to Leads names the lead after the person', async () => {
+    const { token } = await setupZephyr();
+    await bot.post('/prospects/bulk', { prospects: [row(), investor()] });
+    const list = (await api(token).get('/prospects')).body.data;
+    expect(list.find((r) => r.company === 'Skyline Developers').kind).toBe('company');
+    const p = list.find((r) => r.kind === 'individual');
+    const res = await api(token).post(`/prospects/${p.id}/promote`, { service_type: 'civil_construction' });
+    expect(res.status).toBe(201);
+    expect(res.body.data.lead).toMatchObject({ name: 'Rohan Mehta', company: null, contact_name: 'Rohan Mehta' });
+    expect(res.body.data.lead.details.map((d) => d.label)).toEqual(expect.arrayContaining(['Investor type', 'Real estate interest', 'Type']));
+    // a person edit cannot leave an individual without a name
+    const q = (await api(token).get('/prospects?kind=company')).body.data[0];
+    expect((await api(token).patch(`/prospects/${q.id}`, { company: null })).status).toBe(422);
+  });
+});
+
 describe('review in Zephyr and move to Leads', () => {
   async function seed() {
     const ctx = await setupZephyr();

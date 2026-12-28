@@ -10,7 +10,7 @@ import Pill from '../ui/Pill.jsx';
 import StatCard from '../ui/StatCard.jsx';
 import FilterBar from './FilterBar.jsx';
 
-// "Automated leads": companies and decision makers the lead-generation workflow found. They stay here, apart from the sales
+// "Automated leads": real estate investors (companies and individuals) the lead-generation workflow found. They stay here, apart from the sales
 // pipeline, until a person reviews them; "Move to Leads" then creates a normal lead (docs/features/ZEPHYR-LEAD-AUTOMATION.md).
 const STATUS = {
   new: { label: 'To review', tone: 'blue' },
@@ -23,7 +23,8 @@ const STATUS = {
 };
 const ACTIONABLE = ['new', 'reviewed'];
 const fieldCls = 'mt-1 w-full rounded-xl border px-3 py-2 text-sm focus:border-primary-500 focus:outline-none focus:ring-2 focus:ring-primary-100 disabled:bg-tertiary-50';
-const EDIT_KEYS = ['company', 'person_name', 'role', 'email', 'phone', 'city', 'notes'];
+const EDIT_KEYS = ['kind', 'company', 'person_name', 'role', 'email', 'phone', 'city', 'investor_type', 'interest', 'notes'];
+const KIND = { company: 'Company', individual: 'Individual' };
 
 function Link({ href, children }) {
   if (!href) return <span className="text-tertiary-400">—</span>;
@@ -37,7 +38,7 @@ const hostOf = (url) => { try { return new URL(url).hostname.replace(/^www\./, '
 
 export default function ProspectsTab({ services, canDelete, onLeadCreated, onSummary }) {
   const { pushError, pushSuccess } = useAlerts();
-  const [filters, setFilters] = useState({ status: 'open', city: '' });
+  const [filters, setFilters] = useState({ status: 'open', city: '', kind: '' });
   const [q, setQ] = useState('');
   const [dq, setDq] = useState('');
   const [dCity, setDCity] = useState('');
@@ -60,7 +61,7 @@ export default function ProspectsTab({ services, canDelete, onLeadCreated, onSum
     const id = ++reqId.current;
     try {
       const [list, sum] = await Promise.all([
-        zephyrApi.prospects({ status: filters.status || undefined, ...(dCity ? { city: dCity } : {}), ...(dq ? { q: dq } : {}) }),
+        zephyrApi.prospects({ status: filters.status || undefined, ...(filters.kind ? { kind: filters.kind } : {}), ...(dCity ? { city: dCity } : {}), ...(dq ? { q: dq } : {}) }),
         zephyrApi.prospectSummary(),
       ]);
       if (id !== reqId.current) return;
@@ -73,7 +74,7 @@ export default function ProspectsTab({ services, canDelete, onLeadCreated, onSum
     } finally {
       if (id === reqId.current) setLoading(false);
     }
-  }, [filters.status, dCity, dq, pushError, onSummary]);
+  }, [filters.status, filters.kind, dCity, dq, pushError, onSummary]);
   useEffect(() => { load(); }, [load]);
   useEffect(() => { if (!service && services.length) setService(services[0].key); }, [services, service]);
 
@@ -109,7 +110,6 @@ export default function ProspectsTab({ services, canDelete, onLeadCreated, onSum
 
   async function saveEdit() {
     const body = Object.fromEntries(EDIT_KEYS.map((k) => [k, form[k] === '' ? null : form[k]]));
-    body.company = form.company;
     const saved = await run(() => zephyrApi.updateProspect(open.id, body), 'Saved', 'Could not save');
     if (saved) setOpen({ ...saved });
   }
@@ -124,14 +124,15 @@ export default function ProspectsTab({ services, canDelete, onLeadCreated, onSum
   }
 
   async function remove() {
-    if (!(await confirmAction(`Delete ${open.company}${open.person_name ? ` (${open.person_name})` : ''}?`))) return;
+    if (!(await confirmAction(`Delete ${open.display_name}${open.kind === 'company' && open.person_name ? ` (${open.person_name})` : ''}?`))) return;
     if (await run(() => zephyrApi.deleteProspect(open.id), 'Deleted', 'Could not delete')) setOpen(null);
   }
 
   const by = summary?.by_status || {};
   const columns = [
-    { key: 'company', header: 'Company', render: (r) => <span className="font-medium text-tertiary-900">{r.company}</span> },
-    { key: 'person', header: 'Decision maker', render: (r) => (r.person_name ? <span>{r.person_name}{r.role ? <span className="text-tertiary-500"> · {r.role}</span> : null}</span> : '—') },
+    { key: 'name', header: 'Investor', render: (r) => <span><span className="font-medium text-tertiary-900">{r.display_name}</span> <Pill tone={r.kind === 'individual' ? 'purple' : 'gray'}>{KIND[r.kind] || 'Company'}</Pill></span> },
+    { key: 'person', header: 'Contact person', render: (r) => (r.kind === 'individual' ? (r.role || r.company || '—') : r.person_name ? <span>{r.person_name}{r.role ? <span className="text-tertiary-500"> · {r.role}</span> : null}</span> : '—') },
+    { key: 'investor_type', header: 'Investor type', render: (r) => r.investor_type || '—' },
     { key: 'email', header: 'Email', render: (r) => r.email || <Pill tone="amber">Needs contact</Pill> },
     { key: 'phone', header: 'Phone', render: (r) => r.phone || '—' },
     { key: 'city', header: 'City', render: (r) => r.city || '—' },
@@ -153,19 +154,20 @@ export default function ProspectsTab({ services, canDelete, onLeadCreated, onSum
       <FilterBar
         q={q}
         onQ={setQ}
-        searchPlaceholder="Search company, person or email…"
+        searchPlaceholder="Search name, company, type or email…"
         searchLabel="Search automated leads"
         fields={[
           { key: 'status', label: 'Status', type: 'select', any: 'All statuses', options: [{ value: 'open', label: `To review and reviewed (${(by.new ?? 0) + (by.reviewed ?? 0)})` }, ...Object.entries(STATUS).map(([value, m]) => ({ value, label: `${m.label} (${by[value] ?? 0})` }))] },
+          { key: 'kind', label: 'Type', type: 'select', any: 'All types', options: [{ value: 'company', label: `Companies (${summary?.by_kind?.company ?? 0} open)` }, { value: 'individual', label: `Individuals (${summary?.by_kind?.individual ?? 0} open)` }] },
           { key: 'city', label: 'City', placeholder: 'City' },
         ]}
         values={filters}
         defaults={{ status: 'open' }}
         onChange={(key, value) => setFilters((f) => ({ ...f, [key]: value }))}
-        onReset={() => { setFilters({ status: 'open', city: '' }); setQ(''); }}
+        onReset={() => { setFilters({ status: 'open', city: '', kind: '' }); setQ(''); }}
       />
 
-      <p className="text-xs text-tertiary-500">These are suggestions from the lead-generation workflow and can contain mistakes. Check the source link, then mark a prospect reviewed; only reviewed prospects are mailed. Move the good ones to Leads.</p>
+      <p className="text-xs text-tertiary-500">These are suggestions from the lead-generation workflow (companies and individual investors in real estate) and can contain mistakes. Check the source link, then mark a prospect reviewed; only reviewed prospects are mailed. Move the good ones to Leads.</p>
 
       <DataTable
         columns={columns}
@@ -189,7 +191,7 @@ export default function ProspectsTab({ services, canDelete, onLeadCreated, onSum
         onClose={() => setOpen(null)}
         size="lg"
         tone="default"
-        title={open ? open.company : ''}
+        title={open ? open.display_name : ''}
         footer={open && (
           <div className="flex flex-wrap items-center gap-2">
             {open.status === 'new' && <button type="button" className="btn-secondary inline-flex items-center gap-1.5" disabled={saving} onClick={async () => { if (await bulk([open.id], 'review')) setOpen(null); }}><Check className="h-4 w-4" />Mark reviewed</button>}
@@ -210,18 +212,28 @@ export default function ProspectsTab({ services, canDelete, onLeadCreated, onSum
               <div><dt className="text-xs text-tertiary-500">Website</dt><dd><Link href={/^https?:/i.test(open.website || '') ? open.website : open.website ? `https://${open.website}` : null}>{open.website || ''}</Link></dd></div>
               <div><dt className="text-xs text-tertiary-500">LinkedIn</dt><dd><Link href={open.linkedin_url}>{open.linkedin_url ? 'Profile' : ''}</Link></dd></div>
               <div><dt className="text-xs text-tertiary-500">Industry</dt><dd>{open.industry || '—'}</dd></div>
+              {open.interest && <div className="sm:col-span-2"><dt className="text-xs text-tertiary-500">Real estate investing, as the source says</dt><dd>{open.interest}</dd></div>}
             </dl>
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              {[['company', 'Company'], ['person_name', 'Person'], ['role', 'Role'], ['email', 'Email'], ['phone', 'Phone'], ['city', 'City']].map(([k, label]) => (
+              <label className="text-sm font-medium text-tertiary-700">Type
+                <select className={fieldCls} value={form.kind || 'company'} disabled={open.status === 'promoted'} onChange={(e) => setForm((f) => ({ ...f, kind: e.target.value }))}>
+                  <option value="company">Company</option>
+                  <option value="individual">Individual investor</option>
+                </select>
+              </label>
+              {[['company', form.kind === 'individual' ? 'Company (optional)' : 'Company'], ['person_name', form.kind === 'individual' ? 'Person' : 'Person (optional)'], ['role', 'Role'], ['investor_type', 'Investor type (HNI, family office, fund...)'], ['email', 'Email'], ['phone', 'Phone'], ['city', 'City']].map(([k, label]) => (
                 <label key={k} className="text-sm font-medium text-tertiary-700">{label}
                   <input className={fieldCls} value={form[k] ?? ''} disabled={open.status === 'promoted'} onChange={(e) => setForm((f) => ({ ...f, [k]: e.target.value }))} />
                 </label>
               ))}
             </div>
+            <label className="block text-sm font-medium text-tertiary-700">Real estate interest
+              <textarea className={fieldCls} rows={2} value={form.interest ?? ''} disabled={open.status === 'promoted'} onChange={(e) => setForm((f) => ({ ...f, interest: e.target.value }))} />
+            </label>
             <label className="block text-sm font-medium text-tertiary-700">Notes
               <textarea className={fieldCls} rows={3} value={form.notes ?? ''} disabled={open.status === 'promoted'} onChange={(e) => setForm((f) => ({ ...f, notes: e.target.value }))} />
             </label>
-            {open.status !== 'promoted' && <div><button type="button" className="btn-primary" disabled={saving || !form.company?.trim()} onClick={saveEdit}>Save changes</button></div>}
+            {open.status !== 'promoted' && <div><button type="button" className="btn-primary" disabled={saving || !(form.kind === 'individual' ? form.person_name?.trim() : form.company?.trim())} onClick={saveEdit}>Save changes</button></div>}
 
             {open.status === 'promoted' && <p className="rounded-xl border border-primary-100 bg-primary-50 px-3 py-2 text-sm text-primary-800">This prospect is now a lead. Open it under Board or List to work on it.</p>}
             {open.status === 'rejected' && <p className="rounded-xl border border-red-100 bg-red-50 px-3 py-2 text-sm text-red-800">Rejected. It will not be mailed or moved to Leads.</p>}

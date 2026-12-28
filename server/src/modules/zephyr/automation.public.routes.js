@@ -36,6 +36,7 @@ const ERRORS = {
   not_reviewed: [409, 'Only a prospect a person has reviewed can be recorded as mailed'],
   not_mailed: [409, 'A reply or bounce can only be recorded after the prospect was mailed'],
   duplicate: [409, 'Another prospect already has that company and person'],
+  name_required: [422, 'A company needs the company name and an individual needs the person name'],
 };
 
 // Add a batch of AI-found prospects. Rows without a source link, and duplicates, are reported, never stored.

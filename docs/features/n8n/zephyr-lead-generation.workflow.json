@@ -1,5 +1,5 @@
 {
-  "name": "Zephyr lead generation (Gemini)",
+  "name": "Zephyr lead generation (real estate investors: Serper + Gemini)",
   "nodes": [
     {
       "parameters": {
@@ -35,7 +35,7 @@
     },
     {
       "parameters": {
-        "jsCode": "// One target per day, rotating through these metro cities and two kinds of real estate company. Edit the lists as you like.\nconst cities = ['Gurugram', 'Delhi', 'Noida', 'Mumbai', 'Bengaluru', 'Hyderabad', 'Chennai', 'Pune', 'Kolkata', 'Ahmedabad'];\nconst industries = ['real estate developers and builders', 'commercial real estate and property management firms'];\nconst targets = industries.flatMap((industry) => cities.map((city) => ({ industry, city })));\nconst day = Math.floor(Date.now() / 86400000);\nconst t = targets[day % targets.length];\n// ===== CHOOSE WHERE TO SAVE: 'local', 'staging' or 'prod' =====\nconst env = 'staging';\n// Paste each key between the quotes (never share these). The Gemini key stays in the n8n credential.\nconst targetsEnv = {\n  local:   { zephyr_base: 'http://localhost:4000',                        zephyr_key: 'PASTE_LOCAL_KEY' },\n  staging: { zephyr_base: 'https://delphic-one-new-staging.onrender.com', zephyr_key: 'PASTE_STAGING_KEY' },\n  prod:    { zephyr_base: 'https://one.delphic.in',                       zephyr_key: 'PASTE_PROD_KEY' },\n};\nreturn [{ json: {\n  ...t,\n  env,\n  ...targetsEnv[env],\n  count: 5,                                  // keep small on the free Gemini plan (use 3 for the first test)\n  model: 'gemini-4-hydrogen',                // the model name shown in Google AI Studio (Get code)\n} }];"
+        "jsCode": "// One target per day: a metro city and a kind of real estate investor. Edit the lists as you like.\nconst cities = ['Gurugram', 'Delhi', 'Noida', 'Mumbai', 'Bengaluru', 'Hyderabad', 'Chennai', 'Pune', 'Kolkata', 'Ahmedabad'];\n// kind = what is stored in Zephyr: 'individual' (a person) or 'company' (a firm, fund or family office).\nconst segments = [\n  { kind: 'individual', label: 'individual real estate investors (HNIs, NRIs, angel and private investors)' },\n  { kind: 'company', label: 'family offices, private investment firms and funds that invest in real estate' },\n  { kind: 'company', label: 'real estate investment companies, REIT sponsors and institutional property investors' },\n];\nconst targets = segments.flatMap((segment) => cities.map((city) => ({ segment, city })));\nconst day = Math.floor(Date.now() / 86400000);\nconst t = targets[day % targets.length];\n// ===== CHOOSE WHERE TO SAVE: 'local', 'staging' or 'prod' =====\nconst env = 'staging';\n// Paste each key between the quotes (never share these). The Gemini key stays in the n8n credential.\nconst targetsEnv = {\n  local:   { zephyr_base: 'http://localhost:4000',                        zephyr_key: 'PASTE_LOCAL_KEY' },\n  staging: { zephyr_base: 'https://delphic-one-new-staging.onrender.com', zephyr_key: 'PASTE_STAGING_KEY' },\n  prod:    { zephyr_base: 'https://one.delphic.in',                       zephyr_key: 'PASTE_PROD_KEY' },\n};\nreturn [{ json: {\n  city: t.city,\n  kind: t.segment.kind,\n  segment: t.segment.label,\n  industry: 'Real estate investors',\n  env,\n  ...targetsEnv[env],\n  count: 5,                                  // keep small at first (use 3 for the first test)\n  model: 'gemini-4-hydrogen',                // the model name shown in Google AI Studio (Get code); Gemini only READS the search results\n} }];"
       },
       "id": "a1000001-0000-4000-8000-000000000003",
       "name": "Form",
@@ -61,7 +61,7 @@
         }
       },
       "id": "a1000001-0000-4000-8000-000000000004",
-      "name": "Known companies",
+      "name": "Known prospects",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
@@ -71,10 +71,10 @@
     },
     {
       "parameters": {
-        "jsCode": "const f = $('Form').first().json;\nconst known = [...new Set(($json.data || []).map((r) => r.company).filter(Boolean))].slice(0, 150);\nlet prompt = `List ${f.count} real, established ${f.industry} with a main office in ${f.city}, India. Prefer mid-size and large companies. For each, give the CEO, MD or Founder: full name, role, company website, LinkedIn URL if public, and a public email or phone ONLY if it is officially listed (otherwise write none). Also give the web page URL where you found that person's name and role. Include only people you actually found on a web page. Do not guess.`;\nif (known.length) prompt += `\\n\\nDo not include any of these companies, we already have them: ${known.join('; ')}.`;\nreturn [{ json: { body: { contents: [{ parts: [{ text: prompt }] }], tools: [{ google_search: {} }] } } }];"
+        "jsCode": "// Search queries for today's target, in plain English. One search is made per query (Serper).\nconst f = $('Form').first().json;\nconst city = f.city;\nconst queries = f.kind === 'individual'\n  ? [\n      `${city} high net worth individual investor real estate bought commercial property`,\n      `${city} NRI investor invests in residential commercial real estate profile`,\n      `${city} angel investor private investor real estate investments news`,\n    ]\n  : [\n      `${city} family office investing in real estate`,\n      `${city} real estate investment fund private equity property investments`,\n      `${city} REIT sponsor institutional investor real estate acquisition announced`,\n    ];\nreturn queries.map((q) => ({ json: { q } }));"
       },
-      "id": "a1000001-0000-4000-8000-000000000005",
-      "name": "Build search request",
+      "id": "a1000001-0000-4000-8000-000000000014",
+      "name": "Build search queries",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
@@ -85,18 +85,18 @@
     {
       "parameters": {
         "method": "POST",
-        "url": "=https://generativelanguage.googleapis.com/v1beta/models/{{ $('Form').first().json.model }}:generateContent",
+        "url": "https://google.serper.dev/search",
         "authentication": "genericCredentialType",
         "genericAuthType": "httpHeaderAuth",
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify($json.body) }}",
+        "jsonBody": "={{ JSON.stringify({ q: $json.q, gl: 'in', hl: 'en', num: 10 }) }}",
         "options": {
-          "timeout": 180000
+          "timeout": 60000
         }
       },
-      "id": "a1000001-0000-4000-8000-000000000006",
-      "name": "Gemini search",
+      "id": "a1000001-0000-4000-8000-000000000015",
+      "name": "Serper search",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
@@ -106,14 +106,27 @@
     },
     {
       "parameters": {
-        "jsCode": "const parts = $json.candidates?.[0]?.content?.parts || [];\nconst text = parts.map((p) => p.text || '').join('\\n').trim();\nif (!text) return []; // Gemini returned nothing usable: stop quietly\nconst body = {\n  contents: [{ parts: [{ text: `Convert the text below into JSON. Add nothing that is not in the text. Use none for missing values.\\n\\n${text}` }] }],\n  generationConfig: {\n    responseMimeType: 'application/json',\n    responseSchema: {\n      type: 'ARRAY',\n      items: {\n        type: 'OBJECT',\n        properties: {\n          company: { type: 'STRING' }, website: { type: 'STRING' }, person_name: { type: 'STRING' }, role: { type: 'STRING' },\n          email: { type: 'STRING' }, phone: { type: 'STRING' }, linkedin_url: { type: 'STRING' }, source_url: { type: 'STRING' },\n        },\n        required: ['company', 'person_name', 'source_url'],\n      },\n    },\n  },\n};\nreturn [{ json: { body } }];"
+        "jsCode": "// All the search results of this run in one list: title, link, snippet. This is the ONLY material Gemini may use.\nconst seen = new Set();\nconst results = [];\nfor (const item of $input.all()) {\n  for (const r of item.json.organic || []) {\n    if (!r.link || seen.has(r.link)) continue;\n    seen.add(r.link);\n    results.push({ title: r.title || '', link: r.link, snippet: r.snippet || '' });\n  }\n}\nif (!results.length) return []; // nothing found: stop quietly\nreturn [{ json: { results: results.slice(0, 40) } }];"
       },
-      "id": "a1000001-0000-4000-8000-000000000007",
-      "name": "Build JSON request",
+      "id": "a1000001-0000-4000-8000-000000000016",
+      "name": "Collect results",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
         1200,
+        90
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const f = $('Form').first().json;\nconst known = [...new Set((($('Known prospects').first().json.data) || []).map((r) => r.display_name).filter(Boolean))].slice(0, 150);\nconst list = $json.results.map((r, i) => `${i + 1}. ${r.title}\\n   ${r.link}\\n   ${r.snippet}`).join('\\n');\nlet prompt = `Below are Google search results about ${f.segment} in ${f.city}, India. Using ONLY these results, list up to ${f.count} real ${f.kind === 'individual' ? 'people' : 'companies'} who are looking to invest in real estate or have invested in it.\\n\\n`\n  + `Rules:\\n- Use only what the results say. Never use your own memory and never guess a name, role, email or phone.\\n`\n  + `- source_url must be one of the result links above, the page that names this ${f.kind === 'individual' ? 'person' : 'company'}.\\n`\n  + `- interest: one short sentence of what that page says about their real estate investing.\\n`\n  + `- kind must be \"${f.kind}\". For a company also give a contact person (name and role) only if the results name one.\\n`\n  + `- investor_type: for example HNI, NRI investor, angel investor, family office, fund, REIT sponsor.\\n`\n  + `- Give an email or phone ONLY if it is officially listed in the results (otherwise write none). For a private individual never give a personal phone or email.\\n`\n  + `- Skip anyone who is only a builder or seller and not an investor.\\n\\nSearch results:\\n${list}`;\nif (known.length) prompt += `\\n\\nDo not include any of these, we already have them: ${known.join('; ')}.`;\nconst body = {\n  contents: [{ parts: [{ text: prompt }] }],\n  generationConfig: {\n    responseMimeType: 'application/json',\n    responseSchema: {\n      type: 'ARRAY',\n      items: {\n        type: 'OBJECT',\n        properties: {\n          kind: { type: 'STRING' }, company: { type: 'STRING' }, person_name: { type: 'STRING' }, role: { type: 'STRING' },\n          investor_type: { type: 'STRING' }, interest: { type: 'STRING' }, website: { type: 'STRING' },\n          email: { type: 'STRING' }, phone: { type: 'STRING' }, linkedin_url: { type: 'STRING' }, source_url: { type: 'STRING' },\n        },\n        required: ['kind', 'source_url'],\n      },\n    },\n  },\n};\nreturn [{ json: { body } }];"
+      },
+      "id": "a1000001-0000-4000-8000-000000000017",
+      "name": "Build Gemini request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1440,
         90
       ]
     },
@@ -135,20 +148,20 @@
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        1440,
+        1680,
         90
       ]
     },
     {
       "parameters": {
-        "jsCode": "const parts = $json.candidates?.[0]?.content?.parts || [];\nlet rows;\ntry { rows = JSON.parse(parts.map((p) => p.text || '').join('')); } catch (e) { return []; }\nif (!Array.isArray(rows)) return [];\nconst bad = (v) => !v || /^(none|n\\/a|not found|unknown)$/i.test(String(v).trim());\nconst url = (v) => (/^https?:\\/\\//i.test(v || '') ? v : null);\nconst form = $('Form').first().json;\n// Companies Zephyr already has (any status, also rejected ones): never sent again, even if Gemini ignored the skip list.\nconst norm = (v) => String(v || '').toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').split(' ').filter((w) => w && !['pvt', 'private', 'ltd', 'limited', 'llp', 'inc', 'india', 'the'].includes(w)).join('');\nconst have = new Set((($('Known companies').first().json.data) || []).map((r) => norm(r.company)));\nconst prospects = rows\n  .filter((r) => r && url(r.source_url) && !bad(r.person_name) && !bad(r.company)) // no source link = not stored\n  .filter((r) => !have.has(norm(r.company))) // already in Zephyr = not searched or stored again\n  .map((r) => ({\n    company: r.company, website: bad(r.website) ? null : r.website, person_name: r.person_name,\n    role: bad(r.role) ? null : r.role,\n    email: !bad(r.email) && String(r.email).includes('@') ? r.email : null,\n    phone: bad(r.phone) ? null : r.phone,\n    linkedin_url: url(r.linkedin_url), source_url: r.source_url,\n  }));\nif (!prospects.length) return [];\nreturn [{ json: { run_id: `run-${new Date().toISOString().slice(0, 16)}`, industry: form.industry, city: form.city, prospects } }];"
+        "jsCode": "const parts = $json.candidates?.[0]?.content?.parts || [];\nlet rows;\ntry { rows = JSON.parse(parts.map((p) => p.text || '').join('')); } catch (e) { return []; }\nif (!Array.isArray(rows)) return [];\nconst bad = (v) => !v || /^(none|n\\/a|not found|unknown)$/i.test(String(v).trim());\nconst url = (v) => (/^https?:\\/\\//i.test(v || '') ? v : null);\nconst form = $('Form').first().json;\n// The source link must be one of the links the search really returned: a link Gemini made up is dropped.\nconst real = new Set($('Collect results').first().json.results.map((r) => r.link));\n// Already in Zephyr (any status, also rejected ones): never sent again, even if Gemini ignored the skip list.\nconst norm = (v) => String(v || '').toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').split(' ').filter((w) => w && !['pvt', 'private', 'ltd', 'limited', 'llp', 'inc', 'india', 'the', 'mr', 'ms', 'dr', 'shri'].includes(w)).join('');\nconst have = new Set((($('Known prospects').first().json.data) || []).flatMap((r) => [norm(r.display_name), norm(r.company), norm(r.person_name)]).filter(Boolean));\nconst prospects = rows\n  .filter((r) => r && real.has(r.source_url)) // no real source link = not stored\n  .map((r) => ({ ...r, kind: r.kind === 'individual' ? 'individual' : 'company' }))\n  .filter((r) => (r.kind === 'individual' ? !bad(r.person_name) : !bad(r.company)))\n  .filter((r) => !have.has(norm(r.kind === 'individual' ? r.person_name : r.company)))\n  .map((r) => ({\n    kind: r.kind,\n    company: bad(r.company) ? null : r.company,\n    person_name: bad(r.person_name) ? null : r.person_name,\n    role: bad(r.role) ? null : r.role,\n    investor_type: bad(r.investor_type) ? null : r.investor_type,\n    interest: bad(r.interest) ? null : r.interest,\n    website: bad(r.website) ? null : r.website,\n    email: !bad(r.email) && String(r.email).includes('@') ? r.email : null,\n    phone: bad(r.phone) ? null : r.phone,\n    linkedin_url: url(r.linkedin_url), source_url: r.source_url,\n  }));\nif (!prospects.length) return [];\nreturn [{ json: { run_id: `run-${new Date().toISOString().slice(0, 16)}`, industry: form.industry, city: form.city, prospects } }];"
       },
       "id": "a1000001-0000-4000-8000-000000000009",
       "name": "Check",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        1680,
+        1920,
         90
       ]
     },
@@ -174,7 +187,7 @@
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
-        1920,
+        2160,
         90
       ]
     }
@@ -206,47 +219,58 @@
       "main": [
         [
           {
-            "node": "Known companies",
+            "node": "Known prospects",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "Known companies": {
+    "Known prospects": {
       "main": [
         [
           {
-            "node": "Build search request",
+            "node": "Build search queries",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "Build search request": {
+    "Build search queries": {
       "main": [
         [
           {
-            "node": "Gemini search",
+            "node": "Serper search",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "Gemini search": {
+    "Serper search": {
       "main": [
         [
           {
-            "node": "Build JSON request",
+            "node": "Collect results",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "Build JSON request": {
+    "Collect results": {
+      "main": [
+        [
+          {
+            "node": "Build Gemini request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Gemini request": {
       "main": [
         [
           {

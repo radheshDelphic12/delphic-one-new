@@ -381,6 +381,7 @@ const PROSPECT_ERRORS = {
   not_found: [404, 'Prospect not found'],
   promoted: [409, 'This prospect is already a lead; edit it under Leads'],
   duplicate: [409, 'Another prospect already has that company and person'],
+  name_required: [422, 'A company needs the company name and an individual needs the person name'],
   already_promoted: [409, 'This prospect was already moved to Leads'],
   rejected: [409, 'A rejected prospect cannot be moved to Leads; restore it first'],
 };

@@ -4619,7 +4619,8 @@ model ZxLeadProspect {
   org_id            String    @db.Uuid
   org               Org       @relation(fields: [org_id], references: [id], onDelete: Cascade)
   run_id            String?
-  company           String
+  kind              String    @default("company") // company | individual (an individual investor has no company)
+  company           String?
   website           String?
   person_name       String?
   role              String?
@@ -4629,6 +4630,8 @@ model ZxLeadProspect {
   source_url        String?
   city              String?
   industry          String?
+  investor_type     String? // HNI, family office, fund, developer, NRI investor ...
+  interest          String? // what the source says about their real estate investing
   dedupe_key        String
   status            String    @default("new")
   channel           String?
