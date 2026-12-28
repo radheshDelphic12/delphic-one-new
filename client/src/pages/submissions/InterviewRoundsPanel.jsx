@@ -217,7 +217,13 @@ export default function InterviewRoundsPanel({ submissionId, submission, rounds,
                         </>
                       ) : null}
                     </p>
-                    {r.feedback && <p className="mt-1 text-sm text-tertiary-600">{r.feedback}</p>}
+                    {r.scheduled_by?.name && <p className="mt-0.5 text-xs text-tertiary-500">Scheduled by {r.scheduled_by.name}</p>}
+                    {r.feedback && (
+                      <p className="mt-1 text-sm text-tertiary-600">
+                        {r.feedback}
+                        {r.feedback_by_name ? <span className="text-xs text-tertiary-500"> - {r.feedback_by_name}</span> : null}
+                      </p>
+                    )}
                   </div>
                   <div className="flex items-center gap-2">
                     <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${RESULT_COLORS[r.result] || RESULT_COLORS.pending}`}>

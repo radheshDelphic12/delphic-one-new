@@ -63,6 +63,11 @@ describe('interview feedback page', () => {
     expect((await patchRound(r1.id, { result: 'pass', feedback: 'Solid on Java.' }, tokens.harshit)).status).toBe(200);
     const after = await get('/mine', tokens.harshit);
     expect(after.body.data[0]).toMatchObject({ has_feedback: true, result: 'pass', feedback: 'Solid on Java.' });
+    // the page can show whose feedback it is
+    const written = await prisma.interviewRound.findUnique({ where: { id: r1.id } });
+    expect(written.feedback_by).toBe(users.harshit.id);
+    expect(written.feedback_by_name).toBe(users.harshit.name);
+    expect(written.feedback_at).toBeTruthy();
 
     // HR (any recruiter, not only the one who sent the candidate) and the admin see everything
     for (const key of ['otherHr', 'recruiter', 'admin']) {

@@ -308,6 +308,13 @@ export default function InterviewPlanPanel({ submissionId, submission, plan, rou
                     {step.rating_required ? ' · Skill ratings required' : ''}
                     {round?.scheduled_at ? ` · ${new Date(round.scheduled_at).toLocaleString()}` : ''}
                   </p>
+                  {round && (
+                    <p className="mt-0.5 text-xs text-tertiary-600" data-testid="plan-people">
+                      <span className="font-medium">Interviewer:</span>{' '}
+                      {(round.interviewers || []).length ? round.interviewers.map((i) => i.name).join(', ') : (round.interviewer_name || 'Not assigned')}
+                      {round.scheduled_by?.name ? <> · <span className="font-medium">Scheduled by:</span> {round.scheduled_by.name}</> : null}
+                    </p>
+                  )}
                   {step.state === 'completed' && (
                     <p className="mt-1 text-xs text-tertiary-700">
                       Result: <strong className="capitalize">{RESULT_TEXT[step.result] || step.result}</strong>
@@ -322,7 +329,12 @@ export default function InterviewPlanPanel({ submissionId, submission, plan, rou
                   {round?.skill_ratings?.length > 0 && (
                     <p className="mt-1 text-xs text-tertiary-600">{round.skill_ratings.map((s) => `${s.skill_name} ${s.rating}/10`).join(' · ')}</p>
                   )}
-                  {round?.feedback && <p className="mt-1 text-xs text-tertiary-600">Feedback: {round.feedback}</p>}
+                  {round?.feedback && (
+                    <p className="mt-1 text-xs text-tertiary-600">
+                      Feedback: {round.feedback}
+                      {round.feedback_by_name ? <span className="text-tertiary-500"> - {round.feedback_by_name}{round.feedback_at ? `, ${new Date(round.feedback_at).toLocaleDateString()}` : ''}</span> : null}
+                    </p>
+                  )}
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
                   {step.state === 'not_scheduled' && canManage(step) && (

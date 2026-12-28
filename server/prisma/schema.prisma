@@ -3492,6 +3492,10 @@ model InterviewRound {
   feedback          String?
   rating            Int?
   completed_at      DateTime?
+  // Who wrote the feedback (name kept as typed in the system at that time) and when.
+  feedback_by      String?   @db.Uuid
+  feedback_by_name String?
+  feedback_at      DateTime?
 
   // Template flow: which template round this is, and the overall % from the per-skill ratings (each out of 10).
   template_round_id String?                     @db.Uuid

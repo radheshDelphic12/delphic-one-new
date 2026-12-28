@@ -657,6 +657,12 @@ async function updateInterviewRound(id, patch, user) {
       }
     }
     delete finalPatch.scheduled_by;
+    // Remember who wrote or changed the feedback text, so the page can show whose feedback it is.
+    if (mayGiveFeedback && finalPatch.feedback !== undefined && (finalPatch.feedback || '') !== (existing.feedback || '')) {
+      finalPatch.feedback_by = user.id;
+      finalPatch.feedback_by_name = user.name || null;
+      finalPatch.feedback_at = new Date();
+    }
     if (finalPatch.scheduled_at) finalPatch.scheduled_at = new Date(finalPatch.scheduled_at);
     if (finalPatch.completed_at) finalPatch.completed_at = new Date(finalPatch.completed_at);
     if (finalPatch.interviewer_email === '') finalPatch.interviewer_email = null;
