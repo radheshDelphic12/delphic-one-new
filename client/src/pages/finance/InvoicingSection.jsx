@@ -13,6 +13,7 @@ import Badge from '../../components/ui/Badge.jsx';
 import DataTable from '../../components/ui/DataTable.jsx';
 import Drawer from '../../components/ui/Drawer.jsx';
 import EmptyState from '../../components/ui/EmptyState.jsx';
+import { useSearchParams } from 'react-router-dom';
 import SearchableSelect from '../../components/ui/SearchableSelect.jsx';
 import InvoiceCollectionDrawer from '../../components/payments/InvoiceCollectionDrawer.jsx';
 import UndoReasonModal from '../../components/payments/UndoReasonModal.jsx';
@@ -197,7 +198,8 @@ export default function InvoicingSection() {
   }
 
   // Month by month: which invoices are paid, partly paid or unpaid; filters combine, totals follow them (one line per currency).
-  const [filters, setFilters] = useState(NO_FILTERS);
+  const [searchParams] = useSearchParams(); // dashboard links: ?collect=overdue|outstanding  and ?q=<invoice number>
+  const [filters, setFilters] = useState(() => ({ ...NO_FILTERS, collect: searchParams.get('collect') || '', q: searchParams.get('q') || '' }));
   const setFilter = (k) => (e) => setFilters((f) => ({ ...f, [k]: e.target.value }));
   const clients = useMemo(() => [...new Set(rows.map(clientOf).filter(Boolean))].sort((a, b) => a.localeCompare(b)), [rows]);
   // projects of the chosen client (all projects when no client is picked)
@@ -210,7 +212,7 @@ export default function InvoicingSection() {
     && (!filters.project || projectOf(r) === filters.project)
     && (!filters.status || r.status === filters.status)
     && (!filters.pay || r.payment_status === filters.pay)
-    && (!filters.collect || (filters.collect === 'overdue' && r.overdue) || (filters.collect === 'followup_due' && r.followup_due) || (filters.collect === 'no_due_date' && r.status === 'sent' && r.payment_status !== 'paid' && !r.due_date))
+    && (!filters.collect || (filters.collect === 'overdue' && r.overdue) || (filters.collect === 'outstanding' && r.status === 'sent' && r.payment_status !== 'paid') || (filters.collect === 'followup_due' && r.followup_due) || (filters.collect === 'no_due_date' && r.status === 'sent' && r.payment_status !== 'paid' && !r.due_date))
     // "due till a date": sent and not fully paid, with a due date on or before the chosen day (overdue ones included)
     && (!filters.dueBy || (r.status !== 'draft' && r.payment_status !== 'paid' && r.due_date && String(r.due_date).slice(0, 10) <= filters.dueBy))
     && (!filters.q || `${r.invoice_number || ''} ${r.line_items?.project?.name || ''} ${r.client_account?.name || ''} ${clientOf(r)}`.toLowerCase().includes(filters.q.toLowerCase()))
@@ -330,7 +332,7 @@ export default function InvoicingSection() {
         <select value={filters.month} onChange={setFilter('month')} aria-label="Month" className="rounded-xl border border-tertiary-200 px-3 py-1.5 text-sm"><option value="">All months</option>{['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'].map((m, i) => <option key={m} value={i + 1}>{m}</option>)}</select>
         <select value={filters.status} onChange={setFilter('status')} aria-label="Status" className="rounded-xl border border-tertiary-200 px-3 py-1.5 text-sm"><option value="">Any status</option><option value="draft">Draft</option><option value="sent">Sent</option><option value="paid">Paid</option></select>
         <select value={filters.pay} onChange={setFilter('pay')} aria-label="Payment" className="rounded-xl border border-tertiary-200 px-3 py-1.5 text-sm"><option value="">Any payment</option><option value="unpaid">Unpaid</option><option value="partly_paid">Partly paid</option><option value="paid">Paid</option></select>
-        <select value={filters.collect} onChange={setFilter('collect')} aria-label="Collection" data-testid="invoicing-collection-filter" className="rounded-xl border border-tertiary-200 px-3 py-1.5 text-sm"><option value="">All collection</option><option value="overdue">Overdue ({overdueCount})</option><option value="followup_due">Follow-up due ({followupDueCount})</option><option value="no_due_date">No due date set</option></select>
+        <select value={filters.collect} onChange={setFilter('collect')} aria-label="Collection" data-testid="invoicing-collection-filter" className="rounded-xl border border-tertiary-200 px-3 py-1.5 text-sm"><option value="">All collection</option><option value="outstanding">To be received</option><option value="overdue">Overdue ({overdueCount})</option><option value="followup_due">Follow-up due ({followupDueCount})</option><option value="no_due_date">No due date set</option></select>
         <label className="flex items-center gap-1.5 text-xs text-tertiary-600">Due till
           <input type="date" value={filters.dueBy} onChange={setFilter('dueBy')} aria-label="Due till" data-testid="invoicing-due-by" className="rounded-xl border border-tertiary-200 px-2.5 py-1.5 text-sm" title="Invoices not yet fully paid whose due date is on or before this day" />
         </label>

@@ -127,7 +127,9 @@ export default function OurGroupPage() {
 
   const load = useCallback(async () => {
     try {
-      const res = await apiClient.get('/our-group');
+      // `v` keeps this address apart from the plain one: for a few hours nginx answered that with a permanent redirect to http://,
+      // which browsers remember and then block, so the page kept failing after the server was fixed.
+      const res = await apiClient.get('/our-group', { params: { v: 2 } });
       setData(res.data.data);
       if (res.data.data.can_manage_common || res.data.data.companies.some((c) => c.can_manage)) {
         const who = await apiClient.get('/our-group/people');

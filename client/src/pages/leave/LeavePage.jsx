@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { CalendarDays, Check, FilePlus2, Search, Undo2, X } from 'lucide-react';
 import apiClient from '../../lib/apiClient.js';
 import { useAuth } from '../../lib/authContext.jsx';
@@ -258,7 +259,8 @@ export default function LeavePage() {
   const { user } = useAuth();
   const { pushError, pushInfo } = useAlerts();
   const isAdmin = adminFor(user, ['leave.update', 'leave.approve']);
-  const [tab, setTab] = useState('mine');
+  const [searchParams] = useSearchParams(); // a dashboard link opens the approval queue: ?tab=team&status=pending
+  const [tab, setTab] = useState(() => (isAdmin && searchParams.get('tab') === 'team' ? 'team' : 'mine'));
   const [types, setTypes] = useState([]);
   const [balances, setBalances] = useState([]);
   const [rows, setRows] = useState([]);
@@ -269,7 +271,7 @@ export default function LeavePage() {
   const [decision, setDecision] = useState(null);
   const [withdrawing, setWithdrawing] = useState(null);
   const [markingUnpaid, setMarkingUnpaid] = useState(null);
-  const [status, setStatus] = useState('');
+  const [status, setStatus] = useState(() => searchParams.get('status') || '');
   const [nameFilter, setNameFilter] = useState('');
   const [historyOpen, setHistoryOpen] = useState(false);
   const [weekendHolidays, setWeekendHolidays] = useState([]);

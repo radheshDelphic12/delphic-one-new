@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { Search, SlidersHorizontal, Trash2, X } from 'lucide-react';
 import apiClient from '../../lib/apiClient.js';
 import { useAlerts } from '../../lib/alerts/alertContext.jsx';
@@ -176,7 +176,8 @@ export default function PeopleListPage() {
   const [rows, setRows] = useState([]);
   const [search, setSearch] = useState('');
   const [includeTerminated, setIncludeTerminated] = useState(false);
-  const [filters, setFilters] = useState(EMPTY_FILTERS);
+  const [searchParams] = useSearchParams(); // the dashboard's Employees number: ?userType=full_time_employee
+  const [filters, setFilters] = useState(() => ({ ...EMPTY_FILTERS, userType: searchParams.get('userType') || EMPTY_FILTERS.userType }));
   // Exited people are terminated memberships, which the list leaves out unless asked: choosing Status = Exited asks for them by itself.
   const exitedChosen = filters.status === 'terminated';
   const withTerminated = includeTerminated || exitedChosen;

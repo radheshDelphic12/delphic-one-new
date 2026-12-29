@@ -122,7 +122,7 @@ export default function ApprovalsTab() {
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="text-sm text-tertiary-500">Timesheets and regularisation requests from people who report to you.</p>
+        <p className="text-sm text-tertiary-500">Timesheets, regularisation and overtime requests waiting for your approval.</p>
         <span className="flex flex-wrap gap-2">
           {tickedCount > 0 && (
             <>

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Building2, ChevronLeft, ChevronRight, Clock3, Home, Info, MapPin, Moon, Plane, Search, SunMedium, UserX, Users, X } from 'lucide-react';
 import apiClient from '../../lib/apiClient.js';
 import { useAlerts } from '../../lib/alerts/alertContext.jsx';
@@ -165,10 +165,11 @@ export default function TeamAvailability() {
     ? (p) => navigate(`/attendance?section=team-feedback&tab=give&about=${p.org_membership_id}`)
     : null;
   const [date, setDate] = useState(null); // null = today (the server says which day that is)
-  const [scope, setScope] = useState('team');
+  const [searchParams] = useSearchParams(); // a dashboard link can open everyone, narrowed to a status: ?scope=all&status=present,site
+  const [scope, setScope] = useState(() => (searchParams.get('scope') === 'all' ? 'all' : 'team'));
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
-  const [only, setOnly] = useState(null); // a status key chosen from the summary cards
+  const [only, setOnly] = useState(() => searchParams.get('status') || null); // status key(s), comma separated: a summary card or a link
   const [query, setQuery] = useState('');
 
   const load = useCallback(() => {
@@ -189,7 +190,7 @@ export default function TeamAvailability() {
   const people = useMemo(() => {
     const q = query.trim().toLowerCase();
     return all
-      .filter((p) => !only || dayOf(p).key === only)
+      .filter((p) => !only || only.split(',').includes(dayOf(p).key))
       .filter((p) => !q || `${p.name} ${p.designation || ''} ${p.team || ''} ${p.department || ''}`.toLowerCase().includes(q));
   }, [all, only, query, dayOf]);
   const groups = useMemo(
@@ -309,7 +310,7 @@ export default function TeamAvailability() {
       {filtered && (
         <div className="flex flex-wrap items-center gap-2 text-sm text-tertiary-600">
           Showing {people.length} of {total}
-          {only && <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium ring-1 ${STATUS[only].badge}`}>{STATUS[only].label}<button type="button" aria-label="Clear status filter" onClick={() => setOnly(null)}><X className="h-3 w-3" /></button></span>}
+          {only && <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium ring-1 ${(STATUS[only.split(',')[0]] || STATUS.none).badge}`}>{only.split(',').map((k) => STATUS[k]?.label || k).join(', ')}<button type="button" aria-label="Clear status filter" onClick={() => setOnly(null)}><X className="h-3 w-3" /></button></span>}
           <button type="button" className="font-medium text-primary-700 hover:underline" onClick={() => { setOnly(null); setQuery(''); }}>Show everyone</button>
         </div>
       )}

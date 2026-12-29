@@ -83,6 +83,8 @@ export default function TimeAttendanceHubPage() {
   useEffect(() => {
     apiClient.get('/timesheets/approvals/scope').then(({ data }) => setIsApprover(Boolean(data.data?.is_approver))).catch(() => setIsApprover(false));
   }, []);
+  const [params, setParams] = useSearchParams();
+  const requested = params.get('section') || 'attendance';
   // Tabs with a permission need are filtered by it; the approvals tab is gated by the API's reporting scope.
   const TABS = [
     ...BASE_TABS.slice(0, 2),
@@ -92,13 +94,12 @@ export default function TimeAttendanceHubPage() {
     ...BASE_TABS.slice(4),
     // Employees check in from the dashboard; this tab is only the report / settings for those who manage it.
     ...(user?.active_org?.is_master_workspace && (allowed(user, 'location_checkin.view', isAdmin) || allowed(user, 'hr_settings.update', isAdmin)) ? [LOCATION_CHECKIN_TAB, CONTRACTOR_CHECKIN_TAB] : []),
-    ...(isApprover && !isAdmin ? [APPROVALS_TAB] : []),
+    // Admins approve on Project Timesheets; the tab also opens for them from the dashboard's Timesheets number, which counts this queue.
+    ...(isApprover && (!isAdmin || requested === 'approvals') ? [APPROVALS_TAB] : []),
     ...(deployments.any ? [DEPLOYMENTS_TAB] : []),
     ...[PROJECT_TIMESHEETS_TAB, GAPS_TAB, LOCKS_TAB, REGULARIZATION_TAB].filter((t) => allowed(user, t.need, isAdmin)),
   ].filter((t) => t.need == null || allowed(user, t.need, true));
   const has = (key) => TABS.some((t) => t.key === key);
-  const [params, setParams] = useSearchParams();
-  const requested = params.get('section') || 'attendance';
   const section = TABS.some((t) => t.key === requested) ? requested : 'attendance';
 
   return (

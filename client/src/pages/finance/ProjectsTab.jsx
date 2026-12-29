@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { FolderPlus, Search } from 'lucide-react';
 import apiClient from '../../lib/apiClient.js';
 import { useAuth } from '../../lib/authContext.jsx';
@@ -533,7 +533,8 @@ export default function ProjectsTab() {
   const [selected, setSelected] = useState(null);
   const [addOpen, setAddOpen] = useState(false);
   const [category, setCategory] = useState('all');
-  const [contract, setContract] = useState('all');
+  const [searchParams] = useSearchParams(); // dashboard links: ?contract=running,about_to_end  and ?project=<id> to open one
+  const [contract, setContract] = useState(() => searchParams.get('contract') || 'all');
   const [search, setSearch] = useState('');
   // Agreement dates: a range matched against the projects' start date, end date, or the time they are running (see matchesAgreementDates).
   const [dateMode, setDateMode] = useState('running');
@@ -541,7 +542,7 @@ export default function ProjectsTab() {
   const [to, setTo] = useState('');
   const { rates, reload: reloadRates } = useExchangeRates();
 
-  const matchesContract = (row, key) => key === 'all' || row.contract?.state === key;
+  const matchesContract = (row, key) => key === 'all' || key.split(',').includes(row.contract?.state);
   // the pill counts follow the date filter, so a count always matches the rows it opens
   const dated = useMemo(() => rows.filter((row) => matchesAgreementDates(row, { mode: dateMode, from, to })), [rows, dateMode, from, to]);
   const visible = useMemo(() => {
@@ -549,7 +550,7 @@ export default function ProjectsTab() {
     // Search by project name, project ID, client name or requirement.
     const matchesSearch = (row) => !q || [row.project_name, row.project_code, row.client_name, row.requirement].some((v) => String(v || '').toLowerCase().includes(q));
     const inPeriod = (row) => matchesAgreementDates(row, { mode: dateMode, from, to });
-    return rows.filter((row) => matchesCategory(row.service_category, category) && (contract === 'all' || row.contract?.state === contract) && matchesSearch(row) && inPeriod(row));
+    return rows.filter((row) => matchesCategory(row.service_category, category) && matchesContract(row, contract) && matchesSearch(row) && inPeriod(row));
   }, [rows, category, contract, search, dateMode, from, to]);
 
   // This month's CONTRACT billing of the filtered projects, in INR, from the
@@ -577,6 +578,13 @@ export default function ProjectsTab() {
   }, [pushError]);
 
   useEffect(() => { load(); }, [load]);
+  const linked = searchParams.get('project');
+  const [opened, setOpened] = useState(false);
+  useEffect(() => {
+    if (opened || !linked) return;
+    const row = rows.find((r) => String(r.id) === linked);
+    if (row) { setSelected(row); setOpened(true); }
+  }, [rows, linked, opened]);
 
   const { user } = useAuth();
   const isAdmin = isAdminUser(user);
@@ -664,6 +672,12 @@ export default function ProjectsTab() {
               onChange={setContract}
               loading={loading}
             />
+            {contract.includes(',') && (
+              <p className="flex items-center gap-2 text-xs text-tertiary-600">
+                Showing: {contract.split(',').map((k) => CONTRACT_FILTERS.find((o) => o.key === k)?.label || k).join(' and ')}
+                <button type="button" className="font-semibold text-primary-700 hover:underline" onClick={() => setContract('all')}>Show all</button>
+              </p>
+            )}
             {!loading && (
               <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 rounded-xl border border-tertiary-100 bg-white px-4 py-2.5 text-sm">
                 <span className="text-tertiary-500">Contract billing · {monthName}</span>

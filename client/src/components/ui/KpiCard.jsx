@@ -33,19 +33,25 @@ const KPI_THEMES = {
  * KPI card with themed icon and top accent border.
  * Fixed height so every card in the row matches.
  */
-export default function KpiCard({ label, value, hint, description, icon: Icon, theme = 'blue', to }) {
+export default function KpiCard({ label, value, hint, description, icon: Icon, theme = 'blue', to, onClick }) {
   const palette = KPI_THEMES[theme] || KPI_THEMES.blue;
 
   const baseClass = `hover-zoom relative flex h-28 w-full flex-col overflow-hidden rounded-2xl border border-tertiary-100 border-t-[3px] bg-white p-4 shadow-card ${palette.border}`;
 
-  const CardTag = to ? Link : 'div';
-  const cardProps = to
-    ? { to, className: `${baseClass} transition-shadow hover:shadow-cardHover focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-400` }
-    : { className: baseClass };
+  const active = `${baseClass} cursor-pointer text-left transition-shadow hover:shadow-cardHover focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-400`;
+  let CardTag = 'div';
+  let cardProps = { className: baseClass };
+  if (to) {
+    CardTag = Link;
+    cardProps = { to, className: active };
+  } else if (onClick) {
+    CardTag = 'button';
+    cardProps = { type: 'button', onClick, className: active };
+  }
 
   const card = (
     <CardTag {...cardProps}>
-      <div className="flex min-h-[3.25rem] items-start gap-2">
+      <div className="flex min-h-[3.25rem] w-full items-start gap-2">
         {Icon && (
           <span className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${palette.iconBg}`}>
             <Icon className="h-4 w-4" strokeWidth={2.25} />

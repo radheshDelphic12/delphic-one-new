@@ -28,7 +28,8 @@ function useTodayStatus() {
 }
 
 /** The banner for whoever is signed in: their name, today's status and the shortcuts of their own panel. Used by every home dashboard. */
-export function DashboardHero() {
+/** `below`: content placed between the banner and the module cards (the admin dashboard puts check-in there). */
+export function DashboardHero({ below }) {
   const { user } = useAuth();
   const { can } = usePermissions(user);
   const today = useTodayStatus();
@@ -39,6 +40,7 @@ export function DashboardHero() {
       todayLabel={today ? (TODAY_LABEL[today] || today) : 'Not marked yet'}
       todayTone={today ? TODAY_TONE[today] : ''}
       links={quickLinksFor(user, can)}
+      below={below}
     />
   );
 }
@@ -81,7 +83,7 @@ function useNow() {
  * Home dashboard header: the greeting, today's attendance status and the link to it, with a live clock, in a banner that follows the
  * time of day. The quick links sit under it as their own row of tiles, each with its module's colour.
  */
-export default function HeroBanner({ orgName, firstName, todayLabel, todayTone, links }) {
+export default function HeroBanner({ orgName, firstName, todayLabel, todayTone, links, below }) {
   const now = useNow();
   const xmas = useChristmas(); // Delphic Global only, 20 to 25 December 2026
   const newYear = useNewYear(); // Delphic Global only, 26 December 2026 to 4 January 2027
@@ -132,6 +134,8 @@ export default function HeroBanner({ orgName, firstName, todayLabel, todayTone, 
           </div>
         </div>
       </section>
+
+      {below}
 
       <nav aria-label="Quick links" className="grid grid-cols-2 gap-3 sm:gap-4 2xl:grid-cols-4">
         {links.map(({ to, label, description, icon: Icon, tint, bar }) => (
