@@ -110,6 +110,47 @@ function RecordsDrawer({ request, params, onClose }) {
   );
 }
 
+// A box shows at most this many dots, then "+n", so one very busy month cannot stretch the graph.
+const MAX_DOTS = 60;
+
+/** Months on the x axis, skills on the y axis, one dot per requirement (or profile) in each box. */
+function DotGraph({ data, metric, colorOf, open, noun }) {
+  return (
+    <div className="max-h-[36rem] overflow-auto" data-testid="skills-dot-graph">
+      <table className="min-w-full table-fixed border-collapse text-sm">
+        <tbody>
+          {data.skills.map((s, i) => (
+            <tr key={s.key}>
+              <th scope="row" className="sticky left-0 z-10 w-40 whitespace-nowrap border-r-2 border-tertiary-300 bg-white px-3 py-2 text-right text-xs font-medium text-tertiary-800">{s.label}</th>
+              {data.months.map((mo) => {
+                const n = s[metric].by_month[mo.key] || 0;
+                const what = `${n} ${n === 1 ? noun.one : noun.label.toLowerCase()}, ${s.label}, ${mo.label}`;
+                return (
+                  <td key={mo.key} className="min-w-[6.5rem] border border-dashed border-tertiary-100 p-1 align-middle">
+                    {n > 0 && (
+                      <button type="button" title={what} aria-label={what} data-testid="skills-dot-cell" onClick={() => open(`${s.label} · ${noun.label} ${noun.blurb} in ${mo.label}`, { metric, skill: s.key, month: mo.key })}
+                        className="mx-auto flex max-w-[6rem] flex-wrap items-center justify-center gap-[3px] rounded-md p-1 hover:bg-tertiary-50 hover:ring-2 hover:ring-primary-300">
+                        {Array.from({ length: Math.min(n, MAX_DOTS) }, (_, d) => <span key={d} className="h-2 w-2 rounded-full" style={{ background: colorOf(i) }} />)}
+                        {n > MAX_DOTS && <span className="text-[10px] font-semibold text-tertiary-600">+{n - MAX_DOTS}</span>}
+                      </button>
+                    )}
+                  </td>
+                );
+              })}
+            </tr>
+          ))}
+        </tbody>
+        <tfoot>
+          <tr>
+            <td className="sticky bottom-0 left-0 z-20 border-r-2 border-t-2 border-tertiary-300 bg-white" />
+            {data.months.map((mo) => <th key={mo.key} scope="col" className="sticky bottom-0 z-10 whitespace-nowrap border-t-2 border-tertiary-300 bg-white px-2 py-1.5 text-center text-xs font-medium text-tertiary-600">{mo.label}</th>)}
+          </tr>
+        </tfoot>
+      </table>
+    </div>
+  );
+}
+
 /** Reports > Skills trend: requirements created and profiles added per skill, month by month. */
 export default function SkillsTrend() {
   const now = new Date();
@@ -122,7 +163,7 @@ export default function SkillsTrend() {
   const [client, setClient] = useSavedState('reports.skillsTrend.client', '');
   const [source, setSource] = useSavedState('reports.skillsTrend.source', '');
   const [metric, setMetric] = useSavedState('reports.skillsTrend.metric', 'requirements');
-  const [lineStyle, setLineStyle] = useSavedState('reports.skillsTrend.style', 'line'); // how the skills are drawn: line, dotted line or dots only
+  const [lineStyle, setLineStyle] = useSavedState('reports.skillsTrend.graph', 'dots'); // dot graph (month x skill, one dot each) or lines
   const [hidden, setHidden] = useState([]); // skills switched off in the chart by clicking their legend entry
   const [records, setRecords] = useState(null);
   const [debounced, setDebounced] = useState(search);
@@ -199,11 +240,11 @@ export default function SkillsTrend() {
             <>
               <ChartCard
                 title={`${m.label} ${m.blurb} per month, by skill`}
-                subtitle="Each line is a skill (switch Line / Dotted / Dots only above). Click a legend name to hide or show it; click a point to see its records."
+                subtitle={lineStyle === 'dots' ? `Months across, skills down. One dot is one ${m.one}; click a box to see its records.` : 'Each line is a skill. Click a legend name to hide or show it; click a point to see its records.'}
                 action={
                   <div className="flex flex-wrap items-center justify-end gap-2">
                   <div className="inline-flex rounded-xl border border-tertiary-100 bg-white p-0.5 text-xs" role="group" aria-label="Chart style">
-                    {[['line', 'Line'], ['dotted', 'Dotted'], ['dots', 'Dots only']].map(([k, l]) => (
+                    {[['dots', 'Dot graph'], ['line', 'Line']].map(([k, l]) => (
                       <button key={k} type="button" aria-pressed={lineStyle === k} data-testid={`skills-style-${k}`} onClick={() => setLineStyle(k)} className={`rounded-[10px] px-3 py-1.5 font-medium ${lineStyle === k ? 'bg-primary-600 text-white' : 'text-tertiary-600 hover:bg-tertiary-50'}`}>{l}</button>
                     ))}
                   </div>
@@ -215,6 +256,7 @@ export default function SkillsTrend() {
                   </div>
                 }
               >
+                {lineStyle === 'dots' ? <DotGraph data={data} metric={metric} colorOf={colorOf} open={open} noun={m} /> : (
                 <div style={{ height: 340 }} data-testid="skills-chart">
                   <ResponsiveContainer width="100%" height="100%">
                     <LineChart data={chartData} margin={{ left: 0, right: 16, top: 8 }}>
@@ -224,12 +266,13 @@ export default function SkillsTrend() {
                       <Tooltip contentStyle={chartTooltipStyle} />
                       <Legend wrapperStyle={{ fontSize: 12, cursor: 'pointer' }} onClick={(e) => setHidden((h) => (h.includes(e.dataKey) ? h.filter((x) => x !== e.dataKey) : [...h, e.dataKey]))} />
                       {data.skills.map((s, i) => (
-                        <Line key={s.key} type="linear" dataKey={s.key} name={s.label} stroke={colorOf(i)} strokeWidth={lineStyle === 'dots' ? 0 : 2} strokeDasharray={lineStyle === 'dotted' ? '1 6' : undefined} strokeLinecap="round" dot={{ r: lineStyle === 'line' ? 3 : 4, fill: colorOf(i), strokeWidth: 0 }} hide={hidden.includes(s.key)}
+                        <Line key={s.key} type="linear" dataKey={s.key} name={s.label} stroke={colorOf(i)} strokeWidth={2} dot={{ r: 3, fill: colorOf(i), strokeWidth: 0 }} hide={hidden.includes(s.key)}
                           activeDot={{ r: 6, cursor: 'pointer', onClick: (_e, p) => open(`${s.label} · ${m.label} ${m.blurb} in ${p.payload.label}`, { metric, skill: s.key, month: p.payload.month }) }} />
                       ))}
                     </LineChart>
                   </ResponsiveContainer>
                 </div>
+                )}
               </ChartCard>
 
               <section className="rounded-xl border border-tertiary-100 bg-white shadow-card">
