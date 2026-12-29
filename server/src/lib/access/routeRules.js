@@ -49,6 +49,7 @@ const RULES = [
   [/^\/departments(\/|$)/, mutating('hr_settings.update')],
   [/^\/designations(\/|$)/, mutating('hr_settings.update')],
   [/^\/teams(\/|$)/, mutating('hr_settings.update')],
+  [/^\/profile-photo(\/|$)/, 'open'], // everyone sets their own picture and sees colleagues' in the same company
   [/^\/our-group(\/|$)/, 'open'], // every employee reads; the service decides what they see and who may upload
   [/^\/id-cards(\/|$)/, 'people.update'],
   [/^\/door-access(\/|$)/, 'people.update'],

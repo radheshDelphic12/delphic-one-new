@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { Activity, Bell, Briefcase, Building2, Image, IdCard, KeyRound, LogOut, Mail, MailPlus, Pencil, Phone, ShieldCheck, Trash2, UserMinus, UserRound } from 'lucide-react';
 import apiClient from '../../lib/apiClient.js';
+import { removeMyPhoto, uploadMyPhoto, useProfilePhoto } from '../../lib/profilePhotos.js';
 import { useAuth } from '../../lib/authContext.jsx';
 import { useAlerts } from '../../lib/alerts/alertContext.jsx';
 import { apiErrorMessage } from '../../lib/alerts/apiErrorMessage.js';
@@ -62,6 +63,38 @@ function Card({ title, description, children }) {
       )}
       <div className="px-5 py-4">{children}</div>
     </section>
+  );
+}
+
+// The signed-in person's own picture: anyone can add, change or remove it (JPG, PNG or WebP up to 2 MB).
+function MyPhoto({ user }) {
+  const { pushError, pushSuccess } = useAlerts();
+  const photo = useProfilePhoto(user?.id);
+  const [busy, setBusy] = useState(false);
+  const fileRef = useRef(null);
+  async function pick(event) {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    if (file.size > 2 * 1024 * 1024) { pushError('The picture must be up to 2 MB', 'Picture too big'); return; }
+    setBusy(true);
+    try { await uploadMyPhoto(user.id, file); pushSuccess('Profile picture updated'); } catch (err) { pushError(apiErrorMessage(err, 'The picture could not be saved'), 'Something went wrong'); } finally { setBusy(false); }
+  }
+  async function remove() {
+    setBusy(true);
+    try { await removeMyPhoto(user.id); pushSuccess('Profile picture removed'); } catch (err) { pushError(apiErrorMessage(err, 'The picture could not be removed'), 'Something went wrong'); } finally { setBusy(false); }
+  }
+  return (
+    <div className="flex flex-col items-center" data-testid="my-photo">
+      {photo
+        ? <img src={photo} alt={user?.name || 'Profile picture'} className="h-20 w-20 rounded-full object-cover shadow-sm" />
+        : <span className="flex h-20 w-20 items-center justify-center rounded-full bg-primary-600 text-3xl font-semibold text-white shadow-sm" aria-hidden>{String(user?.name || '?').trim().slice(0, 1).toUpperCase()}</span>}
+      <input ref={fileRef} type="file" accept="image/jpeg,image/png,image/webp" className="hidden" aria-label="Choose a profile picture" onChange={pick} />
+      <div className="mt-3 flex items-center gap-3 text-xs">
+        <button type="button" className="font-medium text-primary-700 hover:underline disabled:opacity-50" disabled={busy} onClick={() => fileRef.current?.click()}>{busy ? 'Saving…' : photo ? 'Change picture' : 'Add picture'}</button>
+        {photo && <button type="button" className="text-tertiary-500 hover:text-danger-600 hover:underline disabled:opacity-50" disabled={busy} onClick={remove}>Remove</button>}
+      </div>
+    </div>
   );
 }
 
@@ -162,9 +195,7 @@ function AccountTab({ user, onLogout }) {
         ) : (
           <div className="grid lg:grid-cols-3">
             <div className="flex flex-col items-center border-b border-tertiary-100 bg-tertiary-50/50 px-6 py-8 text-center lg:border-b-0 lg:border-r">
-              <span className="flex h-20 w-20 items-center justify-center rounded-full bg-primary-600 text-3xl font-semibold text-white shadow-sm" aria-hidden>
-                {String(user?.name || '?').trim().slice(0, 1).toUpperCase()}
-              </span>
+              <MyPhoto user={user} />
               <h3 className="mt-4 font-heading text-lg font-semibold text-tertiary-900">{user?.name}</h3>
               {roleLabel && <p className="mt-0.5 text-sm text-tertiary-500">{roleLabel}</p>}
               {user?.department?.name && (

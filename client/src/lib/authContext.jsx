@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useState } from 'react';
 import apiClient from './apiClient';
+import { resetProfilePhotos } from './profilePhotos.js';
 import { uiRole } from './access.js';
 import { clearSession, getSessionItem, onSessionCleared, setSessionItem } from './sessionStore.js';
 import { signedOutByUser } from './returnTo.js';
@@ -112,6 +113,7 @@ export function AuthProvider({ children }) {
     setSessionItem('access_token', data.data.access_token);
     setSessionItem('refresh_token', data.data.refresh_token);
     setSessionItem('active_org_id', data.data.active_org.id);
+    resetProfilePhotos(); // the colleagues (and their pictures) are those of the other company
     const nextUser = await withPermissions(withOrgContext(user, user.memberships || [], data.data.active_org));
     setUser(nextUser);
     return nextUser;
@@ -153,6 +155,7 @@ export function AuthProvider({ children }) {
   }
 
   function logout() {
+    resetProfilePhotos();
     clearSession();
     signedOutByUser();
     setUser(null);

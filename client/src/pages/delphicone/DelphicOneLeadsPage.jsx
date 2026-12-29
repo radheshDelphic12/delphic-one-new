@@ -13,6 +13,7 @@ import LeadFormCard from './LeadFormCard.jsx';
 import LeadBoard from './LeadBoard.jsx';
 import MeetingFields, { emptyMeeting, meetingBody, toLocalInput } from './MeetingFields.jsx';
 import DateShortcuts from '../../components/ui/DateShortcuts.jsx';
+import PaginationBar, { pageSlice } from '../../components/ui/PaginationBar.jsx';
 
 const STAGE = LEAD_STAGE;
 const SOURCES = { website: 'Website', referral: 'Referral', outbound: 'Outbound', event: 'Event', partner: 'Partner', other: 'Other' };
@@ -276,6 +277,8 @@ export default function DelphicOneLeadsPage() {
   // the Overview counts and the bell open this page already filtered, e.g. ?stage=demo, ?stuck=stuck, ?open=<lead>
   const [filters, setFilters] = useState(() => ({ stage: search.get('stage') || '', q: '', followup: search.get('followup') || '', bda: '', sales: '', stuck: search.get('stuck') || '' }));
   const [view, setView] = useState('list');
+  const [pageNo, setPageNo] = useState(1);
+  const [pageSize, setPageSize] = useState(25);
   const [rows, reload] = useLoad(() => doxApi.leads(filters), [filters.stage, filters.q, filters.followup, filters.bda, filters.sales, filters.stuck], []);
   const [people] = useLoad(() => doxApi.people(), [], []);
   const [editing, setEditing] = useState(null);
@@ -285,7 +288,8 @@ export default function DelphicOneLeadsPage() {
   const [picked, setPicked] = useState(() => new Set());
   const set = (k) => (e) => setFilters((f) => ({ ...f, [k]: e.target.value }));
   const pickedLeads = useMemo(() => (rows || []).filter((l) => picked.has(l.id)), [rows, picked]);
-  useEffect(() => { setPicked(new Set()); }, [filters.stage, filters.q, filters.followup, filters.bda, filters.sales, filters.stuck]);
+  useEffect(() => { setPicked(new Set()); setPageNo(1); }, [filters.stage, filters.q, filters.followup, filters.bda, filters.sales, filters.stuck]);
+  const pg = useMemo(() => pageSlice(rows, pageNo, pageSize), [rows, pageNo, pageSize]);
   const openId = search.get('open');
   useEffect(() => { if (openId && rows) { const l = rows.find((x) => x.id === openId); if (l) setNotesFor(l); } }, [openId, rows]);
   // the open lead follows the list when it reloads (a move, a note)
@@ -322,12 +326,12 @@ export default function DelphicOneLeadsPage() {
           <table className="min-w-full text-sm">
             <thead className="bg-canvas-muted">
               <tr>
-                {canAssign && <th className={th}><input type="checkbox" aria-label="Select all leads" checked={rows.length > 0 && picked.size === rows.length} onChange={(e) => setPicked(e.target.checked ? new Set(rows.map((l) => l.id)) : new Set())} /></th>}
+                {canAssign && <th className={th}><input type="checkbox" aria-label="Select all leads on this page" checked={pg.rows.length > 0 && pg.rows.every((l) => picked.has(l.id))} onChange={(e) => setPicked((cur) => { const n = new Set(cur); pg.rows.forEach((l) => (e.target.checked ? n.add(l.id) : n.delete(l.id))); return n; })} /></th>}
                 <th className={th}>Lead</th><th className={th}>Stage</th><th className={th}>BDA</th><th className={th}>Sales</th><th className={th}>Work done</th><th className={thr}>Expected / 30 days</th><th className={th}>Follow up</th><th className={th}>Last note</th><th className={th}><span className="sr-only">Actions</span></th>
               </tr>
             </thead>
             <tbody>
-              {rows.map((l) => (
+              {pg.rows.map((l) => (
                 <tr key={l.id} className="cursor-pointer border-t border-tertiary-100 hover:bg-primary-50/40" data-testid="lead-row" onClick={() => setNotesFor(l)}>
                   {canAssign && <td className={td} onClick={(e) => e.stopPropagation()}><input type="checkbox" aria-label={`Select ${l.company_name}`} checked={picked.has(l.id)} onChange={() => toggle(l.id)} /></td>}
                   <td className={`${td} font-medium`}>{l.company_name}<span className="block text-[11px] font-normal text-tertiary-500">{[l.contact_name, l.contact_email].filter(Boolean).join(' · ')}</span></td>
@@ -348,6 +352,7 @@ export default function DelphicOneLeadsPage() {
           </table>
         </div>
       )}
+      {rows && rows.length > 0 && view === 'list' && <PaginationBar page={pg} pageSize={pageSize} onPage={setPageNo} onPageSize={(n) => { setPageSize(n); setPageNo(1); }} label="leads" />}
       <LeadDrawer lead={editing} people={people} isAdmin={isAdmin} onClose={() => setEditing(null)} onSaved={reload} />
       <AssignDrawer leads={assigning} people={people} isAdmin={isAdmin} onClose={() => setAssigning(null)} onSaved={() => { setPicked(new Set()); reload(); }} />
       <NotesDrawer lead={notesFor} people={people} canEdit={canEdit} canConvert={doxCan(me, 'customersEdit')} onClose={() => setNotesFor(null)} onChanged={reload} />

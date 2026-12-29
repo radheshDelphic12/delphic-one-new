@@ -228,10 +228,17 @@ export default function AppLayout() {
       const withEscalations = (list) => (escalations && (escalations.enabled || escalations.can_manage) && !list.some((i) => i.to === '/escalations') ? [...list, ...NAV_ITEMS.filter((i) => i.escalations)] : list);
       // Our Group (the companies of the group and their shared documents): every employee, in every company's menu; never a customer's.
       const ourGroup = !isContractor && !user?.active_org?.is_customer_workspace ? [OUR_GROUP_NAV_ITEM] : [];
-      if (!isGroupSuperadmin || isContractor) return [...withEscalations(navBase.filter(unlocked)), ...ourGroup, ...viewer];
+      // Our Group sits inside the Workspace section (after its last entry), not as a second "Workspace" heading at the very end.
+      const withOurGroup = (list) => {
+        if (!ourGroup.length) return list;
+        let at = -1;
+        list.forEach((item, i) => { if (navSectionOf(item.to) === 'Workspace') at = i; });
+        return at < 0 ? [...list, ...ourGroup] : [...list.slice(0, at + 1), ...ourGroup, ...list.slice(at + 1)];
+      };
+      if (!isGroupSuperadmin || isContractor) return [...withOurGroup(withEscalations(navBase.filter(unlocked))), ...viewer];
       // In group view the sidebar is the group's, not whichever company happens to be active underneath.
       if (isGroupPath) return [GROUP_NAV_ITEM, OUR_GROUP_NAV_ITEM, { to: '/group-overview/settings', label: 'Settings', icon: Settings }, ...viewer];
-      return [GROUP_NAV_ITEM, ...withEscalations(navBase.filter((item) => item.to !== '/group-overview')), ...ourGroup, ...viewer];
+      return [GROUP_NAV_ITEM, ...withOurGroup(withEscalations(navBase.filter((item) => item.to !== '/group-overview'))), ...viewer];
     },
     [navBase, isGroupSuperadmin, isContractor, isGroupPath, user?.is_superadmin, user?.active_org?.is_customer_workspace, platformAdmin, lockedMenu, escalations]
   );
@@ -541,7 +548,7 @@ export default function AppLayout() {
         {user && !collapsed && (
           <div className="relative" ref={sidebarMenuRef}>
             <div className="flex items-center gap-2 rounded-xl border border-tertiary-100 bg-white/70 px-2.5 py-2 shadow-soft">
-              <Avatar name={user.name} size="sm" />
+              <Avatar name={user.name} size="sm" userId={user.id} />
               <div className="min-w-0 flex-1">
                 <div className="truncate text-sm font-medium text-tertiary-900">{user.name}</div>
                 <div className="truncate text-xs text-tertiary-500">{user.email}</div>

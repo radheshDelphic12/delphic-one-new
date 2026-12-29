@@ -464,6 +464,10 @@ model User {
   // An admin password reset ends the person's existing sessions: tokens issued before this moment are refused (lib/sessionRevocation.js).
   sessions_valid_after DateTime?
   department_id       String?  @db.Uuid
+  // The person's own profile picture (file name under the upload dir, served only through /profile-photo).
+  photo_stored        String?
+  photo_mime          String?
+  photo_updated_at    DateTime?
   created_at          DateTime @default(now())
   updated_at          DateTime @default(now()) @updatedAt
 

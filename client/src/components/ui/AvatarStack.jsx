@@ -17,6 +17,7 @@ export default function AvatarStack({ people = [], max = 4 }) {
         <Avatar
           key={person.id || `${person.name}-${index}`}
           name={person.name}
+          userId={person.user_id || person.id}
           size="sm"
           className="ring-2 ring-white"
         />
