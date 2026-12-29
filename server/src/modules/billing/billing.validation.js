@@ -432,7 +432,7 @@ const updateProjectProfileSchema = z
     agreement_start_date: optionalDate.nullable(),
     agreement_end_date: optionalDate.nullable(),
     // Manual override; null = follow the agreement dates.
-    contract_status: z.enum(['on_hold', 'completed']).nullable().optional(),
+    contract_status: z.enum(['on_hold', 'completed', 'handover_completed']).nullable().optional(),
     // Periods on hold (monthly-rate projects skip billing for them); `resume` null = still on hold.
     contract_hold_periods: z
       .array(z.object({ from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), resume: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional().transform((v) => v || null) }))

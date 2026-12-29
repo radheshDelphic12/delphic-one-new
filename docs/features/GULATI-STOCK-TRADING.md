@@ -12,6 +12,9 @@ Gulati > **Stock trading** (admin and finance roles, capability `stocks`). A tra
 
 Holdings and profit are never stored: they are replayed from the trades every time (`server/src/modules/gulati/stock.calc.js`), so an edit or a delete cannot leave them out of step.
 
+## Research tab (2026-12-29)
+Price chart, Buy / Sell technical rating and company ratios for any share, through TradingView's free embeds in frames (`client/src/components/gulati/StockResearch.jsx`). The embeds only carry **BSE at end-of-day** (no NSE, no live prices); a link opens the live NSE chart on tradingview.com. The rating is TradingView's automatic reading of price indicators, not advice. Live prices inside the portal (and filling "Latest price" by itself) need a broker or market-data API account: not built.
+
 ## Decisions to confirm with the owner
 - Assumed "stock trading" = buying and selling **listed shares**. If it meant commodity / inventory stock, this module is the wrong one.
 - Average-cost method (not FIFO). Tax-lot (FIFO / short vs long term capital gains) is not built.

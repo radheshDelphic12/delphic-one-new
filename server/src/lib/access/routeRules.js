@@ -49,6 +49,9 @@ const RULES = [
   [/^\/departments(\/|$)/, mutating('hr_settings.update')],
   [/^\/designations(\/|$)/, mutating('hr_settings.update')],
   [/^\/teams(\/|$)/, mutating('hr_settings.update')],
+  [/^\/our-group(\/|$)/, 'open'], // every employee reads; the service decides what they see and who may upload
+  [/^\/id-cards(\/|$)/, 'people.update'],
+  [/^\/door-access(\/|$)/, 'people.update'],
   [/^\/policies(\/|$)/, { GET: 'basic.policies', '*': 'hr_settings.update' }],
   [/^\/internal-jobs(\/|$)/, 'basic.internal_jobs'],
   [/^\/asset-tickets(\/|$)/, 'open'], // own tickets for everyone; working all tickets needs Assets > Edit (the service checks)

@@ -82,7 +82,7 @@ export function kpiHref(key, ctx = {}) {
 
 export const ROLE_COPY = {
   admin: {
-    subtitle: 'Company-wide leads, jobs, pipeline, and aging alerts.',
+    subtitle: 'Approvals, team, projects, money and hiring at a glance.',
   },
   bda: {
     subtitle: 'Your owned accounts - leads, meetings, and stuck follow-ups.',

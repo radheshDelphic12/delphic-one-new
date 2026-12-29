@@ -323,4 +323,4 @@ async function setClassification(groupIds, id, body) {
   return taxonomy.setClassification(groupIds, taxonomy.KIND_COMPANY, id, body);
 }
 
-module.exports = { list, create, update, renameSector, remove, setStakes, setGroupDefault, setClassification, STATUSES };
+module.exports = { ensureRegister, list, create, update, renameSector, remove, setStakes, setGroupDefault, setClassification, STATUSES };

@@ -2,7 +2,7 @@ import HubTabs from '../../components/layout/HubTabs.jsx';
 import HubHeading from '../../components/layout/HubHeading.jsx';
 import { useSearchParams } from 'react-router-dom';
 import { useEffect, useState } from 'react';
-import { Armchair, Briefcase, DoorOpen, LifeBuoy, Wrench, FilePenLine, FileText, FolderCheck, Gauge, Laptop, Megaphone, Network, Settings2, UserCog, UsersRound } from 'lucide-react';
+import { Armchair, Briefcase, DoorOpen, LifeBuoy, Wrench, FilePenLine, FileText, FolderCheck, Gauge, Laptop, Megaphone, Network, Settings2, UserCog, UsersRound, IdCard, DoorClosed } from 'lucide-react';
 import apiClient from '../../lib/apiClient.js';
 import { useAuth } from '../../lib/authContext.jsx';
 import { allowed, isAdminUser } from '../../lib/access.js';
@@ -20,6 +20,8 @@ import MeetingRoomsPage from './MeetingRoomsPage.jsx';
 import { AssetRequestsPage, MyAssetsPage } from './AssetTicketsPage.jsx';
 import AnnouncementsCard from '../dashboard/AnnouncementsCard.jsx';
 import EmployeeProjectsPage from './EmployeeProjectsPage.jsx';
+import IdCardsPage from './IdCardsPage.jsx';
+import DoorAccessPage from './DoorAccessPage.jsx';
 
 const BASE_TABS = [
   { key: 'directory', label: 'Directory', icon: UsersRound, need: 'basic.people_directory' },
@@ -41,6 +43,9 @@ const ADMIN_TABS = [
   { key: 'documents', label: 'Documents', icon: FolderCheck, need: ['documents.view', 'documents.sign'] },
   // Desks of each office, who sits where, who is in today, room for hiring.
   { key: 'seating', label: 'Seating', icon: Armchair, need: ['people.view', 'hr_settings.view'] },
+  // ID cards of employees, contractors and staff, office by office.
+  { key: 'id-cards', label: 'ID cards', icon: IdCard, need: 'people.update' },
+  { key: 'door-access', label: 'Door access', icon: DoorClosed, need: 'people.update' },
   { key: 'hr-settings', label: 'HR Settings', icon: Settings2, need: 'hr_settings.view' },
 ];
 
@@ -57,6 +62,8 @@ const TAB_HELP = {
   letters: 'Offer, appointment and other HR letters.',
   documents: 'Agreements and other documents on file for every client, vendor and employee, documents to sign, and storage.',
   rooms: 'Meeting rooms of each office: see who has booked them when, book a free slot and cancel your own booking.',
+  'id-cards': 'Identity cards of employees, contractors and staff for each office: add photos and details, then print or save as PDF.',
+  'door-access': 'The entry and exit doors of each office and who may use them.',
   seating: 'Desks and cabins of each office: who sits where, who is in today, free places and the room left for hiring.',
   'employee-projects': 'Which employee is on which project, since when and until when, with their team and department. View only: no salary, cost, billing or profit.',
   'hr-settings': 'Holiday calendars and other HR configuration.',
@@ -119,6 +126,8 @@ export default function PeopleHubPage() {
       {section === 'my-assets' && <MyAssetsPage />}
       {section === 'asset-requests' && tabs.some((t) => t.key === 'asset-requests') && <AssetRequestsPage />}
       {section === 'employee-projects' && showProjects && <EmployeeProjectsPage />}
+      {section === 'id-cards' && tabs.some((t) => t.key === 'id-cards') && <IdCardsPage />}
+      {section === 'door-access' && tabs.some((t) => t.key === 'door-access') && <DoorAccessPage />}
       {section === 'seating' && tabs.some((t) => t.key === 'seating') && <SeatingPage />}
       {section === 'hr-settings' && tabs.some((t) => t.key === 'hr-settings') && <HrSettingsPage />}
     </div>

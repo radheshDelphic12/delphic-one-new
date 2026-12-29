@@ -31,6 +31,7 @@ const router = express.Router();
 router.use(authenticate);
 
 router.post('/', upload.single('file'), controller.create);
+router.get('/types', controller.types);
 router.get('/', controller.list);
 router.delete('/:id', controller.remove);
 

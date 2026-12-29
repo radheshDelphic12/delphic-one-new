@@ -1,5 +1,5 @@
 const prisma = require('../../config/db');
-const { contractState } = require('../../lib/contractState');
+const { contractState, isClosed } = require('../../lib/contractState');
 const holdPeriods = require('../../lib/holdPeriods');
 const calendarsService = require('../calendars/calendars.service');
 const allocations = require('../../lib/allocations');
@@ -576,8 +576,8 @@ async function getProjectProfile(orgId, accountId) {
 // rate adds a NEW BillingRate version (rates are versioned by effective_from,
 // never overwritten) starting on the agreement start date — or today, if no
 // agreement date is set — so nothing already billed is rewritten.
-async function updateProjectProfile(orgId, actorUserId, accountId, patch) {
-  const existing = await prisma.account.findFirst({ where: { id: accountId, org_id: orgId, type: 'client' }, select: { id: true, name: true, project_name: true, agreement_start_date: true, agreement_end_date: true, client_account_id: true, is_project: true } });
+async function updateProjectProfile(orgId, actorUserId, accountId, patch, { isAdmin = false } = {}) {
+  const existing = await prisma.account.findFirst({ where: { id: accountId, org_id: orgId, type: 'client' }, select: { id: true, name: true, project_name: true, agreement_start_date: true, agreement_end_date: true, client_account_id: true, is_project: true, contract_status: true } });
   if (!existing) return { error: 'account_not_found' };
   // Finance never edits a plain Accounts-catalogue client. An older client row
   // already worked on as a project (predates is_project) is a project here —
@@ -628,6 +628,14 @@ async function updateProjectProfile(orgId, actorUserId, accountId, patch) {
   const start = patch.agreement_start_date !== undefined ? patch.agreement_start_date : existing.agreement_start_date;
   const end = patch.agreement_end_date !== undefined ? patch.agreement_end_date : existing.agreement_end_date;
   if (start && end && end < start) return { error: 'end_before_start' };
+  // Handover completed: only an admin sets it (or takes it off), and only on a project that is already completed.
+  if (patch.contract_status !== undefined && patch.contract_status !== existing.contract_status && [patch.contract_status, existing.contract_status].includes('handover_completed')) {
+    if (!isAdmin) return { error: 'handover_admin_only' };
+    if (patch.contract_status === 'handover_completed') {
+      const before = contractState({ contract_status: existing.contract_status, agreement_start_date: start, agreement_end_date: end }).state;
+      if (!isClosed(before)) return { error: 'handover_needs_completed' };
+    }
+  }
   if (patch.benchmark_hours !== undefined) data.benchmark_hours = patch.benchmark_hours;
   if (patch.work_start_time !== undefined) data.work_start_time = patch.work_start_time;
   if (patch.work_end_time !== undefined) data.work_end_time = patch.work_end_time;

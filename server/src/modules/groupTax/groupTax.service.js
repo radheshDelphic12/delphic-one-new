@@ -302,10 +302,12 @@ async function options(groupIds) {
 // ---- TDS receivable ----------------------------------------------------------------------------------------------------
 
 async function tdsReceivable(groupIds, q) {
-  const [rows, receipts] = await Promise.all([
+  const [rows, receipts, marks] = await Promise.all([
     loadInvoices(groupIds, q),
     prisma.tdsReceipt.findMany({ where: { org_group_id: { in: groupIds }, deleted_at: null }, orderBy: { received_on: 'asc' } }),
+    prisma.tdsPortalMark.findMany({ where: { org_group_id: { in: groupIds } } }),
   ]);
+  const markBy = new Map(marks.map((m) => [`${m.invoice_kind}:${m.invoice_id}`, ymd(m.checked_on)]));
   const receivedBy = new Map();
   const receiptsBy = new Map();
   for (const r of receipts) {
@@ -325,6 +327,9 @@ async function tdsReceivable(groupIds, q) {
       base: r.base, total: r.total, paid: r.paid, tds_expected: r.tds, tds_deducted: deducted, tds_yet_to_deduct: round2(r.tds - deducted), received, outstanding, status,
       receipts: receiptsBy.get(r.key) || [],
       refunds_not_on_portal: (receiptsBy.get(r.key) || []).filter((x) => !x.portal_reflected).length,
+      // ticked by hand on the invoice once its TDS refund shows on the portal (with or without a refund entry here)
+      on_portal: markBy.has(r.key) || ((receiptsBy.get(r.key) || []).length > 0 && receiptsBy.get(r.key).every((x) => x.portal_reflected)),
+      on_portal_checked_on: markBy.get(r.key) || null,
     };
   });
   const by = {};
@@ -360,6 +365,20 @@ async function addTdsReceipt(groupIds, user, body) {
   });
   await audit(user, 'tds_receipt_add', row.id, `TDS refund ${body.amount} ${inv.currency} on ${inv.number || inv.id}`, { invoice: inv.key, amount: body.amount });
   return { receipt: row };
+}
+
+/** Tick (or untick), on the invoice itself, that its TDS refund shows on the portal; its refund entries are ticked with it. */
+async function setTdsInvoicePortal(groupIds, user, { invoice_kind: kind, invoice_id: id, reflected }) {
+  const inv = (await loadInvoices(groupIds, { allTimeUntilEnd: true })).find((r) => r.key === `${kind}:${id}`);
+  if (!inv) return { error: 'invoice_not_found' };
+  if (!(inv.tds > 0)) return { error: 'no_tds' };
+  const today = new Date(new Date().toISOString().slice(0, 10));
+  const key = { org_group_id_invoice_kind_invoice_id: { org_group_id: groupIds[0], invoice_kind: kind, invoice_id: id } };
+  if (reflected) await prisma.tdsPortalMark.upsert({ where: key, update: {}, create: { org_group_id: groupIds[0], invoice_kind: kind, invoice_id: id, checked_on: today, checked_by: user.id } });
+  else await prisma.tdsPortalMark.deleteMany({ where: { org_group_id: { in: groupIds }, invoice_kind: kind, invoice_id: id } });
+  await prisma.tdsReceipt.updateMany({ where: { org_group_id: { in: groupIds }, invoice_kind: kind, invoice_id: id, deleted_at: null }, data: { portal_reflected: reflected, portal_checked_on: reflected ? today : null } });
+  await audit(user, 'tds_invoice_portal', id, `${inv.number || id}: TDS refund ${reflected ? 'shows' : 'does not show'} on the portal`, { invoice: inv.key, portal_reflected: reflected });
+  return { on_portal: reflected };
 }
 
 /** Tick (or untick) that a TDS refund shows on the income tax portal. */
@@ -1183,7 +1202,7 @@ module.exports = {
   summary,
   syncReceivableWallets,
   receivableSetting, setReceivableSetting, receivables,
-  options, invoices, tdsReceivable, addTdsReceipt, setTdsReceiptPortal, removeTdsReceipt, gst, tdsPayable,
+  options, invoices, tdsReceivable, addTdsReceipt, setTdsInvoicePortal, setTdsReceiptPortal, removeTdsReceipt, gst, tdsPayable,
   challanCandidates, challans, parties, createChallan,updateChallan, removeChallan, challanFile, KIND_LABEL,
   chargeKind, fyOf, quarterOf,
 };

@@ -81,3 +81,9 @@ Group Dashboard > GST & TDS > Invoices & tax: **Skip** next to "Not in a challan
 ## Skipping vendor GST and TDS records (added 2026-12-15)
 
 The same **Skip / Undo** also works for vendor GST (vendor invoices and purchases), salary TDS and vendor TDS. Skipped records leave the challan form and every total (TDS payable, GST payable, total tax) and can be filtered. Stored in `tax_skips` (migration 20261231510000); `POST /group-tax/skip` (`/gst-skip` still works).
+
+## Refund on portal (2026-12-29)
+
+The TDS receivable list has a **Refund on portal** checkbox on every invoice with TDS. It can be ticked before any refund is recorded
+(table `tds_portal_marks`, `PUT /group-tax/tds-portal`), and it shows the date it was checked. An invoice also counts as ticked when every
+refund recorded on it is marked as reflected. The "Refunds received" tile counts the invoices not ticked yet and filters to them.

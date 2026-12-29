@@ -4216,6 +4216,7 @@ model ExchangeRate {
 enum ProjectContractStatus {
   on_hold
   completed
+  handover_completed
 }
 
 // --- Finance: admin-managed categories -------------------------------------
@@ -11654,6 +11655,20 @@ model TdsProfitMark {
 
 // Group Dashboard > GST & TDS: a sales invoice skipped from GST challan tracking (settled outside the app). It leaves the challan list and the
 // GST payable balance until the skip is undone. Marking and un-marking is one row.
+// An invoice whose TDS refund was seen on the income tax portal (ticked by hand under GST & TDS > TDS receivable).
+model TdsPortalMark {
+  id           String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  org_group_id String   @db.Uuid
+  invoice_kind String // client_invoice | group_invoice
+  invoice_id   String   @db.Uuid
+  checked_on   DateTime @db.Date
+  checked_by   String?  @db.Uuid
+  created_at   DateTime @default(now())
+
+  @@unique([org_group_id, invoice_kind, invoice_id])
+  @@map("tds_portal_marks")
+}
+
 model TaxSkip {
   id           String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   org_group_id String   @db.Uuid
@@ -11861,4 +11876,98 @@ model EmployeeEmailLog {
 
   @@index([org_id, org_membership_id])
   @@map("employee_email_logs")
+}
+
+// Our Group (every employee of the group, view only): documents shared group-wide (company_id null) or about one operational company
+// (company_id = a Companies & Stakes row). visibility: all | some (the listed viewers) | none (only those who manage it).
+model GroupShareDoc {
+  id           String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  org_group_id String   @db.Uuid
+  company_id   String?  @db.Uuid
+  title        String
+  file_name    String
+  stored_name  String
+  mime_type    String
+  size_bytes   Int
+  visibility   String   @default("all")
+  uploaded_by  String   @db.Uuid
+  created_at   DateTime @default(now())
+
+  viewers GroupShareViewer[]
+
+  @@index([org_group_id, company_id])
+  @@map("group_share_docs")
+}
+
+model GroupShareViewer {
+  doc_id  String        @db.Uuid
+  doc     GroupShareDoc @relation(fields: [doc_id], references: [id], onDelete: Cascade)
+  user_id String        @db.Uuid
+
+  @@id([doc_id, user_id])
+  @@index([user_id])
+  @@map("group_share_viewers")
+}
+
+// People > ID cards. A row with org_membership_id adds card details to an employee / contractor; a row without one is a staff member
+// with no portal account (housekeeping, security ...), whose name and designation live here.
+model IdCard {
+  id                String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  org_id            String    @db.Uuid
+  org_membership_id String?   @unique @db.Uuid
+  location_id       String?   @db.Uuid
+  holder_type       String?
+  name              String?
+  designation       String?
+  card_code         String?
+  access_card_no    String?
+  blood_group       String?
+  emergency_phone   String?
+  valid_until       DateTime? @db.Date
+  photo_stored      String?
+  photo_mime        String?
+  created_at        DateTime  @default(now())
+  updated_at        DateTime  @default(now()) @updatedAt
+
+  @@unique([org_id, access_card_no])
+  @@index([org_id])
+  @@map("id_cards")
+}
+
+model IdCardOfficeSetting {
+  org_id       String  @db.Uuid
+  location_id  String  @db.Uuid
+  color        String?
+  instructions String?
+
+  @@id([org_id, location_id])
+  @@map("id_card_office_settings")
+}
+
+// People > Door access: the entry / exit doors of an office. access_mode 'office' = everyone of that office; 'selected' = only the people
+// listed (holder_id = the membership id, or the id_cards id of a staff member without an account). Devices are integrated later.
+model AccessDoor {
+  id          String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  org_id      String   @db.Uuid
+  location_id String   @db.Uuid
+  name        String
+  direction   String   @default("both")
+  access_mode String   @default("office")
+  active      Boolean  @default(true)
+  notes       String?
+  created_at  DateTime @default(now())
+
+  people AccessDoorPerson[]
+
+  @@unique([org_id, location_id, name])
+  @@map("access_doors")
+}
+
+model AccessDoorPerson {
+  door_id   String     @db.Uuid
+  door      AccessDoor @relation(fields: [door_id], references: [id], onDelete: Cascade)
+  holder_id String     @db.Uuid
+
+  @@id([door_id, holder_id])
+  @@map("access_door_people")
 }

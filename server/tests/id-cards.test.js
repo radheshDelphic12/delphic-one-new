@@ -1,0 +1,50 @@
+// People > ID cards: cards for employees, contractors and staff, office by office, managed by admins only.
+const { prisma, request, app, cleanDatabase, createUser, loginAs, createOrg, createOrgMembership, authed } = require('./helpers');
+
+beforeEach(async () => {
+  await cleanDatabase();
+});
+afterAll(async () => {
+  await prisma.$disconnect();
+});
+
+const API = '/api/v1/id-cards';
+
+async function seed() {
+  const org = await createOrg();
+  const office = await prisma.location.create({ data: { org_id: org.id, name: 'Indore', legal_name: 'Delphic Pvt Ltd' } });
+  const person = async (name, role, extra = {}) => {
+    const user = await createUser({ role, name });
+    const m = await createOrgMembership(user.id, org.id, { role, employee_code: extra.code });
+    await prisma.orgMembership.update({ where: { id: m.id }, data: { location_id: office.id, worker_type: extra.worker_type || 'full_time_employee' } });
+    return { user, m, token: (await loginAs(user)).access_token };
+  };
+  return { org, office, admin: await person('Paras', 'admin'), ria: await person('Ria', 'employee', { code: 'DLP-001' }), con: await person('Carl', 'employee', { worker_type: 'contractor' }) };
+}
+
+const save = (token, body) => authed(request(app).put(API), token).send(body);
+
+test('employees and contractors are listed with their office; staff without an account are added by hand', async () => {
+  const c = await seed();
+  expect((await save(c.admin.token, { name: 'Sunil', designation: 'Security guard', location_id: c.office.id })).status).toBe(200);
+  const { body } = await authed(request(app).get(API), c.admin.token);
+  expect(body.data.offices[0].legal_name).toBe('Delphic Pvt Ltd');
+  expect(Object.fromEntries(body.data.people.map((p) => [p.name, p.holder_type]))).toEqual({ Carl: 'contractor', Paras: 'employee', Ria: 'employee', Sunil: 'staff' });
+  expect(body.data.people.find((p) => p.name === 'Ria').code).toBe('DLP-001');
+});
+
+test('an employee cannot list or change cards', async () => {
+  const c = await seed();
+  expect((await authed(request(app).get(API), c.ria.token)).status).toBe(403);
+  expect((await save(c.ria.token, { name: 'x' })).status).toBe(403);
+});
+
+test('a photo is served to admins only; an access card number is used once', async () => {
+  const c = await seed();
+  const { body } = await save(c.admin.token, { membership_id: c.ria.m.id, access_card_no: 'RF-1', blood_group: 'B+' });
+  const url = `${API}/${body.data.id}/photo`;
+  expect((await authed(request(app).post(url), c.admin.token).attach('photo', Buffer.from('img'), 'ria.png')).status).toBe(201);
+  expect((await authed(request(app).get(url), c.admin.token)).status).toBe(200);
+  expect((await authed(request(app).get(url), c.ria.token)).status).toBe(403);
+  expect((await save(c.admin.token, { membership_id: c.con.m.id, access_card_no: 'RF-1' })).status).toBe(409);
+});

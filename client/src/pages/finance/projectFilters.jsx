@@ -88,6 +88,7 @@ export const CONTRACT_STATES = [
   { key: 'about_to_end', label: 'About to end', tone: 'amber' },
   { key: 'on_hold', label: 'On hold', tone: 'purple' },
   { key: 'completed', label: 'Completed', tone: 'blue' },
+  { key: 'handover_completed', label: 'Handover Completed', tone: 'green' },
 ];
 export const CONTRACT_FILTERS = [{ key: 'all', label: 'All' }, ...CONTRACT_STATES];
 

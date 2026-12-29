@@ -159,29 +159,17 @@ main tbody tr { transition: background-color 0.15s ease; }
 @keyframes ny-rocket { 0% { transform: translateY(var(--rise)); opacity: 0; } 4% { opacity: 1; } 20% { transform: translateY(0); opacity: 1; } 23%, 100% { transform: translateY(0); opacity: 0; } }
 @keyframes ny-spark { 0%, 21% { transform: translate(0, 0) scale(0); opacity: 0; } 24% { transform: translate(calc(var(--dx) * 0.1), calc(var(--dy) * 0.1)) scale(1.5); opacity: 1; } 72% { opacity: 1; } 100% { transform: translate(var(--dx), calc(var(--dy) + 30px)) scale(0.3); opacity: 0; } }
 @keyframes ny-shimmer { 0% { background-position: 0% 50%; } 100% { background-position: 200% 50%; } }
-@keyframes ny-six { 0%, 38% { transform: none; opacity: 1; } 42% { transform: translate(-26px, 6px) rotate(-14deg); opacity: 1; } 60% { transform: translate(-150px, 280px) rotate(-80deg); opacity: 0; } 96% { transform: none; opacity: 0; } 100% { transform: none; opacity: 1; } }
-@keyframes ny-seven { 0%, 28% { transform: translate(190px, -150px) scale(1.5) rotate(30deg); opacity: 0; } 34% { opacity: 1; } 41% { transform: translate(-10px, 0) scale(1.12) rotate(-5deg); opacity: 1; } 47% { transform: none; opacity: 1; } 90% { transform: none; opacity: 1; } 96%, 100% { transform: none; opacity: 0; } }
-@keyframes ny-ring { 0%, 40% { transform: scale(0.2); opacity: 0; } 42% { opacity: 1; } 62%, 100% { transform: scale(3.4); opacity: 0; } }
-@keyframes ny-impact { 0%, 39% { filter: drop-shadow(0 0 8px rgba(251, 191, 36, 0.35)); } 42% { filter: drop-shadow(0 0 20px rgba(253, 230, 138, 1)); } 62%, 100% { filter: drop-shadow(0 0 8px rgba(251, 191, 36, 0.35)); } }
 @keyframes ny-glint { 0%, 100% { transform: scale(0.4) rotate(0deg); opacity: 0.2; } 50% { transform: scale(1) rotate(45deg); opacity: 1; } }
 @keyframes ny-spin { to { rotate: 360deg; } }
 .ny-fw { position: absolute; width: 0; height: 0; }
 .ny-rocket { position: absolute; left: -1px; top: 0; width: 2px; height: 16px; border-radius: 2px; background: linear-gradient(to top, transparent, var(--c)); box-shadow: 0 0 8px var(--c); animation: ny-rocket 5.6s ease-out var(--delay, 0s) infinite; opacity: 0; }
 .ny-spark { position: absolute; left: 0; top: 0; margin: -1.5px 0 0 -1.5px; border-radius: 9999px; background: var(--c); box-shadow: 0 0 8px 1px var(--c); animation: ny-spark 5.6s cubic-bezier(0.2, 0.7, 0.3, 1) var(--delay, 0s) infinite; opacity: 0; }
-.ny-yr { display: inline-block; white-space: nowrap; animation: ny-impact 8s ease-in-out infinite; }
+.ny-yr { display: inline-block; white-space: nowrap; filter: drop-shadow(0 0 8px rgba(251, 191, 36, 0.35)); }
 .ny-d { display: inline-block; background: linear-gradient(100deg, #b45309, #fde68a, #fff7d6, #fbbf24, #b45309, #fde68a); background-size: 200% 100%; -webkit-background-clip: text; background-clip: text; color: transparent; animation: ny-shimmer 6s linear infinite; }
-.ny-slot { position: relative; display: inline-block; }
-.ny-slot .ny-seven { position: relative; }
-.ny-slot .ny-six { position: absolute; left: 0; top: 0; }
-.ny-six { animation: ny-shimmer 6s linear infinite, ny-six 8s ease-in infinite; }
-.ny-seven { animation: ny-shimmer 6s linear infinite, ny-seven 8s cubic-bezier(0.3, 1.2, 0.5, 1) infinite; }
-.ny-ring { position: absolute; left: 50%; top: 55%; width: 36px; height: 36px; margin: -18px 0 0 -18px; border-radius: 9999px; border: 3px solid #fde68a; box-shadow: 0 0 18px #fbbf24; opacity: 0; animation: ny-ring 8s ease-out infinite; }
 .ny-glint { animation: ny-glint 3s ease-in-out var(--delay, 0s) infinite; filter: drop-shadow(0 0 4px #fde68a); }
 .ny-confetti { position: absolute; top: 0; border-radius: 1px; opacity: 0.9; animation: snow-fall var(--dur, 9s) linear var(--delay, 0s) infinite, ny-spin 2.6s linear infinite; }
 @media (prefers-reduced-motion: reduce) {
-  .ny-rocket, .ny-spark, .ny-confetti, .ny-glint, .ny-yr, .ny-d, .ny-six, .ny-seven, .ny-ring { animation: none; }
-  .ny-six { opacity: 0; }
-  .ny-seven { opacity: 1; transform: none; }
+  .ny-rocket, .ny-spark, .ny-confetti, .ny-glint, .ny-d { animation: none; }
   .ny-confetti { top: 30%; }
   .snowflake { animation: none; opacity: 0.55; top: var(--rest, 30%); }
   .xmas-bokeh, .xmas-lit { animation: none; }

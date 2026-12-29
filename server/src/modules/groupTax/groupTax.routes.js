@@ -108,6 +108,11 @@ router.get('/invoices', asyncHandler(async (req, res) => ok(res, await service.i
 
 router.get('/summary', asyncHandler(async (req, res) => ok(res, await service.summary(req.user.org_group_ids, rename(filters.parse(req.query))))));
 router.get('/tds-receivable', asyncHandler(async (req, res) => ok(res, await service.tdsReceivable(req.user.org_group_ids, rename(filters.parse(req.query))))));
+router.put('/tds-portal', asyncHandler(async (req, res) => {
+  const body = z.object({ invoice_kind: z.enum(['client_invoice', 'group_invoice']), invoice_id: uuid, reflected: z.boolean() }).parse(req.body || {});
+  const result = await service.setTdsInvoicePortal(req.user.org_group_ids, req.user, body);
+  return result.error ? problem(res, result) : ok(res, result);
+}));
 router.post('/tds-receipts', asyncHandler(async (req, res) => {
   const result = await service.addTdsReceipt(req.user.org_group_ids, req.user, receiptSchema.parse(req.body));
   return result.error ? problem(res, result) : created(res, result.receipt);

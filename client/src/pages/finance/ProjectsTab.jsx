@@ -3,6 +3,8 @@ import { Link } from 'react-router-dom';
 import { FolderPlus, Search } from 'lucide-react';
 import apiClient from '../../lib/apiClient.js';
 import { useAuth } from '../../lib/authContext.jsx';
+import { isAdminUser } from '../../lib/access.js';
+import { confirmAction } from '../../lib/confirmAction.js';
 import DeleteRecordButton from '../../components/DeleteRecordButton.jsx';
 import { useAlerts } from '../../lib/alerts/alertContext.jsx';
 import { apiErrorMessage } from '../../lib/alerts/apiErrorMessage.js';
@@ -179,7 +181,8 @@ function RequirementSelect({ value, onChange, clientAccountId, current, disabled
  */
 function ProjectProfileDrawer({ project, rates = [], onClose, onSaved }) {
   const { pushError, pushInfo } = useAlerts();
-  const { isSuperadmin } = useAuth();
+  const { user, isSuperadmin } = useAuth();
+  const isAdmin = isAdminUser(user);
   const [form, setForm] = useState(null);
   const [saving, setSaving] = useState(false);
 
@@ -395,10 +398,11 @@ function ProjectProfileDrawer({ project, rates = [], onClose, onSaved }) {
                   <option value="">Automatic (from the dates)</option>
                   <option value="on_hold">On hold</option>
                   <option value="completed">Completed</option>
+                  {(form.contract_status === 'handover_completed' || (isAdmin && project.contract?.state === 'completed')) && <option value="handover_completed">Handover Completed</option>}
                 </select>
               </label>
               <p className="self-end pb-2 text-xs text-tertiary-500 sm:col-span-2">
-                Automatic: not started before the start date, about to end in its last 30 days, completed after the end date.
+                Automatic: not started before the start date, about to end in its last 30 days, completed after the end date. An admin moves a completed project to Handover Completed.
               </p>
             </div>
             {monthly && (
@@ -574,6 +578,21 @@ export default function ProjectsTab() {
 
   useEffect(() => { load(); }, [load]);
 
+  const { user } = useAuth();
+  const isAdmin = isAdminUser(user);
+  const { pushSuccess } = useAlerts();
+  // the manual last step of a project: completed (automatic once it ends) -> Handover Completed, by an admin
+  async function markHandover(row) {
+    if (!await confirmAction(`Mark "${row.project_name}" as Handover Completed?`)) return;
+    try {
+      await apiClient.patch(`/billing/projects/${row.id}`, { contract_status: 'handover_completed' });
+      pushSuccess(`${row.project_name}: Handover Completed`);
+      load();
+    } catch (err) {
+      pushError(apiErrorMessage(err, 'Could not mark the handover'), 'Not changed');
+    }
+  }
+
   const columns = [
     { key: 'code', header: 'Project ID', render: (row) => <span className="font-mono text-xs text-tertiary-600">{row.project_code || '—'}</span> },
     { key: 'project', header: 'Project name', render: (row) => (
@@ -588,11 +607,20 @@ export default function ProjectsTab() {
     { key: 'overtime', header: 'Overtime', render: (row) => (row.overtime_billable ? <Pill tone="green">Billed {row.overtime_multiplier}×</Pill> : <span className="text-xs text-tertiary-400">Not billed</span>) },
     { key: 'category', header: 'Category', render: (row) => categoryLabel(row.service_category) },
     { key: 'start', header: 'Agreement', render: (row) => <AgreementDates row={row} /> },
-    { key: 'contract', header: 'Contract', render: (row) => <ContractPill contract={row.contract} /> },
+    { key: 'contract', header: 'Contract', render: (row) => (
+      <span className="flex flex-col items-start gap-1">
+        <ContractPill contract={row.contract} />
+        {isAdmin && row.editable && row.contract?.state === 'completed' && <button type="button" className="btn-secondary whitespace-nowrap !px-2 !py-1 text-xs" data-testid="mark-handover" onClick={() => markHandover(row)}>Mark handover done</button>}
+      </span>
+    ) },
     { key: 'this_month', header: 'This month (INR)', render: (row) => <ThisMonthCell row={row} /> },
     { key: 'fixed_billed', header: 'Billed', render: (row) => <FixedBidCell row={row} field="billed" /> },
     { key: 'fixed_balance', header: 'Balance', render: (row) => <FixedBidCell row={row} field="balance" /> },
-    { key: 'open', header: '', render: (row) => <button type="button" className="btn-ghost text-xs" onClick={() => setSelected(row)}>Open</button> },
+    { key: 'open', header: '', render: (row) => (
+      <span className="flex items-center justify-end gap-1">
+        <button type="button" className="btn-ghost text-xs" onClick={() => setSelected(row)}>Open</button>
+      </span>
+    ) },
   ];
 
   return (

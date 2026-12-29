@@ -180,6 +180,12 @@ describe('GST & TDS tracking', () => {
     const ticked = await authed(request(app).patch(`${base}/tds-receipts/${refund.body.data.id}`), superToken).send({ portal_reflected: true });
     expect(ticked.status).toBe(200);
     expect((await get('/tds-receivable', RANGE)).body.data.items.find((i) => i.number === 'INV-A')).toMatchObject({ refunds_not_on_portal: 0, receipts: [expect.objectContaining({ portal_reflected: true, portal_checked_on: expect.any(String) })] });
+    // the tick on the invoice itself: stored with or without refund entries, and it ticks the entries too
+    const invoiceTick = await authed(request(app).put(`${base}/tds-portal`), superToken).send({ invoice_kind: 'client_invoice', invoice_id: a.id, reflected: true });
+    expect(invoiceTick.status).toBe(200);
+    expect((await get('/tds-receivable', RANGE)).body.data.items.find((i) => i.number === 'INV-A')).toMatchObject({ on_portal: true, on_portal_checked_on: expect.any(String), refunds_not_on_portal: 0 });
+    await authed(request(app).put(`${base}/tds-portal`), superToken).send({ invoice_kind: 'client_invoice', invoice_id: a.id, reflected: false });
+    expect((await get('/tds-receivable', RANGE)).body.data.items.find((i) => i.number === 'INV-A')).toMatchObject({ on_portal: false, refunds_not_on_portal: 1 });
     const withTick = await post('/tds-receipts', { invoice_kind: 'client_invoice', invoice_id: a.id, amount: 1000, received_on: '2028-05-01', portal_reflected: true });
     expect(withTick.body.data.portal_reflected).toBe(true);
     expect((await authed(request(app).patch(`${base}/tds-receipts/${withTick.body.data.id}`), superToken).send({ portal_reflected: false })).status).toBe(200);

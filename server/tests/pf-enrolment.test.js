@@ -112,3 +112,47 @@ describe('Salary change in the middle of a month', () => {
     expect(oct.breakdown.structure_segments).toBeUndefined();
   });
 });
+
+describe('salary structures: PF / ESIC filters and applicable dates', () => {
+  test('PF and ESIC status, "from" dates, as-on and date-range filters', async () => {
+    const org = await createOrg({ name: 'Delphic', slug: 'delphic' });
+    const admin = await member(org, 'admin', 'Boss Admin');
+    const a = await member(org, 'employee', 'Alice Employee');
+    const b = await member(org, 'employee', 'Bob Employee');
+    const c = await member(org, 'employee', 'Cara Employee');
+    await prisma.payrollSalaryTemplate.create({ data: { org_id: org.id, components: [{ name: 'Basic', percent: 100 }], pf_enabled: true, pf_for_all: false, esi_enabled: true, esi_gross_ceiling: 21000 } });
+    const make = (who, from, ctc, pf) => prisma.salaryStructure.create({ data: { org_id: org.id, org_membership_id: who.membership.id, effective_from: new Date(from), ctc, components: { Basic: ctc }, pf_enrolled: pf, created_by: admin.user.id } });
+    // Alice: PF from Jan, pay rise in July takes her above the ESIC ceiling. Bob: no PF, low pay (ESIC). Cara: PF off in Jan, on from May.
+    await make(a, '2026-01-01', 20000, true);
+    await make(a, '2026-07-01', 40000, true);
+    await make(b, '2026-02-01', 15000, false);
+    await make(c, '2026-01-01', 50000, false);
+    await make(c, '2026-05-01', 50000, true);
+    const list = async (query) => (await authed(request(app).get(api('/payroll/salary-structures')), admin.token).query(query || {})).body.data;
+    const names = (rows) => rows.map((r) => `${r.org_membership.person.name.split(' ')[0]}@${r.effective_from.slice(0, 10)}`).sort();
+
+    const all = await list();
+    expect(all).toHaveLength(5);
+    const alice1 = all.find((r) => names([r])[0] === 'Alice@2026-01-01');
+    const alice2 = all.find((r) => names([r])[0] === 'Alice@2026-07-01');
+    expect(alice1).toMatchObject({ pf_applies: true, pf_from: '2026-01-01', esi_applies: true, esi_from: '2026-01-01' });
+    expect(alice2).toMatchObject({ pf_applies: true, pf_from: '2026-01-01', esi_applies: false, esi_from: null }); // PF unbroken since January; ESIC stopped
+    expect(all.find((r) => names([r])[0] === 'Cara@2026-05-01')).toMatchObject({ pf_applies: true, pf_from: '2026-05-01' });
+
+    expect(names(await list({ pf: 'enrolled' }))).toEqual(['Alice@2026-01-01', 'Alice@2026-07-01', 'Cara@2026-05-01']);
+    expect(names(await list({ pf: 'not_enrolled' }))).toEqual(['Bob@2026-02-01', 'Cara@2026-01-01']);
+    expect(names(await list({ esi: 'enrolled' }))).toEqual(['Alice@2026-01-01', 'Bob@2026-02-01']);
+    expect(names(await list({ esi: 'not_enrolled', pf: 'enrolled' }))).toEqual(['Alice@2026-07-01', 'Cara@2026-05-01']);
+    // as on a day: one version per employee, the one in force then
+    expect(names(await list({ as_on: '2026-06-15' }))).toEqual(['Alice@2026-01-01', 'Bob@2026-02-01', 'Cara@2026-05-01']);
+    expect(names(await list({ as_on: '2026-06-15', pf: 'enrolled' }))).toEqual(['Alice@2026-01-01', 'Cara@2026-05-01']);
+    expect(names(await list({ as_on: '2026-01-15' }))).toEqual(['Alice@2026-01-01', 'Cara@2026-01-01']); // Bob has none yet
+    // applicable-from range (the version's own date)
+    expect(names(await list({ from: '2026-05-01', to: '2026-07-31' }))).toEqual(['Alice@2026-07-01', 'Cara@2026-05-01']);
+    // combined with the person filter
+    expect(names(await list({ org_membership_id: a.membership.id, esi: 'enrolled' }))).toEqual(['Alice@2026-01-01']);
+    // company with PF for everyone: everybody is enrolled
+    await prisma.payrollSalaryTemplate.update({ where: { org_id: org.id }, data: { pf_for_all: true } });
+    expect(names(await list({ pf: 'not_enrolled' }))).toEqual([]);
+  });
+});

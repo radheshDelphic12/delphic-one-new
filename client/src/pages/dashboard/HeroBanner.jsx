@@ -5,7 +5,7 @@ import apiClient from '../../lib/apiClient.js';
 import { useAuth } from '../../lib/authContext.jsx';
 import { usePermissions } from '../../lib/permissions.js';
 import { quickLinksFor } from './quickLinks.js';
-import { useChristmas, useNewYear, WinterScene, NewYearScene, Confetti, AnimatedYear, SantaHat, PartyHat } from './ChristmasDecor.jsx';
+import { useChristmas, useNewYear, WinterScene, NewYearScene, Confetti, NewYearNumber, SantaHat, PartyHat } from './ChristmasDecor.jsx';
 import { NEWYEAR_YEAR } from './newyear.js';
 
 const TODAY_LABEL = { present: 'Present', absent: 'Absent', half_day: 'Half day', leave: 'On leave', holiday: 'Holiday', wfh: 'Working from home' };
@@ -51,7 +51,7 @@ const MOODS = {
 };
 // 20 to 25 December 2026 only (christmas.js): the usual banner colours stay; the greeting changes and snow and a Santa hat are added.
 const CHRISTMAS = { hello: 'Merry Christmas', line: 'Wishing you and your family joy, warmth and a wonderful holiday.' };
-// 26 December 2026 to 1 January 2027 (newyear.js): the same banner with a new greeting, fireworks over a skyline and confetti.
+// 26 December 2026 to 4 January 2027 (newyear.js): the same banner with a new greeting, fireworks over a skyline and confetti.
 const NEWYEAR = { hello: 'Happy New Year', line: 'Wishing you and your family health, happiness and a successful year ahead.', icon: PartyPopper, bg: 'from-[#050a22] via-[#0f1b4d] to-[#1d2f7a]', glow: 'bg-amber-300/25', iconCls: 'text-amber-200' };
 /** Time left to the first minute of the new year, e.g. '3d 5h 12m'; null once it has begun. */
 const untilNewYear = (now) => {
@@ -84,7 +84,7 @@ function useNow() {
 export default function HeroBanner({ orgName, firstName, todayLabel, todayTone, links }) {
   const now = useNow();
   const xmas = useChristmas(); // Delphic Global only, 20 to 25 December 2026
-  const newYear = useNewYear(); // Delphic Global only, 26 December 2026 to 1 January 2027
+  const newYear = useNewYear(); // Delphic Global only, 26 December 2026 to 4 January 2027
   const festive = xmas || newYear;
   const mood = { ...MOODS[moodOf(now.getHours())], ...(xmas ? CHRISTMAS : {}), ...(newYear ? NEWYEAR : {}) };
   const MoodIcon = mood.icon;
@@ -109,7 +109,7 @@ export default function HeroBanner({ orgName, firstName, todayLabel, todayTone, 
               <MoodIcon className={`h-3.5 w-3.5 ${mood.iconCls}`} aria-hidden="true" />{orgName}
             </span>
             {festive && <span className="ml-2 inline-flex items-center gap-1.5 rounded-full bg-amber-300/20 px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.12em] text-amber-100 ring-1 ring-inset ring-amber-200/40">{newYear ? <PartyPopper className="h-3.5 w-3.5" aria-hidden="true" /> : <TreePine className="h-3.5 w-3.5" aria-hidden="true" />}{newYear ? (untilNewYear(now) ? `${NEWYEAR_YEAR} in ${untilNewYear(now)}` : `${NEWYEAR_YEAR} has begun`) : 'Happy Holidays'}</span>}
-            <h1 className={`mt-3 font-heading text-2xl font-bold tracking-tight sm:text-3xl md:text-[38px] md:leading-tight ${festive ? 'drop-shadow-[0_2px_16px_rgba(251,191,36,0.3)]' : ''}`}>{festive ? <span className="bg-gradient-to-r from-amber-100 via-white to-amber-200 bg-clip-text text-transparent">{mood.hello}</span> : mood.hello}{newYear && <> <AnimatedYear /></>}{firstName ? `, ${firstName}` : ''}</h1>
+            <h1 className={`mt-3 font-heading text-2xl font-bold tracking-tight sm:text-3xl md:text-[38px] md:leading-tight ${festive ? 'drop-shadow-[0_2px_16px_rgba(251,191,36,0.3)]' : ''}`}>{festive ? <span className="bg-gradient-to-r from-amber-100 via-white to-amber-200 bg-clip-text text-transparent">{mood.hello}</span> : mood.hello}{newYear && <> <NewYearNumber /></>}{firstName ? `, ${firstName}` : ''}</h1>
             <p className="mt-2 text-[15px] text-white/80">{mood.line}</p>
             <div className="mt-4 flex flex-wrap items-center justify-between gap-x-3 gap-y-2 sm:mt-5 sm:justify-start sm:gap-5">
               <span className="inline-flex items-center gap-2 rounded-full bg-white/10 px-3.5 py-2 text-sm ring-1 ring-inset ring-white/20 max-[400px]:px-3">

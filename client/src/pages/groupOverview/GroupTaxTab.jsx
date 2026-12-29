@@ -245,8 +245,8 @@ function TdsView({ params }) {
   if (loading && !data) return <Skeleton className="h-48 w-full" />;
   if (!data) return <p className="text-sm text-tertiary-500">Could not load the TDS receivable.</p>;
   const inr = data.totals.find((t) => t.currency === 'INR');
-  const items = data.items.filter((i) => (filter === 'all' ? true : filter === 'outstanding' ? i.outstanding > 0 : filter === 'not_on_portal' ? i.refunds_not_on_portal > 0 : i.status === filter));
-  const notOnPortal = data.items.reduce((n, i) => n + i.refunds_not_on_portal, 0);
+  const items = data.items.filter((i) => (filter === 'all' ? true : filter === 'outstanding' ? i.outstanding > 0 : filter === 'not_on_portal' ? !i.on_portal && i.tds_deducted > 0 : i.status === filter));
+  const notOnPortal = data.items.filter((i) => !i.on_portal && i.tds_deducted > 0).length;
 
   async function save() {
     setBusy(true);
@@ -257,8 +257,8 @@ function TdsView({ params }) {
       reload();
     } catch (err) { pushError(apiErrorMessage(err, 'Failed to record the refund'), 'Could not save'); } finally { setBusy(false); }
   }
-  async function setPortal(id, reflected) {
-    try { await apiClient.patch(`/group-tax/tds-receipts/${id}`, { portal_reflected: reflected }); reload(); } catch (err) { pushError(apiErrorMessage(err, 'Could not update the refund'), 'Not saved'); }
+  async function setInvoicePortal(item, reflected) {
+    try { await apiClient.put('/group-tax/tds-portal', { invoice_kind: item.kind, invoice_id: item.id, reflected }); reload(); } catch (err) { pushError(apiErrorMessage(err, 'Could not update the invoice'), 'Not saved'); }
   }
   async function removeReceipt(id) {
     if (!await confirmAction('Remove this refund entry? The TDS goes back to receivable.')) return;
@@ -270,7 +270,7 @@ function TdsView({ params }) {
       <Tiles>
         <button type="button" className="text-left" onClick={() => setFilter('outstanding')} title="Show the invoices behind this"><KpiTile label="TDS receivable (asset)" value={money(inr?.outstanding || 0)} icon={Wallet} theme="orange" hint="deducted by clients, refund awaited" /></button>
         <KpiTile label="TDS deducted so far" value={money(inr?.deducted || 0)} icon={Landmark} theme="blue" hint="on invoices the client has paid" />
-        <button type="button" className="text-left" onClick={() => setFilter('not_on_portal')} title="Show the invoices whose refund is not on the portal yet" data-testid="tds-not-on-portal"><KpiTile label="Refunds received" value={money(inr?.received || 0)} icon={Banknote} theme="green" hint={notOnPortal ? `${notOnPortal} refund${notOnPortal === 1 ? '' : 's'} not on the portal yet` : 'recorded against invoices, all on the portal'} /></button>
+        <button type="button" className="text-left" onClick={() => setFilter('not_on_portal')} title="Show the invoices whose refund is not on the portal yet" data-testid="tds-not-on-portal"><KpiTile label="Refunds received" value={money(inr?.received || 0)} icon={Banknote} theme="green" hint={notOnPortal ? `${notOnPortal} invoice${notOnPortal === 1 ? '' : 's'} not ticked as on the portal` : data.items.some((i) => i.tds_deducted > 0) ? 'every invoice with TDS is ticked as on the portal' : 'no TDS deducted in these months'} /></button>
         <KpiTile label="Yet to be deducted" value={money(inr?.yet_to_deduct || 0)} icon={FileText} theme="purple" hint="on unpaid invoices" />
       </Tiles>
 
@@ -291,7 +291,7 @@ function TdsView({ params }) {
 
       <div className="overflow-x-auto rounded-xl border border-tertiary-100 bg-white shadow-card">
         <table className="min-w-full text-sm">
-          <thead className="bg-canvas-muted"><tr><th className={th}>Company</th><th className={th}>Invoice</th><th className={th}>Client</th><th className={th}>FY</th><th className={thr}>Invoice TDS</th><th className={thr}>Deducted</th><th className={thr}>Refund received</th><th className={thr}>Receivable</th><th className={th}>Status</th><th className={th}><span className="sr-only">Actions</span></th></tr></thead>
+          <thead className="bg-canvas-muted"><tr><th className={th}>Company</th><th className={th}>Invoice</th><th className={th}>Client</th><th className={th}>FY</th><th className={thr}>Invoice TDS</th><th className={thr}>Deducted</th><th className={thr}>Refund received</th><th className={thr}>Receivable</th><th className={th}>Status</th><th className={th}>Refund on portal</th><th className={th}><span className="sr-only">Actions</span></th></tr></thead>
           <tbody>
             {items.map((i) => (
               <tr key={i.key} className="border-t border-tertiary-100" data-testid="tds-row">
@@ -303,18 +303,21 @@ function TdsView({ params }) {
                 <td className={tdr}>{money(i.tds_deducted, i.currency)}</td>
                 <td className={tdr}>{money(i.received, i.currency)}{i.receipts.map((r) => (
                   <span key={r.id} className="mt-0.5 flex items-center justify-end gap-1 text-[11px] text-tertiary-500">{r.received_on}{r.reference ? ` · ${r.reference}` : ''}
-                    <label className="inline-flex cursor-pointer items-center gap-1 text-tertiary-600" title={r.portal_reflected ? `Seen on the income tax portal${r.portal_checked_on ? ` (ticked ${r.portal_checked_on})` : ''}` : 'Tick once this refund shows on the income tax portal'}>
-                      <input type="checkbox" className="h-3 w-3" checked={Boolean(r.portal_reflected)} onChange={(e) => setPortal(r.id, e.target.checked)} aria-label={`Refund of ${money(r.amount, i.currency)} reflected on the portal`} data-testid="refund-on-portal" />On portal
-                    </label>
                     <button type="button" aria-label="Remove this refund" className="text-danger-600 hover:text-danger-700" onClick={() => removeReceipt(r.id)}><Trash2 className="h-3 w-3" /></button>
                   </span>
                 ))}</td>
                 <td className={`${tdr} font-medium`}>{money(i.outstanding, i.currency)}</td>
                 <td className={tdn}><Pill tone={TDS_STATUS[i.status][0]}>{TDS_STATUS[i.status][1]}</Pill></td>
+                <td className={tdn}>
+                  <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs text-tertiary-700">
+                    <input type="checkbox" className="h-4 w-4" checked={i.on_portal} onChange={(e) => setInvoicePortal(i, e.target.checked)} aria-label={`TDS refund of invoice ${i.number} reflected on the portal`} data-testid="invoice-on-portal" />
+                    {i.on_portal ? <span className="font-medium text-green-700">Yes<span className="ml-1 font-normal text-tertiary-400">{i.on_portal_checked_on}</span></span> : <span className="text-tertiary-400">No</span>}
+                  </label>
+                </td>
                 <td className={`${td} text-right`}>{i.outstanding > 0 && <button type="button" className="btn-secondary text-xs" data-testid="record-refund" onClick={() => setRefund({ item: i, amount: String(i.outstanding), received_on: todayYmd(), reference: '', note: '' })}>Record refund</button>}</td>
               </tr>
             ))}
-            {!items.length && <tr><td colSpan={10} className="px-3 py-8 text-center text-sm text-tertiary-500">No invoice with TDS here.</td></tr>}
+            {!items.length && <tr><td colSpan={11} className="px-3 py-8 text-center text-sm text-tertiary-500">No invoice with TDS here.</td></tr>}
           </tbody>
         </table>
       </div>

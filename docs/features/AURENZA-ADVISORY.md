@@ -1,10 +1,13 @@
 # Aurenza Advisory workspace
 
-Aurenza Advisory is a consulting company of the group. It offers three services:
+Aurenza Advisory is a consulting company of the group. It offers these services:
 
 - Management Consulting (`management_consulting`)
 - Strategy Consulting (`strategy_consulting`)
 - Operations Consulting (`operations_consulting`)
+- Statutory Compliance (`statutory_compliance`)
+- Finance & Accounting (`finance_accounting`)
+- Tax & Regulatory Compliance (`tax_regulatory_compliance`)
 
 ## How it is built
 
@@ -17,7 +20,7 @@ What the `aurenza` marker changes:
 
 | Area | Acconcy Finance | Aurenza Advisory |
 |---|---|---|
-| Services (leads, deals, reports, filters) | Six (gold and silver, VC, ...) | The three consulting lines |
+| Services (leads, deals, reports, filters) | Six (gold and silver, VC, ...) | Its own consulting and compliance services |
 | Lead or deal with a service of the other company | Refused (422) | Refused (422) |
 | Investments, portfolio companies, funds | Yes (`investments` capability) | No: capability removed, routes answer 403, menu hidden |
 | Assets (count in the valuation) | Inside Investments & assets | Own page **Assets** (`/acconcy/assets`) |

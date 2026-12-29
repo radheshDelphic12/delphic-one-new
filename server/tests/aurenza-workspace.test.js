@@ -29,10 +29,10 @@ describe('Aurenza Advisory workspace', () => {
     const me = await api('get', '/me');
     expect(me.status).toBe(200);
     expect(me.body.data.brand).toBe('aurenza');
-    expect(me.body.data.service_types.map((s) => s.key)).toEqual(['management_consulting', 'strategy_consulting', 'operations_consulting']);
+    expect(me.body.data.service_types.map((s) => s.key)).toEqual(['management_consulting', 'strategy_consulting', 'operations_consulting', 'statutory_compliance', 'finance_accounting', 'tax_regulatory_compliance']);
     expect(me.body.data.caps).not.toContain('investments');
     expect(me.body.data.caps).toContain('leads');
-    expect((await api('get', '/service-types')).body.data).toHaveLength(3);
+    expect((await api('get', '/service-types')).body.data).toHaveLength(6);
     expect((await api('get', '/investments')).status).toBe(403);
 
     expect((await api('post', '/leads').send({ name: 'Gold desk', service_type: 'gold_silver' })).status).toBe(422);
@@ -42,7 +42,7 @@ describe('Aurenza Advisory workspace', () => {
 
     const dash = await api('get', '/dashboard');
     expect(dash.status).toBe(200);
-    expect(Object.keys(dash.body.data.pipeline.by_service_type)).toEqual(['management_consulting', 'strategy_consulting', 'operations_consulting']);
+    expect(Object.keys(dash.body.data.pipeline.by_service_type)).toEqual(['management_consulting', 'strategy_consulting', 'operations_consulting', 'statutory_compliance', 'finance_accounting', 'tax_regulatory_compliance']);
     expect(dash.body.data.pipeline.by_service_type.strategy_consulting.total).toBe(1);
   });
 

@@ -10,7 +10,9 @@ import AppLayout from '../components/layout/AppLayout.jsx';
 import HomePreloaderGate from '../components/HomePreloaderGate.jsx';
 import LoginPage from '../pages/auth/LoginPage.jsx';
 import DashboardPage from '../pages/dashboard/DashboardPage.jsx';
+import AdminDashboardPage from '../pages/dashboard/AdminDashboardPage.jsx';
 const ContractorPortalPage = lazyPage(() => import('../pages/contractor/ContractorPortalPage.jsx'));
+const OurGroupPage = lazyPage(() => import('../pages/ourGroup/OurGroupPage.jsx'));
 const SignDocumentsPage = lazyPage(() => import('../pages/documents/SignTab.jsx'));
 const AccountsListPage = lazyPage(() => import('../pages/accounts/AccountsListPage.jsx'));
 const AiClientSuggestionsPage = lazyPage(() => import('../pages/accounts/AiClientSuggestionsPage.jsx'));
@@ -212,13 +214,13 @@ function AccountBoardRedirect() {
 /**
  * Redirect when the current user lacks the required capability.
  */
-// Where an admin lands instead of the (temporarily hidden) dashboard.
+// Where an admin of a company other than Delphic Global lands (that company has no admin dashboard).
 const ADMIN_HOME = '/finance';
 
 /**
- * Home: contractors get their portal instead of the dashboard. Admins are sent
- * to Finance while the admin dashboard is hidden (its numbers are not correct
- * yet) — DashboardPage itself is untouched and still renders for other roles.
+ * Home: contractors get their portal instead of the dashboard. In Delphic Global an
+ * admin and the group super admin get the Admin Dashboard; elsewhere admins go to
+ * Finance. DashboardPage renders for the other roles.
  */
 function HomePage() {
   const { user } = useAuth();
@@ -239,7 +241,14 @@ function HomePage() {
   // Delphic One (the company that sells the product) is a standalone workspace with its own home.
   if (isDelphicOneOrg(user)) return <Navigate to="/delphic-one" replace />;
   if (user?.worker_type === 'contractor') return <ContractorPortalPage />;
-  if (isAdminUser(user)) return <Navigate to={ADMIN_HOME} replace />;
+  if (isAdminUser(user)) {
+    if (!user.active_org?.is_master_workspace) return <Navigate to={ADMIN_HOME} replace />;
+    return (
+      <HomePreloaderGate>
+        <AdminDashboardPage />
+      </HomePreloaderGate>
+    );
+  }
   return (
     <HomePreloaderGate>
       <DashboardPage />
@@ -615,6 +624,7 @@ export default function App() {
         />
         <Route path="settings" element={<SettingsPage />} />
         <Route path="sign-documents" element={<SignDocumentsPage />} />
+        <Route path="our-group" element={<OurGroupPage />} />
         <Route path="hiring" element={<HiringPage />} />
         <Route path="people" element={<RequireAccess need={['basic.people_directory', 'basic.org_chart', 'basic.policies', 'people.view', 'users.view', 'allocations.view', 'assets.view', 'hr_settings.view']}><PeopleHubPage /></RequireAccess>} />
         <Route path="offices" element={<RequireGroupSuperadmin><OfficesPage /></RequireGroupSuperadmin>} />

@@ -511,15 +511,20 @@ function SalaryStructuresTab({ filters }) {
   const [missing, setMissing] = useState(null);
   const [showMissing, setShowMissing] = useState(false);
   const params = cleanParams(filters);
+  // PF / ESIC and date filters of this tab (the person / department / team filters above are shared with the other payroll tabs)
+  const [sf, setSf] = useState({ pf: '', esi: '', as_on: '', from: '', to: '' });
+  const setFilter = (patch) => setSf((p) => ({ ...p, ...patch }));
+  const listParams = { ...params, ...Object.fromEntries(Object.entries(sf).filter(([, v]) => v)) };
+  const filtered = Object.values(sf).some(Boolean);
 
   function load() {
     setLoading(true);
-    apiClient.get('/payroll/salary-structures', { params }).then(({ data }) => setRows(data.data || [])).catch((err) => pushError(apiErrorMessage(err, 'Failed to load salary structures'), 'Something went wrong')).finally(() => setLoading(false));
+    apiClient.get('/payroll/salary-structures', { params: listParams }).then(({ data }) => setRows(data.data || [])).catch((err) => pushError(apiErrorMessage(err, 'Failed to load salary structures'), 'Something went wrong')).finally(() => setLoading(false));
     // current employees with no structure in force today (payroll skips them)
     apiClient.get('/payroll/salary-structures/missing', { params }).then(({ data }) => setMissing(data.data || [])).catch(() => setMissing(null));
   }
   const openNew = (memberId = '') => { setPresetMemberId(memberId); setDrawerOpen(true); };
-  useEffect(load, [JSON.stringify(params)]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(load, [JSON.stringify(listParams)]); // eslint-disable-line react-hooks/exhaustive-deps
 
   async function update(payload) {
     try {
@@ -559,7 +564,7 @@ function SalaryStructuresTab({ filters }) {
   // Total monthly CTC: each active employee's structure in force today, once —
   // the list also holds their past and upcoming versions. Follows the filters.
   const { currentIds, totalCtc, employees } = useMemo(() => {
-    const today = new Date();
+    const today = sf.as_on ? new Date(`${sf.as_on}T23:59:59`) : new Date(); // "as on" a day: that day's structure is the current one
     const byMember = new Map();
     for (const row of rows) {
       if (new Date(row.effective_from) > today) continue;
@@ -573,10 +578,10 @@ function SalaryStructuresTab({ filters }) {
       totalCtc: current.reduce((sum, row) => sum + Number(row.ctc || 0), 0),
       employees: current.length,
     };
-  }, [rows]);
+  }, [rows, sf.as_on]);
   const versionLabel = (row) => {
     if (currentIds.has(row.id)) return ['Current', 'bg-success-50 text-success-700'];
-    if (new Date(row.effective_from) > new Date()) return ['Upcoming', 'bg-primary-50 text-primary-700'];
+    if (new Date(row.effective_from) > (sf.as_on ? new Date(`${sf.as_on}T23:59:59`) : new Date())) return ['Upcoming', 'bg-primary-50 text-primary-700'];
     return ['Past', 'bg-tertiary-100 text-tertiary-500'];
   };
 
@@ -592,7 +597,20 @@ function SalaryStructuresTab({ filters }) {
     },
     { key: 'ctc', header: 'Monthly CTC', render: (row) => <span>{money(row.ctc)}{row.updated_at && <span className="ml-1.5 text-[11px] text-tertiary-400" title={`Edited ${new Date(row.updated_at).toLocaleString()}`}>edited</span>}</span> },
     { key: 'components', header: 'Components', render: (row) => Object.keys(row.components || {}).join(', ') || '—' },
-    { key: 'pf', header: 'PF', render: (row) => (row.pf_enrolled ? <span className="rounded-full bg-primary-50 px-2 py-0.5 text-xs font-medium text-primary-700">Enrolled</span> : <span className="text-xs text-tertiary-400">Not enrolled</span>) },
+    {
+      key: 'pf',
+      header: 'PF',
+      render: (row) => (row.pf_applies
+        ? <span className="whitespace-nowrap"><span className="rounded-full bg-primary-50 px-2 py-0.5 text-xs font-medium text-primary-700">Enrolled</span><span className="ml-1.5 text-[11px] text-tertiary-500" title="PF applies from this date">from {new Date(row.pf_from).toLocaleDateString()}</span></span>
+        : <span className="text-xs text-tertiary-400">Not enrolled</span>),
+    },
+    {
+      key: 'esi',
+      header: 'ESIC',
+      render: (row) => (row.esi_applies
+        ? <span className="whitespace-nowrap"><span className="rounded-full bg-primary-50 px-2 py-0.5 text-xs font-medium text-primary-700">Applies</span><span className="ml-1.5 text-[11px] text-tertiary-500" title="ESIC applies from this date">from {new Date(row.esi_from).toLocaleDateString()}</span></span>
+        : <span className="text-xs text-tertiary-400">Not applicable</span>),
+    },
     {
       key: 'actions',
       header: 'Actions',
@@ -624,6 +642,29 @@ function SalaryStructuresTab({ filters }) {
           <button type="button" className="btn-primary inline-flex items-center gap-2" onClick={() => openNew()}><Plus className="h-4 w-4" /> New structure</button>
         </div>
       </div>
+      <div className="flex flex-wrap items-end gap-3 rounded-2xl border border-tertiary-100 bg-white p-3" data-testid="salary-structure-filters">
+        <label className="block text-xs font-medium text-tertiary-600">PF
+          <select className="mt-1 block rounded-xl border px-3 py-2 text-sm" value={sf.pf} onChange={(e) => setFilter({ pf: e.target.value })}>
+            <option value="">All</option><option value="enrolled">Enrolled</option><option value="not_enrolled">Not enrolled</option>
+          </select>
+        </label>
+        <label className="block text-xs font-medium text-tertiary-600">ESIC
+          <select className="mt-1 block rounded-xl border px-3 py-2 text-sm" value={sf.esi} onChange={(e) => setFilter({ esi: e.target.value })}>
+            <option value="">All</option><option value="enrolled">Applies</option><option value="not_enrolled">Not applicable</option>
+          </select>
+        </label>
+        <label className="block text-xs font-medium text-tertiary-600">Applicable on
+          <input type="date" className="mt-1 block rounded-xl border px-3 py-2 text-sm" value={sf.as_on} onChange={(e) => setFilter({ as_on: e.target.value })} title="Only the structure in force on this day, one per employee" />
+        </label>
+        <label className="block text-xs font-medium text-tertiary-600">Applicable from
+          <input type="date" className="mt-1 block rounded-xl border px-3 py-2 text-sm" value={sf.from} onChange={(e) => setFilter({ from: e.target.value })} />
+        </label>
+        <label className="block text-xs font-medium text-tertiary-600">to
+          <input type="date" className="mt-1 block rounded-xl border px-3 py-2 text-sm" value={sf.to} onChange={(e) => setFilter({ to: e.target.value })} />
+        </label>
+        {filtered && <button type="button" className="text-xs font-medium text-primary-700 hover:underline" onClick={() => setSf({ pf: '', esi: '', as_on: '', from: '', to: '' })}>Clear</button>}
+        <p className="w-full text-[11px] text-tertiary-500">ESIC applies on its own when the company has ESIC on and the monthly CTC is within the ceiling (Payroll &gt; Salary template). &quot;from&quot; is the date since when PF / ESIC has applied without a break.</p>
+      </div>
       {showMissing && missing && (
         <div className="rounded-2xl border border-amber-200 bg-white p-3" data-testid="salary-missing-list">
           <p className="text-sm font-semibold text-tertiary-900">Employees without a salary structure in force today</p>
@@ -645,7 +686,9 @@ function SalaryStructuresTab({ filters }) {
         </div>
       )}
       {!loading && rows.length === 0 ? (
-        <EmptyState icon={FileText} title="No salary structures yet" description="Set a CTC breakdown per employee before running payroll — a run skips anyone without one." />
+        filtered
+          ? <EmptyState icon={FileText} title="No salary structures match" description="Change or clear the PF, ESIC and date filters." />
+          : <EmptyState icon={FileText} title="No salary structures yet" description="Set a CTC breakdown per employee before running payroll — a run skips anyone without one." />
       ) : (
         <DataTable columns={columns} rows={rows} loading={loading} emptyLabel="No salary structures." />
       )}

@@ -11,6 +11,7 @@ const dashboard = require('../timesheets/dashboard.service');
 const attendance = require('../attendanceDashboard/attendanceDashboard.service');
 const { todayIst } = require('../../lib/istDate');
 const { projectListWhere } = require('../../lib/projectScope');
+const { isClosed } = require('../../lib/contractState');
 
 const ymd = (d) => d.toISOString().slice(0, 10);
 const monthKey = (d) => d.toISOString().slice(0, 7);
@@ -238,7 +239,7 @@ async function loadItems(orgId, member, fn, range, opts) {
         const endedNow = Boolean(end && end <= mTo);
         // Finance's manual status: "on hold" still counts (the person is allocated) but is tagged; "completed" ends the project on its
         // agreement end date (already applied above), and with no end date it keeps counting and is flagged for a person to give it one.
-        const flag = p.contract_status === 'on_hold' ? 'on_hold' : p.contract_status === 'completed' && !p.agreement_end_date ? 'completed_no_end_date' : null;
+        const flag = p.contract_status === 'on_hold' ? 'on_hold' : isClosed(p.contract_status) && !p.agreement_end_date ? 'completed_no_end_date' : null;
         const extra = { start_date: start ? ymd(start) : null, end_date: end ? ymd(end) : null, state: endedNow ? 'ended_this_month' : startedNow ? 'started_this_month' : 'ongoing', ...(flag ? { flag } : {}) };
         const kind = p.billable ? 'Billable' : 'Non-billable';
         push('projects_active', mFrom, p.name, kind, undefined, extra);

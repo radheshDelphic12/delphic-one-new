@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useAuth } from '../../lib/authContext.jsx';
 import { showChristmas } from './christmas.js';
-import { showNewYear } from './newyear.js';
+import { showNewYear, NEWYEAR_YEAR } from './newyear.js';
 
 // The Christmas pieces of the Delphic Global panel (20 to 25 December 2026, christmas.js): a quiet winter night scene inside the dashboard
 // banner, a slim gold line along the top of every other page and a Santa hat on the logo. Decoration only: nothing here is clickable and
@@ -18,7 +18,7 @@ export function useChristmas() {
   return showChristmas(user, now);
 }
 
-/** True while the New Year look is on (Delphic Global, 26 December to 1 January, newyear.js). */
+/** True while the New Year look is on (Delphic Global, 26 December to 4 January, newyear.js). */
 export function useNewYear() {
   const { user } = useAuth();
   const [now, setNow] = useState(() => new Date());
@@ -145,14 +145,9 @@ export function NewYearScene() {
   );
 }
 
-/** The year in the greeting: 2026, then a 7 drops in, knocks the 6 away and takes its place (2027); it loops. Same size as the text around it. */
-export function AnimatedYear() {
-  return (
-    <span className="ny-yr" aria-label="2027">
-      <span className="ny-d" aria-hidden="true">202</span>
-      <span className="ny-slot" aria-hidden="true"><span className="ny-ring" /><span className="ny-d ny-six">6</span><span className="ny-d ny-seven">7</span></span>
-    </span>
-  );
+/** The year the banner wishes, in gold. */
+export function NewYearNumber() {
+  return <span className="ny-yr"><span className="ny-d">{NEWYEAR_YEAR}</span></span>;
 }
 
 /** Confetti ribbons falling through the New Year banner. */

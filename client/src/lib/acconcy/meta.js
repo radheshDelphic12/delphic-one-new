@@ -7,7 +7,7 @@ export const pctLabel = (v) => (v === null || v === undefined ? '-' : `${v}%`);
 export const qtyLabel = (v, unit) => (v === null || v === undefined ? '-' : `${Number(v).toLocaleString('en-IN', { maximumFractionDigits: 3 })}${unit ? ` ${unit}` : ''}`);
 
 // The services of the company on this workspace (the server owns the same lists, serviceTypes.js): Acconcy Finance's six,
-// Aurenza Advisory's three consulting lines. SERVICE_TYPES is the open company's list: RequireAcconcy sets it (applyServiceSet)
+// Aurenza Advisory's consulting and compliance services. SERVICE_TYPES is the open company's list: RequireAcconcy sets it (applyServiceSet)
 // before any page renders; SERVICE_META knows every key so a label always resolves.
 export const ACCONCY_SERVICES = [
   { value: 'gold_silver', label: 'Investment in Gold & Silver', short: 'Gold & Silver', tone: 'amber' },
@@ -21,6 +21,9 @@ export const AURENZA_SERVICES = [
   { value: 'management_consulting', label: 'Management Consulting', short: 'Management', tone: 'blue' },
   { value: 'strategy_consulting', label: 'Strategy Consulting', short: 'Strategy', tone: 'purple' },
   { value: 'operations_consulting', label: 'Operations Consulting', short: 'Operations', tone: 'cyan' },
+  { value: 'statutory_compliance', label: 'Statutory Compliance', short: 'Statutory', tone: 'amber' },
+  { value: 'finance_accounting', label: 'Finance & Accounting', short: 'Finance & Accounting', tone: 'gray' },
+  { value: 'tax_regulatory_compliance', label: 'Tax & Regulatory Compliance', short: 'Tax & Regulatory', tone: 'red' },
 ];
 export let SERVICE_TYPES = ACCONCY_SERVICES;
 /** Point SERVICE_TYPES at the open company's services (`aurenza` module = Aurenza Advisory). */

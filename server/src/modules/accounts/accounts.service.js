@@ -3,6 +3,7 @@ const { decide } = require('../../lib/permissions');
 const { notify, accountParticipants, admins } = require('../../lib/notifications');
 const { STUCK_THRESHOLD_DAYS } = require('../../config/constants');
 const { projectListWhere } = require('../../lib/projectScope');
+const { CLOSED_STATUSES } = require('../../lib/contractState');
 const ownerHistory = require('./ownerHistory');
 
 const STUCK_LEAD_STAGES = ['lead', 'meeting_scheduled', 'rescheduled'];
@@ -146,7 +147,7 @@ async function liveProjects(account) {
         projectListWhere(account.org_id),
         { deleted_at: null },
         { OR: [{ id: account.id }, { client_account_id: account.id }] },
-        { OR: [{ contract_status: null }, { contract_status: { not: 'completed' } }] },
+        { OR: [{ contract_status: null }, { contract_status: { notIn: CLOSED_STATUSES } }] },
       ],
     },
     select: { id: true, project_code: true, project_name: true, name: true, contract_status: true, agreement_end_date: true },

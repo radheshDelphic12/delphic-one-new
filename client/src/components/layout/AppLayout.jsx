@@ -2,7 +2,7 @@ import { Fragment, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { FestiveStripe, useFestive } from '../../pages/dashboard/ChristmasDecor.jsx';
 import { Link, Navigate, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
-import { ArrowLeft, ChevronDown, ChevronLeft, ChevronRight, LayoutDashboard, LogOut, Menu, MoreVertical, Network, Settings, UserPlus, X } from 'lucide-react';
+import { ArrowLeft, ChevronDown, ChevronLeft, ChevronRight, LayoutDashboard, LogOut, Menu, MoreVertical, Network, Settings, UserPlus, X, Building2 } from 'lucide-react';
 import RouteFallback from '../ui/RouteFallback.jsx';
 import { useAuth } from '../../lib/authContext.jsx';
 import { useAlerts } from '../../lib/alerts/alertContext.jsx';
@@ -105,6 +105,7 @@ const CONTRACTOR_PATHS = ['/', '/notifications', '/settings'];
 
 // Zephyr Infrastructure is a standalone workspace: its users see only the
 // Zephyr sections plus their own notifications and personal settings.
+const OUR_GROUP_NAV_ITEM = { to: '/our-group', label: 'Our Group', icon: Building2 };
 const ZEPHYR_EXTRA_NAV = [{ to: '/settings', label: 'Settings', icon: Settings }];
 // Paths every company workspace shares: its own settings and notifications, and Hiring (the company's career page).
 const SHARED_PATHS = ['/settings', '/notifications', '/hiring', '/platform'];
@@ -132,7 +133,7 @@ const GROUP_NAV_ITEM = { to: '/group-overview', label: 'Group Dashboard', icon: 
 export default function AppLayout() {
   const { user, logout, isGroupSuperadmin, memberships, switchOrg } = useAuth();
   const { pushInfo } = useAlerts();
-  const christmas = useFestive(); // Delphic Global, 20 December to 1 January: a slim festive line along the top of every page
+  const christmas = useFestive(); // Delphic Global, 20 December to 4 January: a slim festive line along the top of every page
   const { pathname, search } = useLocation();
   const navigate = useNavigate();
   // Adoption dashboard: every screen the person opens is counted once (path and tab only)
@@ -197,7 +198,7 @@ export default function AppLayout() {
         return [...zephyrNavFor(zxMe), ...setup, ...(isAdminUser(user) ? HIRING_NAV : []), ...ZEPHYR_EXTRA_NAV];
       }
       return isContractor ? CONTRACTOR_NAV : NAV_ITEMS.filter((item) => {
-        if (item.hiddenForAdmin && isAdminUser(user)) return false;
+        if (item.hiddenForAdmin && isAdminUser(user) && !user?.active_org?.is_master_workspace) return false;
         if (item.groupSuperadminOnly) return isGroupSuperadmin;
         if (item.meetingsCalendar && !canSeeMeetingsCalendar(user)) return false;
         // product modules: the master workspace, and a Delphic One customer workspace (the SaaS lock below then hides what its plan lacks);
@@ -225,12 +226,14 @@ export default function AppLayout() {
       const unlocked = (item) => !lockedMenu.some((p) => item.to === p || item.to.startsWith(`${p}/`));
       // a company with its own menu (Zephyr, Gulati, ...) gets Escalations added once it is on there (or for its admin, to switch it on)
       const withEscalations = (list) => (escalations && (escalations.enabled || escalations.can_manage) && !list.some((i) => i.to === '/escalations') ? [...list, ...NAV_ITEMS.filter((i) => i.escalations)] : list);
-      if (!isGroupSuperadmin || isContractor) return [...withEscalations(navBase.filter(unlocked)), ...viewer];
+      // Our Group (the companies of the group and their shared documents): every employee, in every company's menu; never a customer's.
+      const ourGroup = !isContractor && !user?.active_org?.is_customer_workspace ? [OUR_GROUP_NAV_ITEM] : [];
+      if (!isGroupSuperadmin || isContractor) return [...withEscalations(navBase.filter(unlocked)), ...ourGroup, ...viewer];
       // In group view the sidebar is the group's, not whichever company happens to be active underneath.
-      if (isGroupPath) return [GROUP_NAV_ITEM, { to: '/group-overview/settings', label: 'Settings', icon: Settings }, ...viewer];
-      return [GROUP_NAV_ITEM, ...withEscalations(navBase.filter((item) => item.to !== '/group-overview')), ...viewer];
+      if (isGroupPath) return [GROUP_NAV_ITEM, OUR_GROUP_NAV_ITEM, { to: '/group-overview/settings', label: 'Settings', icon: Settings }, ...viewer];
+      return [GROUP_NAV_ITEM, ...withEscalations(navBase.filter((item) => item.to !== '/group-overview')), ...ourGroup, ...viewer];
     },
-    [navBase, isGroupSuperadmin, isContractor, isGroupPath, user?.is_superadmin, platformAdmin, lockedMenu, escalations]
+    [navBase, isGroupSuperadmin, isContractor, isGroupPath, user?.is_superadmin, user?.active_org?.is_customer_workspace, platformAdmin, lockedMenu, escalations]
   );
 
   const showNavSections = !isGroupPath && new Set(navItems.map((item) => navSectionOf(item.to)).filter(Boolean)).size > 1;

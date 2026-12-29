@@ -18,6 +18,7 @@ const { todayIst } = require('../../lib/istDate');
 const { detectFinanceChange } = require('../../lib/financeChanges');
 const A = require('../../lib/allocations');
 const { projectListWhere } = require('../../lib/projectScope');
+const { isClosed, CLOSED_STATUSES } = require('../../lib/contractState');
 
 const DEFAULT_ENDING_WINDOW = 30;
 // Flag "from the beginning" spans (null start) against every locked month.
@@ -375,7 +376,7 @@ function describeProject(a) {
 // dropped in Sales does not take its people off the project.
 function contractUpcoming(a, date) {
   const d = A.toDate(date);
-  return a.type === 'client' && a.contract_status !== 'completed'
+  return a.type === 'client' && !isClosed(a.contract_status)
     && Boolean(a.agreement_start_date) && A.toDate(a.agreement_start_date) > d
     && (!a.agreement_end_date || A.toDate(a.agreement_end_date) >= d);
 }
@@ -383,7 +384,7 @@ function contractUpcoming(a, date) {
 // A client contract that is running on `date` (the thing capacity counts). Same rule: its own status and dates only.
 function contractRunning(a, date) {
   const d = A.toDate(date);
-  return a.type === 'client' && a.contract_status !== 'completed'
+  return a.type === 'client' && !isClosed(a.contract_status)
     && (!a.agreement_start_date || A.toDate(a.agreement_start_date) <= d)
     && (!a.agreement_end_date || A.toDate(a.agreement_end_date) >= d);
 }
@@ -633,7 +634,7 @@ async function endingSoon(orgId, { from, to, team_id, client_account_id } = {}) 
         AND: [
           projectListWhere(orgId),
           { agreement_end_date: { gte: start, lte: end }, ...(client_account_id ? { client_account_id } : {}) },
-          { OR: [{ contract_status: null }, { contract_status: { not: 'completed' } }] },
+          { OR: [{ contract_status: null }, { contract_status: { notIn: CLOSED_STATUSES } }] },
         ],
       },
       select: { ...ACCOUNT_SELECT, project_cost_rates: { select: { org_membership_id: true, start_date: true, end_date: true } } },
@@ -674,7 +675,7 @@ async function unallocatedProjects(orgId, { date, client_account_id } = {}) {
         AND: [
           projectListWhere(orgId),
           client_account_id ? { client_account_id } : {},
-          { OR: [{ contract_status: null }, { contract_status: { not: 'completed' } }] },
+          { OR: [{ contract_status: null }, { contract_status: { notIn: CLOSED_STATUSES } }] },
           { OR: [{ agreement_end_date: null }, { agreement_end_date: { gte: day } }] },
         ],
       },

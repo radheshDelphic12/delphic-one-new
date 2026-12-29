@@ -24,6 +24,8 @@ const list = asyncHandler(async (req, res) => {
   return ok(res, result.documents);
 });
 
+const types = asyncHandler(async (req, res) => ok(res, await service.employeeTypes(req.user)));
+
 const create = asyncHandler(async (req, res) => {
   const meta = createMetaSchema.parse(req.body);
   const result = await service.create({ ...meta, file: req.file }, req.user);
@@ -37,4 +39,4 @@ const remove = asyncHandler(async (req, res) => {
   return ok(res, null, { message: 'Document deleted' });
 });
 
-module.exports = { list, create, remove };
+module.exports = { list, create, remove, types };

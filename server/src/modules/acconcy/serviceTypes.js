@@ -1,7 +1,7 @@
 const prisma = require('../../config/db');
 
 // The services of a company that runs on this workspace. Acconcy Finance keeps its six; Aurenza Advisory (a management
-// consulting firm on the same workspace, marked by the `aurenza` module) has three consulting lines. Leads, deals and
+// consulting firm on the same workspace, marked by the `aurenza` module) has its own services (consulting and compliance). Leads, deals and
 // investments carry one of these keys. `investment` services hold investments (Investments section).
 const ACCONCY_SERVICES = [
   { key: 'gold_silver', label: 'Investment in Gold & Silver', short: 'Gold & Silver', investment: true },
@@ -15,6 +15,9 @@ const AURENZA_SERVICES = [
   { key: 'management_consulting', label: 'Management Consulting', short: 'Management', investment: false },
   { key: 'strategy_consulting', label: 'Strategy Consulting', short: 'Strategy', investment: false },
   { key: 'operations_consulting', label: 'Operations Consulting', short: 'Operations', investment: false },
+  { key: 'statutory_compliance', label: 'Statutory Compliance', short: 'Statutory', investment: false },
+  { key: 'finance_accounting', label: 'Finance & Accounting', short: 'Finance & Accounting', investment: false },
+  { key: 'tax_regulatory_compliance', label: 'Tax & Regulatory Compliance', short: 'Tax & Regulatory', investment: false },
 ];
 
 /** Every key any company may use: request schemas accept these; the company check (assertService) narrows it. */

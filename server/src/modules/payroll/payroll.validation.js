@@ -1,5 +1,5 @@
 const { z } = require('zod');
-const { requiredDate } = require('../../lib/zodDate');
+const { requiredDate, optionalDate } = require('../../lib/zodDate');
 
 // `ctc` is MONTHLY gross throughout this module (see schema.prisma comment).
 // `components` must sum to `ctc` within a paisa of rounding — caught here,
@@ -38,7 +38,14 @@ const payrollFiltersSchema = z.object({
   team_id: z.string().uuid().optional(),
 });
 
-const listSalaryStructuresQuerySchema = payrollFiltersSchema;
+// Salary structures list: also PF / ESIC (enrolled or not), the day the structure applies (as_on) and a range of its "applicable from" date.
+const listSalaryStructuresQuerySchema = payrollFiltersSchema.extend({
+  pf: z.enum(['enrolled', 'not_enrolled']).optional(),
+  esi: z.enum(['enrolled', 'not_enrolled']).optional(),
+  as_on: optionalDate,
+  from: optionalDate,
+  to: optionalDate,
+});
 
 const attendanceSalaryQuerySchema = payrollFiltersSchema.extend({
   period_month: z.coerce.number().int().min(1).max(12),

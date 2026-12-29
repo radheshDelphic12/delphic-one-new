@@ -105,12 +105,54 @@ function payrollMemberWhere({ org_membership_id, department_id, team_id } = {}) 
 
 const PAYROLL_MEMBER_INCLUDE = { org_membership: { select: { id: true, employee_code: true, employment_status: true, department: { select: { id: true, name: true } }, team: { select: { id: true, name: true } }, person: { select: { id: true, name: true, department: { select: { id: true, name: true } } } } } } };
 
+const dayOf = (d) => new Date(d).toISOString().slice(0, 10);
+
+/**
+ * Salary structures with, on every version, whether PF and ESIC apply and since when:
+ *  - PF applies when the company has PF on and the employee enrolled (or PF is for everyone);
+ *  - ESIC applies when the company has ESIC on and the monthly CTC is within its ceiling (it is not a per-employee choice).
+ * `pf_from` / `esi_from` = the start of the unbroken run of versions up to this one where it applied (the "applicable from" date).
+ * Filters (all live, combinable with person / department / team): pf and esi (enrolled | not_enrolled), as_on (only the version in force that
+ * day, one per employee) and from / to (the version's own effective-from date). The company's CURRENT PF / ESIC rules judge every version.
+ */
 async function listSalaryStructures(orgId, filters = {}) {
-  return prisma.salaryStructure.findMany({
+  const { getTemplate } = require('./salaryTemplate.service');
+  const { pf, esi, as_on, from, to } = filters;
+  const rules = await getTemplate(orgId);
+  const rows = await prisma.salaryStructure.findMany({
     where: { org_id: orgId, ...payrollMemberWhere(filters) },
-    orderBy: [{ org_membership_id: 'asc' }, { effective_from: 'desc' }],
+    orderBy: [{ org_membership_id: 'asc' }, { effective_from: 'asc' }],
     include: PAYROLL_MEMBER_INCLUDE,
   });
+  const ceiling = Number(rules.esi_gross_ceiling) || 0;
+  let lastMember = null;
+  let pfSince = null;
+  let esiSince = null;
+  for (const row of rows) {
+    if (row.org_membership_id !== lastMember) { lastMember = row.org_membership_id; pfSince = null; esiSince = null; }
+    const ctc = Number(row.ctc) || 0;
+    row.pf_applies = Boolean(rules.pf_enabled && (row.pf_enrolled || rules.pf_for_all));
+    row.esi_applies = Boolean(rules.esi_enabled && ctc > 0 && (ceiling <= 0 || ctc <= ceiling));
+    pfSince = row.pf_applies ? (pfSince || dayOf(row.effective_from)) : null;
+    esiSince = row.esi_applies ? (esiSince || dayOf(row.effective_from)) : null;
+    row.pf_from = pfSince;
+    row.esi_from = esiSince;
+  }
+  let out = rows;
+  if (as_on) {
+    const day = dayOf(as_on);
+    const held = new Map();
+    for (const row of rows) if (dayOf(row.effective_from) <= day) held.set(row.org_membership_id, row); // ascending: the last one wins
+    out = [...held.values()];
+  }
+  out = out.filter((row) => {
+    if (pf && row.pf_applies !== (pf === 'enrolled')) return false;
+    if (esi && row.esi_applies !== (esi === 'enrolled')) return false;
+    if (from && dayOf(row.effective_from) < dayOf(from)) return false;
+    if (to && dayOf(row.effective_from) > dayOf(to)) return false;
+    return true;
+  });
+  return out.sort((a, b) => String(a.org_membership_id).localeCompare(String(b.org_membership_id)) || new Date(b.effective_from) - new Date(a.effective_from));
 }
 
 /**

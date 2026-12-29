@@ -5,6 +5,9 @@ import { useAlerts } from '../lib/alerts/alertContext.jsx';
 import { apiErrorMessage } from '../lib/alerts/apiErrorMessage.js';
 import Drawer from './ui/Drawer.jsx';
 import FilesPanel from './FilesPanel.jsx';
+import DocumentTypesDrawer from './DocumentTypesDrawer.jsx';
+import { useAuth } from '../lib/authContext.jsx';
+import { allowed, isAdminUser } from '../lib/access.js';
 import { PeekField } from './ui/PeekFields.jsx';
 
 const BANK_FIELDS = [
@@ -61,6 +64,15 @@ export default function PersonalDetailsSection({ membershipId, self = false }) {
   const [details, setDetails] = useState(undefined); // undefined = loading, null = not allowed
   const [form, setForm] = useState(null);
   const [saving, setSaving] = useState(false);
+  // The kinds of document to pick from (Aadhaar, PAN, Experience certificate ...): the company's list, which an admin edits right here.
+  const { user } = useAuth();
+  const canEditTypes = allowed(user, 'documents.manage', isAdminUser(user));
+  const [docTypes, setDocTypes] = useState(null);
+  const [typesOpen, setTypesOpen] = useState(false);
+  const loadTypes = useCallback(() => {
+    apiClient.get('/documents/types').then(({ data }) => setDocTypes((data.data || []).map((t) => t.name))).catch(() => setDocTypes(null));
+  }, []);
+  useEffect(() => { loadTypes(); }, [loadTypes]);
 
   const load = useCallback(() => {
     apiClient.get(url).then(({ data }) => setDetails(data.data)).catch(() => setDetails(null));
@@ -116,9 +128,11 @@ export default function PersonalDetailsSection({ membershipId, self = false }) {
       </Card>
 
       <section className="rounded-2xl border border-tertiary-100 bg-white p-5 shadow-card">
-        <FilesPanel entityType="org_membership" entityId={details.id} title="Documents" defaultLabel="Document" multiple />
+        <FilesPanel entityType="org_membership" entityId={details.id} title="Documents" defaultLabel="Document" multiple docTypes={docTypes} onManageTypes={canEditTypes ? () => setTypesOpen(true) : null} />
         <p className="mt-2 text-xs text-tertiary-400">ID proofs, offer / relieving letters, certificates … Only {who === 'your' ? 'you and admins' : 'admins and the employee'} can see these.</p>
       </section>
+
+      {canEditTypes && <DocumentTypesDrawer open={typesOpen} onClose={() => setTypesOpen(false)} onChanged={loadTypes} />}
 
       <Drawer
         open={Boolean(form)}

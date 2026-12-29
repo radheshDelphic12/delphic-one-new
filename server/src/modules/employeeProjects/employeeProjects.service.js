@@ -3,6 +3,7 @@ const { adminPower } = require('../../lib/access/guard');
 const { todayIst } = require('../../lib/istDate');
 const { WORKING_STATUSES } = require('../../lib/employmentStatus');
 const A = require('../../lib/allocations');
+const { contractState, isClosed } = require('../../lib/contractState');
 
 // Employee projects (People): a VIEW-ONLY register of which employee is on which project, since when, until when, whether it is running now, and
 // the employee's team and department; plus a by-team view (which projects each team is on). It reads the live allocations
@@ -24,7 +25,17 @@ async function viewer(user) {
 const ymd = (d) => (d ? A.ymd(A.toDate(d)) : null);
 const projectName = (a) => a.project_name || a.name || '';
 
+// A finished project ends everyone's allocation on it, whatever the allocation's own dates say: completed / handover completed (by
+// hand) or the project's end date passed. The end shown is then the earlier of the two end dates.
+function closeWithProject(span, today) {
+  if (!isClosed(contractState(span.account, today).state)) return span;
+  const projectEnd = span.account.agreement_end_date;
+  const end = projectEnd && (!span.end_date || A.toDate(projectEnd) < A.toDate(span.end_date)) ? projectEnd : span.end_date;
+  return { ...span, end_date: end, project_closed: true };
+}
+
 function statusOf(span, today) {
+  if (span.project_closed) return 'ended';
   if (span.start_date && A.toDate(span.start_date) > today) return 'upcoming';
   if (span.end_date && A.toDate(span.end_date) < today) return 'ended';
   return 'running';
@@ -44,13 +55,19 @@ async function loadWorld(orgId) {
       // only what the register shows: never the cost rate, the allocation share or the billable hours
       select: {
         id: true, org_membership_id: true, start_date: true, end_date: true,
-        account: { select: { id: true, name: true, project_name: true, project_code: true, client_name: true, client_account_id: true, client_account: { select: { id: true, name: true } } } },
+        account: {
+          select: {
+            id: true, name: true, project_name: true, project_code: true, client_name: true, client_account_id: true, client_account: { select: { id: true, name: true } },
+            contract_status: true, contract_hold_periods: true, agreement_start_date: true, agreement_end_date: true,
+          },
+        },
       },
     }),
     prisma.team.findMany({ where: { org_id: orgId }, orderBy: [{ sort_order: 'asc' }, { name: 'asc' }], select: { id: true, name: true, department_id: true, lead: { select: { person: { select: { name: true } } } } } }),
     prisma.department.findMany({ where: { org_id: orgId }, orderBy: { name: 'asc' }, select: { id: true, name: true } }),
   ]);
-  return { memberships, spans, teams, departments, teamsById: new Map(teams.map((t) => [t.id, t])), departmentsById: new Map(departments.map((d) => [d.id, d])) };
+  const today = todayIst();
+  return { memberships, spans: spans.map((s) => closeWithProject(s, today)), teams, departments, teamsById: new Map(teams.map((t) => [t.id, t])), departmentsById: new Map(departments.map((d) => [d.id, d])) };
 }
 
 const spanProject = (a) => ({ id: a.id, name: projectName(a), code: a.project_code || null, client_name: a.client_account?.name || a.client_name || null });

@@ -1,6 +1,7 @@
 const express = require('express');
 const { z } = require('zod');
 const { canMethod } = require('../../lib/permissions');
+const { adminPower } = require('../../lib/access/guard');
 const { authenticate, authorize, authorizeGroupSuperadmin, authorizeSuperadmin, requireOrgMembership } = require('../../middleware/auth');
 const { ok, created, fail } = require('../../utils/response');
 const asyncHandler = require('../../utils/asyncHandler');
@@ -143,6 +144,8 @@ const ERRORS = {
   charge_raised_by_group: [403, 'This charge was raised by the group — only a group superadmin can edit it'],
   client_not_lead: [422, 'Client must be one of this company\'s client accounts'],
   end_before_start: [422, 'The agreement end date cannot be before its start date'],
+  handover_admin_only: [403, 'Only an admin can set or remove Handover completed'],
+  handover_needs_completed: [422, 'Handover completed can be set only after the project is completed (its end date has passed, or it is marked Completed)'],
   hold_periods_invalid: [422, 'A hold period needs a valid start date'],
   hold_resume_before_from: [422, 'A hold period must resume after the day it starts'],
   hold_periods_overlap: [422, 'Hold periods cannot overlap - leave only the last one without a resume date'],
@@ -513,7 +516,7 @@ router.patch(
   canMethod('financials', 'admin'),
   asyncHandler(async (req, res) => {
     const body = updateProjectProfileSchema.parse(req.body);
-    const result = await service.updateProjectProfile(req.user.org_id, req.user.id, req.params.id, body);
+    const result = await service.updateProjectProfile(req.user.org_id, req.user.id, req.params.id, body, { isAdmin: adminPower(req.user) });
     if (result.error) return failFor(res, result.error);
     return ok(res, result.profile);
   })

@@ -221,6 +221,9 @@ app.use('/api/v1/external-access', requireFinanceModule('external_access'), exte
 app.use('/api/v1/org-chart', orgChartRoutes);
 app.use('/api/v1/group-offices', groupOfficesRoutes);
 app.use('/api/v1/group-companies', groupCompaniesRoutes);
+app.use('/api/v1/our-group', require('./modules/groupShare/groupShare.routes'));
+app.use('/api/v1/id-cards', require('./modules/idCards/idCards.routes'));
+app.use('/api/v1/door-access', require('./modules/doorAccess/doorAccess.routes'));
 const crossTeams = require('./modules/crossTeams/crossTeams.routes');
 app.use('/api/v1/group-teams', crossTeams.group);
 app.use('/api/v1/cross-teams', crossTeams.company);

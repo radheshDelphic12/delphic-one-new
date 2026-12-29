@@ -16,7 +16,7 @@ import PmReleasesTab from './PmReleasesTab.jsx';
 import { confirmAction } from '../../lib/confirmAction.js';
 
 const INPUT = 'rounded-xl border px-3 py-2 text-sm';
-const CONTRACT_STATE_LABEL = { running: 'Running', not_started: 'Not started', about_to_end: 'About to end', on_hold: 'On hold', completed: 'Completed' };
+const CONTRACT_STATE_LABEL = { running: 'Running', not_started: 'Not started', about_to_end: 'About to end', on_hold: 'On hold', completed: 'Completed', handover_completed: 'Handover completed' };
 const Empty = ({ children }) => <p className="rounded-xl border border-dashed px-4 py-8 text-center text-sm text-tertiary-500">{children}</p>;
 
 function TicketsTab({ project, meta, reload, openTicket }) {

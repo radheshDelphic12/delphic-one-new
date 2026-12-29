@@ -79,4 +79,14 @@ async function remove(id, user) {
   return { ok: true };
 }
 
-module.exports = { list, create, remove };
+/**
+ * The kinds of document an employee can file under "My details > Documents" (Aadhaar, PAN, Experience certificate ...). It is the company's own
+ * list of employee documents in People > Documents (admin-editable), so a file uploaded here counts as that document being on file there.
+ */
+async function employeeTypes(user) {
+  const { listRequirements } = require('../documentCentre/documentCentre.service');
+  const rows = await listRequirements(user.org_id);
+  return rows.filter((r) => r.kind === 'employee').map((r) => ({ id: r.id, name: r.name }));
+}
+
+module.exports = { list, create, remove, employeeTypes };
