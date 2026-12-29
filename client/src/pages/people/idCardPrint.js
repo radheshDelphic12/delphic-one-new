@@ -1,3 +1,5 @@
+import { orgLogo } from '../../lib/orgLogo.js';
+
 // The printable ID cards: a CR80 card (54 x 86 mm), front and back side by side so a sheet can be folded or cut and laminated.
 
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -10,9 +12,10 @@ const line = (label, value) => (value ? `<div class="row"><span>${esc(label)}</s
 export function cardHtml({ person, office, company, photo }) {
   const color = /^#[0-9a-f]{6}$/i.test(office?.color || '') ? office.color : DEFAULT_COLOR;
   const legal = office?.legal_name || company.name;
+  const logo = orgLogo(company);
   return `<div class="pair">
 <div class="card">
-  <div class="head" style="background:${color}">${company.logo_url ? `<img class="logo" src="${esc(company.logo_url)}" alt="">` : ''}<div>${esc(legal)}</div></div>
+  <div class="head" style="background:${color}">${logo ? `<img class="logo" src="${esc(logo)}" alt="">` : ''}<div>${esc(legal)}</div></div>
   <div class="photo" style="border-color:${color}">${photo ? `<img src="${esc(photo)}" alt="">` : '<span>Photo</span>'}</div>
   <div class="name">${esc(person.name)}</div>
   <div class="role">${esc(person.designation || person.department || '')}</div>
@@ -40,6 +43,9 @@ body{font-family:Arial,Helvetica,sans-serif;color:#1f2937;display:flex;flex-wrap
 .foot{margin-top:auto;width:100%;padding:0 3mm 2.5mm}.row{display:flex;justify-content:space-between;gap:2mm;font-size:7.5pt;text-align:left;padding:.4mm 0}.row span{color:#64748b}
 .band{width:100%;height:8mm}.back{width:100%;padding:4mm 3mm}.back p{font-size:7pt;color:#475569;margin-top:3mm}
 .sign{margin-top:auto;margin-bottom:4mm;border-top:.3mm solid #94a3b8;width:34mm;padding-top:1mm;font-size:7pt;color:#64748b}`;
+
+/** The same card as a standalone page, for showing on screen. */
+export const cardDocument = (card) => `<!doctype html><html><head><meta charset="utf-8"><base href="${esc(window.location.origin)}/"><style>${CSS}body{justify-content:center;padding:2mm}.pair{flex-wrap:wrap;justify-content:center}</style></head><body>${cardHtml(card)}</body></html>`;
 
 /** Write the cards into an already opened window (opened on the click, so it is not blocked) and print once the pictures have loaded. */
 export function printCards(win, cards) {

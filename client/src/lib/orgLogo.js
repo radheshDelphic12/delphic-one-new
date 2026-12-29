@@ -3,6 +3,7 @@
 // falls back to the initial tile.
 const BRAND_LOGOS = {
   delphic: '/Delphic_D-logo_transparent.png',
+  'delphic-one': '/delphic-one-mark.png',
   gulati: '/gulati-logo.svg',
   zephyr: '/zephyr-logo.png',
   acconcy: '/acconcy-logo.png',

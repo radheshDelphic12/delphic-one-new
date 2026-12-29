@@ -26,6 +26,8 @@ const upload = multer({
 
 const ERRORS = {
   forbidden: [403, 'You cannot change these documents'],
+  forbidden_description: [403, 'Only an admin can edit this description'],
+  company_not_found: [404, 'Company not found'],
   not_found: [404, 'Document not found'],
   file_required: [422, `Choose a PDF, PowerPoint, Word, Excel or image file (up to ${MAX_MB} MB)`],
 };
@@ -48,6 +50,15 @@ router.param('id', (req, res, next, id) => (uuid.safeParse(id).success ? next() 
 
 router.get('/', asyncHandler(async (req, res) => ok(res, await service.overview(req.user))));
 router.get('/people', asyncHandler(async (req, res) => send(res, await service.people(req.user))));
+router.put(
+  '/companies/:companyId',
+  asyncHandler(async (req, res) => {
+    if (!uuid.safeParse(req.params.companyId).success) return fail(res, ...ERRORS.company_not_found);
+    const parsed = z.object({ description: z.string().trim().max(2000) }).safeParse(req.body);
+    if (!parsed.success) return fail(res, 422, 'The description can be up to 2000 characters');
+    return send(res, await service.describe(req.user, req.params.companyId, parsed.data.description));
+  })
+);
 router.post(
   '/documents',
   (req, res, next) => upload.single('file')(req, res, (err) => (err ? fail(res, 422, err.code === 'LIMIT_FILE_SIZE' ? `The file is larger than ${MAX_MB} MB` : 'The file could not be uploaded') : next())),

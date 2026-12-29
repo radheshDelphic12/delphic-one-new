@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { ArrowLeft, LayoutGrid, Link2, List, Pencil, Plus, Star, Trash2, Unlink, UserMinus } from 'lucide-react';
+import { ArrowDown, ArrowLeft, ArrowUp, ArrowUpDown, LayoutGrid, Link2, List, Pencil, Plus, Star, Trash2, Unlink, UserMinus } from 'lucide-react';
 import { useAlerts } from '../../lib/alerts/alertContext.jsx';
 import { pmApi, pmError, PRIORITY_OPTIONS, PRIORITY_TONE, CATEGORY_TONE, PROJECT_STATUS_OPTIONS } from '../../lib/pm/api.js';
 import { dateLabel, money } from '../../lib/format.js';
@@ -39,6 +39,20 @@ function TicketsTab({ project, meta, reload, openTicket }) {
   }, [project.id, f, dq, pushError]);
   useEffect(() => { load(); }, [load, project.progress.total, project.progress.done]);
 
+  // Sorting by due date (list and board): '' is the usual order (newest ticket first). Tickets with no date stay at the end either way.
+  const sortKey = `pm_ticket_due_sort_${project.id}`;
+  const [dueSort, setDueSort] = useState(() => { try { return sessionStorage.getItem(sortKey) || ''; } catch { return ''; } });
+  const toggleDueSort = () => {
+    const next = { '': 'asc', asc: 'desc', desc: '' }[dueSort];
+    setDueSort(next);
+    try { sessionStorage.setItem(sortKey, next); } catch { /* storage unavailable */ }
+  };
+  const sorted = !rows || !dueSort ? rows : [...rows].sort((a, b) => {
+    if (!a.due_date || !b.due_date) return Number(!a.due_date) - Number(!b.due_date);
+    return dueSort === 'asc' ? a.due_date.localeCompare(b.due_date) : b.due_date.localeCompare(a.due_date);
+  });
+  const DueIcon = { '': ArrowUpDown, asc: ArrowUp, desc: ArrowDown }[dueSort];
+
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-2">
@@ -64,7 +78,7 @@ function TicketsTab({ project, meta, reload, openTicket }) {
       {rows !== null && view === 'board' && (
         <div className="flex gap-3 overflow-x-auto pb-2" data-testid="pm-board">
           {meta.statuses.filter((s) => s.is_active).map((s) => {
-            const cards = rows.filter((t) => t.status_key === s.key);
+            const cards = sorted.filter((t) => t.status_key === s.key);
             return (
               <section key={s.key} data-testid={`pm-col-${s.key}`}
                 className={`w-64 shrink-0 rounded-xl border p-2 ${dragOver === s.key ? 'border-primary-400 bg-primary-50/40' : 'bg-tertiary-50/60'}`}
@@ -97,9 +111,9 @@ function TicketsTab({ project, meta, reload, openTicket }) {
       {view === 'list' && (rows === null ? <Skeleton className="h-40" /> : rows.length === 0 ? <Empty>No tickets match.</Empty> : (
         <div className="overflow-x-auto rounded-xl border bg-white">
           <table className="w-full min-w-[48rem] text-sm" data-testid="pm-tickets-table">
-            <thead className="bg-primary-50/60 text-xs text-tertiary-500"><tr><th className="px-3 py-2 text-left font-medium">#</th><th className="px-3 py-2 text-left font-medium">Title</th><th className="px-3 py-2 text-left font-medium">Status</th><th className="px-3 py-2 text-left font-medium">Priority</th><th className="px-3 py-2 text-left font-medium">Assignee</th><th className="px-3 py-2 text-left font-medium">Due</th></tr></thead>
+            <thead className="bg-primary-50/60 text-xs text-tertiary-500"><tr><th className="px-3 py-2 text-left font-medium">#</th><th className="px-3 py-2 text-left font-medium">Title</th><th className="px-3 py-2 text-left font-medium">Status</th><th className="px-3 py-2 text-left font-medium">Priority</th><th className="px-3 py-2 text-left font-medium">Assignee</th><th className="px-3 py-2 text-left font-medium" aria-sort={{ asc: 'ascending', desc: 'descending' }[dueSort] || 'none'}><button type="button" className="inline-flex items-center gap-1 font-medium hover:text-primary-700" title="Sort by due date" onClick={toggleDueSort} data-testid="pm-sort-due">Due<DueIcon className="h-3.5 w-3.5" aria-hidden="true" /></button></th></tr></thead>
             <tbody>
-              {rows.map((t) => (
+              {sorted.map((t) => (
                 <tr key={t.id} className="cursor-pointer border-t hover:bg-primary-50/30" onClick={() => openTicket(t.id)}>
                   <td className="px-3 py-2 text-xs text-tertiary-500">{t.number}</td>
                   <td className="px-3 py-2 font-medium">{t.title}<span className="ml-2 text-xs font-normal text-tertiary-400">{t.type}</span></td>

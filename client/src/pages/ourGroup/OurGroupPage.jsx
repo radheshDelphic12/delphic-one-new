@@ -6,7 +6,7 @@ import { downloadFile } from '../../lib/downloadFile.js';
 import Modal from '../../components/ui/Modal.jsx';
 import MultiSelectDropdown from '../../components/ui/MultiSelectDropdown.jsx';
 import Skeleton from '../../components/ui/Skeleton.jsx';
-import WorkspaceLogo from '../../components/ui/WorkspaceLogo.jsx';
+import { orgLogo } from '../../lib/orgLogo.js';
 import DashCard, { DashCardHeader } from '../dashboard/DashCard.jsx';
 
 // Our Group: the operating companies of the group (name and industry only) for every employee to see, the documents shared group-wide
@@ -21,6 +21,60 @@ const MAX_MB = 40;
 const size = (n) => (n >= 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
 const message = (err) => err.response?.data?.error?.message || err.response?.data?.message || 'Something went wrong. Please try again.';
 const input = 'mt-1 w-full rounded-xl border border-tertiary-200 px-3 py-2 text-sm';
+
+// Logos here are often wordmarks, so the tile is wide: a square one shrinks them to a thin line.
+function CompanyMark({ company }) {
+  const logo = orgLogo(company);
+  const [failed, setFailed] = useState(null);
+  return (
+    <span className="flex h-12 w-20 shrink-0 items-center justify-center rounded-xl bg-[#fff] p-1.5 ring-1 ring-black/5" aria-hidden="true">
+      {logo && failed !== logo
+        ? <img src={logo} alt="" className="h-full w-full object-contain" onError={() => setFailed(logo)} />
+        : <span className="text-lg font-semibold text-primary-700">{company.name.slice(0, 1)}</span>}
+    </span>
+  );
+}
+
+function Description({ company, onSaved }) {
+  const [editing, setEditing] = useState(false);
+  const [text, setText] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const open = () => { setText(company.description || ''); setError(''); setEditing(true); };
+  const save = async (e) => {
+    e.preventDefault();
+    setBusy(true);
+    try {
+      await apiClient.put(`/our-group/companies/${company.id}`, { description: text });
+      await onSaved();
+      setEditing(false);
+    } catch (err) {
+      setError(message(err));
+    }
+    setBusy(false);
+  };
+  if (editing) {
+    return (
+      <form onSubmit={save} className="space-y-2">
+        <textarea aria-label={`Description of ${company.name}`} rows={4} maxLength={2000} value={text} onChange={(e) => setText(e.target.value)} className={input} />
+        {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
+        <div className="flex justify-end gap-2">
+          <button type="button" className="btn-secondary text-xs" onClick={() => setEditing(false)}>Cancel</button>
+          <button type="submit" className="btn-primary text-xs" disabled={busy}>{busy ? 'Saving…' : 'Save'}</button>
+        </div>
+      </form>
+    );
+  }
+  if (!company.description && !company.can_manage) return null;
+  return (
+    <div className="flex items-start justify-between gap-2">
+      <p className={`whitespace-pre-line text-sm ${company.description ? 'text-tertiary-700' : 'text-tertiary-400'}`}>{company.description || 'No description yet.'}</p>
+      {company.can_manage && (
+        <button type="button" className="btn-ghost !px-2 !py-1" title="Edit description" aria-label={`Edit description of ${company.name}`} onClick={open}><Pencil className="h-4 w-4" /></button>
+      )}
+    </div>
+  );
+}
 
 function DocumentForm({ target, people, onClose, onSaved }) {
   const doc = target.doc;
@@ -172,7 +226,7 @@ export default function OurGroupPage() {
             {data.companies.map((c) => (
               <li key={c.id}>
                 <a href={`#company-${c.id}`} className="flex h-full items-center gap-3 rounded-xl border border-tertiary-100 bg-white p-3 hover:border-primary-300">
-                  <WorkspaceLogo name={c.name} logoUrl={c.logo_url} />
+                  <CompanyMark company={c} />
                   <span className="min-w-0">
                     <span className="block text-sm font-semibold text-tertiary-900">{c.name}</span>
                     <span className="block text-xs text-tertiary-500">{c.industry || 'Industry not set'}</span>
@@ -199,7 +253,8 @@ export default function OurGroupPage() {
             <DashCardHeader icon={Building2} title={c.name} hint={c.tagline || c.industry || 'Company documents'}>
               {c.can_manage && <UploadButton onClick={() => setForm({ company: c })} />}
             </DashCardHeader>
-            <div className="px-5 py-3">
+            <div className="space-y-3 px-5 py-3">
+              <Description company={c} onSaved={load} />
               <Documents docs={docsOf(c.id)} empty="No documents shared yet." {...list} />
             </div>
           </DashCard>

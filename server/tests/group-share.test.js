@@ -39,7 +39,7 @@ test('employees of every company see the operating companies, with no ownership 
   const c = await seed();
   const data = await overview(c.sam.token);
   expect(data.companies.map((x) => x.name)).toEqual(['Delphic Global', 'Gulati Foods']);
-  expect(Object.keys(data.companies[0]).sort()).toEqual(['can_manage', 'id', 'industry', 'logo_url', 'name', 'tagline']);
+  expect(Object.keys(data.companies[0]).sort()).toEqual(['can_manage', 'description', 'id', 'industry', 'logo_url', 'name', 'slug', 'tagline']);
   expect(data.can_manage_common).toBe(false);
 });
 
@@ -75,4 +75,15 @@ test('access can be changed and a document removed by those who manage it only',
   expect((await authed(request(app).get(`${url}/file`), c.sam.token)).status).toBe(200);
   expect((await authed(request(app).delete(url), c.admin.token)).status).toBe(200);
   expect((await overview(c.sam.token)).documents).toHaveLength(0);
+});
+
+test('a company description is read by all and edited by admins of that company only', async () => {
+  const c = await seed();
+  const { companies } = await overview(c.otherAdmin.token);
+  const idOf = (name) => companies.find((x) => x.name === name).id;
+  const put = (token, name, description) => authed(request(app).put(`${API}/companies/${idOf(name)}`), token).send({ description });
+  expect((await put(c.ria.token, 'Gulati Foods', 'no')).status).toBe(403);
+  expect((await put(c.otherAdmin.token, 'Delphic Global', 'no')).status).toBe(403);
+  expect((await put(c.otherAdmin.token, 'Gulati Foods', 'We make food.')).status).toBe(200);
+  expect((await overview(c.ria.token)).companies.find((x) => x.name === 'Gulati Foods').description).toBe('We make food.');
 });

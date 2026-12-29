@@ -54,17 +54,28 @@ const router = express.Router();
 router.use(authenticate, requireOrgMembership);
 router.param('id', (req, res, next, id) => (uuid.safeParse(id).success ? next() : fail(res, 404, 'Card not found')));
 
+const sendPhoto = (res, result) => {
+  if (result.error) return fail(res, ...ERRORS[result.error]);
+  res.set('Cache-Control', 'private, no-store');
+  res.set('X-Content-Type-Options', 'nosniff');
+  res.type(result.mime);
+  return res.sendFile(result.stored, { root: result.root, dotfiles: 'deny' });
+};
+
+// one's own card: every member, read only
+router.get('/mine', asyncHandler(async (req, res) => send(res, await service.mine(req.user.org_id, req.user.org_membership_id || null))));
+router.get(
+  '/mine/photo',
+  asyncHandler(async (req, res) => {
+    const own = await service.mine(req.user.org_id, req.user.org_membership_id || null);
+    if (own.error || !own.person.id) return fail(res, ...ERRORS.not_found);
+    return sendPhoto(res, await service.photo(req.user.org_id, own.person.id));
+  })
+);
 router.get(
   '/:id/photo',
   manage,
-  asyncHandler(async (req, res) => {
-    const result = await service.photo(req.user.org_id, req.params.id);
-    if (result.error) return fail(res, ...ERRORS[result.error]);
-    res.set('Cache-Control', 'private, no-store');
-    res.set('X-Content-Type-Options', 'nosniff');
-    res.type(result.mime);
-    return res.sendFile(result.stored, { root: result.root, dotfiles: 'deny' });
-  })
+  asyncHandler(async (req, res) => sendPhoto(res, await service.photo(req.user.org_id, req.params.id)))
 );
 router.get('/', manage, asyncHandler(async (req, res) => ok(res, await service.list(req.user.org_id))));
 router.put('/', manage, asyncHandler(async (req, res) => send(res, await service.save(req.user.org_id, cardSchema.parse(req.body)))));

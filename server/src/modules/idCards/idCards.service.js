@@ -35,7 +35,7 @@ const memberSelect = {
 
 async function list(orgId) {
   const [org, offices, settings, members, cards] = await Promise.all([
-    prisma.org.findUnique({ where: { id: orgId }, select: { name: true, logo_url: true } }),
+    prisma.org.findUnique({ where: { id: orgId }, select: { name: true, slug: true, logo_url: true } }),
     prisma.location.findMany({ where: { org_id: orgId }, orderBy: [{ is_default: 'desc' }, { name: 'asc' }] }),
     prisma.idCardOfficeSetting.findMany({ where: { org_id: orgId } }),
     prisma.orgMembership.findMany({ where: { org_id: orgId, employment_status: { not: 'terminated' }, person: { active: true } }, select: memberSelect }),
@@ -110,10 +110,30 @@ async function photo(orgId, id) {
   return { root, stored: path.basename(card.photo_stored), mime: card.photo_mime };
 }
 
+/** The signed-in person's own card: read only, and nothing of anyone else. The door card number is left out. */
+async function mine(orgId, membershipId) {
+  if (!membershipId) return { error: 'not_found' };
+  const m = await prisma.orgMembership.findFirst({ where: { id: membershipId, org_id: orgId }, select: memberSelect });
+  if (!m) return { error: 'not_found' };
+  const card = await prisma.idCard.findFirst({ where: { org_id: orgId, org_membership_id: m.id } });
+  const person = row(card, m);
+  delete person.access_card_no;
+  const [company, office, setting] = await Promise.all([
+    prisma.org.findUnique({ where: { id: orgId }, select: { name: true, slug: true, logo_url: true } }),
+    person.location_id ? prisma.location.findFirst({ where: { id: person.location_id, org_id: orgId } }) : null,
+    person.location_id ? prisma.idCardOfficeSetting.findFirst({ where: { org_id: orgId, location_id: person.location_id } }) : null,
+  ]);
+  return {
+    company,
+    person,
+    office: office && { id: office.id, name: office.name, city: office.city, address: office.address, legal_name: office.legal_name, color: setting?.color || null, instructions: setting?.instructions || null },
+  };
+}
+
 async function saveOffice(orgId, locationId, data) {
   if (!(await prisma.location.findFirst({ where: { id: locationId, org_id: orgId }, select: { id: true } }))) return { error: 'bad_office' };
   await prisma.idCardOfficeSetting.upsert({ where: { org_id_location_id: { org_id: orgId, location_id: locationId } }, create: { org_id: orgId, location_id: locationId, ...data }, update: data });
   return { location_id: locationId };
 }
 
-module.exports = { list, save, remove, setPhoto, photo, saveOffice, HOLDER_TYPES };
+module.exports = { mine, list, save, remove, setPhoto, photo, saveOffice, HOLDER_TYPES };

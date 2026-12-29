@@ -31,7 +31,7 @@ async function companiesOf(ctx) {
   await ensureRegister(ctx.groupIds);
   const rows = await prisma.groupCompany.findMany({
     where: { org_group_id: { in: ctx.groupIds }, status: 'operational' },
-    include: { org: { select: { id: true, name: true, logo_url: true, deleted_at: true, enabled_modules: true } } },
+    include: { org: { select: { id: true, name: true, slug: true, logo_url: true, deleted_at: true, enabled_modules: true } } },
     orderBy: { created_at: 'asc' },
   });
   const live = rows.filter((c) => !c.org || (!c.org.deleted_at && !c.org.enabled_modules.includes('coming_soon')));
@@ -49,6 +49,8 @@ async function companiesOf(ctx) {
         name: c.org?.name || c.name,
         industry: [...new Set(named)].join(', ') || c.sector || null,
         tagline: c.tagline,
+        description: c.description,
+        slug: c.org?.slug || null,
         logo_url: c.org?.logo_url || null,
         can_manage: ctx.manageAll || Boolean(c.org_id && c.org_id === ctx.ownOrgId),
       };
@@ -78,6 +80,16 @@ async function overview(user) {
       };
     });
   return { group_name: groups[0]?.name || null, companies, documents, can_manage_common: ctx.manageAll };
+}
+
+/** The description of a company, written by whoever manages that company; everyone who sees the page reads it. */
+async function describe(user, companyId, description) {
+  const ctx = await contextOf(user);
+  const company = ctx && (await companiesOf(ctx)).find((c) => c.id === companyId);
+  if (!company) return { error: 'company_not_found' };
+  if (!company.can_manage) return { error: 'forbidden_description' };
+  await prisma.groupCompany.update({ where: { id: companyId }, data: { description: description || null } });
+  return { id: companyId, description: description || null };
 }
 
 /** The people a document can be shared with: everyone working in the group. Only for those who manage documents. */
@@ -162,4 +174,4 @@ async function file(user, id) {
   return { root, stored: path.basename(found.doc.stored_name), name: found.doc.file_name };
 }
 
-module.exports = { overview, people, create, update, remove, file, VISIBILITY };
+module.exports = { describe, overview, people, create, update, remove, file, VISIBILITY };

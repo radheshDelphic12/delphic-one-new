@@ -22,6 +22,7 @@ import ResignationCard from '../../components/resignation/ResignationCard.jsx';
 import ResignationsTab from './ResignationsTab.jsx';
 import EmployeeEmailsTab from './EmployeeEmailsTab.jsx';
 import CompanyLogoTab from './CompanyLogoTab.jsx';
+import MyIdCardTab from './MyIdCardTab.jsx';
 import EmailTeamCcCard from './EmailTeamCcCard.jsx';
 import SectionTabs from '../../components/ui/SectionTabs.jsx';
 
@@ -29,6 +30,7 @@ const BASE_TABS = [
   { key: 'account', label: 'Account', icon: UserRound },
   // The employee's own bank account, emergency contact and documents.
   { key: 'details', label: 'My details', icon: IdCard },
+  { key: 'id-card', label: 'My ID card', icon: IdCard },
   { key: 'security', label: 'Security', icon: ShieldCheck },
   { key: 'notifications', label: 'Notifications', icon: Bell },
   { key: 'activity', label: 'Activity', icon: Activity },
@@ -378,6 +380,7 @@ export default function SettingsPage() {
 
       {active === 'account' && <AccountTab user={user} onLogout={logout} />}
       {active === 'details' && <div className="space-y-4"><ReportingSection self /><PersonalDetailsSection self /></div>}
+      {active === 'id-card' && <MyIdCardTab />}
       {active === 'security' && <SecurityTab />}
       {active === 'notifications' && <NotificationPreferencesPage />}
       {active === 'activity' && <ActivityTab />}

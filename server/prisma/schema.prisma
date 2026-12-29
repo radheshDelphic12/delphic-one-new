@@ -9908,6 +9908,7 @@ model GroupCompany {
   short_code      String?
   sector          String?
   tagline         String?
+  description     String? // Our Group: what the company does, read by every employee
   foundation_date DateTime? @db.Date
   status          String    @default("operational")
   notes           String?

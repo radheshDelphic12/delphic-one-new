@@ -3,6 +3,8 @@
 ## Our Group (sidebar, `/our-group`)
 - Every employee of every company of the group sees the chart: the holding group and each **operational** company with its name and industry
   (from Group Dashboard > Companies & Stakes). No ownership, money or people figures. Contractors and SaaS customer workspaces do not see it.
+- **Description** per company (up to 2000 characters): everyone reads it; the same people who manage a company's documents edit it.
+  Migration `20261231880000_group_company_description`.
 - **Group documents** (common) and documents per company: PDF, PowerPoint, Word, Excel or image, up to 40 MB.
 - Access per document: **Everyone**, **Selected people**, **Nobody (hidden)**. "View only" means they cannot change or remove it; they open it
   by downloading it.
@@ -18,6 +20,8 @@
   `id_card_office_settings`.
 
 Migration `20261231830000_group_share_and_id_cards` (additive).
+
+- **Own card**: everyone, contractors too, sees and prints their own card under Settings > My ID card (read only).
 
 ## Door access (People > Door access)
 - Admin, or People > Edit. Any number of doors per office: name, entry / exit / both, in use or not, notes.

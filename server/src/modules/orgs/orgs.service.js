@@ -497,7 +497,7 @@ async function setDocumentVerification(orgId, membershipId, verified, actorId) {
   if (Boolean(existing.documents_verified_at) !== verified) {
     await prisma.$transaction([
       prisma.orgMembership.update({ where: { id: membershipId }, data: { documents_verified_at: verified ? new Date() : null, documents_verified_by: verified ? actorId : null } }),
-      prisma.auditLog.create({ data: { actor_id: actorId, org_id: orgId, action: verified ? 'documents_verified' : 'documents_unverified', entity_type: 'org_membership', entity_id: membershipId } }),
+      prisma.auditLog.create({ data: { actor_id: actorId, org_id: orgId, action: verified ? 'documents_verified' : 'documents_unverified', entity_type: 'org_membership', entity_id: membershipId, reason: 'Employee profile', snapshot: { verified } } }),
     ]);
   }
   return getPersonalDetails(orgId, membershipId);

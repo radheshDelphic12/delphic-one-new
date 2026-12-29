@@ -48,3 +48,15 @@ test('a photo is served to admins only; an access card number is used once', asy
   expect((await authed(request(app).get(url), c.ria.token)).status).toBe(403);
   expect((await save(c.admin.token, { membership_id: c.con.m.id, access_card_no: 'RF-1' })).status).toBe(409);
 });
+
+test('each person reads their own card only, contractors too', async () => {
+  const c = await seed();
+  await save(c.admin.token, { membership_id: c.ria.m.id, blood_group: 'O+', access_card_no: 'A-1' });
+  const mine = (token) => authed(request(app).get(`${API}/mine`), token);
+  const ria = (await mine(c.ria.token)).body.data;
+  expect(ria.person).toMatchObject({ name: 'Ria', blood_group: 'O+', code: 'DLP-001' });
+  expect(ria.person.access_card_no).toBeUndefined();
+  expect(ria.office.legal_name).toBe('Delphic Pvt Ltd');
+  expect((await mine(c.con.token)).body.data.person.name).toBe('Carl');
+  expect((await authed(request(app).get(`${API}/mine/photo`), c.ria.token)).status).toBe(404);
+});

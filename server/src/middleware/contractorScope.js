@@ -21,6 +21,8 @@ const CONTRACTOR_ALLOWED = [
   ['GET', /^\/api\/v1\/contractor-checkin\/(today|mine)$/],
   ['POST', /^\/api\/v1\/contractor-checkin\/check-(in|out)$/],
   ['GET', /^\/api\/v1\/tasks\/mine$/],
+  // Their own ID card (Settings > My ID card).
+  ['GET', /^\/api\/v1\/id-cards\/mine(\/photo)?$/],
   ['PATCH', /^\/api\/v1\/tasks\/[^/]+$/],
 ];
 
