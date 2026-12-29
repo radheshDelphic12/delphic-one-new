@@ -105,29 +105,36 @@ function ApproveDrawer({ request, onClose, onDone }) {
   const [walletId, setWalletId] = useState('');
   const [mode, setMode] = useState('neft');
   const [busy, setBusy] = useState(false);
+  const [paidOn, setPaidOn] = useState('');
+  const paying = request?.status === 'approved'; // already approved: this only records the payment
   useEffect(() => {
     if (!request) return;
     setWalletId('');
+    setPaidOn(new Date().toLocaleDateString('en-CA'));
     apiClient.get('/group-expenses/wallets', { params: { currency: request.currency } }).then(({ data }) => setWallets(data.data)).catch(() => setWallets([]));
   }, [request]);
   async function approve(e) {
     e.preventDefault();
     setBusy(true);
     try {
-      await apiClient.post(`${BASE}/${request.id}/decide`, { status: 'approved', ...(walletId ? { wallet_payment: { wallet_id: walletId, mode } } : {}) });
-      pushSuccess('Approved and added to the company\'s Group Charges.', 'Approved'); onDone(); onClose();
-    } catch (err) { pushError(apiErrorMessage(err), 'Could not approve'); } finally { setBusy(false); }
+      const payment = walletId ? { wallet_payment: { wallet_id: walletId, mode, date: paidOn } } : {};
+      if (paying) await apiClient.post(`${BASE}/${request.id}/pay`, payment);
+      else await apiClient.post(`${BASE}/${request.id}/decide`, { status: 'approved', ...payment });
+      pushSuccess(paying ? 'Marked paid. The amount has left the wallet.' : walletId ? 'Approved, and the amount has left the wallet.' : 'Approved. Not paid yet: use Mark paid when it is.', paying ? 'Paid' : 'Approved'); onDone(); onClose();
+    } catch (err) { pushError(apiErrorMessage(err), paying ? 'Could not mark paid' : 'Could not approve'); } finally { setBusy(false); }
   }
   return (
-    <Drawer open={Boolean(request)} title="Approve office expense" onClose={onClose} size="md">
+    <Drawer open={Boolean(request)} title={paying ? 'Mark paid from a wallet' : 'Approve office expense'} onClose={onClose} size="md">
       {request && (
         <form onSubmit={approve} className="space-y-3" data-testid="ge-approve-form">
           <p className="text-sm text-tertiary-800"><span className="font-semibold">{request.title}</span> · {money(request)} · {request.category.name}<br />Asked by {request.requested_by.name}, dated {request.expense_date}</p>
           {request.notes && <p className="text-sm text-tertiary-600">{request.notes}</p>}
           <RequestFiles requestId={request.id} files={request.files} />
-          <label className={label}>Paid from a wallet (optional)<select className={input} value={walletId} onChange={(e) => setWalletId(e.target.value)}><option value="">Not paid from a wallet</option>{wallets.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}</select></label>
+          <label className={label}>{paying ? 'Pay from wallet' : 'Pay from wallet (leave empty to approve without paying)'}<select required={paying} className={input} value={walletId} onChange={(e) => setWalletId(e.target.value)} data-testid="ge-approve-wallet"><option value="">{paying ? 'Choose a wallet' : 'Not paid yet'}</option>{wallets.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}</select></label>
           {walletId && <label className={label}>How it was paid<select className={input} value={mode} onChange={(e) => setMode(e.target.value)}>{PAY_MODES.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></label>}
-          <button type="submit" className="btn-primary" disabled={busy} data-testid="ge-approve-confirm">Approve and add to group expenses</button>
+          {walletId && <label className={label}>Paid on<input required type="date" className={input} value={paidOn} onChange={(e) => setPaidOn(e.target.value)} /></label>}
+          {!wallets.length && <p className="text-xs text-amber-700">No active {request.currency} wallet in Book Keeping.</p>}
+          <button type="submit" className="btn-primary" disabled={busy || (paying && !walletId)} data-testid="ge-approve-confirm">{paying ? 'Mark paid' : walletId ? 'Approve and mark paid' : 'Approve only'}</button>
         </form>
       )}
     </Drawer>
@@ -219,9 +226,10 @@ export default function OfficeExpenseRequests({ approver = false, onChanged }) {
                 {approver && <td className="px-3 py-2">{r.requested_by.name}</td>}
                 <td className="whitespace-nowrap px-3 py-2 text-right tabular-nums">{money(r)}</td>
                 <td className="px-3 py-2"><RequestFiles requestId={r.id} files={r.files} /></td>
-                <td className="px-3 py-2"><Pill tone={STATUS[r.status][0]}>{STATUS[r.status][1]}</Pill>{r.decision_reason && <span className="mt-0.5 block max-w-[14rem] text-xs text-danger-600">{r.decision_reason}</span>}{r.decided_by_name && <span className="block text-xs text-tertiary-500">by {r.decided_by_name}</span>}</td>
+                <td className="px-3 py-2"><Pill tone={STATUS[r.status][0]}>{STATUS[r.status][1]}</Pill>{r.decision_reason && <span className="mt-0.5 block max-w-[14rem] text-xs text-danger-600">{r.decision_reason}</span>}{r.decided_by_name && <span className="block text-xs text-tertiary-500">by {r.decided_by_name}</span>}{r.paid_from && <span className="block text-xs font-medium text-success-700" data-testid="ge-request-paid">Paid from {r.paid_from.wallet} · {r.paid_from.mode.toUpperCase()}</span>}{r.can_pay && <span className="block text-xs text-amber-700">Not paid from a wallet</span>}</td>
                 <td className="whitespace-nowrap px-3 py-2 text-right">
                   {r.status === 'pending' && approver && <span className="inline-flex gap-2"><button type="button" className="btn-primary !px-3 !py-1 text-xs" onClick={() => setApproving(r)} data-testid="ge-request-approve">Approve</button><button type="button" className="btn-secondary !px-3 !py-1 text-xs" onClick={() => reject(r)} data-testid="ge-request-reject">Reject</button></span>}
+                  {r.can_pay && approver && <button type="button" className="btn-primary !px-3 !py-1 text-xs" onClick={() => setApproving(r)} data-testid="ge-request-pay">Mark paid</button>}
                   {!approver && ['pending', 'rejected'].includes(r.status) && <button type="button" className="mr-3 inline-flex items-center gap-1 text-xs font-medium text-primary-700 hover:underline" onClick={() => setEditing(r)} data-testid="ge-request-edit"><Pencil className="h-3 w-3" aria-hidden="true" />Edit</button>}
                   {r.status === 'pending' && !approver && <button type="button" className="text-xs font-medium text-danger-600 hover:underline" onClick={() => cancel(r)} data-testid="ge-request-cancel">Cancel</button>}
                   {(approver || r.status !== 'approved') && <button type="button" className="ml-3 inline-flex items-center gap-1 text-xs font-medium text-danger-600 hover:underline" onClick={() => remove(r)} data-testid="ge-request-delete"><Trash2 className="h-3 w-3" aria-hidden="true" />Delete</button>}

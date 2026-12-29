@@ -69,13 +69,15 @@ async function walletAllowed(client, user, orgId, groupId, wallet) {
  * Called before a record is marked paid. Returns { error } to stop, or { post(client) } to run in the same transaction
  * as the record's own update. `record` = { id, created_at, currency, amount, date, party, category }.
  */
-async function prepare({ orgId, user, kind, record, walletPayment }) {
+// `always`: the person explicitly chose to pay from a wallet on this screen, so the go-live date does not silently drop the entry.
+async function prepare({ orgId, user, kind, record, walletPayment, always = false }) {
   const org = await groupOf(prisma, orgId);
   if (!org) return { post: async () => null };
-  const setting = await getSetting(org.org_group_id);
-  const affected = setting.go_live_date && ymd(record.created_at) >= setting.go_live_date;
-  if (!affected) return { post: async () => null };
   if (!walletPayment) return { post: async () => null }; // tracking in a wallet is a choice (default: no)
+  if (!always) {
+    const setting = await getSetting(org.org_group_id);
+    if (!setting.go_live_date || ymd(record.created_at) < setting.go_live_date) return { post: async () => null };
+  }
   const wallet = await prisma.wallet.findUnique({ where: { id: walletPayment.wallet_id }, include: { owner_legal_entity: true } });
   if (!wallet || !(await walletAllowed(prisma, user, orgId, org.org_group_id, wallet))) return { error: 'wallet_not_allowed' };
   if (!wallet.active) return { error: 'wallet_inactive' };

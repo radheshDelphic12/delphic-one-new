@@ -36,6 +36,8 @@ const ERRORS = {
   wallet_not_allowed: [403, 'That wallet does not belong to this group'],
   wallet_inactive: [409, 'That wallet is switched off'],
   company_not_found: [422, 'The requester has no company to book this charge to'],
+  not_payable: [409, 'Only an approved request can be marked paid'],
+  already_paid: [409, 'This request is already paid from a wallet'],
   too_many_files: [422, 'A request can carry up to 5 documents'],
   wallet_currency: [422, "The wallet's currency is not the currency of this expense"],
 };
@@ -64,6 +66,7 @@ router.patch('/:id', takeFiles, asyncHandler(async (req, res) => {
 router.post('/:id/cancel', asyncHandler(async (req, res) => send(res, await service.cancel(req.user, uuid.parse(req.params.id)))));
 router.delete('/:id', asyncHandler(async (req, res) => send(res, await service.remove(req.user, uuid.parse(req.params.id)))));
 router.post('/:id/decide', asyncHandler(async (req, res) => send(res, await service.decide(req.user, uuid.parse(req.params.id), service.decideSchema.parse(req.body || {})))));
+router.post('/:id/pay', asyncHandler(async (req, res) => send(res, await service.pay(req.user, uuid.parse(req.params.id), service.paySchema.parse(req.body || {})))));
 router.get('/:id/files/:index', asyncHandler(async (req, res) => {
   const r = await service.fileOf(req.user, uuid.parse(req.params.id), z.coerce.number().int().min(0).max(4).parse(req.params.index));
   return r.error ? fail(res, 404, 'Not found') : res.download(path.resolve(r.file.path), r.file.name);

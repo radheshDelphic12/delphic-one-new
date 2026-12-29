@@ -23,6 +23,7 @@ const decideSchema = z.object({
   reason: optText(500),
   wallet_payment: cashHooks.walletPaymentSchema.optional(),
 }).refine((v) => v.status === 'approved' || v.reason, { message: 'Say why it is rejected', path: ['reason'] });
+const paySchema = z.object({ wallet_payment: cashHooks.walletPaymentSchema });
 const personSchema = z.object({ email: z.string().trim().toLowerCase().email('Enter a valid email').max(200) });
 
 /** { approverGroups, requestGroups }: the groups this person approves for, and the groups they may file a request in. */
@@ -63,6 +64,9 @@ async function views(rows) {
   const users = await prisma.user.findMany({ where: { id: { in: [...new Set(rows.flatMap((r) => [r.requested_by, r.decided_by]).filter(Boolean))] } }, select: { id: true, name: true, email: true } });
   const cats = await prisma.financeCategory.findMany({ where: { id: { in: [...new Set(rows.map((r) => r.category_id))] } }, select: { id: true, name: true } });
   const orgs = await prisma.org.findMany({ where: { id: { in: [...new Set(rows.map((r) => r.company_id).filter(Boolean))] } }, select: { id: true, name: true } });
+  const chargeIds = rows.map((r) => r.charge_id).filter(Boolean);
+  const entries = chargeIds.length ? await prisma.walletTransaction.findMany({ where: { reference_type: 'group_charge', reference_id: { in: chargeIds }, deleted_at: null }, include: { wallet: { select: { name: true } } } }) : [];
+  const paid = new Map(entries.map((e) => [e.reference_id, { wallet: e.wallet.name, mode: e.mode, date: e.date.toISOString().slice(0, 10) }]));
   const by = (list) => new Map(list.map((x) => [x.id, x]));
   const [u, c, o] = [by(users), by(cats), by(orgs)];
   return rows.map((r) => ({
@@ -70,6 +74,7 @@ async function views(rows) {
     category: c.get(r.category_id) || { id: r.category_id, name: 'Category' }, company: r.company_id ? o.get(r.company_id) || null : null,
     vendor_name: r.vendor_name, notes: r.notes, files: (r.files || []).map((f, i) => ({ index: i, name: f.name })),
     requested_by: { id: r.requested_by, name: u.get(r.requested_by)?.name || '', email: u.get(r.requested_by)?.email || '' },
+    paid_from: paid.get(r.charge_id) || null, can_pay: r.status === 'approved' && Boolean(r.charge_id) && !paid.has(r.charge_id),
     decided_by_name: r.decided_by ? u.get(r.decided_by)?.name || '' : null, decided_at: r.decided_at, decision_reason: r.decision_reason, created_at: r.created_at,
   }));
 }
@@ -164,7 +169,7 @@ async function chargeFor(user, row, input) {
   const category = await prisma.financeCategory.findFirst({ where: { id: row.category_id, org_id: orgId }, select: { id: true, name: true } });
   const note = [row.title, row.vendor_name ? `Vendor: ${row.vendor_name}` : null, row.notes].filter(Boolean).join(' | ');
   const amount = Number(row.amount);
-  const paid = await cashHooks.prepare({ orgId, user, kind: 'group_charge', record: { id: row.id, created_at: new Date(), currency: row.currency, amount, date, party: row.vendor_name || row.title, category: category?.name }, walletPayment: input.wallet_payment });
+  const paid = await cashHooks.prepare({ orgId, user, kind: 'group_charge', record: { id: row.id, created_at: new Date(), currency: row.currency, amount, date, party: row.vendor_name || row.title, category: category?.name }, walletPayment: input.wallet_payment, always: true });
   if (paid.error) return { error: paid.error };
   const org = await prisma.org.findUnique({ where: { id: orgId }, select: { org_group_id: true } });
   const charge = await prisma.$transaction(async (tx) => {
@@ -194,6 +199,29 @@ async function decide(user, id, input) {
     await prisma.groupExpenseRequest.update({ where: { id }, data: { org_id: charge.orgId, charge_id: charge.id } });
   }
   return { request: (await views([await prisma.groupExpenseRequest.findUnique({ where: { id } })]))[0] };
+}
+
+/** An approved request that was not paid from a wallet yet: take the money out of the chosen wallet now. */
+async function pay(user, id, { wallet_payment: walletPayment }) {
+  const { approverGroups } = await accessOf(user);
+  if (!approverGroups.length) return { error: 'not_allowed' };
+  const row = await prisma.groupExpenseRequest.findFirst({ where: { id, org_group_id: { in: approverGroups } } });
+  if (!row) return { error: 'not_found' };
+  const charge = row.status === 'approved' && row.charge_id ? await prisma.groupBillingCharge.findUnique({ where: { id: row.charge_id } }) : null;
+  if (!charge) return { error: 'not_payable' };
+  const paid = await cashHooks.prepare({
+    orgId: charge.org_id, user, kind: 'group_charge', walletPayment, always: true,
+    record: { id: charge.id, created_at: charge.created_at, currency: charge.currency, amount: Number(charge.amount), date: row.expense_date.toISOString().slice(0, 10), party: row.vendor_name || row.title, category: charge.kind },
+  });
+  if (paid.error) return { error: paid.error };
+  const done = await prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM group_expense_requests WHERE id = ${id}::uuid FOR UPDATE`; // two clicks must not pay twice
+    if (await tx.walletTransaction.findFirst({ where: { reference_type: 'group_charge', reference_id: charge.id, deleted_at: null }, select: { id: true } })) return false;
+    await paid.post(tx);
+    return true;
+  });
+  if (!done) return { error: 'already_paid' };
+  return { request: (await views([row]))[0] };
 }
 
 async function fileOf(user, id, index) {
@@ -240,4 +268,4 @@ async function removePerson(user, id) {
   return people(user);
 }
 
-module.exports = { requestSchema, decideSchema, personSchema, access, options, list, create, update, setOpen, cancel, remove, decide, fileOf, people, addPerson, removePerson, dropFiles };
+module.exports = { pay, paySchema, requestSchema, decideSchema, personSchema, access, options, list, create, update, setOpen, cancel, remove, decide, fileOf, people, addPerson, removePerson, dropFiles };
