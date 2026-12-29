@@ -28,6 +28,8 @@ const ERRORS = {
   recipient_not_found: [404, 'That person or vendor is not part of this company'],
   already_cancelled: [409, 'This letter is already cancelled'],
   letter_cancelled: [409, 'This letter is cancelled; issue a new one'],
+  already_signed: [409, 'This letter is already signed or sent, so it cannot be edited. Cancel it and issue a new one'],
+  empty_letter: [422, 'The letter text is empty'],
   already_waiting: [409, 'This letter is already waiting for a signature'],
   signer_not_found: [404, 'That signatory is not part of this company'],
   signer_has_no_signature: [422, 'The signatory has not saved a signature yet (Documents > Sign documents > My signature)'],
@@ -101,6 +103,20 @@ router.get('/:id/pdf', mayRead, asyncHandler(async (req, res) => {
   return res.send(pdf);
 }));
 // "Sign & send": the signed letter is emailed to the person it is for (see letterSend.service.js)
+// Correcting an issued letter that nobody has signed or received yet.
+router.get('/:id/edit', mayIssue, asyncHandler(async (req, res) => {
+  const r = await service.editForm(req.user.org_id, uuid.parse(req.params.id));
+  return r.error ? problem(res, r) : ok(res, r.form);
+}));
+router.post('/:id/preview', mayIssue, asyncHandler(async (req, res) => {
+  const r = await service.previewEdit(req.user.org_id, uuid.parse(req.params.id), service.letterInputSchema.parse(req.body || {}));
+  return r.error ? problem(res, r) : ok(res, r.preview);
+}));
+router.patch('/:id', mayIssue, asyncHandler(async (req, res) => {
+  const { body } = z.object({ body: z.string().max(2000000).optional() }).parse(req.body || {});
+  const r = await service.update(req.user.org_id, req.user, uuid.parse(req.params.id), service.letterInputSchema.parse(req.body || {}), { body });
+  return r.error ? problem(res, r) : ok(res, r.letter);
+}));
 router.get('/:id/send', mayIssue, asyncHandler(async (req, res) => {
   const r = await letterSend.preview(req.user.org_id, req.user, uuid.parse(req.params.id));
   return r.error ? problem(res, r) : ok(res, r);

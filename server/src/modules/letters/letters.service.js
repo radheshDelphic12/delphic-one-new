@@ -255,10 +255,11 @@ async function resolveOffice(orgId, locationId) {
   return { office: chosen || null, offices: all };
 }
 
-async function compose(orgId, input, { serial } = {}) {
-  const template = await prisma.letterTemplate.findFirst({ where: { id: input.template_id, org_id: orgId, deleted_at: null } });
+// `existing`: the letter is being corrected, so its own template is used even when it has since been switched off or deleted.
+async function compose(orgId, input, { serial, existing = false } = {}) {
+  const template = await prisma.letterTemplate.findFirst({ where: { id: input.template_id, org_id: orgId, ...(existing ? {} : { deleted_at: null }) } });
   if (!template) return { error: 'template_not_found' };
-  if (!template.active) return { error: 'template_inactive' };
+  if (!existing && !template.active) return { error: 'template_inactive' };
   const resolved = await resolveRecipient(orgId, input.recipient);
   if (resolved.error) return { error: resolved.error };
   const org = await prisma.org.findUnique({ where: { id: orgId }, select: { name: true } });
@@ -309,8 +310,8 @@ async function compose(orgId, input, { serial } = {}) {
   return { office, letterhead, template, recipient: resolved.recipient, issuedOn, values, subject: subject.text, body: body.text, missing, needs, manual, record_joining_date: resolved.joined_at || null };
 }
 
-async function preview(orgId, input) {
-  const c = await compose(orgId, input);
+async function preview(orgId, input, opts = {}) {
+  const c = await compose(orgId, input, opts);
   if (c.error) return { error: c.error };
   const { build } = render.serialParts(c.template.serial_format, { prefix: c.office?.letter_prefix || c.template.serial_prefix, issuedOn: toDate(c.issuedOn), office: c.office?.name });
   // what HR is asked to type, with the labels and hints the template gave its own fields
@@ -387,6 +388,100 @@ async function get(orgId, id) {
   return l ? { letter: viewLetter(l, { withBody: true }), raw: l } : null;
 }
 
+// ---- correcting an issued letter ----------------------------------------------------------------------------------------------
+// A mistake is corrected on the letter itself: same serial number, person, template and office. Once somebody has signed it or it has been
+// emailed, their copy exists outside the system, so it can no longer be changed (cancel it and issue a new one).
+
+/** The letter and whether it may still be changed: { letter } or { error }. */
+async function editableLetter(orgId, id) {
+  const l = await prisma.letter.findFirst({ where: { id, org_id: orgId } });
+  if (!l) return { error: 'not_found' };
+  if (l.status === 'cancelled') return { error: 'letter_cancelled' };
+  const signed = await prisma.signatureRequest.count({ where: { org_id: orgId, letter_id: id, OR: [{ status: 'signed' }, { recipient_signed_at: { not: null } }] } });
+  if (signed || l.sent_at) return { error: 'already_signed' };
+  return { letter: l };
+}
+
+const recipientOf = (l) => (l.recipient_type === 'employee'
+  ? { type: 'employee', org_membership_id: l.org_membership_id, address: l.recipient_address || undefined }
+  : l.recipient_type === 'vendor'
+    ? { type: 'vendor', account_id: l.account_id, email: l.recipient_email || undefined, address: l.recipient_address || undefined }
+    : { type: l.recipient_type, name: l.recipient_name, email: l.recipient_email || undefined, address: l.recipient_address || undefined });
+
+/** What the edit form starts from: what was typed and picked when the letter was made. */
+async function editForm(orgId, id) {
+  const found = await editableLetter(orgId, id);
+  if (found.error) return found;
+  const l = found.letter;
+  const stored = l.fields || {};
+  const base = { template_id: l.template_id, recipient: recipientOf(l), location_id: l.location_id, issued_on: ymd(l.issued_on), fields: {} };
+  const c = await compose(orgId, base, { serial: l.serial_number, existing: true });
+  if (c.error) return { error: c.error };
+  // only what a person typed goes back into the boxes; company, date, record details and salary rows are worked out again
+  const fields = Object.fromEntries(c.manual.filter((k) => stored[k] !== undefined).map((k) => [k, String(stored[k])]));
+  if (stored.office_name && stored.office_name !== c.office?.name) fields.office_name = String(stored.office_name);
+  let joiningDate = null;
+  if (stored.joining_date && stored.joining_date !== render.longDate(c.record_joining_date)) {
+    const t = Date.parse(`${stored.joining_date} UTC`);
+    if (!Number.isNaN(t)) joiningDate = ymd(t);
+  }
+  const input = { ...base, fields, ...(joiningDate ? { joining_date: joiningDate } : {}) };
+  const again = await compose(orgId, input, { serial: l.serial_number, existing: true });
+  return {
+    form: {
+      id: l.id, serial_number: l.serial_number, template_name: l.template_name, recipient_name: l.recipient_name, input,
+      // the wording differs from what the form produces (changed by hand before, or the template has changed since): keep it unless HR says otherwise
+      body: l.body, own_wording: again.body !== l.body,
+    },
+  };
+}
+
+/** The input of a correction: what HR sent, with the person, template and office held to the letter's own. */
+const lockedInput = (l, input) => ({ ...input, template_id: l.template_id, recipient: recipientOf(l), location_id: l.location_id });
+
+async function previewEdit(orgId, id, input) {
+  const found = await editableLetter(orgId, id);
+  if (found.error) return found;
+  return preview(orgId, lockedInput(found.letter, input), { serial: found.letter.serial_number, existing: true });
+}
+
+async function update(orgId, user, id, input, { body: ownBody } = {}) {
+  const found = await editableLetter(orgId, id);
+  if (found.error) return found;
+  const l = found.letter;
+  const c = await compose(orgId, lockedInput(l, input), { serial: l.serial_number, existing: true });
+  if (c.error) return { error: c.error };
+  let body = c.body;
+  let missing = c.missing;
+  if (ownBody !== undefined) {
+    const cleaned = cleanBody({ body: ownBody });
+    if (cleaned.error || !cleaned.body.trim()) return { error: 'empty_letter' };
+    body = cleaned.body;
+    missing = render.fieldsIn(c.subject, body); // wording typed by hand must not keep a {{blank}}
+  }
+  if (missing.length) return { error: 'missing_fields', missing };
+  const [, row] = await prisma.$transaction([
+    // a signature still waiting was asked for the old text: it is withdrawn, and the letter is sent again after the correction
+    prisma.signatureRequest.updateMany({ where: { org_id: orgId, letter_id: id, status: 'pending' }, data: { status: 'cancelled', decline_reason: 'The letter was corrected; send it again' } }),
+    prisma.letter.update({
+      where: { id },
+      data: {
+        recipient_name: c.recipient.name, recipient_email: c.recipient.email || null, recipient_address: c.recipient.address || null,
+        letterhead: c.letterhead, fields: Object.fromEntries(Object.entries(c.values).filter(([, v]) => v !== undefined && v !== null)),
+        subject: c.subject || null, body, issued_on: toDate(c.issuedOn),
+      },
+    }),
+    prisma.auditLog.create({
+      data: {
+        actor_id: user.id, org_id: orgId, action: 'letter_edit', entity_type: 'letter', entity_id: id,
+        reason: `${l.serial_number} (${l.template_name}, ${l.recipient_name}) edited`,
+        snapshot: JSON.parse(JSON.stringify(l)), // the letter as it was before the change
+      },
+    }),
+  ]);
+  return { letter: viewLetter(row, { withBody: true }) };
+}
+
 async function cancel(orgId, user, id, reason) {
   const l = await prisma.letter.findFirst({ where: { id, org_id: orgId } });
   if (!l) return { error: 'not_found' };
@@ -419,4 +514,5 @@ async function remove(orgId, user, id, reason) {
 module.exports = {
   KINDS, AUDIENCES, templateSchema, templateUpdateSchema, letterInputSchema, recipientSchema,
   listTemplates, createTemplate, updateTemplate, removeTemplate, blanksPreview, convertBlanks, fieldCatalog, searchRecipients, preview, issue, list, get, cancel, remove, viewLetter,
+  editForm, previewEdit, update,
 };

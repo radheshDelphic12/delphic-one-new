@@ -20,8 +20,8 @@ import SendLetterDrawer from './SendLetterDrawer.jsx';
 
 const input = 'mt-1 w-full rounded-xl border border-tertiary-200 px-3 py-2 text-sm focus:border-primary-500 focus:outline-none focus:ring-2 focus:ring-primary-100';
 const label = 'block text-xs font-medium text-tertiary-600';
-const th = 'px-3 py-2 text-left text-xs font-semibold uppercase tracking-wide text-tertiary-500';
-const td = 'px-3 py-2 align-top';
+const th = 'whitespace-nowrap px-3 py-2.5 text-left text-xs font-semibold uppercase tracking-wide text-tertiary-500';
+const td = 'px-3 py-3 align-middle';
 const KIND_LABEL = { offer: 'Offer', appointment: 'Appointment', appraisal: 'Appraisal', relieving: 'Relieving', experience: 'Experience', warning: 'Warning', other: 'Other' };
 const AUDIENCE_LABEL = { any: 'Anyone', employee: 'Employees', new_joiner: 'New joiners', left_employee: 'Left employees', vendor: 'Vendors', other: 'Others' };
 const today = () => new Date().toLocaleDateString('en-CA');
@@ -40,7 +40,8 @@ function useApi(path, deps = [], params) {
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------
-function GenerateDrawer({ open, templates, catalog, onClose, onIssued }) {
+/** New letter, or (`editing`: an issued letter from the list) the same form filled with that letter, to correct it. */
+function GenerateDrawer({ open, templates, catalog, onClose, onIssued, editing = null }) {
   const { pushError, pushSuccess } = useAlerts();
   const [templateId, setTemplateId] = useState('');
   const [type, setType] = useState('employee');
@@ -55,6 +56,10 @@ function GenerateDrawer({ open, templates, catalog, onClose, onIssued }) {
   const [busy, setBusy] = useState(false);
   const [offices, setOffices] = useState([]);
   const [officeId, setOfficeId] = useState('');
+  const [saved, setSaved] = useState(null); // editing: what the letter was made from (GET /letters/:id/edit)
+  const [ownWording, setOwnWording] = useState(false); // editing: HR changes the wording itself
+  const [wording, setWording] = useState('');
+  const [wordingKey, setWordingKey] = useState(0);
 
   // the company's offices: the letter is issued for one of them (the default one is picked first)
   useEffect(() => {
@@ -67,9 +72,20 @@ function GenerateDrawer({ open, templates, catalog, onClose, onIssued }) {
   }, [open]);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) return undefined;
     setTemplateId(''); setType('employee'); setQuery(''); setFound([]); setPicked(null); setFree({ name: '', email: '', address: '' }); setIssuedOn(today()); setJoiningDate(''); setTyped({}); setPreview(null);
-  }, [open]);
+    setSaved(null); setOwnWording(false); setWording('');
+    if (!editing) return undefined;
+    let live = true;
+    apiClient.get(`/letters/${editing.id}/edit`).then(({ data }) => {
+      if (!live) return;
+      const { input: was } = data.data;
+      setSaved(data.data);
+      setTemplateId(was.template_id); setTyped(was.fields || {}); setIssuedOn(was.issued_on); setJoiningDate(was.joining_date || ''); setOfficeId(was.location_id || '');
+      if (data.data.own_wording) { setOwnWording(true); setWording(data.data.body); setWordingKey((k) => k + 1); }
+    }).catch((err) => { if (live) { pushError(apiErrorMessage(err, 'This letter cannot be edited'), 'Not editable'); onClose(); } });
+    return () => { live = false; };
+  }, [open, editing]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (!open || !['employee', 'vendor'].includes(type)) { setFound([]); return undefined; }
@@ -80,20 +96,21 @@ function GenerateDrawer({ open, templates, catalog, onClose, onIssued }) {
   }, [open, type, query]);
 
   const recipient = useMemo(() => {
+    if (editing) return saved?.input.recipient || null;
     if (type === 'employee') return picked ? { type, org_membership_id: picked.org_membership_id } : null;
     if (type === 'vendor') return picked ? { type, account_id: picked.account_id, email: free.email || undefined, address: free.address || undefined } : null;
     return free.name.trim() ? { type, name: free.name.trim(), email: free.email || undefined, address: free.address || undefined } : null;
-  }, [type, picked, free]);
+  }, [editing, saved, type, picked, free]);
 
   // picking an employee starts the joining date at their record; HR changes it when the letter carries another date
-  useEffect(() => { setJoiningDate(type === 'employee' && picked?.joined_at ? picked.joined_at : ''); }, [type, picked]);
+  useEffect(() => { if (!editing) setJoiningDate(type === 'employee' && picked?.joined_at ? picked.joined_at : ''); }, [type, picked]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const body = useMemo(() => (templateId && recipient ? { template_id: templateId, recipient, fields: typed, issued_on: issuedOn, ...(joiningDate ? { joining_date: joiningDate } : {}), ...(officeId ? { location_id: officeId } : {}) } : null), [templateId, recipient, typed, issuedOn, joiningDate, officeId]);
 
   useEffect(() => {
     if (!open || !body) { setPreview(null); return undefined; }
     const timer = setTimeout(() => {
-      apiClient.post('/letters/preview', body).then(({ data }) => setPreview(data.data)).catch((err) => { setPreview(null); pushError(apiErrorMessage(err, 'Could not preview the letter'), 'Preview failed'); });
+      apiClient.post(editing ? `/letters/${editing.id}/preview` : '/letters/preview', body).then(({ data }) => setPreview(data.data)).catch((err) => { setPreview(null); pushError(apiErrorMessage(err, 'Could not preview the letter'), 'Preview failed'); });
     }, 350);
     return () => clearTimeout(timer);
   }, [open, body]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -101,12 +118,14 @@ function GenerateDrawer({ open, templates, catalog, onClose, onIssued }) {
   async function issue() {
     setBusy(true);
     try {
-      const { data } = await apiClient.post('/letters', body);
-      pushSuccess(`Letter ${data.data.serial_number} issued`);
+      const { data } = editing
+        ? await apiClient.patch(`/letters/${editing.id}`, { ...body, ...(ownWording ? { body: wording } : {}) })
+        : await apiClient.post('/letters', body);
+      pushSuccess(`Letter ${data.data.serial_number} ${editing ? 'updated' : 'issued'}`);
       onIssued(data.data);
       onClose();
     } catch (err) {
-      pushError(apiErrorMessage(err, 'Could not issue the letter'), 'Not issued');
+      pushError(apiErrorMessage(err, editing ? 'Could not save the letter' : 'Could not issue the letter'), editing ? 'Not saved' : 'Not issued');
     } finally { setBusy(false); }
   }
 
@@ -115,15 +134,27 @@ function GenerateDrawer({ open, templates, catalog, onClose, onIssued }) {
   const selfFilled = new Set([...(catalog?.common || []), ...(catalog?.employee || []), ...(catalog?.recipient || []), ...(catalog?.salary || [])].map((f) => f.key));
   const asks = catalog && template ? template.fields.filter((k) => !selfFilled.has(k)).map((k) => template.custom_fields.find((f) => f.key === k)?.label || k.replace(/_/g, ' ')) : [];
   const toType = preview?.field_info || (preview?.fields_to_type || []).map((k) => ({ key: k, label: k.replace(/_/g, ' '), hint: null }));
+  const isHtmlWording = /<[a-z][^>]*>/i.test(wording);
+  const editWording = (on) => {
+    setOwnWording(on);
+    if (on) { setWording(preview?.body || saved?.body || ''); setWordingKey((k) => k + 1); }
+  };
   return (
-    <Drawer open={open} onClose={onClose} size="xl" tone="create" title="New letter" footer={
+    <Drawer open={open} onClose={onClose} size="xl" tone={editing ? 'edit' : 'create'} title={editing ? `Edit ${editing.serial_number}` : 'New letter'} footer={
       <>
         <button type="button" className="btn-secondary" onClick={onClose} disabled={busy}>Cancel</button>
-        <button type="button" className="btn-primary" data-testid="issue-letter" disabled={busy || !preview || preview.missing.length > 0} onClick={issue}>{busy ? 'Issuing…' : 'Issue letter'}</button>
+        <button type="button" className="btn-primary" data-testid="issue-letter" disabled={busy || !preview || (ownWording ? !wording.trim() : preview.missing.length > 0)} onClick={issue}>{editing ? (busy ? 'Saving…' : 'Save changes') : (busy ? 'Issuing…' : 'Issue letter')}</button>
       </>
     }>
       <div className="grid gap-4 lg:grid-cols-2" data-testid="generate-letter">
         <div className="space-y-3">
+          {editing && (
+            <div className="rounded-xl border border-tertiary-100 bg-tertiary-50/60 px-3 py-2 text-sm" data-testid="letter-editing">
+              <p className="font-medium text-tertiary-900">{editing.template_name} for {editing.recipient_name}</p>
+              <p className="mt-0.5 text-xs text-tertiary-500">The serial number, person, template and office stay the same. To change one of those, delete this letter and make a new one.{editing.waiting_signature ? ' It is waiting for a signature: saving withdraws that request, so send it again afterwards.' : ''}</p>
+            </div>
+          )}
+          {!editing && (<>
           <label className={label}>Template
             <select className={input} aria-label="Template" value={templateId} onChange={(e) => { setTemplateId(e.target.value); setTyped({}); }}>
               <option value="">Choose a template…</option>
@@ -164,13 +195,14 @@ function GenerateDrawer({ open, templates, catalog, onClose, onIssued }) {
             </div>
           )}
           {['candidate', 'other'].includes(type) && <label className={label}>Name<input className={input} aria-label="Recipient name" value={free.name} onChange={(e) => setFree((f) => ({ ...f, name: e.target.value }))} /></label>}
-          {type !== 'employee' && (
+          {!editing && type !== 'employee' && (
             <div className="grid grid-cols-2 gap-3">
               <label className={label}>Email (optional)<input className={input} value={free.email} onChange={(e) => setFree((f) => ({ ...f, email: e.target.value }))} /></label>
               <label className={label}>Address (optional)<input className={input} value={free.address} onChange={(e) => setFree((f) => ({ ...f, address: e.target.value }))} /></label>
             </div>
           )}
-          {offices.length > 0 && (
+          </>)}
+          {!editing && offices.length > 0 && (
             <label className={label}>Issued for office
               <select className={input} aria-label="Issued for office" data-testid="letter-office" value={officeId} onChange={(e) => setOfficeId(e.target.value)}>
                 {offices.map((o) => <option key={o.id} value={o.id}>{o.name}{o.legal_name ? ` - ${o.legal_name}` : ''}</option>)}
@@ -193,6 +225,16 @@ function GenerateDrawer({ open, templates, catalog, onClose, onIssued }) {
             </label>
           )}
 
+          {editing && saved && (
+            <label className="flex items-start gap-2 rounded-xl border border-tertiary-200 px-3 py-2 text-xs text-tertiary-700">
+              <input type="checkbox" className="mt-0.5" checked={ownWording} onChange={(e) => editWording(e.target.checked)} data-testid="letter-own-wording" />
+              <span><b>Edit the letter text</b><span className="block text-tertiary-500">To correct a word or a line. While this is on, the boxes above do not change the text.</span></span>
+            </label>
+          )}
+          {ownWording && (isHtmlWording
+            ? <RichTextEditor value={wording} onChange={setWording} resetKey={wordingKey} minHeight="16rem" />
+            : <textarea className={`${input} min-h-[16rem] leading-relaxed`} aria-label="Letter text" value={wording} onChange={(e) => setWording(e.target.value)} />)}
+
           {toType.length > 0 && (
             <div className="space-y-2 rounded-xl border border-primary-100 bg-primary-50/30 p-3">
               <p className="text-xs font-semibold text-tertiary-700">Fill these in <span className="font-normal text-tertiary-500">(typed by you; they go into the letter and the PDF)</span></p>
@@ -205,12 +247,12 @@ function GenerateDrawer({ open, templates, catalog, onClose, onIssued }) {
 
         <div className="rounded-xl border border-tertiary-100 bg-white p-4">
           <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-tertiary-500">Preview</p>
-          {!preview ? <p className="text-sm text-tertiary-500">Choose a template and who it is for to see the letter.</p> : (
+          {!preview ? <p className="text-sm text-tertiary-500">{editing ? 'Loading the letter…' : 'Choose a template and who it is for to see the letter.'}</p> : (
             <div className="space-y-2 text-sm" data-testid="letter-preview">
               <p className="text-xs text-tertiary-500">Ref {preview.example_serial} · {preview.issued_on}{preview.office ? ` · ${preview.office.name}${preview.office.legal_name ? ` (${preview.office.legal_name})` : ''}` : ''}</p>
               {preview.subject && <p className="font-semibold">{preview.subject}</p>}
-              <RichTextView value={preview.body} className="leading-relaxed" />
-              {preview.missing.length > 0 && <p className="text-xs text-warning-700">Still to fill: {preview.missing.join(', ')}</p>}
+              <RichTextView value={ownWording ? wording : preview.body} className="leading-relaxed" />
+              {!ownWording && preview.missing.length > 0 && <p className="text-xs text-warning-700">Still to fill: {preview.missing.join(', ')}</p>}
             </div>
           )}
         </div>
@@ -228,6 +270,7 @@ function IssuedLetters({ templates, catalog, canIssue }) {
   const [open, setOpen] = useState(false);
   const [cancelFor, setCancelFor] = useState(null);
   const [reason, setReason] = useState('');
+  const [editFor, setEditFor] = useState(null); // correcting an issued letter
   const [sendFor, setSendFor] = useState(null); // "Sign & send"
   const [deleteFor, setDeleteFor] = useState(null); // a letter generated by mistake
   const [preview, setPreview] = useState(null); // { letter, url } - the letter shown in a drawer, nothing downloaded
@@ -273,29 +316,49 @@ function IssuedLetters({ templates, catalog, canIssue }) {
       {!rows ? <Skeleton className="h-40" /> : rows.length === 0 ? <EmptyState title="No letters yet" description={canIssue ? 'Choose New letter to issue the first one.' : 'Nothing has been issued.'} /> : (
         <div className="overflow-x-auto rounded-2xl border border-tertiary-100 bg-white shadow-card">
           <table className="min-w-full text-sm">
-            <thead className="bg-canvas-muted"><tr><th className={th}>Serial no.</th><th className={th}>Letter</th><th className={th}>For</th><th className={th}>Office</th><th className={th}>Date</th><th className={th}>Status</th><th className={th}><span className="sr-only">Actions</span></th></tr></thead>
+            <thead className="bg-canvas-muted"><tr><th className={`${th} pl-5`}>Letter</th><th className={th}>For</th><th className={th}>Date and office</th><th className={th}>Status</th><th className={th}><span className="sr-only">Actions</span></th></tr></thead>
             <tbody>
               {rows.map((l) => (
-                <tr key={l.id} className="border-t border-tertiary-100" data-testid="letter-row">
-                  <td className={`${td} font-mono text-xs font-medium text-primary-700`}>{l.serial_number}</td>
-                  <td className={td}>{l.template_name}<span className="block text-[11px] text-tertiary-500">{kindLabel(l.kind)}</span></td>
-                  <td className={td}>{l.recipient_name}<span className="block text-[11px] text-tertiary-500">{l.recipient_type === 'employee' ? 'Employee' : l.recipient_type === 'vendor' ? 'Vendor' : l.recipient_type === 'candidate' ? 'Candidate' : 'Other'}</span></td>
-                  <td className={td}>{l.issuing_office || <span className="text-tertiary-400">-</span>}</td>
-                  <td className={`${td} whitespace-nowrap`}>{l.issued_on}</td>
+                <tr key={l.id} className="border-t border-tertiary-100 hover:bg-tertiary-50/60" data-testid="letter-row">
+                  <td className={`${td} pl-5`}>
+                    <span className="block font-medium text-tertiary-900">{l.template_name}</span>
+                    <span className="block break-all font-mono text-[11px] text-primary-700">{l.serial_number}</span>
+                  </td>
+                  <td className={td}>
+                    <span className="block text-tertiary-900">{l.recipient_name}</span>
+                    <span className="block text-[11px] text-tertiary-500">{l.recipient_type === 'employee' ? 'Employee' : l.recipient_type === 'vendor' ? 'Vendor' : l.recipient_type === 'candidate' ? 'Candidate' : 'Other'}</span>
+                  </td>
+                  <td className={td}>
+                    <span className="block whitespace-nowrap text-tertiary-900">{new Date(`${l.issued_on}T00:00:00`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}</span>
+                    <span className="block text-[11px] text-tertiary-500">{l.issuing_office || '-'}</span>
+                  </td>
                   <td className={td}>
                     <Pill tone={l.status === 'issued' ? 'green' : 'gray'}>{l.status === 'issued' ? 'Issued' : 'Cancelled'}</Pill>
                     {l.cancelled_reason && <span className="block text-[11px] text-tertiary-500">{l.cancelled_reason}</span>}
                     {l.status === 'issued' && l.waiting_signature && <span className="mt-1 flex items-center gap-1 text-[11px] font-medium text-amber-700" data-testid="letter-waiting"><Clock className="h-3 w-3" />Waiting for {l.waiting_signature.signer || 'signature'}</span>}
                     {l.status === 'issued' && l.recipient_signature?.state === 'signed' && <span className="mt-1 flex items-center gap-1 text-[11px] font-semibold text-emerald-700" title={`${l.recipient_signature.name} signed on ${new Date(l.recipient_signature.at).toLocaleDateString('en-IN')}`} data-testid="letter-signed-both"><CheckCheck className="h-3 w-3" />Signed by both parties</span>}
                     {l.status === 'issued' && !l.waiting_signature && l.recipient_signature?.state === 'waiting' && <span className="mt-1 flex items-center gap-1 text-[11px] font-medium text-amber-700" data-testid="letter-waiting-recipient"><Clock className="h-3 w-3" />Company signed, waiting for {l.recipient_name}</span>}
-                    {l.status === 'issued' && !l.waiting_signature && !l.recipient_signature && l.sent_at && <span className="mt-1 flex items-center gap-1 text-[11px] font-medium text-emerald-700" title={`Emailed to ${l.sent_to}`} data-testid="letter-sent"><MailCheck className="h-3 w-3" />Signed &amp; sent {new Date(l.sent_at).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}</span>}
+                    {l.status === 'issued' && !l.waiting_signature && !l.recipient_signature && l.sent_at && <span className="mt-1 flex items-center gap-1 whitespace-nowrap text-[11px] font-medium text-emerald-700" title={`Emailed to ${l.sent_to}`} data-testid="letter-sent"><MailCheck className="h-3 w-3 shrink-0" />Signed &amp; sent {new Date(l.sent_at).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}</span>}
                   </td>
                   <td className={`${td} text-right`}>
-                    {canIssue && l.status === 'issued' && l.recipient_signature?.state !== 'signed' && <button type="button" className="btn-primary mr-1 inline-flex items-center gap-1 px-2.5 py-1 text-xs" onClick={() => setSendFor(l)} data-testid="letter-sign-send"><Send className="h-3.5 w-3.5" />{l.sent_at ? 'Send again' : 'Sign & send'}</button>}
-                    <button type="button" className="btn-ghost inline-flex items-center gap-1 text-xs" onClick={() => openPreview(l)} disabled={previewBusy === l.id} title="View the letter" aria-label={`View ${l.serial_number}`} data-testid="letter-view"><Eye className="h-3.5 w-3.5" />{previewBusy === l.id ? 'Opening…' : 'View'}</button>
-                    <button type="button" className="btn-ghost inline-flex items-center gap-1 text-xs" onClick={() => pdf(l)}><Download className="h-3.5 w-3.5" />PDF</button>
-                    {canIssue && l.status === 'issued' && <button type="button" className="btn-ghost text-xs text-danger-600" onClick={() => { setCancelFor(l); setReason(''); }}>Cancel</button>}
-                    {canIssue && <button type="button" className="btn-ghost inline-flex items-center gap-1 text-xs text-danger-600" onClick={() => { setDeleteFor(l); setDeleteReason(''); }} data-testid="letter-delete"><Trash2 className="h-3.5 w-3.5" />Delete</button>}
+                    {/* one line, with a fixed place for each button, so they line up down the list */}
+                    <div className="flex items-center justify-end gap-1 whitespace-nowrap">
+                      <span className="flex w-[7.5rem] shrink-0 justify-end">
+                        {canIssue && l.status === 'issued' && l.recipient_signature?.state !== 'signed' && <button type="button" className="btn-primary inline-flex w-full items-center justify-center gap-1 px-2.5 py-1 text-xs" onClick={() => setSendFor(l)} data-testid="letter-sign-send"><Send className="h-3.5 w-3.5 shrink-0" />{l.sent_at ? 'Send again' : 'Sign & send'}</button>}
+                      </span>
+                      <span className="flex w-14 shrink-0 justify-center">
+                        {canIssue && l.status === 'issued' && (l.sent_at || l.recipient_signature
+                          // shown greyed out rather than missing, with the reason on hover
+                          ? <span className="inline-flex cursor-not-allowed items-center gap-1 px-1.5 text-xs text-tertiary-300" title="Already signed or sent, so it cannot be edited. Cancel it and issue a new one." aria-disabled="true" data-testid="letter-edit-locked"><Pencil className="h-3.5 w-3.5" />Edit</span>
+                          : <button type="button" className="btn-ghost inline-flex items-center gap-1 !px-1.5 text-xs" onClick={() => setEditFor(l)} aria-label={`Edit ${l.serial_number}`} data-testid="letter-edit"><Pencil className="h-3.5 w-3.5" />Edit</button>)}
+                      </span>
+                      <button type="button" className="btn-ghost inline-flex w-[5.25rem] shrink-0 items-center justify-center gap-1 !px-1.5 text-xs" onClick={() => openPreview(l)} disabled={previewBusy === l.id} title="View the letter" aria-label={`View ${l.serial_number}`} data-testid="letter-view"><Eye className="h-3.5 w-3.5" />{previewBusy === l.id ? 'Opening…' : 'View'}</button>
+                      <button type="button" className="btn-ghost inline-flex shrink-0 items-center gap-1 !px-1.5 text-xs" onClick={() => pdf(l)}><Download className="h-3.5 w-3.5" />PDF</button>
+                      <span className="flex w-14 shrink-0 justify-center">
+                        {canIssue && l.status === 'issued' && <button type="button" className="btn-ghost !px-1.5 text-xs text-danger-600" onClick={() => { setCancelFor(l); setReason(''); }}>Cancel</button>}
+                      </span>
+                      {canIssue && <button type="button" className="btn-ghost inline-flex shrink-0 items-center gap-1 !px-1.5 text-xs text-danger-600" onClick={() => { setDeleteFor(l); setDeleteReason(''); }} data-testid="letter-delete"><Trash2 className="h-3.5 w-3.5" />Delete</button>}
+                    </div>
                   </td>
                 </tr>
               ))}
@@ -304,6 +367,7 @@ function IssuedLetters({ templates, catalog, canIssue }) {
         </div>
       )}
       <GenerateDrawer open={open} templates={templates.filter((t) => t.active)} catalog={catalog} onClose={() => setOpen(false)} onIssued={reload} />
+      <GenerateDrawer open={Boolean(editFor)} editing={editFor} templates={templates} catalog={catalog} onClose={() => setEditFor(null)} onIssued={reload} />
       <Drawer open={Boolean(preview)} onClose={closePreview} size="2xl" title={preview ? preview.letter.serial_number : ''}>
         {preview && (
           <div className="space-y-2">
@@ -315,7 +379,7 @@ function IssuedLetters({ templates, catalog, canIssue }) {
       <SendLetterDrawer letter={sendFor} onClose={() => setSendFor(null)} onDone={reload} />
       <Drawer open={Boolean(cancelFor)} onClose={() => setCancelFor(null)} size="sm" tone="edit" title={cancelFor ? `Cancel ${cancelFor.serial_number}` : ''}>
         <div className="space-y-3 text-sm">
-          <p className="text-xs text-tertiary-500">A letter is never edited. Cancel it, say why, and issue a new one; the cancelled number stays in the list.</p>
+          <p className="text-xs text-tertiary-500">For a letter that must no longer stand. To correct a mistake before it is signed, use Edit instead. The cancelled number stays in the list.</p>
           <label className={label}>Why is it cancelled?<input className={input} aria-label="Reason" value={reason} onChange={(e) => setReason(e.target.value)} /></label>
           <button type="button" className="btn-primary" disabled={reason.trim().length < 3} onClick={cancel}>Cancel the letter</button>
         </div>
