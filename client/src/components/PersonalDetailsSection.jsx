@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Landmark, Pencil, PhoneCall } from 'lucide-react';
+import { Landmark, Pencil, PhoneCall, ShieldCheck } from 'lucide-react';
 import apiClient from '../lib/apiClient.js';
 import { useAlerts } from '../lib/alerts/alertContext.jsx';
 import { apiErrorMessage } from '../lib/alerts/apiErrorMessage.js';
@@ -9,6 +9,7 @@ import DocumentTypesDrawer from './DocumentTypesDrawer.jsx';
 import { useAuth } from '../lib/authContext.jsx';
 import { allowed, isAdminUser } from '../lib/access.js';
 import { PeekField } from './ui/PeekFields.jsx';
+import Pill from './ui/Pill.jsx';
 
 const BANK_FIELDS = [
   ['bank_account_holder', 'Account holder name'],
@@ -100,6 +101,20 @@ export default function PersonalDetailsSection({ membershipId, self = false }) {
     }
   }
 
+  const verified = Boolean(details.documents_verified_at);
+  async function setVerified(next) {
+    setSaving(true);
+    try {
+      const { data } = await apiClient.put(`/orgs/memberships/${details.id}/document-verification`, { verified: next });
+      setDetails(data.data);
+      pushInfo(next ? 'Documents marked as verified' : 'Documents marked as not verified');
+    } catch (err) {
+      pushError(apiErrorMessage(err, 'Could not change the verification status'), 'Something went wrong');
+    } finally {
+      setSaving(false);
+    }
+  }
+
   const editButton = (
     <button type="button" className="btn-secondary inline-flex items-center gap-2 text-xs" onClick={openEdit}>
       <Pencil className="h-3.5 w-3.5" /> Update
@@ -110,6 +125,19 @@ export default function PersonalDetailsSection({ membershipId, self = false }) {
 
   return (
     <>
+      <Card
+        icon={ShieldCheck}
+        title="Document verification"
+        action={allowed(user, 'people.update', isAdminUser(user)) && (
+          <button type="button" className={`${verified ? 'btn-secondary' : 'btn-primary'} text-xs`} disabled={saving} onClick={() => setVerified(!verified)} data-testid="doc-verify-toggle">{verified ? 'Mark not verified' : 'Mark verified'}</button>
+        )}
+      >
+        <p className="flex flex-wrap items-center gap-2 text-sm text-tertiary-600" data-testid="doc-verify-status">
+          <Pill tone={verified ? 'green' : 'amber'}>{verified ? 'Verified' : 'Not verified'}</Pill>
+          {verified && <span className="text-xs">{details.documents_verified_by_name ? `by ${details.documents_verified_by_name} ` : ''}on {new Date(details.documents_verified_at).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}</span>}
+        </p>
+      </Card>
+
       <Card icon={Landmark} title="Bank details" action={editButton}>
         <dl className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
           {[...BANK_FIELDS, ...IDENTITY_FIELDS].map(([key, label]) => (

@@ -39,6 +39,7 @@ const RULES = [
   [/^\/orgs\/announcements(\/wishes|\/gifs)?$/, 'basic.home'],
   [/^\/orgs\/locations(\/|$)/, { GET: 'basic.offices', '*': 'hr_settings.update' }],
   [/^\/orgs\/memberships\/[^/]+\/details$/, { GET: 'people.view', '*': 'people.update' }],
+  [/^\/orgs\/memberships\/[^/]+\/document-verification$/, 'people.update'],
   [/^\/orgs\/memberships\/[^/]+\/reporting$/, 'open'],
   [/^\/orgs\/memberships\/[^/]+\/joining-date$/, 'people.update'],
   [/^\/orgs\/memberships\/[^/]+$/, { GET: 'basic.people_directory', DELETE: 'people.delete', '*': 'people.update' }],

@@ -2710,6 +2710,9 @@ model OrgMembership {
   emergency_contact_phone     String?
   emergency_contact_email     String?
   personal_details_updated_at DateTime?
+  // HR's check of the person's documents: null = not verified yet.
+  documents_verified_at       DateTime?
+  documents_verified_by       String?          @db.Uuid
   joined_at                   DateTime         @default(now()) @db.Date
   // Appointment date: the day pay starts (salary is calculated from it). Set to the joining date when not given.
   appointment_date            DateTime?        @db.Date

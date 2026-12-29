@@ -475,17 +475,39 @@ const PERSONAL_SELECT = {
   emergency_contact_email: true,
   date_of_birth: true,
   personal_details_updated_at: true,
+  documents_verified_at: true,
+  documents_verified_by: true,
 };
 
+/** The stored verifier id is shown as a name. */
+async function withVerifier(row) {
+  if (!row) return row;
+  const { documents_verified_by: by, ...rest } = row;
+  const user = by ? await prisma.user.findUnique({ where: { id: by }, select: { name: true } }) : null;
+  return { ...rest, documents_verified_by_name: user?.name || null };
+}
+
 async function getPersonalDetails(orgId, membershipId) {
-  return prisma.orgMembership.findFirst({ where: { id: membershipId, org_id: orgId }, select: PERSONAL_SELECT });
+  return withVerifier(await prisma.orgMembership.findFirst({ where: { id: membershipId, org_id: orgId }, select: PERSONAL_SELECT }));
+}
+
+async function setDocumentVerification(orgId, membershipId, verified, actorId) {
+  const existing = await prisma.orgMembership.findFirst({ where: { id: membershipId, org_id: orgId }, select: { id: true, documents_verified_at: true } });
+  if (!existing) return null;
+  if (Boolean(existing.documents_verified_at) !== verified) {
+    await prisma.$transaction([
+      prisma.orgMembership.update({ where: { id: membershipId }, data: { documents_verified_at: verified ? new Date() : null, documents_verified_by: verified ? actorId : null } }),
+      prisma.auditLog.create({ data: { actor_id: actorId, org_id: orgId, action: verified ? 'documents_verified' : 'documents_unverified', entity_type: 'org_membership', entity_id: membershipId } }),
+    ]);
+  }
+  return getPersonalDetails(orgId, membershipId);
 }
 
 async function updatePersonalDetails(orgId, membershipId, patch) {
   const existing = await prisma.orgMembership.findFirst({ where: { id: membershipId, org_id: orgId }, select: { id: true } });
   if (!existing) return null;
   const data = Object.fromEntries(Object.entries(patch).filter(([, v]) => v !== undefined));
-  return prisma.orgMembership.update({ where: { id: membershipId }, data: { ...data, personal_details_updated_at: new Date() }, select: PERSONAL_SELECT });
+  return withVerifier(await prisma.orgMembership.update({ where: { id: membershipId }, data: { ...data, personal_details_updated_at: new Date() }, select: PERSONAL_SELECT }));
 }
 
 module.exports = {
@@ -496,6 +518,7 @@ module.exports = {
   getReporting,
   getPersonalDetails,
   updatePersonalDetails,
+  setDocumentVerification,
   updateSettings,
   listMyMemberships,
   listOrgs,

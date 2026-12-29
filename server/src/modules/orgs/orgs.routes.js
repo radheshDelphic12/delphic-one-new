@@ -92,6 +92,19 @@ router.put(
   })
 );
 
+// HR's check of the person's documents (done / not done).
+router.put(
+  '/memberships/:id/document-verification',
+  requireOrgMembership,
+  asyncHandler(async (req, res) => {
+    if (!adminPower(req.user, 'people.update')) return fail(res, 403, 'Only an admin or HR can mark documents as verified');
+    if (typeof req.body?.verified !== 'boolean') return fail(res, 422, 'Say whether the documents are verified');
+    const row = await service.setDocumentVerification(req.user.org_id, req.params.id, req.body.verified, req.user.id);
+    if (!row) return fail(res, 404, 'Org membership not found');
+    return ok(res, row);
+  })
+);
+
 router.get(
   '/memberships',
   requireOrgMembership,
