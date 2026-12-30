@@ -48,7 +48,7 @@ const cardSchema = z.object({
   emergency_phone: text(30),
   valid_until: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
 });
-const officeSchema = z.object({ color: z.string().regex(/^#[0-9a-fA-F]{6}$/).nullable().optional(), instructions: text(400) });
+const officeSchema = z.object({ color: z.string().regex(/^#[0-9a-fA-F]{6}$/).nullable().optional(), instructions: text(400), tagline: text(60), website: text(80), email: text(80) });
 
 const router = express.Router();
 router.use(authenticate, requireOrgMembership);

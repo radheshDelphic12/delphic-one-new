@@ -48,7 +48,7 @@ async function list(orgId) {
     company: org,
     offices: offices.map((o) => {
       const s = settings.find((x) => x.location_id === o.id);
-      return { id: o.id, name: o.name, city: o.city, address: o.address, legal_name: o.legal_name, color: s?.color || null, instructions: s?.instructions || null };
+      return { id: o.id, name: o.name, city: o.city, address: o.address, legal_name: o.legal_name, color: s?.color || null, instructions: s?.instructions || null, tagline: s?.tagline || null, website: s?.website || null, email: s?.email || null };
     }),
     people: [...members.map((m) => row(byMember.get(m.id), m)), ...cards.filter((c) => !c.org_membership_id).map((c) => row(c))].sort((a, b) => a.name.localeCompare(b.name)),
   };
@@ -139,7 +139,7 @@ async function mine(orgId, membershipId) {
   return {
     company,
     person,
-    office: office && { id: office.id, name: office.name, city: office.city, address: office.address, legal_name: office.legal_name, color: setting?.color || null, instructions: setting?.instructions || null },
+    office: office && { id: office.id, name: office.name, city: office.city, address: office.address, legal_name: office.legal_name, color: setting?.color || null, instructions: setting?.instructions || null, tagline: setting?.tagline || null, website: setting?.website || null, email: setting?.email || null },
   };
 }
 

@@ -12001,6 +12001,9 @@ model IdCardOfficeSetting {
   location_id  String  @db.Uuid
   color        String?
   instructions String?
+  tagline      String?
+  website      String?
+  email        String?
 
   @@id([org_id, location_id])
   @@map("id_card_office_settings")

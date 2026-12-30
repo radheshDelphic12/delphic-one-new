@@ -103,11 +103,13 @@ function CardForm({ person, offices, onClose, onSaved }) {
 function OfficeForm({ office, onClose, onSaved }) {
   const [color, setColor] = useState(office.color || DEFAULT_COLOR);
   const [instructions, setInstructions] = useState(office.instructions || '');
+  const [contact, setContact] = useState({ tagline: office.tagline || '', website: office.website || '', email: office.email || '' });
+  const setC = (k) => (v) => setContact((c) => ({ ...c, [k]: v }));
   const [error, setError] = useState('');
   const submit = async (e) => {
     e.preventDefault();
     try {
-      await apiClient.put(`/id-cards/offices/${office.id}`, { color, instructions });
+      await apiClient.put(`/id-cards/offices/${office.id}`, { color, instructions, ...contact });
       onSaved();
     } catch (err) {
       setError(message(err));
@@ -125,6 +127,9 @@ function OfficeForm({ office, onClose, onSaved }) {
           Text on the back
           <textarea rows={3} maxLength={400} value={instructions} onChange={(e) => setInstructions(e.target.value)} placeholder="This card is the property of the company. If found, please return it to the office." className={input} />
         </label>
+        <Field label="Line under the company name" value={contact.tagline} onChange={setC('tagline')} maxLength={60} placeholder="Learn | Grow | Achieve" />
+        <Field label="Website printed on the back" value={contact.website} onChange={setC('website')} maxLength={80} placeholder="www.example.com" />
+        <Field label="Email printed on the back" value={contact.email} onChange={setC('email')} maxLength={80} placeholder="info@example.com" />
         {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
         <div className="flex justify-end gap-2">
           <button type="button" className="btn-secondary" onClick={onClose}>Cancel</button>
