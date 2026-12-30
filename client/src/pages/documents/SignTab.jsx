@@ -1,7 +1,8 @@
-import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
+import { Suspense, useCallback, useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { ArrowDown, ArrowUp, Eye, FileSignature, Pencil, Plus, Trash2, Upload, X } from 'lucide-react';
 import apiClient, { downloadAuthenticatedFile } from '../../lib/apiClient.js';
+import { lazyPage } from '../../lib/lazyPage.js';
 import { useAuth } from '../../lib/authContext.jsx';
 import { allowed, isAdminUser } from '../../lib/access.js';
 import { useAlerts } from '../../lib/alerts/alertContext.jsx';
@@ -15,8 +16,8 @@ import SearchableSelect from '../../components/ui/SearchableSelect.jsx';
 import SignaturePad from './SignaturePad.jsx';
 import { isRequestId, withoutRequestId } from './signLinks.js';
 
-const SigningStudio = lazy(() => import('./SigningStudio.jsx'));
-const FieldPlacer = lazy(() => import('./FieldPlacer.jsx'));
+const SigningStudio = lazyPage(() => import('./SigningStudio.jsx'));
+const FieldPlacer = lazyPage(() => import('./FieldPlacer.jsx'));
 const API = '/api/v1/document-centre';
 const TAGS = [['client', 'Client'], ['vendor', 'Vendor'], ['employee', 'Employee'], ['project', 'Project'], ['invoice', 'Invoice'], ['other', 'Something else']];
 const KIND_LABEL = { client: 'Client', vendor: 'Vendor', employee: 'Employee', project: 'Project' };

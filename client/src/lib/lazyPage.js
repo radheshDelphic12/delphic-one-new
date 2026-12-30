@@ -34,19 +34,30 @@ export function reloadForNewBuild() {
  *  - if the file is gone (a new build replaced the old hashed chunks) it reloads the tab so the user lands on the fresh build
  *    instead of an error screen. At most one reload a minute, so a file that is really missing does not loop.
  */
-export function lazyPage(importer) {
-  return lazy(async () => {
+export function loadPage(importer) {
+  const attempt = async () => {
+    const mod = await importer();
+    // Vite's preload helper resolves to undefined (it does not throw) when a "vite:preloadError" listener calls preventDefault().
+    // main.jsx does that to reload onto the new build, so an empty module means the tab is already reloading: never resolve,
+    // or React would read `undefined.default` and flash a crash screen before the reload lands.
+    return mod === undefined || mod === null ? new Promise(() => {}) : mod;
+  };
+  return (async () => {
     try {
-      return await importer();
+      return await attempt();
     } catch (firstError) {
       try {
-        return await importer();
+        return await attempt();
       } catch (error) {
         if (reloadForNewBuild()) return new Promise(() => {}); // page is reloading; never resolve
         throw error || firstError;
       }
     }
-  });
+  })();
+}
+
+export function lazyPage(importer) {
+  return lazy(() => loadPage(importer));
 }
 
 /** Kept for callers: the reload guard now expires by itself, so there is nothing to clear. */

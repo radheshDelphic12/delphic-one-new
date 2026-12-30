@@ -9,7 +9,7 @@ globalThis.window = {
   location: { reload: () => { reloads += 1; } },
 };
 
-const { isChunkLoadError, reloadForNewBuild } = await import('./lazyPage.js');
+const { isChunkLoadError, reloadForNewBuild, loadPage } = await import('./lazyPage.js');
 
 test('the errors of a page file from an older build are recognised; other errors are not', () => {
   assert.equal(isChunkLoadError(new TypeError('Failed to fetch dynamically imported module: https://one.delphic.in/assets/NotificationsPage-CTHXxSAo.js')), true);
@@ -34,4 +34,12 @@ test('reloads once, not again within a minute (no loop), and again after a later
   } finally {
     Date.now = realNow;
   }
+});
+
+test('a page import that resolves to nothing (Vite after preventDefault on preloadError) never resolves, so React cannot crash on undefined.default', async () => {
+  const pending = Symbol('pending');
+  const outcome = await Promise.race([loadPage(async () => undefined), new Promise((r) => setTimeout(() => r(pending), 50))]);
+  assert.equal(outcome, pending);
+  const mod = { default: () => null };
+  assert.equal(await loadPage(async () => mod), mod); // a normal page still loads
 });
