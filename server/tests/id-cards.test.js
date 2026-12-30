@@ -60,3 +60,27 @@ test('each person reads their own card only, contractors too', async () => {
   expect((await mine(c.con.token)).body.data.person.name).toBe('Carl');
   expect((await authed(request(app).get(`${API}/mine/photo`), c.ria.token)).status).toBe(404);
 });
+
+test('the card takes the profile picture by default; a photo HR adds to the card wins', async () => {
+  const c = await seed();
+  const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64');
+  const row = async () => (await authed(request(app).get(API), c.admin.token)).body.data.people.find((p) => p.membership_id === c.ria.m.id);
+  expect((await row()).has_photo).toBe(false);
+  expect((await authed(request(app).get(`${API}/mine/photo`), c.ria.token)).status).toBe(404);
+
+  // Ria sets her profile picture (Settings > Account): no card row exists yet, and her card now has a photo
+  expect((await authed(request(app).put('/api/v1/profile-photo'), c.ria.token).attach('photo', PNG, 'me.png')).status).toBe(200);
+  expect(await row()).toMatchObject({ has_photo: true, photo_source: 'profile', id: null });
+  expect((await authed(request(app).get(`${API}/mine/photo`), c.ria.token)).status).toBe(200);
+  expect((await authed(request(app).get(`${API}/${c.ria.m.id}/photo`), c.admin.token)).status).toBe(200); // admin print, by membership
+  expect((await authed(request(app).get(`${API}/mine`), c.ria.token)).body.data.person.has_photo).toBe(true);
+
+  // HR adds a card photo: it wins, and removing nothing else changes
+  const saved = await save(c.admin.token, { membership_id: c.ria.m.id, blood_group: 'B+' });
+  expect((await authed(request(app).post(`${API}/${saved.body.data.id}/photo`), c.admin.token).attach('photo', Buffer.from('card-img'), 'card.png')).status).toBe(201);
+  expect((await row()).photo_source).toBe('card');
+  const served = await authed(request(app).get(`${API}/mine/photo`), c.ria.token).buffer(true).parse((res, cb) => { const d = []; res.on('data', (x) => d.push(x)); res.on('end', () => cb(null, Buffer.concat(d))); });
+  expect(served.body.toString()).toBe('card-img');
+  // someone without a profile picture or card photo still has none
+  expect((await authed(request(app).get(`${API}/mine/photo`), c.con.token)).status).toBe(404);
+});

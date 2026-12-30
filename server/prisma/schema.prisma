@@ -3141,6 +3141,9 @@ model ClientMeeting {
   duration_minutes Int                 @default(60)
   location         String?
   link             String?
+  // Teams meeting created in the organiser's (creator's) Outlook calendar: provider 'teams' + the Graph event id
+  online_meeting_provider String?
+  external_event_id       String?
   notes            String?
   status           ClientMeetingStatus @default(scheduled)
   created_by       String              @db.Uuid

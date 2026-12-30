@@ -10,6 +10,7 @@ import { canManageInterviewRound } from '../../lib/submissionStages.js';
 import { isAdminUser } from '../../lib/access.js';
 import { SKILLS_CATALOG } from '../../lib/skillsCatalog.js';
 import { confirmAction } from '../../lib/confirmAction.js';
+import TeamsMeetingField, { warnIfTeamsFailed } from '../../components/TeamsMeetingField.jsx';
 
 const STATE_STYLE = {
   not_scheduled: 'border-tertiary-200 bg-white text-tertiary-700',
@@ -46,7 +47,7 @@ const when = (value) => (value ? new Date(value).toLocaleString() : '-');
  * `plan` is null for requirements made before templates existed; the page then shows the older rounds panel instead.
  */
 export default function InterviewPlanPanel({ submissionId, submission, plan, rounds, user, onChanged }) {
-  const { pushError, pushSuccess } = useAlerts();
+  const { pushError, pushSuccess, pushWarning } = useAlerts();
   const [schedule, setSchedule] = useState(null); // { step, form }
   const [finish, setFinish] = useState(null); // { step, round, form }
   const [users, setUsers] = useState([]);
@@ -90,7 +91,7 @@ export default function InterviewPlanPanel({ submissionId, submission, plan, rou
   }
 
   function openSchedule(step) {
-    setSchedule({ step, round: null, form: { scheduled_at: '', duration_minutes: '60', interviewer_ids: [], interviewer_name: '', meeting_link: '' } });
+    setSchedule({ step, round: null, form: { scheduled_at: '', duration_minutes: '60', interviewer_ids: [], interviewer_name: '', meeting_link: '', teams: false } });
   }
 
   // Change the date / interviewers / link of a round that is already scheduled.
@@ -109,6 +110,7 @@ export default function InterviewPlanPanel({ submissionId, submission, plan, rou
         interviewer_ids: (round.interviewers || []).map((i) => i.id),
         interviewer_name: round.interviewer_name || '',
         meeting_link: round.meeting_link || '',
+        teams: false,
       },
     });
   }
@@ -120,11 +122,14 @@ export default function InterviewPlanPanel({ submissionId, submission, plan, rou
       const body = {
         scheduled_at: new Date(form.scheduled_at).toISOString(),
         duration_minutes: form.duration_minutes ? Number(form.duration_minutes) : undefined,
-        meeting_link: form.meeting_link.trim() || undefined,
+        meeting_link: form.teams ? undefined : form.meeting_link.trim() || undefined,
+        create_teams_meeting: form.teams ? true : undefined,
         ...(step.conducted_by === 'client' ? { interviewer_name: form.interviewer_name.trim() || undefined } : { interviewer_ids: form.interviewer_ids }),
       };
-      if (round) await apiClient.patch(`/interview-rounds/${round.id}`, body);
-      else await apiClient.post(`/submissions/${submissionId}/interview-rounds`, { template_round_id: step.template_round_id, ...body });
+      const { data } = round
+        ? await apiClient.patch(`/interview-rounds/${round.id}`, body)
+        : await apiClient.post(`/submissions/${submissionId}/interview-rounds`, { template_round_id: step.template_round_id, ...body });
+      warnIfTeamsFailed(pushWarning, data?.data);
       setSchedule(null);
     }, round ? 'Failed to update the interview' : 'Failed to schedule the round');
   }
@@ -441,8 +446,9 @@ export default function InterviewPlanPanel({ submissionId, submission, plan, rou
             )}
             <div>
               <label className="mb-1 block text-xs font-medium text-tertiary-600">Meeting link</label>
-              <input className={FIELD_INPUT} value={schedule.form.meeting_link} onChange={(e) => setSchedule((p) => ({ ...p, form: { ...p.form, meeting_link: e.target.value } }))} />
+              <input className={FIELD_INPUT} disabled={schedule.form.teams} placeholder={schedule.form.teams ? 'The Teams link is added when you save' : ''} value={schedule.form.meeting_link} onChange={(e) => setSchedule((p) => ({ ...p, form: { ...p.form, meeting_link: e.target.value } }))} />
             </div>
+            <TeamsMeetingField checked={schedule.form.teams} hasEvent={schedule.round?.online_meeting_provider === 'teams'} onChange={(v) => setSchedule((p) => ({ ...p, form: { ...p.form, teams: v } }))} />
           </div>
         )}
       </Drawer>

@@ -112,6 +112,8 @@ const interviewRoundCreateSchema = z.object({
   interviewer_email: z.string().email().optional().or(z.literal('')),
   interviewer_ids: z.array(z.string().uuid()).optional(),
   meeting_link: z.string().optional(),
+  // Create the interview in the scheduler's Outlook calendar with a Teams link (needs the Teams integration on)
+  create_teams_meeting: z.boolean().optional(),
   // Recruiter can log feedback when creating (e.g. completed internal screen) or add later via PATCH
   result: z.enum(['pending', 'pass', 'fail', 'no_show', 'rescheduled']).optional(),
   feedback: z.string().optional(),
@@ -136,6 +138,7 @@ const interviewRoundUpdateSchema = z.object({
   interviewer_email: z.string().email().optional().or(z.literal('')),
   interviewer_ids: z.array(z.string().uuid()).optional(),
   meeting_link: z.string().optional(),
+  create_teams_meeting: z.boolean().optional(),
   result: z.enum(['pending', 'pass', 'fail', 'no_show', 'rescheduled']).optional(),
   feedback: z.string().optional(),
   rating: z.number().int().min(1).max(10).optional(),

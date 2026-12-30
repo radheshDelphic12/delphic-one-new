@@ -86,6 +86,8 @@ const env = {
     pin: process.env.ANGEL_PIN || null,
     totpSecret: process.env.ANGEL_TOTP_SECRET || null,
   },
+  // Teams meetings created in the organiser's Outlook calendar (lib/microsoft/teamsMeetings.js, MS_GRAPH_* credentials). Off until switched on.
+  teams: { enabled: String(process.env.TEAMS_INTEGRATION_ENABLED || '').toLowerCase() === 'true' },
   // AI interview (modules/aiInterviews): the Anthropic API key stays in the server environment, never in code. Unset, a started
   // interview cannot ask questions (the candidate sees "try again later"); answers already given are never lost.
   aiInterview: {

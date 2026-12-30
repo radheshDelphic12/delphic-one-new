@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { CalendarPlus, Check, Pencil, Trash2, X } from 'lucide-react';
 import apiClient from '../../lib/apiClient.js';
 import { useAlerts } from '../../lib/alerts/alertContext.jsx';
+import TeamsMeetingField, { warnIfTeamsFailed } from '../../components/TeamsMeetingField.jsx';
 import Drawer from '../../components/ui/Drawer.jsx';
 import FormActionsBar from '../../components/ui/FormActionsBar.jsx';
 import AccountAttendeesPicker from './AccountAttendeesPicker.jsx';
@@ -32,6 +33,7 @@ function ClientMeetingDrawer({ meeting, open, saving, onClose, onSave }) {
   const [duration, setDuration] = useState(60);
   const [location, setLocation] = useState('');
   const [link, setLink] = useState('');
+  const [teams, setTeams] = useState(false);
   const [notes, setNotes] = useState('');
   const [attendeeIds, setAttendeeIds] = useState([]);
 
@@ -43,6 +45,7 @@ function ClientMeetingDrawer({ meeting, open, saving, onClose, onSave }) {
     setDuration(meeting?.duration_minutes || 60);
     setLocation(meeting?.location || '');
     setLink(meeting?.link || '');
+    setTeams(false);
     setNotes(meeting?.notes || '');
     setAttendeeIds((meeting?.attendees || []).map((a) => a.id));
   }, [open, meeting?.id]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -55,7 +58,8 @@ function ClientMeetingDrawer({ meeting, open, saving, onClose, onSave }) {
       scheduled_at: new Date(when).toISOString(),
       duration_minutes: Number(duration) || 60,
       location: mode === 'offline' ? location.trim() : undefined,
-      link: mode === 'online' ? link.trim() : undefined,
+      link: mode === 'online' && !teams ? link.trim() : undefined,
+      create_teams_meeting: mode === 'online' && teams ? true : undefined,
       notes: notes.trim(),
       attendee_ids: attendeeIds,
     });
@@ -96,10 +100,13 @@ function ClientMeetingDrawer({ meeting, open, saving, onClose, onSave }) {
             <input required type="text" placeholder="e.g. Client office, Sector 5" value={location} onChange={(e) => setLocation(e.target.value)} className={INPUT_CLASS} />
           </label>
         ) : (
+          <>
           <label className="block text-xs font-medium text-tertiary-600">
             Meeting link (optional)
-            <input type="url" placeholder="https://meet.google.com/…" value={link} onChange={(e) => setLink(e.target.value)} className={INPUT_CLASS} />
+            <input type="url" placeholder={teams ? 'The Teams link is added when you save' : 'https://meet.google.com/…'} disabled={teams} value={link} onChange={(e) => setLink(e.target.value)} className={INPUT_CLASS} />
           </label>
+          <TeamsMeetingField checked={teams} hasEvent={meeting?.online_meeting_provider === 'teams'} onChange={setTeams} />
+          </>
         )}
         <label className="block text-xs font-medium text-tertiary-600">
           Notes
@@ -116,7 +123,7 @@ function ClientMeetingDrawer({ meeting, open, saving, onClose, onSave }) {
  * the account stage, and they show on the Calendar. Shown for every account that is not a project; `canMutate` gates the actions.
  */
 export default function AccountClientMeetings({ account, canMutate }) {
-  const { pushError, pushSuccess } = useAlerts();
+  const { pushError, pushSuccess, pushWarning } = useAlerts();
   const [meetings, setMeetings] = useState(null);
   const [drawer, setDrawer] = useState({ open: false, meeting: null });
   const [saving, setSaving] = useState(false);
@@ -136,8 +143,10 @@ export default function AccountClientMeetings({ account, canMutate }) {
   async function save(body) {
     setSaving(true);
     try {
-      if (drawer.meeting) await apiClient.patch(`/accounts/${account.id}/meetings/${drawer.meeting.id}`, body);
-      else await apiClient.post(`/accounts/${account.id}/meetings`, body);
+      const { data } = drawer.meeting
+        ? await apiClient.patch(`/accounts/${account.id}/meetings/${drawer.meeting.id}`, body)
+        : await apiClient.post(`/accounts/${account.id}/meetings`, body);
+      warnIfTeamsFailed(pushWarning, data?.data);
       pushSuccess(drawer.meeting ? 'Meeting updated' : 'Meeting scheduled');
       setDrawer({ open: false, meeting: null });
       await load();

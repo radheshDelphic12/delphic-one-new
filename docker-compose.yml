@@ -72,6 +72,7 @@ services:
       MS_GRAPH_TENANT_ID: ${MS_GRAPH_TENANT_ID:-}
       MS_GRAPH_CLIENT_ID: ${MS_GRAPH_CLIENT_ID:-}
       MS_GRAPH_CLIENT_SECRET: ${MS_GRAPH_CLIENT_SECRET:-}
+      TEAMS_INTEGRATION_ENABLED: ${TEAMS_INTEGRATION_ENABLED:-}
       # AI interview recordings on SharePoint (same Azure app + Sites.Selected). Empty = recordings stay on the server disk.
       RECORDINGS_SP_SITE_URL: ${RECORDINGS_SP_SITE_URL:-}
       RECORDINGS_SP_SITE_ID: ${RECORDINGS_SP_SITE_ID:-}

@@ -7,6 +7,7 @@ const templates = require('../interviewTemplates/interviewTemplates.service');
 const rateLog = require('../rateChanges/rateChanges.service');
 const { notify, interviewRoundParticipants, submissionParticipants, admins, isAssignedInterviewer } = require('../../lib/notifications');
 const { interviewRoundInvite } = require('../../lib/email/invites');
+const teams = require('../../lib/microsoft/teamsMeetings');
 const { closureWhere } = require('../reports/closureWhere');
 
 /**
@@ -510,7 +511,7 @@ async function skipFirstRound(submissionId, { template_round_id, reason }, user)
   });
 }
 
-async function addInterviewRound(submissionId, data, user) {
+async function addInterviewRoundTx(submissionId, data, user, opts = {}) {
   const userId = user.id;
   return prisma.$transaction(async (tx) => {
     const submission = await tx.submission.findUnique({ where: { id: submissionId } });
@@ -593,7 +594,7 @@ async function addInterviewRound(submissionId, data, user) {
         interviewRoundId: created.id,
         roundTypeLabel: roundTypeLabel(created.round_type),
         scheduledAtLabel: fmtWhen(created.scheduled_at),
-        ics: interviewRoundInvite({
+        ics: opts.skipIcs ? undefined : interviewRoundInvite({
           round: created,
           title: `${roundTypeLabel(created.round_type)}: ${ctx.candidateName || 'Candidate'} (${ctx.requirementTitle || 'Requirement'})`,
           description: `Interview for ${ctx.candidateName || 'a candidate'} on ${ctx.requirementTitle || 'a requirement'}.`,
@@ -606,7 +607,7 @@ async function addInterviewRound(submissionId, data, user) {
   });
 }
 
-async function updateInterviewRound(id, patch, user) {
+async function updateInterviewRoundTx(id, patch, user, opts = {}) {
   return prisma.$transaction(async (tx) => {
     const existing = await tx.interviewRound.findUnique({ where: { id } });
     if (!existing) return { error: 'not_found' };
@@ -719,7 +720,7 @@ async function updateInterviewRound(id, patch, user) {
           context: {
             ...base,
             scheduledAtLabel: fmtWhen(finalPatch.scheduled_at),
-            ics: interviewRoundInvite({
+            ics: opts.skipIcs ? undefined : interviewRoundInvite({
               round,
               title: `${roundTypeLabel(existing.round_type)}: ${ctx.candidateName || 'Candidate'} (${ctx.requirementTitle || 'Requirement'})`,
               description: `Interview rescheduled for ${ctx.candidateName || 'a candidate'}.`,
@@ -741,6 +742,70 @@ async function updateInterviewRound(id, patch, user) {
 
     return { round };
   });
+}
+
+// ---- Teams meeting in the scheduler's Outlook calendar (lib/microsoft/teamsMeetings.js) ----
+// The notification mail's own .ics invite is left out when Outlook sends the invite, so nobody is invited twice. A Graph failure never
+// blocks saving the round: the result carries `teams: { ok: false, message }` and the link can be pasted by hand.
+const TEAMS_FAILED = 'The Teams link could not be created. The round is saved: paste a link by hand if you need one.';
+
+async function teamsDetails(roundId) {
+  const r = await prisma.interviewRound.findUnique({
+    where: { id: roundId },
+    include: {
+      interviewers: { include: { user: { select: { name: true, email: true } } } },
+      scheduler: { select: { email: true, name: true } },
+      submission: { select: { profile: { select: { name: true, email: true } }, seat: { select: { requirement: { select: { title: true } } } } } },
+    },
+  });
+  if (!r) return null;
+  const candidate = r.submission?.profile;
+  const people = [
+    ...r.interviewers.map((i) => ({ email: i.user?.email, name: i.user?.name })),
+    ...(r.interviewer_email ? [{ email: r.interviewer_email, name: r.interviewer_name }] : []),
+    ...(candidate?.email ? [{ email: candidate.email, name: candidate.name }] : []),
+  ].filter((p) => p.email && p.email.toLowerCase() !== (r.scheduler?.email || '').toLowerCase());
+  return {
+    round: r,
+    subject: `${roundTypeLabel(r.round_type)}: ${candidate?.name || 'Candidate'} (${r.submission?.seat?.requirement?.title || 'Requirement'})`,
+    attendees: people,
+    organizerEmail: r.scheduler?.email || null,
+  };
+}
+
+async function addTeamsToRound(round, user) {
+  if (!round.scheduled_at) return { ...round, teams: { ok: false, message: 'Set the date and time first, then add the Teams meeting.' } };
+  const d = await teamsDetails(round.id);
+  const made = d && await teams.createEvent({ organizerEmail: d.organizerEmail || user.email, subject: d.subject, start: round.scheduled_at, durationMinutes: round.duration_minutes, attendees: d.attendees, description: d.round.round_name || undefined });
+  if (!made || made.error) return { ...round, teams: { ok: false, message: TEAMS_FAILED } };
+  await prisma.interviewRound.update({ where: { id: round.id }, data: { meeting_link: made.joinUrl, online_meeting_provider: 'teams', external_event_id: made.eventId } });
+  return { ...(await loadInterviewRound(prisma, round.id)), teams: { ok: true } };
+}
+
+async function addInterviewRound(submissionId, data, user) {
+  const { create_teams_meeting: wantTeams, ...rest } = data;
+  const useTeams = Boolean(wantTeams) && teams.enabled();
+  const result = await addInterviewRoundTx(submissionId, rest, user, { skipIcs: useTeams });
+  if (result.error || !useTeams) return result;
+  return { ...result, round: await addTeamsToRound(result.round, user) };
+}
+
+async function updateInterviewRound(id, patch, user) {
+  const { create_teams_meeting: wantTeams, ...rest } = patch;
+  const before = await prisma.interviewRound.findUnique({ where: { id }, select: { online_meeting_provider: true, external_event_id: true } });
+  const hasEvent = before?.online_meeting_provider === 'teams' && Boolean(before.external_event_id);
+  const useTeams = Boolean(wantTeams) && teams.enabled() && !hasEvent;
+  const result = await updateInterviewRoundTx(id, rest, user, { skipIcs: hasEvent || useTeams });
+  if (result.error) return result;
+  if (useTeams) return { ...result, round: await addTeamsToRound(result.round, user) };
+  if (!hasEvent) return result;
+  // the round has a Teams event: keep time, title and people in step
+  const moved = ['scheduled_at', 'duration_minutes', 'interviewer_ids', 'interviewer_email'].some((k) => rest[k] !== undefined);
+  if (!moved || !result.round.scheduled_at) return result;
+  const d = await teamsDetails(id);
+  if (!d) return result;
+  const synced = await teams.updateEvent({ organizerEmail: d.organizerEmail, eventId: before.external_event_id, subject: d.subject, start: result.round.scheduled_at, durationMinutes: result.round.duration_minutes, attendees: d.attendees });
+  return { ...result, round: { ...result.round, teams: synced.error ? { ok: false, message: 'The Outlook event could not be updated. Change it in Outlook too.' } : { ok: true } } };
 }
 
 module.exports = {

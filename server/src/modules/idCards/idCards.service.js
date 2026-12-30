@@ -24,13 +24,15 @@ function row(card, m) {
     blood_group: card?.blood_group || null,
     emergency_phone: card?.emergency_phone || m?.emergency_contact_phone || null,
     valid_until: ymd(card?.valid_until),
-    has_photo: Boolean(card?.photo_stored),
+    // the card's own photo (HR uploaded) or, by default, the person's profile picture
+    has_photo: Boolean(card?.photo_stored || m?.person?.photo_stored),
+    photo_source: card?.photo_stored ? 'card' : m?.person?.photo_stored ? 'profile' : null,
   };
 }
 
 const memberSelect = {
   id: true, employee_code: true, worker_type: true, location_id: true, emergency_contact_phone: true,
-  person: { select: { name: true } }, designation: { select: { name: true } }, department: { select: { name: true } },
+  person: { select: { name: true, photo_stored: true } }, designation: { select: { name: true } }, department: { select: { name: true } },
 };
 
 async function list(orgId) {
@@ -102,12 +104,23 @@ async function setPhoto(orgId, id, file) {
   return { id };
 }
 
+// The photo for a card id or a membership id: the photo HR put on the card wins; without one the person's profile picture is used.
 async function photo(orgId, id) {
-  const card = await prisma.idCard.findFirst({ where: { id, org_id: orgId } });
-  if (!card?.photo_stored) return { error: 'not_found' };
   const root = path.resolve(env.uploadDir);
-  if (!fs.existsSync(path.join(root, path.basename(card.photo_stored)))) return { error: 'not_found' };
-  return { root, stored: path.basename(card.photo_stored), mime: card.photo_mime };
+  const found = (stored, mime) => (stored && fs.existsSync(path.join(root, path.basename(stored))) ? { root, stored: path.basename(stored), mime } : null);
+  let card = await prisma.idCard.findFirst({ where: { id, org_id: orgId } });
+  let membershipId = card?.org_membership_id || null;
+  if (!card) {
+    const m = await prisma.orgMembership.findFirst({ where: { id, org_id: orgId }, select: { id: true } });
+    if (!m) return { error: 'not_found' };
+    membershipId = m.id;
+    card = await prisma.idCard.findFirst({ where: { org_id: orgId, org_membership_id: m.id } });
+  }
+  const own = found(card?.photo_stored, card?.photo_mime);
+  if (own) return own;
+  if (!membershipId) return { error: 'not_found' };
+  const m = await prisma.orgMembership.findFirst({ where: { id: membershipId, org_id: orgId }, select: { person: { select: { photo_stored: true, photo_mime: true } } } });
+  return found(m?.person?.photo_stored, m?.person?.photo_mime) || { error: 'not_found' };
 }
 
 /** The signed-in person's own card: read only, and nothing of anyone else. The door card number is left out. */

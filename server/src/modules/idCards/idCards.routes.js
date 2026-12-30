@@ -68,8 +68,8 @@ router.get(
   '/mine/photo',
   asyncHandler(async (req, res) => {
     const own = await service.mine(req.user.org_id, req.user.org_membership_id || null);
-    if (own.error || !own.person.id) return fail(res, ...ERRORS.not_found);
-    return sendPhoto(res, await service.photo(req.user.org_id, own.person.id));
+    if (own.error) return fail(res, ...ERRORS.not_found);
+    return sendPhoto(res, await service.photo(req.user.org_id, own.person.id || own.person.membership_id));
   })
 );
 router.get(

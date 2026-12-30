@@ -1,6 +1,8 @@
 # Microsoft Teams integration (Delphic One + Microsoft 365)
 
-> **Status:** Plan, not built. No timeline set.
+> **Status:** Plan. **Phase 1.2 (Teams meeting in the organiser's Outlook calendar) is built** for interview rounds and client/vendor follow-up meetings, switched off by default. It needs `Calendars.ReadWrite` (application, admin consent, limited to the organisers' mailboxes) on the Azure app and `TEAMS_INTEGRATION_ENABLED=true` in the server `.env`. It has only been tested against a fake Graph, never the real one. The rest is not built. No timeline set.
+>
+> **How 1.2 works:** a "Create a Teams meeting in my Outlook calendar" tick box (shown only when `GET /integrations/teams/status` says available) on Interview plan / Interview rounds and Accounts > Meetings. The event is created in the mailbox of the person saving (`server/src/lib/microsoft/teamsMeetings.js`), the join link is saved on the round / meeting, and Outlook sends the invites (our own .ics mail is skipped so nobody is invited twice). Moving a round or meeting moves the Outlook event; cancelling or deleting a client meeting cancels it. If Graph fails the record is still saved and the user is told to paste a link by hand.
 > **Created:** 2026-12-04
 > **Decision:** On 2026-12-04, in the official group, Paras decided to **integrate Delphic One with Microsoft (Teams / Microsoft Graph APIs) instead of building our own chat and video**. Biswajit agreed. An in-house mail server was ruled out on cost (about ₹2 lakh for a server plus ₹1 lakh for a backup).
 > **Replaces:** the "Delphic One Connect" proposal (own chat, calls and video on LiveKit). That proposal is parked. Its PDF is kept outside the repo.

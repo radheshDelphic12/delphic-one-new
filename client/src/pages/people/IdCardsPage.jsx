@@ -86,7 +86,7 @@ function CardForm({ person, offices, onClose, onSaved }) {
           <Field label="Emergency contact number" value={form.emergency_phone} onChange={set('emergency_phone')} maxLength={30} />
           <Field label="Valid until" type="date" value={form.valid_until} onChange={set('valid_until')} />
           <label className="block text-xs font-medium text-tertiary-600">
-            Photo (JPG or PNG, up to 3 MB){person.has_photo && ': one is on file'}
+            Photo (JPG or PNG, up to 3 MB){person.photo_source === 'card' ? ': one is on file' : person.photo_source === 'profile' ? ': the profile picture is used unless you add one here' : ''}
             <input type="file" accept=".jpg,.jpeg,.png" onChange={(e) => setFile(e.target.files[0] || null)} className={input} />
           </label>
         </div>
@@ -171,7 +171,7 @@ export default function IdCardsPage() {
     const win = window.open('', '_blank');
     if (!win) return setError('Allow pop-ups for this site to print the cards.');
     win.document.write('<p>Preparing the cards…</p>');
-    const cards = await Promise.all(list.map(async (person) => ({ person, office: officeOf(person.location_id), company: data.company, photo: person.has_photo ? await photoData(person.id).catch(() => null) : null })));
+    const cards = await Promise.all(list.map(async (person) => ({ person, office: officeOf(person.location_id), company: data.company, photo: person.has_photo ? await photoData(person.id || person.membership_id).catch(() => null) : null })));
     win.document.open();
     return printCards(win, cards);
   };

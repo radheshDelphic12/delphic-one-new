@@ -224,6 +224,7 @@ app.use('/api/v1/group-companies', groupCompaniesRoutes);
 app.use('/api/v1/our-group', require('./modules/groupShare/groupShare.routes'));
 app.use('/api/v1/id-cards', require('./modules/idCards/idCards.routes'));
 app.use('/api/v1/profile-photo', require('./modules/profilePhoto/profilePhoto.routes'));
+app.use('/api/v1/integrations/teams', require('./modules/teamsIntegration/teams.routes'));
 app.use('/api/v1/door-access', require('./modules/doorAccess/doorAccess.routes'));
 const crossTeams = require('./modules/crossTeams/crossTeams.routes');
 app.use('/api/v1/group-teams', crossTeams.group);

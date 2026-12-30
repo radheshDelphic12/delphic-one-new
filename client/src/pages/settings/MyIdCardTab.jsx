@@ -40,7 +40,7 @@ export default function MyIdCardTab() {
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h2 className="font-heading text-sm font-semibold text-tertiary-900">My ID card</h2>
-          <p className="text-xs text-tertiary-500">To correct a detail or add your photo, ask your HR team.</p>
+          <p className="text-xs text-tertiary-500">To correct a detail, ask your HR team. Your photo is your profile picture (Settings, Account tab).</p>
         </div>
         <button type="button" className="btn-primary text-xs" onClick={print}><Printer className="mr-1 inline h-4 w-4" aria-hidden="true" />Print / save as PDF</button>
       </div>

@@ -8,6 +8,7 @@ import Drawer from '../../components/ui/Drawer.jsx';
 import MultiSelectDropdown from '../../components/ui/MultiSelectDropdown.jsx';
 import SearchableSelect from '../../components/ui/SearchableSelect.jsx';
 import DeleteRecordButton from '../../components/DeleteRecordButton.jsx';
+import TeamsMeetingField, { warnIfTeamsFailed } from '../../components/TeamsMeetingField.jsx';
 import { userCan } from '../../lib/permissions.js';
 import { canManageInterviewRound, isInternalRoundType, roundTypeLabel } from '../../lib/submissionStages.js';
 import { ROUND_TYPES, RESULT_COLORS, ROUND_RESULTS as RESULTS, roundTypeMeta } from '../../lib/interviewRounds.js';
@@ -21,6 +22,7 @@ const emptyForm = {
   interviewer_name: '',
   interviewer_email: '',
   meeting_link: '',
+  teams: false,
   result: 'pending',
   feedback: '',
   rating: '',
@@ -49,6 +51,7 @@ function hydrate(round) {
     interviewer_name: round.interviewer_name || '',
     interviewer_email: round.interviewer_email || '',
     meeting_link: round.meeting_link || '',
+    teams: false,
     result: round.result || 'pending',
     feedback: round.feedback || '',
     rating: round.rating != null ? String(round.rating) : '',
@@ -63,7 +66,8 @@ function buildPayload(form) {
     round_name: form.round_name.trim() || undefined,
     scheduled_at: fromLocalInput(form.scheduled_at),
     duration_minutes: form.duration_minutes === '' ? undefined : Number(form.duration_minutes),
-    meeting_link: form.meeting_link.trim() || undefined,
+    meeting_link: form.teams ? undefined : form.meeting_link.trim() || undefined,
+    create_teams_meeting: form.teams ? true : undefined,
     result: form.result || 'pending',
     feedback: form.feedback.trim() || undefined,
     rating: form.rating === '' ? undefined : Number(form.rating),
@@ -88,7 +92,7 @@ function formatInterviewerLine(round) {
 }
 
 export default function InterviewRoundsPanel({ submissionId, submission, rounds, user, missingMandatoryRounds, onChanged }) {
-  const { pushError } = useAlerts();
+  const { pushError, pushWarning } = useAlerts();
   const [open, setOpen] = useState(false);
   const [editingId, setEditingId] = useState(null);
   const [form, setForm] = useState(emptyForm);
@@ -146,9 +150,11 @@ export default function InterviewRoundsPanel({ submissionId, submission, rounds,
       const payload = buildPayload(form);
       if (editingId) {
         const { round_type, ...patch } = payload;
-        await apiClient.patch(`/interview-rounds/${editingId}`, patch);
+        const { data } = await apiClient.patch(`/interview-rounds/${editingId}`, patch);
+        warnIfTeamsFailed(pushWarning, data?.data);
       } else {
-        await apiClient.post(`/submissions/${submissionId}/interview-rounds`, payload);
+        const { data } = await apiClient.post(`/submissions/${submissionId}/interview-rounds`, payload);
+        warnIfTeamsFailed(pushWarning, data?.data);
       }
       setOpen(false);
       await onChanged();
@@ -371,10 +377,12 @@ export default function InterviewRoundsPanel({ submissionId, submission, rounds,
             Meeting link
             <input
               value={form.meeting_link}
+              disabled={form.teams}
               onChange={(e) => updateField('meeting_link', e.target.value)}
               className="mt-1 w-full rounded-xl border px-3 py-2 text-sm"
             />
           </label>
+          <TeamsMeetingField checked={form.teams} hasEvent={rounds.find((r) => r.id === editingId)?.online_meeting_provider === 'teams'} onChange={(v) => updateField('teams', v)} />
 
           <label className="block text-xs font-medium text-tertiary-600">
             Result

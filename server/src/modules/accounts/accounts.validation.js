@@ -133,6 +133,8 @@ const clientMeetingBase = {
   link: z.string().trim().max(500).optional(),
   notes: z.string().max(5000).optional(),
   attendee_ids: z.array(z.string().uuid()).optional(),
+  // Create the meeting in the creator's Outlook calendar with a Teams link (online meetings only; needs the Teams integration on)
+  create_teams_meeting: z.boolean().optional(),
 };
 const clientMeetingCreateSchema = z.object(clientMeetingBase);
 const clientMeetingUpdateSchema = z

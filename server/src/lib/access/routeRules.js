@@ -50,6 +50,7 @@ const RULES = [
   [/^\/departments(\/|$)/, mutating('hr_settings.update')],
   [/^\/designations(\/|$)/, mutating('hr_settings.update')],
   [/^\/teams(\/|$)/, mutating('hr_settings.update')],
+  [/^\/integrations\/teams(\/|$)/, 'open'], // only says whether the Teams meeting option is on
   [/^\/profile-photo(\/|$)/, 'open'], // everyone sets their own picture and sees colleagues' in the same company
   [/^\/our-group(\/|$)/, 'open'], // every employee reads; the service decides what they see and who may upload
   [/^\/id-cards\/mine(\/photo)?$/, 'open'], // one's own card, read only
