@@ -13,6 +13,7 @@ import MonthProjectsTab from './MonthProjectsTab.jsx';
 import BillingSetupTab from './BillingSetupTab.jsx';
 import VendorInvoicesTab from './VendorInvoicesTab.jsx';
 import PaymentTrackerTab from './PaymentTrackerTab.jsx';
+import PaymentQueueTab from './PaymentQueueTab.jsx';
 import InvoicingSection from './InvoicingSection.jsx';
 import TaxInvoicesTab from './TaxInvoicesTab.jsx';
 // Project P&L is hidden for now (client brief 2026-10-01: its cost rules —
@@ -25,7 +26,7 @@ import CreditNotesPanel from './CreditNotesPanel.jsx';
 import SectionHeading from '../../components/ui/SectionHeading.jsx';
 
 // Tabs that already draw their own heading (or, for Expenses, per-view headings) get no extra one from the hub.
-const SELF_HEADED = new Set(['expenses', 'projects', 'month-view', 'billing-setup', 'vendor-invoices', 'payment-tracker']);
+const SELF_HEADED = new Set(['payments', 'expenses', 'projects', 'month-view', 'billing-setup', 'vendor-invoices', 'payment-tracker']);
 const TAB_HELP = {expenses:'Submit, approve and reimburse business expense claims.',projects:'Running projects and contracts: billing terms, client agreements, project team and invoicing.','month-view':'Month by month: running projects, timesheets, billing, invoices, payments and financial status.',invoicing:'Every client invoice by month: paid, part-paid and unpaid, with payments and totals.','billing-setup':'Per-resource billing rates and the client billing status rules.','vendor-invoices':'Vendor invoices with TDS and adjustments, sent and paid status, and bank payout.','group-charges':'Charges raised between the companies of the group.',categories:'Expense and group-charge categories used across Finance.','tax-invoices':"GST (INR) and USD export invoices of this company's legal entity."};
 const BASE_TABS = [{ key: 'expenses', label: 'Expenses', icon: Receipt, need: ['basic.expenses', 'finance.view'] }];
 // GST (INR) and USD export invoices of the company's legal entity: the group admin issues them (their own tab, next to Invoicing).
@@ -42,6 +43,8 @@ const ADMIN_TABS = [
   { key: 'vendor-invoices', label: 'Vendor Invoices', icon: Truck, need: 'billing.view' },
   // Vendor resources of a month: did the client pay us, did we pay the vendor, and both due dates, side by side.
   { key: 'payment-tracker', label: 'Payment Tracker', icon: ArrowLeftRight, need: 'billing.view' },
+  // One queue for what is due (reimbursements, vendor payments, salaries): approvals by amount, bank file, bank reference (UTR). Company admin only.
+  { key: 'payments', label: 'Payments', icon: Banknote, need: 'admin' },
   { key: 'group-charges', label: 'Group Charges', icon: Users2, need: 'billing.view' },
   // Admin-managed Group Charge + Expense categories (next to Group Charges).
   { key: 'categories', label: 'Categories', icon: Tags, need: 'finance.view' },
@@ -118,6 +121,7 @@ export default function FinanceHubPage() {
       {section === 'billing-setup' && has('billing-setup') && <BillingSetupTab />}
       {section === 'vendor-invoices' && has('vendor-invoices') && (view === 'uploaded' ? <VendorUploadedInvoices /> : view === 'credit-notes' ? <CreditNotesPanel partyType="vendor" /> : <VendorInvoicesTab />)}
       {section === 'payment-tracker' && has('payment-tracker') && <PaymentTrackerTab />}
+      {section === 'payments' && has('payments') && <PaymentQueueTab />}
       {section === 'group-charges' && has('group-charges') && <GroupChargesTab />}
       {section === 'categories' && has('categories') && <FinanceCategoriesTab />}
     </div>

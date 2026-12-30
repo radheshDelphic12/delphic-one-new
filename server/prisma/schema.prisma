@@ -9024,6 +9024,81 @@ model PaymentRecord {
   @@map("payment_records")
 }
 
+// ===================== Payment queue (Business wallet & payments, phase 1) =====================
+// One queue of everything due to be paid (reimbursements, vendor payments, salaries), a multi-level approval by amount, a bank upload file
+// and the bank reference (UTR) once paid. Paying goes through each module's own payment code, so wallets and accounts update as before.
+model PayRequest {
+  id                    String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  org_id                String    @db.Uuid
+  source_kind           String // reimbursement | vendor_payment | salary
+  source_key            String // the claim / vendor payment id, or "<membership id>:<YYYY-MM>" for a salary
+  payee_name            String
+  payee_bank_name       String?
+  payee_account_number  String?
+  payee_ifsc            String?
+  amount                Decimal   @db.Decimal(16, 2)
+  currency              Currency  @default(INR)
+  narration             String?
+  period_label          String?
+  status                String    @default("pending_approval") // pending_approval | approved | exported | paid | rejected | cancelled
+  approvals_required    Int       @default(1)
+  created_by            String    @db.Uuid
+  created_at            DateTime  @default(now())
+  approved_at           DateTime?
+  batch_ref             String?
+  exported_at           DateTime?
+  exported_by           String?   @db.Uuid
+  utr                   String?
+  paid_on               DateTime? @db.Date
+  paid_by               String?   @db.Uuid
+  paid_at               DateTime?
+  closed_reason         String? // why it was rejected or cancelled
+  approvals             PayApproval[]
+
+  @@index([org_id, status])
+  @@index([org_id, source_kind, source_key])
+  @@map("pay_requests")
+}
+
+model PayApproval {
+  id         String     @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  request_id String     @db.Uuid
+  request    PayRequest @relation(fields: [request_id], references: [id], onDelete: Cascade)
+  user_id    String     @db.Uuid
+  user_name  String?
+  decision   String // approve | reject
+  comment    String?
+  created_at DateTime   @default(now())
+
+  @@unique([request_id, user_id])
+  @@map("pay_approvals")
+}
+
+// Approval levels by amount (INR): a payment up to `up_to` needs `approvals_required` different approvers; null `up_to` = no upper limit.
+model PayTier {
+  id                 String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  org_id             String   @db.Uuid
+  up_to              Decimal? @db.Decimal(16, 2)
+  approvals_required Int      @default(1)
+  created_at         DateTime @default(now())
+
+  @@index([org_id])
+  @@map("pay_tiers")
+}
+
+// The account the money goes out of (the bank file's debit side).
+model PaySetting {
+  org_id         String   @id @db.Uuid
+  bank_name      String   @default("Axis Bank")
+  account_name   String?
+  account_number String?
+  ifsc           String?
+  updated_by     String?  @db.Uuid
+  updated_at     DateTime @default(now()) @updatedAt
+
+  @@map("pay_settings")
+}
+
 // ===================== Interview templates (per service type) =====================
 // A requirement's service type (managed_services | recruitment | project | internal_hiring + technical/non_technical track)
 // picks one template; its ordered rounds drive the candidate's interview plan. Admin-editable.

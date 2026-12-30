@@ -1,6 +1,18 @@
 # Business wallet and payment management (Delphic One x Axis Bank): assessment and plan
 
-Status: **plan only, nothing built** (2026-12-29). Request: customers manage vendor payments, salaries, reimbursements, expenses, balances,
+Status: **Phase 1 built and pushed** (2026-12-30): Finance > Payments. Phases 2 and 3 are not built. Original assessment 2026-12-29.
+
+**Decision (2026-12-30):** all payments go out of Delphic Global's Axis Bank account. The paying account is a setting (Payments > Levels and account) and is written on every bank file as the debit account.
+
+### Phase 1 as built
+- **Queue:** `pay_requests` (migration 20261231930000, additive). Ready to queue lists approved reimbursements, approved vendor payments (what is still pending) and unpaid salaries of a chosen month. Salary and reimbursement bank details come from the employee profile, vendor details from the vendor account.
+- **Approval levels:** `pay_tiers`, admin editable. Default: up to INR 50,000 one approver, above that two. Foreign-currency payments take the top level. The person who queued a payment can never approve it, and nobody approves twice. Every step is in the audit log.
+- **Bank file:** only approved INR payments with account number and IFSC; one Excel per batch (NEFT, RTGS from INR 2,00,000), batch reference PB-YYYYMMDD-n, can be downloaded again. Anything that cannot go in is named and nothing is exported.
+- **Paid:** UTR is required; the payment is recorded through the module's own code (reimburse claim, vendor payment, salary payment), so payment records, wallet (optional, default no) and accounts update as before. The UTR is on the payment record notes and the salary transaction id.
+- **Access:** company admin only (`/api/v1/payment-queue`, route rule `admin`). Maker is not checker needs at least two admins in the company.
+- **Not in phase 1:** bank statement matching (phase 2), Axis API (phase 3), foreign-currency bank files, undoing a paid queue item (undo the underlying payment where it lives), salary queue is covered by the same code path but not by an automated test.
+- Code: server/src/modules/paymentQueue/, client/src/pages/finance/PaymentQueueTab.jsx, tests/payment-queue.test.js.
+ Request: customers manage vendor payments, salaries, reimbursements, expenses, balances,
 approvals and reconciliation inside Delphic One, on Axis Bank infrastructure, for a monthly subscription.
 
 ## 1. The one decision that matters: whose account holds the money
@@ -46,3 +58,40 @@ is considered.
 - RBI Master Direction on Payment Aggregators, 15 Sep 2025: https://website.rbi.org.in/documents/d/rbi/finalconsolidatedpadirection15092025_ann
 - Axis Bank Connected Banking: https://apiportal.axisbank.com/portal/connected-banking
 - Axis Corporate Payout APIs: https://apiportal.axis.bank.in/portal/product/35409
+
+## 6. Plan for the remaining phases (saved 2026-12-30)
+
+All payments go out of Delphic Global's Axis account (decision 2026-12-30). Each phase ends with tests, a staging check and a deploy; migrations are additive; nothing goes live for customers before the "Open decisions" below are answered.
+
+### Phase 2: bank statement import and matching
+- **Goal:** the bank statement proves what was paid. Every queue item marked paid is matched to a statement line; what does not match is listed.
+- **Build:** upload a statement (Excel/CSV, Axis format) on Payments > Reconciliation; new tables `bank_statements` and `bank_statement_lines` (date, narration, debit, credit, balance, reference, matched payment id); match by UTR first, then by amount + date window + payee name; manual match and "ignore" with a reason; unmatched debits and unmatched paid items shown with counts that open the list; a paid item with no statement line after N days is flagged.
+- **Needs:** a real Axis statement sample. Without it the parser is a guess.
+- **Done when:** a month's statement uploads, matches the paid items by UTR, and the unmatched view is empty or explained.
+
+### Phase 3: Axis connected banking (sandbox first, then live)
+- **Goal:** an approved payment is sent to the bank from Delphic One and its status comes back by itself.
+- **Build:** `lib/axis/` client (auth, signing, retries) behind a switch that is off by default; send single and bulk payouts (NEFT/RTGS/IMPS) from approved items; status polling and webhook into the queue (`sent`, `bank_processing`, `paid` with UTR, `failed` with the bank's reason); balance and statement read replace the upload of phase 2; the second factor (OTP or bank approval) follows what Axis requires; failed items return to Approved so they can be retried or paid outside.
+- **Needs from Axis:** sandbox access, API list (single and bulk payout, status, balance, statement, webhooks), who gives the OTP, charges and limits, any security audit Delphic must pass, the bulk file sample, and for foreign currency the SWIFT/forex route.
+- **Done when:** a sandbox payment goes from Approved to Paid with no manual UTR entry, and a rejected one comes back with its reason.
+
+### Phase 3b: foreign-currency payments
+- Bank file or API route for USD/AED payouts, exchange rate at payment time (the payment popup already asks it), charges in the bank's currency. Waits for the Axis forex answer.
+
+### Phase 4: customer-wise wallets for SaaS customers (only after legal and bank approval)
+- **Goal:** each customer workspace has its own fund balance, payment records and transaction history, with Delphic Global paying from the shared Axis arrangement.
+- **Build (after approval):** a per-customer ledger separate from Book Keeping, top-up and refund entries, a per-customer balance that a payment cannot exceed, monthly subscription billing from the same ledger, statements per customer.
+- **Blocked on:** a lawyer and Axis confirming the structure. Holding customers' money may fall under the RBI Payment Aggregator rules (15 Sep 2025) and need an authorisation or a bank-approved escrow/nodal structure. Option A (customer's own Axis account, Delphic sends instructions) avoids this and is the recommendation.
+
+### Smaller follow-ups
+- A salary test in tests/payment-queue.test.js (the code path exists; only reimbursement and vendor payment are tested).
+- Let Finance-permission holders (not only company admins) use the queue, once the owner agrees who may approve.
+- Undo of a paid queue item from the queue itself (today: undo the underlying payment where it was recorded).
+- Bank file in Axis's real column layout once the sample arrives.
+- Notifications: tell approvers when a payment waits for them, and the maker when it is approved or rejected.
+
+### Open decisions (owner)
+1. Customer money: option A (customer's own Axis account) or B (pooled through Delphic Global)? Lawyer and Axis to confirm B.
+2. Default approval levels for customers (now: up to INR 50,000 one approver, above that two).
+3. Who may approve besides company admins.
+4. Price of the module in the plans and packs.

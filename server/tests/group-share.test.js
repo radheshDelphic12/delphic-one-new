@@ -39,7 +39,7 @@ test('employees of every company see the operating companies, with no ownership 
   const c = await seed();
   const data = await overview(c.sam.token);
   expect(data.companies.map((x) => x.name)).toEqual(['Delphic Global', 'Gulati Foods']);
-  expect(Object.keys(data.companies[0]).sort()).toEqual(['can_manage', 'description', 'headcount', 'id', 'industry', 'logo_url', 'milestones', 'name', 'slug', 'tagline']);
+  expect(Object.keys(data.companies[0]).sort()).toEqual(['can_manage', 'description', 'id', 'industry', 'logo_url', 'milestones', 'name', 'slug', 'tagline']);
   expect(data.can_manage_common).toBe(false);
 });
 
@@ -140,14 +140,4 @@ test('a group milestone is for those who manage everything; announced milestones
   expect((await overview(c.ria.token)).group_milestones.map((m) => m.title).sort()).toEqual(['Later', 'Ten companies']);
   expect((await authed(request(app).patch(`${API}/milestones/${live.body.data.id}`), c.admin.token).send({ announce_from: null, announce_until: null })).status).toBe(200);
   expect(await announced(c.sam.token)).toEqual([]);
-});
-
-test('headcount growth is given month by month for the group and each company, as numbers only', async () => {
-  const c = await seed();
-  const data = await overview(c.ria.token);
-  expect(data.growth.months).toHaveLength(12);
-  expect(data.growth.group[11]).toBe(4);
-  const gulati = data.companies.find((x) => x.name === 'Gulati Foods');
-  expect(gulati.headcount).toHaveLength(12);
-  expect(gulati.headcount[11]).toBe(2);
 });

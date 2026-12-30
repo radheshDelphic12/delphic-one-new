@@ -63,6 +63,7 @@ const profitabilityRoutes = require('./modules/profitability/profitability.route
 const superDashboardRoutes = require('./modules/superDashboard/superDashboard.routes');
 const groupCashRoutes = require('./modules/cashPosition/cash.routes');
 const expensesRoutes = require('./modules/expenses/expenses.routes');
+const paymentQueueRoutes = require('./modules/paymentQueue/paymentQueue.routes');
 const vendorCommissionsRoutes = require('./modules/vendorCommissions/vendorCommissions.routes');
 const tasksRoutes = require('./modules/tasks/tasks.routes');
 const { requireFinanceModule } = require('./middleware/financeScope');
@@ -214,6 +215,7 @@ app.use('/api/v1/deployments', require('./modules/deployments/deployments.routes
 // on; only the vendor-payment sub-routes of /expenses are switched off.
 app.use('/api/v1/expenses/vendor-payments', requireFinanceModule('vendor_payments'));
 app.use('/api/v1/expenses', expensesRoutes);
+app.use('/api/v1/payment-queue', paymentQueueRoutes);
 app.use('/api/v1/vendor-commissions', requireFinanceModule('vendor_ledger'), vendorCommissionsRoutes);
 app.use('/api/v1/tasks', tasksRoutes);
 app.use('/api/v1/accounting', requireFinanceModule('accounting'), accountingRoutes);

@@ -81,7 +81,7 @@ const canSee = (ctx, companies, doc) => canManage(ctx, companies, doc) || doc.vi
 
 async function overview(user) {
   const ctx = await contextOf(user);
-  if (!ctx) return { group_name: null, companies: [], documents: [], can_manage_common: false, group_milestones: [], growth: { months: [], group: [] } };
+  if (!ctx) return { group_name: null, companies: [], documents: [], can_manage_common: false, group_milestones: [] };
   const [companies, groups, docs] = await Promise.all([
     companiesOf(ctx),
     prisma.orgGroup.findMany({ where: { id: { in: ctx.groupIds } }, select: { id: true, name: true } }),
@@ -97,20 +97,16 @@ async function overview(user) {
         ...(manage ? { visibility: d.visibility, viewer_ids: d.viewers.map((v) => v.user_id) } : {}),
       };
     });
-  const [milestones, groupRows, workspaces] = await Promise.all([
+  const [milestones, groupRows] = await Promise.all([
     milestonesOf([...listed]),
     prisma.groupCompanyMilestone.findMany({ where: { org_group_id: { in: ctx.groupIds }, company_id: null }, orderBy: { created_at: 'asc' } }),
-    prisma.groupCompany.findMany({ where: { id: { in: [...listed] }, org_id: { not: null } }, select: { id: true, org_id: true } }),
   ]);
-  const orgOf = new Map(workspaces.map((w) => [w.id, w.org_id]));
-  const growth = await growthOf([...orgOf.values()]);
   return {
     group_name: groups.find((x) => x.id === ctx.ownGroupIds[0])?.name || null,
-    companies: companies.map((c) => ({ ...c, milestones: milestones.get(c.id), headcount: growth.byOrg.get(orgOf.get(c.id)) || null })),
+    companies: companies.map((c) => ({ ...c, milestones: milestones.get(c.id) })),
     documents,
     can_manage_common: ctx.manageAll,
     group_milestones: groupRows.map(shape),
-    growth: { months: growth.months, group: growth.group },
   };
 }
 
@@ -218,38 +214,6 @@ async function removeMilestone(user, id) {
   if (found.error) return found;
   await prisma.groupCompanyMilestone.delete({ where: { id } });
   return { id };
-}
-
-const GROWTH_MONTHS = 12;
-
-/**
- * Headcount at the end of each of the last 12 months, per company workspace and for the group (a person in two companies counts once).
- * Numbers only: no names and no money. Platform and group superadmins are left out: they sit in every workspace.
- */
-async function growthOf(orgIds) {
-  const [y, m] = todayYmd().split('-').map(Number);
-  const months = Array.from({ length: GROWTH_MONTHS }, (_, i) => new Date(Date.UTC(y, m - GROWTH_MONTHS + i, 1)));
-  const rows = await prisma.orgMembership.findMany({
-    where: { org_id: { in: orgIds }, person: { is_superadmin: false, is_group_superadmin: false } },
-    select: { org_id: true, person_id: true, joined_at: true, left_at: true, employment_status: true },
-  });
-  const perOrg = new Map(orgIds.map((id) => [id, months.map(() => new Set())]));
-  const all = months.map(() => new Set());
-  months.forEach((start, i) => {
-    const next = new Date(Date.UTC(start.getUTCFullYear(), start.getUTCMonth() + 1, 1));
-    for (const r of rows) {
-      // someone who left without a leaving date cannot be placed in time, so is not counted
-      if (r.employment_status === 'terminated' && !r.left_at) continue;
-      if (r.joined_at >= next || (r.left_at && r.left_at < next)) continue;
-      perOrg.get(r.org_id)[i].add(r.person_id);
-      all[i].add(r.person_id);
-    }
-  });
-  return {
-    months: months.map((d) => d.toISOString().slice(0, 7)),
-    group: all.map((s) => s.size),
-    byOrg: new Map([...perOrg].map(([id, sets]) => [id, sets.map((s) => s.size)])),
-  };
 }
 
 /** The description of a company, written by whoever manages that company; everyone who sees the page reads it. */

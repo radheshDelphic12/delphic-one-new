@@ -220,6 +220,7 @@ const RULES = [
   // Tracking a company payment in a wallet (POST /payments/track): open here, and the route itself lets in the Admin, the group admin,
   // people holding a finance / billing / payroll permission, and a company workspace's admin / manager / finance role (payments.routes.js).
   [/^\/payments(\/|$)/, 'open'],
+  [/^\/payment-queue(\/|$)/, 'admin'], // the payment queue: approvals by amount, bank file, UTR (payments queue routes also check admin)
 
   // ---- Reports
   [/^\/reports\/(hr|hiring-funnel|hiring-panels|joining-attrition)(\/|$)/, ['reports.hr']],

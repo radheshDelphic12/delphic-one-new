@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Building2, Download, FileText, Flag, Network, Pencil, Trash2, TrendingUp, Upload } from 'lucide-react';
+import { Building2, Download, FileText, Flag, Network, Pencil, Trash2, Upload } from 'lucide-react';
 import apiClient from '../../lib/apiClient.js';
 import { confirmAction } from '../../lib/confirmAction.js';
 import { downloadFile } from '../../lib/downloadFile.js';
@@ -9,10 +9,9 @@ import Skeleton from '../../components/ui/Skeleton.jsx';
 import { orgLogo } from '../../lib/orgLogo.js';
 import DashCard, { DashCardHeader } from '../dashboard/DashCard.jsx';
 import Milestones from './Milestones.jsx';
-import Growth from './Growth.jsx';
 
 // Our Group: the operating companies of the group (name and industry only) for every employee to see, the documents shared group-wide
-// and per company, the milestones of the group and each company, and headcount growth. Upload, access and removal appear only where the server says the person manages them.
+// and per company, the milestones of the group and each company. Upload, access and removal appear only where the server says the person manages them.
 
 const ACCESS = [
   { key: 'all', label: 'Everyone' },
@@ -240,13 +239,6 @@ export default function OurGroupPage() {
         </section>
       )}
 
-      {data.growth?.group?.length > 0 && data.companies.length > 0 && (
-        <DashCard>
-          <DashCardHeader icon={TrendingUp} title="Group growth" hint="People across the group, last 12 months" />
-          <div className="px-5 py-3"><Growth name={data.group_name} months={data.growth.months} values={data.growth.group} /></div>
-        </DashCard>
-      )}
-
       {(data.can_manage_common || data.group_milestones?.length > 0) && (
         <DashCard>
           <DashCardHeader icon={Flag} title="Group milestones" hint="Achieved and projected for the whole group" />
@@ -271,7 +263,6 @@ export default function OurGroupPage() {
             </DashCardHeader>
             <div className="space-y-3 px-5 py-3">
               <Description company={c} onSaved={load} />
-              {c.headcount && <Growth name={c.name} months={data.growth.months} values={c.headcount} compact />}
               <Milestones company={c} name={c.name} items={c.milestones} canManage={c.can_manage} onSaved={load} />
               <Documents docs={docsOf(c.id)} empty="No documents shared yet." {...list} />
             </div>
