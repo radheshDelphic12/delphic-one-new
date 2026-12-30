@@ -88,6 +88,11 @@ services:
       BACKUP_SP_FOLDER: ${BACKUP_SP_FOLDER:-}
       # Address candidates see for the careers pages, e.g. https://delphic.in/career. Leave empty until the website rewrite is live.
       PUBLIC_CAREERS_BASE: ${PUBLIC_CAREERS_BASE:-}
+      # Angel One SmartAPI for Gulati Stocks > Market (docs/features/GULATI-STOCK-MARKET.md). Empty = no live prices.
+      ANGEL_API_KEY: ${ANGEL_API_KEY:-}
+      ANGEL_CLIENT_CODE: ${ANGEL_CLIENT_CODE:-}
+      ANGEL_PIN: ${ANGEL_PIN:-}
+      ANGEL_TOTP_SECRET: ${ANGEL_TOTP_SECRET:-}
     volumes:
       - uploads:/app/server/uploads
     ports:
