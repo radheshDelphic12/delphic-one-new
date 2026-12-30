@@ -49,6 +49,7 @@ const ERRORS = {
   future_paid_on: [422, 'The payment date cannot be in the future'],
   paid_on_required: [422, 'Enter the date the salary was paid'],
   nobody_selected: [422, 'Pick at least one person, or the IT department'],
+  bad_kind: [422, 'Choose the payslip or the salary credited mail'],
 };
 
 function failFor(res, error) {
@@ -207,6 +208,18 @@ router.get(
     return ok(res, result.data);
   })
 );
+
+// Mail the payslips (PDF) or the "salary credited" notice of a processed run to everyone or to the people picked.
+const payslipMail = require('./payslipMail.service');
+const runMailSchema = z.object({ kind: z.enum(['payslip', 'salary_credit']), membership_ids: z.array(z.string().uuid()).max(2000).optional(), resend: z.boolean().optional() });
+router.get('/runs/:id/mail-status', canMethod('financials', 'admin'), asyncHandler(async (req, res) => {
+  const result = await payslipMail.status(req.user.org_id, req.params.id);
+  return result.error ? failFor(res, result.error) : ok(res, result);
+}));
+router.post('/runs/:id/email', canMethod('financials', 'admin'), asyncHandler(async (req, res) => {
+  const result = await payslipMail.send(req.user.org_id, req.user, req.params.id, runMailSchema.parse(req.body || {}));
+  return result.error ? failFor(res, result.error) : ok(res, result);
+}));
 
 router.get(
   '/payslips/me',

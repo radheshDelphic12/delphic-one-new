@@ -29,6 +29,9 @@ const ERRORS = {
   forbidden_description: [403, 'Only an admin can edit this description'],
   company_not_found: [404, 'Company not found'],
   not_found: [404, 'Document not found'],
+  forbidden_milestone: [403, 'Only an admin can change the milestones'],
+  milestone_not_found: [404, 'Milestone not found'],
+  milestone_date_required: [422, 'Give a projected date or an achieved date'],
   file_required: [422, `Choose a PDF, PowerPoint, Word, Excel or image file (up to ${MAX_MB} MB)`],
 };
 const send = (res, result, respond = ok) => (result.error ? fail(res, ...ERRORS[result.error]) : respond(res, result));
@@ -44,6 +47,17 @@ const createSchema = z.object({
 });
 const updateSchema = z.object({ title: z.string().trim().min(1).max(150).optional(), visibility: z.enum(service.VISIBILITY).optional(), viewer_ids: viewerIds.optional() });
 
+// a date may be cleared with null or an empty string
+const day = z.preprocess((v) => (v === '' ? null : v), z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine((v) => !Number.isNaN(Date.parse(v))).nullable().optional());
+const milestoneFields = { title: z.string().trim().min(1).max(200), note: z.string().trim().max(1000).nullable().optional(), projected_date: day, achieved_date: day, announce_from: day, announce_until: day };
+// an announcement has both ends or neither, in order, and lasts at most a year
+const announceOk = (m) => (m.announce_from || m.announce_until ? Boolean(m.announce_from && m.announce_until) && m.announce_until >= m.announce_from && Date.parse(m.announce_until) - Date.parse(m.announce_from) <= 366 * 864e5 : true);
+const BAD_ANNOUNCE = 'Give the dates to announce between: the last day on or after the first, at most a year apart';
+const milestoneCreate = z.object(milestoneFields).refine((m) => m.projected_date || m.achieved_date).refine(announceOk, { message: BAD_ANNOUNCE });
+const milestoneUpdate = z.object(milestoneFields).partial().refine(announceOk, { message: BAD_ANNOUNCE });
+const BAD_MILESTONE = 'Give the milestone a title and a projected or achieved date';
+const why = (parsed) => (parsed.error.issues.some((i) => i.message === BAD_ANNOUNCE) ? BAD_ANNOUNCE : BAD_MILESTONE);
+
 const router = express.Router();
 router.use(authenticate, requireOrgMembership);
 router.param('id', (req, res, next, id) => (uuid.safeParse(id).success ? next() : fail(res, 404, 'Document not found')));
@@ -57,6 +71,41 @@ router.put(
     const parsed = z.object({ description: z.string().trim().max(2000) }).safeParse(req.body);
     if (!parsed.success) return fail(res, 422, 'The description can be up to 2000 characters');
     return send(res, await service.describe(req.user, req.params.companyId, parsed.data.description));
+  })
+);
+router.post(
+  '/companies/:companyId/milestones',
+  asyncHandler(async (req, res) => {
+    if (!uuid.safeParse(req.params.companyId).success) return fail(res, ...ERRORS.company_not_found);
+    const parsed = milestoneCreate.safeParse(req.body);
+    if (!parsed.success) return fail(res, 422, why(parsed));
+    return send(res, await service.addMilestone(req.user, req.params.companyId, parsed.data), created);
+  })
+);
+// a milestone of the whole group
+router.post(
+  '/milestones',
+  asyncHandler(async (req, res) => {
+    const parsed = milestoneCreate.safeParse(req.body);
+    if (!parsed.success) return fail(res, 422, why(parsed));
+    return send(res, await service.addGroupMilestone(req.user, parsed.data), created);
+  })
+);
+router.get('/announcements', asyncHandler(async (req, res) => ok(res, await service.announcements(req.user))));
+router.patch(
+  '/milestones/:milestoneId',
+  asyncHandler(async (req, res) => {
+    if (!uuid.safeParse(req.params.milestoneId).success) return fail(res, ...ERRORS.milestone_not_found);
+    const parsed = milestoneUpdate.safeParse(req.body);
+    if (!parsed.success) return fail(res, 422, why(parsed));
+    return send(res, await service.updateMilestone(req.user, req.params.milestoneId, parsed.data));
+  })
+);
+router.delete(
+  '/milestones/:milestoneId',
+  asyncHandler(async (req, res) => {
+    if (!uuid.safeParse(req.params.milestoneId).success) return fail(res, ...ERRORS.milestone_not_found);
+    return send(res, await service.removeMilestone(req.user, req.params.milestoneId));
   })
 );
 router.post(

@@ -731,34 +731,84 @@ function NewRunDrawer({ open, onClose, onSubmit }) {
   );
 }
 
+const mailedOn = (iso) => new Date(iso).toLocaleDateString('en-GB', { day: '2-digit', month: 'short' });
+
 function RunPayslipsDrawer({ open, run, filters, onClose, onOpenPayslip }) {
-  const { pushError } = useAlerts();
+  const { pushError, pushSuccess, pushWarning } = useAlerts();
   const [rows, setRows] = useState([]);
+  const [mail, setMail] = useState(new Map());
+  const [selected, setSelected] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [sending, setSending] = useState(false);
   const params = cleanParams(filters || {});
   const late = useLateAppointments(open ? run?.period_month : null, run?.period_year);
+
+  function loadMail() {
+    if (!run) return Promise.resolve();
+    return apiClient.get(`/payroll/runs/${run.id}/mail-status`).then(({ data }) => setMail(new Map((data.data.rows || []).map((r) => [r.payslip_id, r])))).catch(() => {});
+  }
 
   useEffect(() => {
     if (!open || !run) return;
     setLoading(true);
+    setSelected([]);
     apiClient.get(`/payroll/runs/${run.id}/payslips`, { params }).then(({ data }) => setRows(data.data || [])).catch((err) => pushError(apiErrorMessage(err, 'Failed to load payslips'), 'Something went wrong')).finally(() => setLoading(false));
+    loadMail();
   }, [open, run, pushError, JSON.stringify(params)]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const sentCell = (row, key, emptyText) => {
+    const m = mail.get(row.id);
+    if (!m) return <span className="text-tertiary-400">-</span>;
+    if (!m.email) return <span className="text-warning-700">No email</span>;
+    return m[key] ? <span className="text-success-700">Sent {mailedOn(m[key])}</span> : <span className="text-tertiary-500">{emptyText}</span>;
+  };
   const columns = [
     { key: 'person', header: 'Employee', render: (row) => <><MemberCell membership={row.org_membership} /><LateBadge person={late.get(row.org_membership?.id)} /></> },
     { key: 'gross', header: 'Gross', render: (row) => money(row.gross) },
     { key: 'deductions', header: 'Deductions', render: (row) => money(row.deductions) },
     { key: 'net', header: 'Net', render: (row) => <span className="font-semibold text-primary-700">{money(row.net)}</span> },
+    { key: 'paid', header: 'Salary paid', render: (row) => (mail.get(row.id)?.paid ? <span className="text-success-700">Paid {mail.get(row.id).paid_on}</span> : <span className="text-tertiary-500">Not paid</span>) },
+    { key: 'slip', header: 'Payslip mail', render: (row) => sentCell(row, 'payslip_sent_at', 'Not sent') },
+    { key: 'credit', header: 'Credit mail', render: (row) => sentCell(row, 'credit_sent_at', mail.get(row.id)?.paid ? 'Not sent' : 'Not paid yet') },
   ];
 
+  async function send(kind) {
+    const targets = selected.length ? rows.filter((r) => selected.includes(r.id)) : rows;
+    if (!targets.length) return;
+    const label = kind === 'payslip' ? 'payslip' : 'salary credited mail';
+    const who = selected.length ? `${targets.length} selected employee(s)` : `all ${targets.length} employees in this run`;
+    if (!await confirmAction(`Email the ${label} for ${periodLabel(run.period_month, run.period_year)} to ${who}? It goes to each person's own email address.`)) return;
+    const already = targets.filter((r) => mail.get(r.id)?.[kind === 'payslip' ? 'payslip_sent_at' : 'credit_sent_at']).length;
+    const resend = already > 0 && await confirmAction(`${already} of them already got this ${label}. Send it to them again as well? Cancel sends only to the others.`);
+    setSending(true);
+    try {
+      const { data } = await apiClient.post(`/payroll/runs/${run.id}/email`, { kind, membership_ids: selected.length ? targets.map((r) => r.org_membership_id) : [], resend });
+      const r = data.data;
+      const why = { no_email: 'no email address', already_sent: 'already sent', not_paid_yet: 'salary not marked paid yet', payslip_unreadable: 'slip could not be read', not_queued: 'could not be queued' };
+      const skipText = r.skipped.length ? ` ${r.skipped.length} skipped: ${r.skipped.slice(0, 4).map((x) => `${x.name} (${why[x.reason] || x.reason})`).join(', ')}${r.skipped.length > 4 ? ' ...' : ''}.` : '';
+      if (r.queued) pushSuccess(`${r.queued} ${label}(s) queued.${skipText}`, 'Mail sent');
+      else pushWarning(`Nothing was sent.${skipText}`, 'No mail sent');
+      setSelected([]);
+      await loadMail();
+    } catch (err) {
+      pushError(apiErrorMessage(err, 'Failed to send the mail'), 'Something went wrong');
+    } finally { setSending(false); }
+  }
+
+  const scope = selected.length ? `${selected.length} selected` : `all ${rows.length}`;
   return (
-    <Drawer open={open} title={run ? `Payslips — ${periodLabel(run.period_month, run.period_year)}` : 'Payslips'} onClose={onClose} size="lg" tone="info">
+    <Drawer open={open} title={run ? `Payslips — ${periodLabel(run.period_month, run.period_year)}` : 'Payslips'} onClose={onClose} size="2xl" tone="info">
       {run?.skipped?.length > 0 && (
         <div className="mb-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800">
           {run.skipped.length} employee(s) skipped — no salary structure effective for this period.
         </div>
       )}
-      <DataTable columns={columns} rows={rows} loading={loading} emptyLabel="No payslips generated." onRowClick={onOpenPayslip} rowClassName={(row) => (late.has(row.org_membership?.id) ? LATE_ROW : '')} />
+      <div className="mb-3 flex flex-wrap items-center gap-2" data-testid="run-mail-bar">
+        <button type="button" className="btn-primary text-xs" disabled={sending || !rows.length} onClick={() => send('payslip')} data-testid="email-payslips">Email payslips ({scope})</button>
+        <button type="button" className="btn-secondary text-xs" disabled={sending || !rows.length} onClick={() => send('salary_credit')} data-testid="email-salary-credit">Send salary credited mail ({scope})</button>
+        <span className="text-xs text-tertiary-500">Tick people to send to some, or leave none ticked for everyone. The credited mail goes only to people whose salary is marked paid.</span>
+      </div>
+      <DataTable columns={columns} rows={rows} loading={loading} emptyLabel="No payslips generated." onRowClick={onOpenPayslip} selectable selectedIds={selected} onSelectionChange={setSelected} rowClassName={(row) => (late.has(row.org_membership?.id) ? LATE_ROW : '')} />
     </Drawer>
   );
 }

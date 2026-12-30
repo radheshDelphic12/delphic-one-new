@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Cake, Megaphone, MessageSquare, PartyPopper, Send, Sparkles, X } from 'lucide-react';
+import { Cake, Flag, Megaphone, MessageSquare, PartyPopper, Send, Sparkles, X } from 'lucide-react';
 import apiClient from '../../lib/apiClient.js';
 import { useAlerts } from '../../lib/alerts/alertContext.jsx';
 import { apiErrorMessage } from '../../lib/alerts/apiErrorMessage.js';
@@ -191,15 +191,34 @@ function Row({ icon: Icon, tone, item, text, kind, onWished }) {
   );
 }
 
-/** Birthdays and work anniversaries in the next 14 days (day and month only; no birth year). Hidden when there are none. */
+/** A milestone of the group or one of its companies, announced from Our Group to every employee. */
+function MilestoneRow({ item }) {
+  const date = item.achieved_date || item.projected_date;
+  return (
+    <li className="flex items-center gap-3 px-5 py-3 text-sm">
+      <span className="flex w-11 shrink-0 flex-col overflow-hidden rounded-lg text-center ring-1 ring-tertiary-200" aria-hidden="true"><span className="bg-emerald-600 py-0.5 text-[9px] font-bold uppercase tracking-wider text-white">{monthOf(date)}</span><span className="bg-white py-0.5 font-heading text-base font-bold leading-tight text-tertiary-900">{dayOf(date)}</span></span>
+      <span className="min-w-0 flex-1">
+        <span className="block break-words font-medium text-tertiary-900">{item.title}</span>
+        <span className="mt-0.5 flex items-center gap-1.5 text-xs text-tertiary-500"><span className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded bg-emerald-50 text-emerald-600"><Flag className="h-3 w-3" /></span>{item.company} · {item.achieved_date ? 'Milestone achieved' : 'Upcoming milestone'}</span>
+        {item.note && <span className="mt-0.5 block whitespace-pre-line break-words text-xs text-tertiary-500">{item.note}</span>}
+      </span>
+    </li>
+  );
+}
+
+/** Announced milestones, then birthdays and work anniversaries in the next 14 days (day and month only; no birth year). Hidden when there are none. */
 export default function AnnouncementsCard({ days = 14, showEmpty = false, className = '' }) {
   const [data, setData] = useState(null);
   const load = useCallback(() => {
     apiClient.get('/orgs/announcements', { params: { days } }).then(({ data: body }) => setData(body.data)).catch(() => {});
   }, [days]);
   useEffect(() => { load(); }, [load]);
+  const [milestones, setMilestones] = useState([]);
+  useEffect(() => {
+    apiClient.get('/our-group/announcements').then(({ data: body }) => setMilestones(body.data?.items || [])).catch(() => {});
+  }, []);
   if (!data) return null;
-  if (data.birthdays.length === 0 && data.anniversaries.length === 0) {
+  if (milestones.length === 0 && data.birthdays.length === 0 && data.anniversaries.length === 0) {
     return showEmpty ? (
       <DashCard id="announcements" className={className}>
         <DashCardHeader icon={Megaphone} title="Announcements" hint={`Next ${data.days} days`} />
@@ -211,6 +230,7 @@ export default function AnnouncementsCard({ days = 14, showEmpty = false, classN
     <DashCard id="announcements" className={className}>
       <DashCardHeader icon={Megaphone} title="Announcements" hint={`Next ${data.days} days`} />
       <ul className="divide-y divide-tertiary-100">
+        {milestones.map((m) => <MilestoneRow key={`m-${m.id}`} item={m} />)}
         {data.birthdays.map((b) => <Row key={`b-${b.org_membership_id}`} icon={Cake} tone="bg-pink-50 text-pink-600" item={b} text="Birthday" kind="birthday" onWished={load} />)}
         {data.anniversaries.map((a) => <Row key={`a-${a.org_membership_id}`} icon={PartyPopper} tone="bg-primary-50 text-primary-600" item={a} text={`${a.years} year${a.years === 1 ? '' : 's'} with the company`} kind="anniversary" onWished={load} />)}
       </ul>

@@ -173,6 +173,7 @@ const RULES = [
   [/^\/payroll\/payslips\/[^/]+$/, 'open'], // the service returns only the caller's own payslip unless they hold payroll.view (see payroll.routes)
   [/^\/payroll\/increment-reminders(\/|$)/, 'increments.receive'],
   [/^\/payroll\/runs(\/[^/]+\/(process|refresh))?$/, { GET: 'payroll.view', '*': 'payroll.approve' }],
+  [/^\/payroll\/runs\/[^/]+\/(email|mail-status)$/, { GET: 'payroll.view', '*': 'payroll.approve' }],
   [/^\/payroll(\/|$)/, { GET: 'payroll.view', POST: 'payroll.create', '*': 'payroll.update' }],
   [/^\/billing(\/|$)/, { GET: 'billing.view', POST: 'billing.create', DELETE: 'billing.delete', '*': 'billing.update' }],
   [/^\/profitability\/me$/, 'open'],
