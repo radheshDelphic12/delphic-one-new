@@ -74,6 +74,10 @@ const ticketCreateSchema = z.object({
   assignee_membership_id: uuid.nullish(),
   contract_id: uuid.nullish(),
   due_date: day.nullish(),
+  estimated_hours: z.number().min(0).max(99999).nullish(),
+  actual_hours: z.number().min(0).max(99999).nullish(),
+  start_date: day.nullish(),
+  end_date: day.nullish(),
   custom_values: customValues.optional(),
   internal_only: z.boolean().optional(),
 });
@@ -455,6 +459,10 @@ async function statusRow(orgId, key) {
   return statuses.find((s) => s.key === key) || null;
 }
 
+const hoursOf = (v) => (v === null || v === undefined ? null : Number(v));
+// The end date can't be before the start date (either may be left empty).
+const datesOutOfOrder = (start, end) => Boolean(start && end && end < start);
+
 async function shapeTickets(orgId, rows, cat) {
   const names = await nameMap(orgId, rows.flatMap((t) => [t.assignee_membership_id, t.reporter_membership_id]));
   const statuses = await listStatuses(orgId, { includeInactive: true });
@@ -467,6 +475,7 @@ async function shapeTickets(orgId, rows, cat) {
       status_key: t.status_key, status_label: label.get(t.status_key) || t.status_key, category,
       assignee: names.get(t.assignee_membership_id) || null, reporter: names.get(t.reporter_membership_id) || null,
       contract_id: t.contract_id, due_date: dayOf(t.due_date), overdue: category !== 'done' && Boolean(t.due_date) && new Date(t.due_date) < t0,
+      estimated_hours: hoursOf(t.estimated_hours), actual_hours: hoursOf(t.actual_hours), start_date: dayOf(t.start_date), end_date: dayOf(t.end_date),
       resolution: t.resolution, resolved_at: t.resolved_at, created_at: t.created_at, updated_at: t.updated_at,
       custom_values: t.custom_values || {}, internal_only: t.internal_only, release_id: t.release_id || null,
     };
@@ -503,6 +512,7 @@ async function createTicket(orgId, projectId, actor, input) {
   const status = await statusRow(orgId, statusKey);
   if (!status || !status.is_active) return { error: 'status_not_found' };
   if (status.category === 'done') return { error: 'resolution_required' };
+  if (datesOutOfOrder(input.start_date && dayOf(toDate(input.start_date)), input.end_date && dayOf(toDate(input.end_date)))) return { error: 'end_before_start' };
   const custom = checkCustom(await listFields(projectId, { includeInactive: true }), input.custom_values, { creating: true });
   if (custom.error) return custom;
   const ticket = await prisma.$transaction(async (tx) => {
@@ -512,6 +522,7 @@ async function createTicket(orgId, projectId, actor, input) {
         org_id: orgId, project_id: projectId, number: bumped.ticket_seq, title: input.title, description: input.description || null, type: input.type || 'task',
         priority: input.priority || 'medium', status_key: statusKey, assignee_membership_id: input.assignee_membership_id || null, reporter_membership_id: actor.membershipId || null,
         contract_id: input.contract_id || null, due_date: toDate(input.due_date), created_by: actor.userId,
+        estimated_hours: input.estimated_hours ?? null, actual_hours: input.actual_hours ?? null, start_date: toDate(input.start_date), end_date: toDate(input.end_date),
         custom_values: custom.values, internal_only: Boolean(input.internal_only),
       },
     });
@@ -566,6 +577,13 @@ async function updateTicket(orgId, ticketId, actor, input) {
     if (input[k] !== undefined && String(input[k] ?? '') !== String(before[k] ?? '')) { data[k] = input[k] === '' ? null : input[k]; changes.push([k, before[k], input[k]]); }
   }
   if (input.due_date !== undefined && (input.due_date || null) !== dayOf(before.due_date)) { data.due_date = toDate(input.due_date); changes.push(['due_date', dayOf(before.due_date), input.due_date]); }
+  for (const k of ['start_date', 'end_date']) {
+    if (input[k] !== undefined && (input[k] ? dayOf(toDate(input[k])) : null) !== dayOf(before[k])) { data[k] = toDate(input[k]); changes.push([k, dayOf(before[k]), input[k]]); }
+  }
+  for (const k of ['estimated_hours', 'actual_hours']) {
+    if (input[k] !== undefined && input[k] !== hoursOf(before[k])) { data[k] = input[k]; changes.push([k, hoursOf(before[k]), input[k]]); }
+  }
+  if (datesOutOfOrder(dayOf('start_date' in data ? data.start_date : before.start_date), dayOf('end_date' in data ? data.end_date : before.end_date))) return { error: 'end_before_start' };
 
   if (input.internal_only !== undefined && input.internal_only !== before.internal_only) { data.internal_only = input.internal_only; changes.push(['internal_only', String(before.internal_only), String(input.internal_only)]); }
   if (input.custom_values) {

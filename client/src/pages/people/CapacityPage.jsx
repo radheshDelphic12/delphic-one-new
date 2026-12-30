@@ -272,6 +272,7 @@ function EmployeeProjectsReport() {
   const teams = useTeamOptions(true);
   const [filters, setFilters] = useState(() => ({ date: localToday(), team_ids: [], department_ids: [] }));
   const [assignment, setAssignment] = useState('all'); // all | with | without
+  const [projectCount, setProjectCount] = useState(''); // '' = any number of assigned projects
   const [search, setSearch] = useState('');
   const query = useMemo(() => ({ ...filters, team_ids: filters.team_ids.join(','), department_ids: filters.department_ids.join(',') }), [filters]);
   const { data, loading } = useReport('/allocations/reports/employee-projects', query);
@@ -283,10 +284,18 @@ function EmployeeProjectsReport() {
     return all.filter((r) => {
       if (assignment === 'with' && !r.project_count) return false;
       if (assignment === 'without' && r.project_count) return false;
+      if (projectCount !== '' && r.project_count !== Number(projectCount)) return false;
       if (!q) return true;
       return [r.name, r.employee_code, r.team?.name, ...r.projects.map((p) => p.name)].some((v) => String(v || '').toLowerCase().includes(q));
     });
-  }, [all, assignment, search]);
+  }, [all, assignment, projectCount, search]);
+  // The numbers that really occur, each with how many people have it (the chosen one stays listed if a date change empties it).
+  const countOptions = useMemo(() => {
+    const byCount = new Map();
+    for (const r of all) byCount.set(r.project_count, (byCount.get(r.project_count) || 0) + 1);
+    if (projectCount !== '' && !byCount.has(Number(projectCount))) byCount.set(Number(projectCount), 0);
+    return [...byCount.entries()].sort((a, b) => a[0] - b[0]);
+  }, [all, projectCount]);
 
   const columns = [
     { key: 'name', header: 'Employee', render: (r) => <span><span className="font-medium text-tertiary-900">{r.name}</span>{r.employee_code && <span className="block text-xs text-tertiary-500">{r.employee_code}</span>}</span> },
@@ -316,6 +325,12 @@ function EmployeeProjectsReport() {
             <option value="all">All employees</option>
             <option value="with">With a project</option>
             <option value="without">No project assigned</option>
+          </select>
+        </Filter>
+        <Filter label="No. of assigned projects">
+          <select value={projectCount} onChange={(e) => setProjectCount(e.target.value)} className={dateInput} data-testid="project-count-filter">
+            <option value="">Any number</option>
+            {countOptions.map(([count, people]) => <option key={count} value={count}>{count} project{count === 1 ? '' : 's'} ({people} employee{people === 1 ? '' : 's'})</option>)}
           </select>
         </Filter>
         <Filter label="Search">

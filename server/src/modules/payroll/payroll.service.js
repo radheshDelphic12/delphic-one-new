@@ -97,9 +97,9 @@ async function deleteSalaryStructure(orgId, actorUserId, structureId) {
 
 // Payroll filters — Employee, Department, Team — combinable. Department
 // matches the membership's department or (legacy) the person's own.
-function payrollMemberWhere({ org_membership_id, department_id, team_id } = {}) {
+function payrollMemberWhere({ org_membership_id, department_id, team_id, employment_status } = {}) {
   const { membershipFilterWhere } = require('../calculations/engines/salary.engine');
-  const where = membershipFilterWhere({ org_membership_id, department_id, team_id });
+  const where = { ...membershipFilterWhere({ org_membership_id, department_id, team_id }), ...(employment_status ? { employment_status } : {}) };
   return Object.keys(where).length ? { org_membership: where } : {};
 }
 
@@ -112,7 +112,8 @@ const dayOf = (d) => new Date(d).toISOString().slice(0, 10);
  *  - PF applies when the company has PF on and the employee enrolled (or PF is for everyone);
  *  - ESIC applies when the company has ESIC on and the monthly CTC is within its ceiling (it is not a per-employee choice).
  * `pf_from` / `esi_from` = the start of the unbroken run of versions up to this one where it applied (the "applicable from" date).
- * Filters (all live, combinable with person / department / team): pf and esi (enrolled | not_enrolled), as_on (only the version in force that
+ * Every row carries `is_current`: it is the version in force today (or on `as_on`), judged before the other filters narrow the list.
+ * Filters (all live, combinable with person / department / team / employment status): pf and esi (enrolled | not_enrolled), as_on (only the version in force that
  * day, one per employee) and from / to (the version's own effective-from date). The company's CURRENT PF / ESIC rules judge every version.
  */
 async function listSalaryStructures(orgId, filters = {}) {
@@ -138,13 +139,11 @@ async function listSalaryStructures(orgId, filters = {}) {
     row.pf_from = pfSince;
     row.esi_from = esiSince;
   }
-  let out = rows;
-  if (as_on) {
-    const day = dayOf(as_on);
-    const held = new Map();
-    for (const row of rows) if (dayOf(row.effective_from) <= day) held.set(row.org_membership_id, row); // ascending: the last one wins
-    out = [...held.values()];
-  }
+  const day = dayOf(as_on || new Date());
+  const held = new Map();
+  for (const row of rows) if (dayOf(row.effective_from) <= day) held.set(row.org_membership_id, row); // ascending: the last one wins
+  for (const row of rows) row.is_current = held.get(row.org_membership_id) === row;
+  let out = as_on ? [...held.values()] : rows;
   out = out.filter((row) => {
     if (pf && row.pf_applies !== (pf === 'enrolled')) return false;
     if (esi && row.esi_applies !== (esi === 'enrolled')) return false;
@@ -161,12 +160,13 @@ async function listSalaryStructures(orgId, filters = {}) {
  */
 async function missingSalaryStructures(orgId, filters = {}, now = new Date()) {
   const { membershipFilterWhere } = require('../calculations/engines/salary.engine');
+  if (filters.employment_status === 'terminated') return []; // the list is about current employees only
   const today = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
   const people = await prisma.orgMembership.findMany({
     where: {
       org_id: orgId,
       NOT: { worker_type: 'contractor' },
-      employment_status: { not: 'terminated' },
+      employment_status: filters.employment_status || { not: 'terminated' },
       OR: [{ left_at: null }, { left_at: { gte: today } }],
       ...membershipFilterWhere(filters),
     },

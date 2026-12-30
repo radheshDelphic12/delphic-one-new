@@ -3,6 +3,7 @@ import HubHeading from '../../components/layout/HubHeading.jsx';
 import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Banknote, CalendarCheck, Landmark, CalendarClock, Clock, DoorOpen, FileText, Pencil, Play, Plus, Printer, SlidersHorizontal, Trash2, Wallet } from 'lucide-react';
+import { EMPLOYMENT_STATUS_OPTIONS } from '../../lib/employeeOptions.js';
 import AttendanceSalaryTab, { EMPTY_PEOPLE_FILTERS, PeopleFilters, cleanParams } from '../analytics/AttendanceSalaryTab.jsx';
 import SalaryAdjustmentsTab from './SalaryAdjustmentsTab.jsx';
 import SalaryPaymentsTab from './SalaryPaymentsTab.jsx';
@@ -512,7 +513,7 @@ function SalaryStructuresTab({ filters }) {
   const [showMissing, setShowMissing] = useState(false);
   const params = cleanParams(filters);
   // PF / ESIC and date filters of this tab (the person / department / team filters above are shared with the other payroll tabs)
-  const [sf, setSf] = useState({ pf: '', esi: '', as_on: '', from: '', to: '' });
+  const [sf, setSf] = useState({ employment_status: '', pf: '', esi: '', as_on: '', from: '', to: '' });
   const setFilter = (patch) => setSf((p) => ({ ...p, ...patch }));
   const listParams = { ...params, ...Object.fromEntries(Object.entries(sf).filter(([, v]) => v)) };
   const filtered = Object.values(sf).some(Boolean);
@@ -563,24 +564,14 @@ function SalaryStructuresTab({ filters }) {
 
   // Total monthly CTC: each active employee's structure in force today, once —
   // the list also holds their past and upcoming versions. Follows the filters.
-  const { currentIds, totalCtc, employees } = useMemo(() => {
-    const today = sf.as_on ? new Date(`${sf.as_on}T23:59:59`) : new Date(); // "as on" a day: that day's structure is the current one
-    const byMember = new Map();
-    for (const row of rows) {
-      if (new Date(row.effective_from) > today) continue;
-      const key = row.org_membership_id || row.org_membership?.id;
-      const held = byMember.get(key);
-      if (!held || new Date(row.effective_from) > new Date(held.effective_from)) byMember.set(key, row);
-    }
-    const current = [...byMember.values()].filter((row) => row.org_membership?.employment_status !== 'terminated');
-    return {
-      currentIds: new Set([...byMember.values()].map((row) => row.id)),
-      totalCtc: current.reduce((sum, row) => sum + Number(row.ctc || 0), 0),
-      employees: current.length,
-    };
-  }, [rows, sf.as_on]);
+  const { totalCtc, employees } = useMemo(() => {
+    // The server marks each person's structure in force, so narrowing the list by date never turns an old version into the current one.
+    // Exited people are left out of the total unless the list is filtered to them.
+    const current = rows.filter((row) => row.is_current && (sf.employment_status === 'terminated' || row.org_membership?.employment_status !== 'terminated'));
+    return { totalCtc: current.reduce((sum, row) => sum + Number(row.ctc || 0), 0), employees: current.length };
+  }, [rows, sf.employment_status]);
   const versionLabel = (row) => {
-    if (currentIds.has(row.id)) return ['Current', 'bg-success-50 text-success-700'];
+    if (row.is_current) return ['Current', 'bg-success-50 text-success-700'];
     if (new Date(row.effective_from) > (sf.as_on ? new Date(`${sf.as_on}T23:59:59`) : new Date())) return ['Upcoming', 'bg-primary-50 text-primary-700'];
     return ['Past', 'bg-tertiary-100 text-tertiary-500'];
   };
@@ -630,7 +621,7 @@ function SalaryStructuresTab({ filters }) {
           <div className="rounded-xl border border-tertiary-100 bg-white px-4 py-2.5">
             <p className="text-xs text-tertiary-500">Total monthly CTC · {employees} employee{employees === 1 ? '' : 's'}</p>
             <p className="font-heading text-lg font-semibold tabular-nums text-tertiary-900">{money(totalCtc)}</p>
-            <p className="text-[11px] text-tertiary-400">Each active employee&apos;s current structure, once · annual {money(totalCtc * 12)}</p>
+            <p className="text-[11px] text-tertiary-400">{sf.employment_status === 'terminated' ? 'Exited employees’ last structure, once' : 'Each active employee’s current structure, once'} · annual {money(totalCtc * 12)}</p>
           </div>
         ) : <span />}
         <div className="flex flex-wrap items-center gap-2">
@@ -643,6 +634,11 @@ function SalaryStructuresTab({ filters }) {
         </div>
       </div>
       <div className="flex flex-wrap items-end gap-3 rounded-2xl border border-tertiary-100 bg-white p-3" data-testid="salary-structure-filters">
+        <label className="block text-xs font-medium text-tertiary-600">Employment status
+          <select className="mt-1 block rounded-xl border px-3 py-2 text-sm" data-testid="salary-employment-status" value={sf.employment_status} onChange={(e) => setFilter({ employment_status: e.target.value })}>
+            <option value="">All</option>{EMPLOYMENT_STATUS_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+          </select>
+        </label>
         <label className="block text-xs font-medium text-tertiary-600">PF
           <select className="mt-1 block rounded-xl border px-3 py-2 text-sm" value={sf.pf} onChange={(e) => setFilter({ pf: e.target.value })}>
             <option value="">All</option><option value="enrolled">Enrolled</option><option value="not_enrolled">Not enrolled</option>
@@ -662,7 +658,7 @@ function SalaryStructuresTab({ filters }) {
         <label className="block text-xs font-medium text-tertiary-600">to
           <input type="date" className="mt-1 block rounded-xl border px-3 py-2 text-sm" value={sf.to} onChange={(e) => setFilter({ to: e.target.value })} />
         </label>
-        {filtered && <button type="button" className="text-xs font-medium text-primary-700 hover:underline" onClick={() => setSf({ pf: '', esi: '', as_on: '', from: '', to: '' })}>Clear</button>}
+        {filtered && <button type="button" className="text-xs font-medium text-primary-700 hover:underline" onClick={() => setSf({ employment_status: '', pf: '', esi: '', as_on: '', from: '', to: '' })}>Clear</button>}
         <p className="w-full text-[11px] text-tertiary-500">ESIC applies on its own when the company has ESIC on and the monthly CTC is within the ceiling (Payroll &gt; Salary template). &quot;from&quot; is the date since when PF / ESIC has applied without a break.</p>
       </div>
       {showMissing && missing && (
@@ -687,7 +683,7 @@ function SalaryStructuresTab({ filters }) {
       )}
       {!loading && rows.length === 0 ? (
         filtered
-          ? <EmptyState icon={FileText} title="No salary structures match" description="Change or clear the PF, ESIC and date filters." />
+          ? <EmptyState icon={FileText} title="No salary structures match" description="Change or clear the employment status, PF, ESIC and date filters." />
           : <EmptyState icon={FileText} title="No salary structures yet" description="Set a CTC breakdown per employee before running payroll — a run skips anyone without one." />
       ) : (
         <DataTable columns={columns} rows={rows} loading={loading} emptyLabel="No salary structures." />

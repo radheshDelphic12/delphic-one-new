@@ -2710,6 +2710,8 @@ model OrgMembership {
   emergency_contact_phone     String?
   emergency_contact_email     String?
   personal_details_updated_at DateTime?
+  // Who referred this employee (a colleague's name or an outside person). Free text, optional.
+  referred_by                 String?
   // HR's check of the person's documents: null = not verified yet.
   documents_verified_at       DateTime?
   documents_verified_by       String?          @db.Uuid
@@ -3070,6 +3072,7 @@ model Account {
   vendor_purchases           VendorPurchase[]                @relation("VendorPurchaseVendor")
   assets_supplied            Asset[]                         @relation("AssetVendor")
   assets_at_client           Asset[]                         @relation("AssetClient")
+  project_assets           Asset[]                         @relation("AssetProject")
 
   @@unique([org_id, project_code])
   @@index([requirement_id])
@@ -4159,6 +4162,9 @@ model Asset {
   vendor_account    Account?       @relation("AssetVendor", fields: [vendor_account_id], references: [id], onDelete: SetNull)
   client_account_id String?        @db.Uuid
   client_account    Account?       @relation("AssetClient", fields: [client_account_id], references: [id], onDelete: SetNull)
+  // The project the device is being used on (optional).
+  project_account_id String?       @db.Uuid
+  project_account    Account?      @relation("AssetProject", fields: [project_account_id], references: [id], onDelete: SetNull)
   // The people who use the device (several; active or exited employees: org membership ids) and the office it is at.
   used_by_ids       String[]       @default([]) @db.Uuid
   location_id       String?        @db.Uuid
@@ -9349,6 +9355,11 @@ model PmTicket {
   // Optional tag to one of the project's linked contracts (progress per contract).
   contract_id            String?    @db.Uuid
   due_date               DateTime?  @db.Date
+  // Planning: scheduled (ideal) hours, hours actually taken, and when the task starts / ends.
+  estimated_hours        Decimal?   @db.Decimal(7, 2)
+  actual_hours           Decimal?   @db.Decimal(7, 2)
+  start_date             DateTime?  @db.Date
+  end_date               DateTime?  @db.Date
   resolution             String?
   resolved_at            DateTime?
   // Values of the project's custom fields, keyed by field key. internal_only hides the ticket from client / vendor shares.

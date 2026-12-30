@@ -94,6 +94,7 @@ Reason (required)`, '', { danger: true, confirmLabel: 'Delete' });
         <PeekField label="Shift">{row.shift?.name || 'Not assigned'}</PeekField>
         <PeekField label="Manager">{row.manager?.person?.name || 'Not assigned'}</PeekField>
         <PeekField label="Joined">{formatDate(row.joined_at)}</PeekField>
+        <PeekField label="Referred by">{row.referred_by || 'Not set'}</PeekField>
       </dl>
       <PeekActions>
         <Link to={`/people/${row.id}`} className="btn-primary" onClick={onClose}>Open profile</Link>
@@ -133,7 +134,7 @@ function sortByDepartment(rows) {
 }
 
 const NONE = '__none__';
-const EMPTY_FILTERS = { department: '', designation: '', role: '', location: '', status: '', userType: '', workMode: '', manager: '', clientSite: '', joinedFrom: '', joinedTo: '' };
+const EMPTY_FILTERS = { department: '', designation: '', role: '', location: '', status: '', userType: '', workMode: '', manager: '', clientSite: '', referredBy: '', joinedFrom: '', joinedTo: '' };
 // Deployed at a client site today (Group Travel > Deployments: an approved / active deployment, at the client's office or hybrid)
 // Always shown; the rest sit behind "More filters".
 const PRIMARY_FILTERS = ['department', 'role', 'status', 'location'];
@@ -150,6 +151,7 @@ const FILTER_FIELDS = [
   { key: 'userType', label: 'User type', get: (r) => r.worker_type || 'full_time_employee', fixed: WORKER_TYPE_OPTIONS },
   { key: 'workMode', label: 'Work mode', get: (r) => r.work_mode, fixed: WORK_MODE_OPTIONS },
   { key: 'manager', label: 'Manager', get: (r) => r.manager?.person?.name },
+  { key: 'referredBy', label: 'Referred by', get: (r) => r.referred_by },
   { key: 'clientSite', label: 'Client site', get: (r) => (r.client_site ? 'yes' : 'no'), fixed: CLIENT_SITE_OPTIONS },
 ];
 
@@ -293,6 +295,7 @@ export default function PeopleListPage() {
         </span>
       ),
     },
+    { key: 'referred_by', header: 'Referred by', hideOnCard: (row) => !row.referred_by, render: (row) => row.referred_by || <span className="text-tertiary-400">-</span> },
     { key: 'joined', header: 'Joined', render: (row) => <span className="whitespace-nowrap">{formatDate(row.joined_at)}</span> },
   ];
 

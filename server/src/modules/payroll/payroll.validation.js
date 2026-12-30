@@ -42,6 +42,7 @@ const payrollFiltersSchema = z.object({
 const listSalaryStructuresQuerySchema = payrollFiltersSchema.extend({
   pf: z.enum(['enrolled', 'not_enrolled']).optional(),
   esi: z.enum(['enrolled', 'not_enrolled']).optional(),
+  employment_status: z.enum(['active', 'on_leave', 'pending_onboarding', 'notice_period', 'terminated']).optional(),
   as_on: optionalDate,
   from: optionalDate,
   to: optionalDate,

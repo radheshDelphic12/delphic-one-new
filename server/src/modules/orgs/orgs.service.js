@@ -256,6 +256,7 @@ const MEMBERSHIP_DETAIL_SELECT = {
   manager: { select: { id: true, person: { select: { id: true, name: true } } } },
   hr_poc: { select: { id: true, name: true } },
   sourcing_poc: { select: { id: true, name: true } },
+  referred_by: true,
   department: { select: { id: true, name: true } },
   designation: { select: { id: true, name: true } },
   custom_role: { select: { id: true, name: true } },

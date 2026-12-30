@@ -89,6 +89,7 @@ function EditMembershipDrawer({ open, row, options, onClose, onSaved }) {
         manager_id: row.manager?.id || '',
         hr_poc_id: row.hr_poc?.id || '',
         sourcing_poc_id: row.sourcing_poc?.id || '',
+        referred_by: row.referred_by || '',
         worker_type: row.worker_type || 'full_time_employee',
         vendor_account_id: row.vendor_account?.id || '',
         vendor_rate: row.vendor_rate ?? '',
@@ -189,6 +190,11 @@ function EditMembershipDrawer({ open, row, options, onClose, onSaved }) {
             <select value={fields.employment_status} onChange={(event) => setField('employment_status', event.target.value)} className="mt-1 w-full rounded-xl border px-3 py-2 text-sm">
               {EMPLOYMENT_STATUS_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
             </select>
+          </label>
+          <label className="text-xs font-medium text-tertiary-600">
+            Referred by
+            <input list="referrer-options" value={fields.referred_by} onChange={(event) => setField('referred_by', event.target.value)} maxLength={150} placeholder="Pick a colleague or type a name" className="mt-1 w-full rounded-xl border px-3 py-2 text-sm" data-testid="referred-by" />
+            <datalist id="referrer-options">{options.managerOptions.filter((person) => person.value !== row?.id).map((person) => <option key={person.value} value={person.label} />)}</datalist>
           </label>
           <label className="text-xs font-medium text-tertiary-600">
             Joining date
@@ -449,6 +455,7 @@ export default function EmployeeProfilePage() {
           <PeekField label="Manager">{row.manager?.person?.name || 'Not assigned'}</PeekField>
           <PeekField label="HR POC">{row.hr_poc?.name || 'Not assigned'}</PeekField>
           <PeekField label="Sourcing POC">{row.sourcing_poc?.name || 'Not assigned'}</PeekField>
+          <PeekField label="Referred by">{row.referred_by || 'Not set'}</PeekField>
           <PeekField label="Joined">
             {formatDate(row.joined_at)}
             {canEditJoining && (

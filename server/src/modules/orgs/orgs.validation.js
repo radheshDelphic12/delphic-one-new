@@ -79,6 +79,7 @@ const updateMembershipSchema = z.object({
   manager_id: z.string().uuid().nullable().optional(),
   hr_poc_id: z.string().uuid().nullable().optional(),
   sourcing_poc_id: z.string().uuid().nullable().optional(),
+  referred_by: z.string().trim().max(150).nullable().optional().transform((v) => (v === undefined ? undefined : v || null)),
   department_id: z.string().uuid().nullable().optional(),
   designation_id: z.string().uuid().nullable().optional(),
   team_id: z.string().uuid().nullable().optional(),

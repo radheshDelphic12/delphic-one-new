@@ -42,6 +42,10 @@ function TicketsTab({ project, meta, reload, openTicket }) {
   // Sorting by due date (list and board): '' is the usual order (newest ticket first). Tickets with no date stay at the end either way.
   const sortKey = `pm_ticket_due_sort_${project.id}`;
   const [dueSort, setDueSort] = useState(() => { try { return sessionStorage.getItem(sortKey) || ''; } catch { return ''; } });
+  const chooseDueSort = (next) => {
+    setDueSort(next);
+    try { sessionStorage.setItem(sortKey, next); } catch { /* storage unavailable */ }
+  };
   const toggleDueSort = () => {
     const next = { '': 'asc', asc: 'desc', desc: '' }[dueSort];
     setDueSort(next);
@@ -65,6 +69,9 @@ function TicketsTab({ project, meta, reload, openTicket }) {
         </select>
         <select className={INPUT} value={f.priority} onChange={(e) => setF({ ...f, priority: e.target.value })} aria-label="Priority">
           <option value="">Any priority</option>{PRIORITY_OPTIONS.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+        </select>
+        <select className={INPUT} value={dueSort} onChange={(e) => chooseDueSort(e.target.value)} aria-label="Sort tickets" data-testid="pm-ticket-sort">
+          <option value="">Sort: newest first</option><option value="asc">Sort: due date, earliest first</option><option value="desc">Sort: due date, latest first</option>
         </select>
         <label className="flex items-center gap-1.5 text-sm text-tertiary-600"><input type="checkbox" checked={f.overdue === 'true'} onChange={(e) => setF({ ...f, overdue: e.target.checked ? 'true' : '' })} />Overdue only</label>
         <div className="ml-auto flex items-center gap-2">
@@ -110,8 +117,8 @@ function TicketsTab({ project, meta, reload, openTicket }) {
       )}
       {view === 'list' && (rows === null ? <Skeleton className="h-40" /> : rows.length === 0 ? <Empty>No tickets match.</Empty> : (
         <div className="overflow-x-auto rounded-xl border bg-white">
-          <table className="w-full min-w-[48rem] text-sm" data-testid="pm-tickets-table">
-            <thead className="bg-primary-50/60 text-xs text-tertiary-500"><tr><th className="px-3 py-2 text-left font-medium">#</th><th className="px-3 py-2 text-left font-medium">Title</th><th className="px-3 py-2 text-left font-medium">Status</th><th className="px-3 py-2 text-left font-medium">Priority</th><th className="px-3 py-2 text-left font-medium">Assignee</th><th className="px-3 py-2 text-left font-medium" aria-sort={{ asc: 'ascending', desc: 'descending' }[dueSort] || 'none'}><button type="button" className="inline-flex items-center gap-1 font-medium hover:text-primary-700" title="Sort by due date" onClick={toggleDueSort} data-testid="pm-sort-due">Due<DueIcon className="h-3.5 w-3.5" aria-hidden="true" /></button></th></tr></thead>
+          <table className="w-full min-w-[64rem] text-sm" data-testid="pm-tickets-table">
+            <thead className="bg-primary-50/60 text-xs text-tertiary-500"><tr><th className="px-3 py-2 text-left font-medium">#</th><th className="px-3 py-2 text-left font-medium">Title</th><th className="px-3 py-2 text-left font-medium">Status</th><th className="px-3 py-2 text-left font-medium">Priority</th><th className="px-3 py-2 text-left font-medium">Assignee</th><th className="px-3 py-2 text-left font-medium">Start</th><th className="px-3 py-2 text-left font-medium">End</th><th className="px-3 py-2 text-right font-medium">Ideal hrs</th><th className="px-3 py-2 text-right font-medium">Actual hrs</th><th className="px-3 py-2 text-left font-medium" aria-sort={{ asc: 'ascending', desc: 'descending' }[dueSort] || 'none'}><button type="button" className="inline-flex items-center gap-1 font-medium hover:text-primary-700" title="Sort by due date" onClick={toggleDueSort} data-testid="pm-sort-due">Due<DueIcon className="h-3.5 w-3.5" aria-hidden="true" /></button></th></tr></thead>
             <tbody>
               {sorted.map((t) => (
                 <tr key={t.id} className="cursor-pointer border-t hover:bg-primary-50/30" onClick={() => openTicket(t.id)}>
@@ -120,6 +127,10 @@ function TicketsTab({ project, meta, reload, openTicket }) {
                   <td className="px-3 py-2"><Pill tone={CATEGORY_TONE[t.category]}>{t.status_label}</Pill></td>
                   <td className="px-3 py-2"><Pill tone={PRIORITY_TONE[t.priority]}>{t.priority}</Pill></td>
                   <td className="px-3 py-2">{t.assignee?.name || <span className="text-tertiary-400">Unassigned</span>}</td>
+                  <td className="whitespace-nowrap px-3 py-2 text-xs">{t.start_date ? dateLabel(t.start_date) : '-'}</td>
+                  <td className="whitespace-nowrap px-3 py-2 text-xs">{t.end_date ? dateLabel(t.end_date) : '-'}</td>
+                  <td className="px-3 py-2 text-right text-xs tabular-nums">{t.estimated_hours ?? '-'}</td>
+                  <td className={`px-3 py-2 text-right text-xs tabular-nums ${t.estimated_hours != null && t.actual_hours > t.estimated_hours ? 'font-medium text-amber-700' : ''}`} title={t.estimated_hours != null && t.actual_hours > t.estimated_hours ? 'Over the ideal hours' : undefined}>{t.actual_hours ?? '-'}</td>
                   <td className={`whitespace-nowrap px-3 py-2 text-xs ${t.overdue ? 'font-medium text-danger-600' : ''}`}>{t.due_date ? dateLabel(t.due_date) : '-'}{t.overdue ? ' (overdue)' : ''}</td>
                 </tr>
               ))}

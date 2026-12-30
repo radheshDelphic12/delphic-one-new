@@ -39,6 +39,7 @@ const ERRORS = {
   no_manual_progress: [422, 'A Finance project has no progress figure of its own to update'],
   contract_already_linked: [409, 'That contract is already linked to a project'],
   status_not_found: [422, 'Unknown or switched-off status'],
+  end_before_start: [422, 'The end date cannot be before the start date'],
   resolution_required: [422, 'Write the resolution before moving a ticket to a done status'],
   unknown_field: [422, 'That custom field does not exist (or is switched off) in this project'],
   bad_field_value: [422, 'A custom field value is not valid for its type'],

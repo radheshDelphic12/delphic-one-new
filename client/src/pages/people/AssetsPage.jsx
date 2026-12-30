@@ -3,7 +3,7 @@ import { Plus, Search } from 'lucide-react';
 import apiClient from '../../lib/apiClient.js';
 import { useAlerts } from '../../lib/alerts/alertContext.jsx';
 import { apiErrorMessage } from '../../lib/alerts/apiErrorMessage.js';
-import { useLeadClientOptions, useLocationOptions, useOrgMembershipOptions } from '../../lib/lookups.js';
+import { useLeadClientOptions, useLocationOptions, useOrgMembershipOptions, useProjectOptions } from '../../lib/lookups.js';
 import DataTable from '../../components/ui/DataTable.jsx';
 import Drawer from '../../components/ui/Drawer.jsx';
 import MultiSelectDropdown from '../../components/ui/MultiSelectDropdown.jsx';
@@ -48,6 +48,7 @@ function emptyForm(asset) {
     org_membership_id: asset?.org_membership_id || '',
     vendor_account_id: asset?.vendor_account_id || '',
     client_account_id: asset?.client_account_id || '',
+    project_account_id: asset?.project_account_id || '',
     used_by_ids: asset?.used_by_ids || [],
     location_id: asset?.location_id || '',
     issue_date: asset?.issue_date || (asset ? '' : todayYmd()),
@@ -74,6 +75,7 @@ function AssetDrawer({ open, asset, onClose, onSaved }) {
     apiClient.get('/billing/vendors').then(({ data }) => setVendors((data.data || []).map((v) => ({ value: v.id, label: v.name })))).catch(() => setVendors([]));
   }, [open]);
   const clients = useLeadClientOptions(open);
+  const projects = useProjectOptions(open);
   // Who uses the asset: every employee of the company, active or exited. The office: the company's locations (HR settings).
   const everyone = useOrgMembershipOptions(open, { includeExited: true });
   const userOptions = useMemo(() => everyone.map((o) => ({ id: o.value, label: o.label, hint: o.hint })), [everyone]);
@@ -86,6 +88,7 @@ function AssetDrawer({ open, asset, onClose, onSaved }) {
   const memberOptions = withCurrent(members, asset?.org_membership);
   const vendorOptions = withCurrent(vendors, asset?.vendor_account);
   const clientOptions = withCurrent(clients, asset?.client_account);
+  const projectOptions = withCurrent(projects, asset?.project_account);
 
   const set = (key, value) => setForm((f) => ({ ...f, [key]: value }));
 
@@ -101,6 +104,7 @@ function AssetDrawer({ open, asset, onClose, onSaved }) {
       // The vendor that supplied it — recorded for any asset, required when it belongs to the vendor.
       vendor_account_id: values.vendor_account_id || null,
       client_account_id: values.client_account_id || null,
+      project_account_id: values.project_account_id || null,
       used_by_ids: values.used_by_ids || [],
       location_id: values.location_id || null,
       issue_date: values.issue_date || null,
@@ -213,6 +217,10 @@ function AssetDrawer({ open, asset, onClose, onSaved }) {
           Client name
           <SearchableSelect value={form.client_account_id} onChange={(v) => set('client_account_id', v)} options={clientOptions} allowClear className="mt-1" placeholder="None" searchPlaceholder="Search clients…" noResultsMessage="No client accounts found" ariaLabel="Client" />
         </div>
+        <div className={label} data-testid="asset-project">
+          Project name (optional)
+          <SearchableSelect value={form.project_account_id} onChange={(v) => set('project_account_id', v)} options={projectOptions} allowClear className="mt-1" placeholder="None" searchPlaceholder="Search projects…" noResultsMessage="No projects found" ariaLabel="Project" />
+        </div>
         <div className={`${label} sm:col-span-2`} data-testid="asset-used-by">
           Used by
           <div className="mt-1">
@@ -281,7 +289,7 @@ export default function AssetsPage() {
       if (officeFilter && r.location_id !== officeFilter) return false;
       if (userFilter && !(r.used_by_ids || []).includes(userFilter)) return false;
       if (!q) return true;
-      return [r.serial_number, r.asset_type, r.org_membership?.name, r.org_membership?.employee_code, r.vendor_account?.name, r.client_account?.name, r.location?.name, r.device_details, ...(r.used_by || []).map((u) => u.name)]
+      return [r.serial_number, r.asset_type, r.org_membership?.name, r.org_membership?.employee_code, r.vendor_account?.name, r.client_account?.name, r.project_account?.name, r.location?.name, r.device_details, ...(r.used_by || []).map((u) => u.name)]
         .some((v) => v && v.toLowerCase().includes(q));
     });
   }, [rows, status, query, officeFilter, userFilter]);
@@ -310,6 +318,7 @@ export default function AssetsPage() {
     { key: 'owner', header: 'Belongs to', render: (r) => <Pill tone={OWNER_TONE[r.belongs_to] || 'gray'}>{OWNER_LABEL[r.belongs_to] || r.belongs_to}</Pill> },
     { key: 'vendor', header: 'Vendor', render: (r) => r.vendor_account?.name || muted() },
     { key: 'client', header: 'Client name', render: (r) => r.client_account?.name || muted() },
+    { key: 'project', header: 'Project', render: (r) => (r.project_account?.name ? <span data-testid="asset-project-cell">{r.project_account.name}</span> : muted()) },
     { key: 'issued_on', header: 'Issue date', render: (r) => formatDate(r.issue_date) || muted() },
     { key: 'returned_on', header: 'Return date', render: (r) => formatDate(r.return_date) || muted() },
     { key: 'details', header: 'Device details', render: (r) => (r.device_details ? <span className="line-clamp-1 max-w-[16rem]" title={r.device_details}>{r.device_details}</span> : muted()) },
@@ -338,7 +347,7 @@ export default function AssetsPage() {
         <div className="flex flex-wrap items-center gap-2">
           <label className="relative block">
             <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-tertiary-400" />
-            <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search serial, employee, client, office…" aria-label="Search assets" className="w-64 max-w-full rounded-xl border py-2 pl-9 pr-3 text-sm" />
+            <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search serial, employee, client, project…" aria-label="Search assets" className="w-64 max-w-full rounded-xl border py-2 pl-9 pr-3 text-sm" />
           </label>
           <button type="button" className="btn-primary inline-flex items-center gap-2" onClick={() => open(null)}>
             <Plus className="h-4 w-4" /> Add asset

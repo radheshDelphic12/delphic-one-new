@@ -12,6 +12,8 @@ const SELECT = {
   vendor_account: { select: { id: true, name: true } },
   client_account_id: true,
   client_account: { select: { id: true, name: true } },
+  project_account_id: true,
+  project_account: { select: { id: true, name: true, project_code: true } },
   used_by_ids: true,
   location_id: true,
   location: { select: { id: true, name: true } },
@@ -41,7 +43,11 @@ function serialize(row, people = new Map()) {
 
 // Every linked record must belong to this org: the employee, a vendor account
 // as the supplier and a client account as the client.
-async function checkLinks(orgId, { org_membership_id, vendor_account_id, client_account_id, location_id, used_by_ids }) {
+async function checkLinks(orgId, { org_membership_id, vendor_account_id, client_account_id, project_account_id, location_id, used_by_ids }) {
+  if (project_account_id) {
+    const project = await prisma.account.findFirst({ where: { id: project_account_id, org_id: orgId, deleted_at: null }, select: { id: true } });
+    if (!project) return 'project_not_found';
+  }
   if (location_id) {
     const location = await prisma.location.findFirst({ where: { id: location_id, org_id: orgId }, select: { id: true } });
     if (!location) return 'location_not_found';

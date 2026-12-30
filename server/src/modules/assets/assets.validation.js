@@ -15,6 +15,8 @@ const fields = {
   org_membership_id: link,
   vendor_account_id: link,
   client_account_id: link,
+  // The project the device is being used on (optional).
+  project_account_id: link,
   // The people who use it (several; any employee of this company, active or exited) and the office it is at.
   used_by_ids: z.array(z.string().uuid()).max(50).optional().transform((v) => (v ? [...new Set(v)] : v)),
   location_id: link,

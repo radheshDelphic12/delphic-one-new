@@ -11,7 +11,7 @@ import DateShortcuts from '../../components/ui/DateShortcuts.jsx';
 
 const INPUT = 'mt-1 w-full rounded-xl border px-3 py-2 text-sm';
 const ACTION_LABEL = {
-  ticket_created: 'Created', status_changed: 'Status', priority_changed: 'Priority', assignee_membership_id_changed: 'Assignee', due_date_changed: 'Due date',
+  ticket_created: 'Created', status_changed: 'Status', priority_changed: 'Priority', assignee_membership_id_changed: 'Assignee', due_date_changed: 'Due date', start_date_changed: 'Start date', end_date_changed: 'End date', estimated_hours_changed: 'Ideal hours', actual_hours_changed: 'Actual hours',
   attachment_added: 'File attached', attachment_removed: 'File removed', title_changed: 'Title', description_changed: 'Description', type_changed: 'Type', contract_id_changed: 'Contract', resolution_changed: 'Resolution',
 };
 
@@ -33,10 +33,10 @@ export default function TicketPanel({ open, ticketId, presetStatus, project, met
   useEffect(() => {
     if (!open) return;
     setComment('');
-    if (isNew) { setT(null); setForm({ title: '', description: '', type: 'task', priority: 'medium', status_key: 'open', assignee_membership_id: '', contract_id: '', due_date: '', internal_only: false, custom_values: {} }); return; }
+    if (isNew) { setT(null); setForm({ title: '', description: '', type: 'task', priority: 'medium', status_key: 'open', assignee_membership_id: '', contract_id: '', due_date: '', start_date: '', end_date: '', estimated_hours: '', actual_hours: '', internal_only: false, custom_values: {} }); return; }
     pmApi.ticket(ticketId).then((d) => {
       setT(d);
-      setForm({ title: d.title, description: d.description || '', type: d.type, priority: d.priority, status_key: presetStatus || d.status_key, assignee_membership_id: d.assignee?.id || '', contract_id: d.contract_id || '', due_date: d.due_date || '', resolution: d.resolution || '', internal_only: d.internal_only, custom_values: d.custom_values || {} });
+      setForm({ title: d.title, description: d.description || '', type: d.type, priority: d.priority, status_key: presetStatus || d.status_key, assignee_membership_id: d.assignee?.id || '', contract_id: d.contract_id || '', due_date: d.due_date || '', start_date: d.start_date || '', end_date: d.end_date || '', estimated_hours: d.estimated_hours ?? '', actual_hours: d.actual_hours ?? '', resolution: d.resolution || '', internal_only: d.internal_only, custom_values: d.custom_values || {} });
     }).catch((e) => pushError(pmError(e, 'Could not load the ticket'), 'Load failed'));
   }, [open, ticketId, presetStatus, isNew, pushError]);
 
@@ -47,7 +47,9 @@ export default function TicketPanel({ open, ticketId, presetStatus, project, met
   async function save() {
     setBusy(true);
     try {
-      const body = { ...form, assignee_membership_id: form.assignee_membership_id || null, contract_id: form.contract_id || null, due_date: form.due_date || null };
+      const body = { ...form, assignee_membership_id: form.assignee_membership_id || null, contract_id: form.contract_id || null, due_date: form.due_date || null,
+        start_date: form.start_date || null, end_date: form.end_date || null,
+        estimated_hours: form.estimated_hours === '' ? null : Number(form.estimated_hours), actual_hours: form.actual_hours === '' ? null : Number(form.actual_hours) };
       if (isNew) { delete body.resolution; if (wantsResolution) delete body.status_key; await pmApi.createTicket(project.id, body); }
       else await pmApi.updateTicket(ticketId, body);
       pushSuccess(isNew ? 'Ticket created' : 'Ticket saved');
@@ -120,6 +122,15 @@ export default function TicketPanel({ open, ticketId, presetStatus, project, met
               </label>
             )}
           </div>
+          <div className="grid grid-cols-2 gap-3" data-testid="pm-ticket-hours">
+            <label className="block text-xs text-tertiary-500">Start date<input type="date" className={INPUT} value={form.start_date || ''} max={form.end_date || undefined} onChange={(e) => set('start_date', e.target.value)} disabled={!canEdit} data-testid="pm-start-date" /></label>
+            <label className="block text-xs text-tertiary-500">End date<input type="date" className={INPUT} value={form.end_date || ''} min={form.start_date || undefined} onChange={(e) => set('end_date', e.target.value)} disabled={!canEdit} data-testid="pm-end-date" /></label>
+            <label className="block text-xs text-tertiary-500">Ideal hours (scheduled)<input type="number" min="0" step="0.25" className={INPUT} value={form.estimated_hours ?? ''} onChange={(e) => set('estimated_hours', e.target.value)} disabled={!canEdit} data-testid="pm-estimated-hours" /></label>
+            <label className="block text-xs text-tertiary-500">Actual hours<input type="number" min="0" step="0.25" className={INPUT} value={form.actual_hours ?? ''} onChange={(e) => set('actual_hours', e.target.value)} disabled={!canEdit} data-testid="pm-actual-hours" /></label>
+          </div>
+          {form.estimated_hours !== '' && form.actual_hours !== '' && Number(form.actual_hours) > Number(form.estimated_hours) && (
+            <p className="text-xs font-medium text-amber-700">{Math.round((Number(form.actual_hours) - Number(form.estimated_hours)) * 100) / 100}h over the ideal hours.</p>
+          )}
           <label className="block text-xs text-tertiary-500">Description<textarea className={INPUT} rows={4} value={form.description || ''} onChange={(e) => set('description', e.target.value)} disabled={!canEdit} /></label>
           {project.fields.filter((f) => f.is_active).length > 0 && (
             <div className="grid grid-cols-2 gap-3" data-testid="pm-custom-fields">
