@@ -98,6 +98,12 @@ export const gulatiApi = {
 
   stockSummary: (params) => get('/stocks/summary', params),
   stockHoldings: () => get('/stocks/holdings'),
+  stockMarket: () => get('/stocks/market'),
+  stockRecommendations: () => get('/stocks/market/recommendations'),
+  stockDetail: (symbol, range) => get(`/stocks/market/${encodeURIComponent(symbol)}`, { range }),
+  stockRefreshPrices: () => post('/stocks/market/refresh-prices'),
+  stockWatchAdd: (body) => post('/stocks/watch', body),
+  stockWatchRemove: (symbol) => del(`/stocks/watch/${encodeURIComponent(symbol)}`),
   stockTrades: (params) => get('/stocks/trades', params),
   createStockTrade: (body) => post('/stocks/trades', body),
   updateStockTrade: (id, body) => patch(`/stocks/trades/${id}`, body),

@@ -2441,6 +2441,7 @@ model Org {
   gx_tasks                   GxTask[]
   gx_stock_trades            GxStockTrade[]
   gx_stock_prices            GxStockPrice[]
+  gx_stock_watch             GxStockWatch[]
   gx_period_closes           GxPeriodClose[]
   gx_asset_values            GxAssetValue[]
   ax_settings                AxSetting[]
@@ -5776,6 +5777,21 @@ model GxStockPrice {
 
   @@unique([org_id, symbol])
   @@map("gx_stock_prices")
+}
+
+// Shares the team follows without holding them: the Market tab shows their live price, chart and Buy / Hold / Sell signal.
+model GxStockWatch {
+  id         String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  org_id     String   @db.Uuid
+  org        Org      @relation(fields: [org_id], references: [id], onDelete: Cascade)
+  symbol     String
+  name       String?
+  exchange   String   @default("NSE")
+  created_by String?  @db.Uuid
+  created_at DateTime @default(now())
+
+  @@unique([org_id, symbol])
+  @@map("gx_stock_watch")
 }
 
 // A month's lock. snapshot = totals at close time; stale is set when money dated in the closed month changes later.

@@ -20,6 +20,7 @@ const usersSvc = require('./users.service');
 const account = require('./account.service');
 const finance = require('./finance.service');
 const stocks = require('./stock.service');
+const market = require('./stockMarket.service');
 
 const router = express.Router();
 router.use(authenticate, requireOrgMembership, requireModule('gulati'), gxAccess);
@@ -57,6 +58,10 @@ const ERRORS = {
   already_closed: [409, 'That month is already closed'],
   bad_dates: [422, 'The end date must be on or after the start date'],
   unknown_symbol: [422, 'Add a trade in that share first'],
+  not_listed: [422, 'That share is not listed on NSE or BSE. Use its exchange symbol, e.g. RELIANCE'],
+  market_not_configured: [503, 'Live market data is not connected yet. Ask the admin to add the Angel One API details'],
+  market_unavailable: [502, 'The market data service did not answer. Please try again in a moment'],
+  rate_limited: [429, 'Too many market data requests. Wait a few seconds and try again'],
   oversold: [422, 'You cannot sell more shares than are held'],
   oversold_if_removed: [409, 'Removing this trade would leave a later sell without shares'],
 };
@@ -192,6 +197,14 @@ router.get('/stocks/trades', can('stocks'), A(async (req, res) => ok(res, await 
 router.post('/stocks/trades', can('stocks'), A(async (req, res) => send('trade', 201)(res, await stocks.create(orgId(req), actor(req), stocks.createTradeSchema.parse(req.body)))));
 router.patch('/stocks/trades/:id', can('stocks'), A(async (req, res) => send('trade')(res, await stocks.update(orgId(req), actor(req), req.params.id, stocks.updateTradeSchema.parse(req.body)))));
 router.delete('/stocks/trades/:id', can('stocks'), A(async (req, res) => { const r = await stocks.remove(orgId(req), actor(req), req.params.id); return r.error ? failFor(res, r) : ok(res, { id: req.params.id }); }));
+// Live market (Angel One): prices, charts, parameters, Buy / Hold / Sell signals. Reads only.
+const reply = (key) => (res, r) => (r.error ? failFor(res, r) : ok(res, key ? r[key] : r));
+router.get('/stocks/market', can('stocks'), A(async (req, res) => reply()(res, await market.market(orgId(req)))));
+router.get('/stocks/market/recommendations', can('stocks'), A(async (req, res) => reply()(res, await market.recommendations(orgId(req)))));
+router.post('/stocks/market/refresh-prices', can('stocks'), A(async (req, res) => reply()(res, await market.refreshPrices(orgId(req), actor(req)))));
+router.get('/stocks/market/:symbol', can('stocks'), A(async (req, res) => reply()(res, await market.detail(orgId(req), String(req.params.symbol).toUpperCase(), market.rangeSchema.parse(req.query)))));
+router.post('/stocks/watch', can('stocks'), A(async (req, res) => reply('watch')(res, await market.addWatch(orgId(req), actor(req), market.addWatchSchema.parse(req.body)))));
+router.delete('/stocks/watch/:symbol', can('stocks'), A(async (req, res) => reply()(res, await market.removeWatch(orgId(req), actor(req), req.params.symbol))));
 router.put('/stocks/prices/:symbol', can('stocks'), A(async (req, res) => send('price')(res, await stocks.setPrice(orgId(req), actor(req), req.params.symbol, stocks.priceSchema.parse(req.body)))));
 
 // --- tasks ---

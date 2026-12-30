@@ -78,6 +78,14 @@ const env = {
       clientSecret: process.env.MS_GRAPH_CLIENT_SECRET || null,
     },
   },
+  // Angel One SmartAPI (Gulati > Stocks > Market live prices and charts). Credentials stay in the server environment, never in code.
+  // Unset, the Market tab says live data is not connected; trades, holdings and typed-in prices work as before.
+  angelOne: {
+    apiKey: process.env.ANGEL_API_KEY || null,
+    clientCode: process.env.ANGEL_CLIENT_CODE || null,
+    pin: process.env.ANGEL_PIN || null,
+    totpSecret: process.env.ANGEL_TOTP_SECRET || null,
+  },
   // AI interview (modules/aiInterviews): the Anthropic API key stays in the server environment, never in code. Unset, a started
   // interview cannot ask questions (the candidate sees "try again later"); answers already given are never lost.
   aiInterview: {

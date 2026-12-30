@@ -21,8 +21,8 @@ function Widget({ name, config, height, title }) {
 }
 
 /** `holdings` = [{ symbol, exchange }] of the shares held or traded, offered as one-click choices. */
-export default function StockResearch({ holdings = [] }) {
-  const [picked, setPicked] = useState(null);
+export default function StockResearch({ holdings = [], initial = null }) {
+  const [picked, setPicked] = useState(initial);
   const [typed, setTyped] = useState('');
   const current = picked || holdings[0] || { symbol: 'RELIANCE', exchange: 'NSE' };
   const market = US.includes(current.exchange) ? current.exchange : 'BSE';

@@ -9,13 +9,14 @@ import Drawer from '../../components/ui/Drawer.jsx';
 import Pill from '../../components/ui/Pill.jsx';
 import SectionTabs from '../../components/ui/SectionTabs.jsx';
 import StockResearch from '../../components/gulati/StockResearch.jsx';
+import StockMarket from '../../components/gulati/StockMarket.jsx';
 import { Area, DateInput, Empty, Kpi, Money, Num, Section, Select, Text, today, toBody } from '../../components/gulati/ui.jsx';
 import { dateLabel } from '../../lib/format.js';
 import { confirmAction, promptAction } from '../../lib/confirmAction.js';
 
 const EXCHANGES = ['NSE', 'BSE', 'NYSE', 'NASDAQ', 'Other'].map((x) => ({ value: x, label: x }));
 const SIDES = [{ value: 'buy', label: 'Buy' }, { value: 'sell', label: 'Sell' }];
-const TABS = [{ key: 'holdings', label: 'Holdings' }, { key: 'trades', label: 'Trades' }, { key: 'realized', label: 'Realized profit' }, { key: 'research', label: 'Research' }];
+const TABS = [{ key: 'holdings', label: 'Holdings' }, { key: 'trades', label: 'Trades' }, { key: 'realized', label: 'Realized profit' }, { key: 'market', label: 'Market' }, { key: 'research', label: 'Research' }];
 const price = (v) => (v == null ? '—' : `₹${Number(v).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`);
 const qty = (v) => Number(v).toLocaleString('en-IN', { maximumFractionDigits: 4 });
 const tone = (v) => (v == null ? '' : v < 0 ? 'text-red-600' : v > 0 ? 'text-green-700' : '');
@@ -61,6 +62,7 @@ export default function GulatiStocksPage() {
   const { me, loading } = useGulati();
   const { pushError, pushSuccess } = useAlerts();
   const [tab, setTab] = useState('holdings');
+  const [researchFor, setResearchFor] = useState(null);
   const [range, setRange] = useState({ from: '', to: '' });
   const [summary, setSummary] = useState(null);
   const [holdings, setHoldings] = useState(null);
@@ -191,7 +193,9 @@ export default function GulatiStocksPage() {
         ? <Empty>No shares held. Add a buy trade to start; prices are typed in with Update price, so market value and unrealized profit follow your latest entry.</Empty>
         : <DataTable columns={holdingColumns} rows={rows} loading={!holdings} emptyLabel="No shares held" maxHeight="60vh" />)}
 
-      {tab === 'research' && <StockResearch holdings={rows.map((r) => ({ symbol: r.symbol, exchange: trades.data.find((x) => x.symbol === r.symbol)?.exchange }))} />}
+      {tab === 'market' && <StockMarket onResearch={(symbol) => { setResearchFor({ symbol, exchange: 'NSE' }); setTab('research'); }} />}
+
+      {tab === 'research' && <StockResearch initial={researchFor} holdings={rows.map((r) => ({ symbol: r.symbol, exchange: trades.data.find((x) => x.symbol === r.symbol)?.exchange }))} />}
 
       {tab === 'trades' && (
         <div className="space-y-3">
