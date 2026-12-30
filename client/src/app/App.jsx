@@ -13,6 +13,7 @@ import DashboardPage from '../pages/dashboard/DashboardPage.jsx';
 import AdminDashboardPage from '../pages/dashboard/AdminDashboardPage.jsx';
 const ContractorPortalPage = lazyPage(() => import('../pages/contractor/ContractorPortalPage.jsx'));
 const OurGroupPage = lazyPage(() => import('../pages/ourGroup/OurGroupPage.jsx'));
+const PasswordVaultPage = lazyPage(() => import('../pages/vault/PasswordVaultPage.jsx'));
 const SignDocumentsPage = lazyPage(() => import('../pages/documents/SignTab.jsx'));
 const AccountsListPage = lazyPage(() => import('../pages/accounts/AccountsListPage.jsx'));
 const AiClientSuggestionsPage = lazyPage(() => import('../pages/accounts/AiClientSuggestionsPage.jsx'));
@@ -51,6 +52,7 @@ const AssessmentTakePage = lazyPage(() => import('../pages/public/AssessmentTake
 const AiInterviewPage = lazyPage(() => import('../pages/public/AiInterviewPage.jsx'));
 const SharedRecordingPage = lazyPage(() => import('../pages/public/SharedRecordingPage.jsx'));
 const LetterSignPage = lazyPage(() => import('../pages/public/LetterSignPage.jsx'));
+const OfficeContactPage = lazyPage(() => import('../pages/public/OfficeContactPage.jsx'));
 const VendorPortalPage = lazyPage(() => import('../pages/vendorPortal/VendorPortalPage.jsx'));
 const LeadFormPage = lazyPage(() => import('../pages/public/LeadFormPage.jsx'));
 const ProductPage = lazyPage(() => import('../pages/product/ProductPage.jsx'));
@@ -420,6 +422,7 @@ export default function App() {
       <Route path="/assessment/:token" element={<AssessmentTakePage />} />
       <Route path="/ai-interview/:token" element={<AiInterviewPage />} />
       <Route path="/letter-sign/:token" element={<LetterSignPage />} />
+      <Route path="/contact/:id" element={<OfficeContactPage />} />
       <Route path="/ai-recording/:token" element={<SharedRecordingPage />} />
       <Route path="/careers" element={<CareerRedirect />} />
       <Route path="/careers/:slug" element={<CareerRedirect />} />
@@ -625,6 +628,7 @@ export default function App() {
         <Route path="settings" element={<SettingsPage />} />
         <Route path="sign-documents" element={<SignDocumentsPage />} />
         <Route path="our-group" element={<OurGroupPage />} />
+        <Route path="password-vault" element={<PasswordVaultPage />} />
         <Route path="hiring" element={<HiringPage />} />
         <Route path="people" element={<RequireAccess need={['basic.people_directory', 'basic.org_chart', 'basic.policies', 'people.view', 'users.view', 'allocations.view', 'assets.view', 'hr_settings.view']}><PeopleHubPage /></RequireAccess>} />
         <Route path="offices" element={<RequireGroupSuperadmin><OfficesPage /></RequireGroupSuperadmin>} />

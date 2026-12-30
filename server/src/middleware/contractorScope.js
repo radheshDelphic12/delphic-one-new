@@ -24,6 +24,9 @@ const CONTRACTOR_ALLOWED = [
   // Their own ID card (Settings > My ID card).
   ['GET', /^\/api\/v1\/id-cards\/mine(\/photo)?$/],
   ['PATCH', /^\/api\/v1\/tasks\/[^/]+$/],
+  // Password Logger: only the logins an admin gave them (the service checks the grant).
+  ['GET', /^\/api\/v1\/vault$/],
+  ['POST', /^\/api\/v1\/vault\/[0-9a-f-]+\/reveal$/],
 ];
 
 function contractorMayAccess(method, originalUrl) {

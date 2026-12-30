@@ -93,6 +93,8 @@ services:
       ANGEL_CLIENT_CODE: ${ANGEL_CLIENT_CODE:-}
       ANGEL_PIN: ${ANGEL_PIN:-}
       ANGEL_TOTP_SECRET: ${ANGEL_TOTP_SECRET:-}
+      # Password Logger encryption key (32+ characters; keep a copy safe - stored passwords cannot be read without it)
+      VAULT_KEY: ${VAULT_KEY:-}
     volumes:
       - uploads:/app/server/uploads
     ports:

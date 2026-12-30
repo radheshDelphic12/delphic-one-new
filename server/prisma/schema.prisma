@@ -12079,6 +12079,7 @@ model IdCardOfficeSetting {
   tagline      String?
   website      String?
   email        String?
+  phone        String?
 
   @@id([org_id, location_id])
   @@map("id_card_office_settings")
@@ -12133,4 +12134,60 @@ model GroupCompanyMilestone {
   @@index([company_id])
   @@index([org_group_id])
   @@map("group_company_milestones")
+}
+
+// Password Logger: a login of a company or of a client's platform. The password is stored encrypted (lib/secretBox.js).
+model VaultEntry {
+  id                  String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  org_id              String    @db.Uuid
+  kind                String
+  account_id          String?   @db.Uuid
+  client_name         String?
+  title               String
+  url                 String?
+  username            String?
+  secret_enc          String?
+  notes               String?
+  password_changed_at DateTime?
+  created_by          String    @db.Uuid
+  archived_at         DateTime?
+  created_at          DateTime  @default(now())
+  updated_at          DateTime  @default(now()) @updatedAt
+
+  grants VaultGrant[]
+  events VaultEvent[]
+
+  @@index([org_id])
+  @@map("vault_entries")
+}
+
+model VaultGrant {
+  id            String     @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  entry_id      String     @db.Uuid
+  entry         VaultEntry @relation(fields: [entry_id], references: [id], onDelete: Cascade)
+  user_id       String     @db.Uuid
+  granted_by    String     @db.Uuid
+  granted_at    DateTime   @default(now())
+  expires_at    DateTime?
+  revoked_at    DateTime?
+  revoked_by    String?    @db.Uuid
+  revoke_reason String?
+
+  @@index([entry_id])
+  @@index([user_id])
+  @@map("vault_grants")
+}
+
+// Who did what with a login, including every time its password was opened.
+model VaultEvent {
+  id         String     @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  entry_id   String     @db.Uuid
+  entry      VaultEntry @relation(fields: [entry_id], references: [id], onDelete: Cascade)
+  user_id    String     @db.Uuid
+  action     String
+  detail     String?
+  created_at DateTime   @default(now())
+
+  @@index([entry_id])
+  @@map("vault_events")
 }

@@ -224,6 +224,7 @@ app.use('/api/v1/org-chart', orgChartRoutes);
 app.use('/api/v1/group-offices', groupOfficesRoutes);
 app.use('/api/v1/group-companies', groupCompaniesRoutes);
 app.use('/api/v1/our-group', require('./modules/groupShare/groupShare.routes'));
+app.use('/api/v1/vault', require('./modules/vault/vault.routes'));
 app.use('/api/v1/id-cards', require('./modules/idCards/idCards.routes'));
 app.use('/api/v1/profile-photo', require('./modules/profilePhoto/profilePhoto.routes'));
 app.use('/api/v1/integrations/teams', require('./modules/teamsIntegration/teams.routes'));
@@ -279,6 +280,7 @@ app.use('/api/v1/public', publicWhistleblowerRoutes);
 app.use('/api/v1/public', saasWebhookRoutes); // SaaS payment webhook stub (signature-checked, closed without SAAS_WEBHOOK_SECRET)
 app.use('/api/v1/public', require('./modules/zephyr/automation.public.routes')); // n8n lead generation -> Zephyr prospects (key-checked, closed without ZEPHYR_AUTOMATION_KEY)
 app.use('/api/v1/public', require('./modules/letters/letterSign.public.routes')); // the person a letter is for signs it (private link)
+app.use('/api/v1/public', require('./modules/idCards/officeContact.public.routes')); // the page an ID card's QR opens: office contact and email
 app.use('/api/v1/public', trialRequestRoutes); // website "Request a trial" -> a lead in Delphic One (closed until a platform admin opens it)
 // Public careers pages (HTML), e.g. /delphic/career/. Only reachable where the web server forwards /<org>/career to the API.
 app.use('/:orgSlug([a-z0-9-]+)/career', careerPagesRoutes);

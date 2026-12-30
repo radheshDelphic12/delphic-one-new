@@ -120,6 +120,8 @@ const env = {
       secure: process.env.WEBSITE_SECURE_SCRIPT_URL || null,
     },
   },
+  // Password Logger: the encryption key for stored passwords (at least 32 characters). Unset = passwords cannot be saved or shown.
+  vaultKey: process.env.VAULT_KEY || null,
 };
 
 assertProductionConfig(env);

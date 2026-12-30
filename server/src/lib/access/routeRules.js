@@ -52,6 +52,7 @@ const RULES = [
   [/^\/teams(\/|$)/, mutating('hr_settings.update')],
   [/^\/integrations\/teams(\/|$)/, 'open'], // only says whether the Teams meeting option is on
   [/^\/profile-photo(\/|$)/, 'open'], // everyone sets their own picture and sees colleagues' in the same company
+  [/^\/vault(\/|$)/, 'open'], // Password Logger: the service decides which logins a person sees and may manage
   [/^\/our-group(\/|$)/, 'open'], // every employee reads; the service decides what they see and who may upload
   [/^\/id-cards\/mine(\/photo)?$/, 'open'], // one's own card, read only
   [/^\/id-cards(\/|$)/, 'people.update'],

@@ -2,7 +2,7 @@ import { Fragment, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { FestiveStripe, useFestive } from '../../pages/dashboard/ChristmasDecor.jsx';
 import { Link, Navigate, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
-import { ArrowLeft, ChevronDown, ChevronLeft, ChevronRight, LayoutDashboard, LogOut, Menu, MoreVertical, Network, Settings, UserPlus, X, Building2 } from 'lucide-react';
+import { ArrowLeft, ChevronDown, ChevronLeft, ChevronRight, LayoutDashboard, LogOut, Menu, MoreVertical, Network, Settings, UserPlus, X, Building2, KeyRound } from 'lucide-react';
 import RouteFallback from '../ui/RouteFallback.jsx';
 import { useAuth } from '../../lib/authContext.jsx';
 import { useAlerts } from '../../lib/alerts/alertContext.jsx';
@@ -101,14 +101,15 @@ function OrgCreateDrawer({ open, onClose }) {
 // A contractor's whole app: the portal (projects, holiday calendar,
 // timesheet) plus notifications and their own settings.
 const CONTRACTOR_NAV = [{ to: '/', label: 'My Portal', end: true, icon: LayoutDashboard }];
-const CONTRACTOR_PATHS = ['/', '/notifications', '/settings'];
+const CONTRACTOR_PATHS = ['/', '/notifications', '/settings', '/password-vault'];
 
 // Zephyr Infrastructure is a standalone workspace: its users see only the
 // Zephyr sections plus their own notifications and personal settings.
 const OUR_GROUP_NAV_ITEM = { to: '/our-group', label: 'Our Group', icon: Building2 };
+const VAULT_NAV_ITEM = { to: '/password-vault', label: 'Password Logger', icon: KeyRound };
 const ZEPHYR_EXTRA_NAV = [{ to: '/settings', label: 'Settings', icon: Settings }];
 // Paths every company workspace shares: its own settings and notifications, and Hiring (the company's career page).
-const SHARED_PATHS = ['/settings', '/notifications', '/hiring', '/platform'];
+const SHARED_PATHS = ['/settings', '/notifications', '/hiring', '/platform', '/our-group', '/password-vault'];
 // SaaS platform administration: in the menu only for the platform administrators
 const PLATFORM_NAV_ITEM = { to: '/platform', label: 'Platform', icon: Network };
 const HIRING_NAV = [{ to: '/hiring', label: 'Hiring', icon: UserPlus }];
@@ -227,7 +228,7 @@ export default function AppLayout() {
       // a company with its own menu (Zephyr, Gulati, ...) gets Escalations added once it is on there (or for its admin, to switch it on)
       const withEscalations = (list) => (escalations && (escalations.enabled || escalations.can_manage) && !list.some((i) => i.to === '/escalations') ? [...list, ...NAV_ITEMS.filter((i) => i.escalations)] : list);
       // Our Group (the companies of the group and their shared documents): every employee, in every company's menu; never a customer's.
-      const ourGroup = !isContractor && !user?.active_org?.is_customer_workspace ? [OUR_GROUP_NAV_ITEM] : [];
+      const ourGroup = !isContractor && !user?.active_org?.is_customer_workspace ? [OUR_GROUP_NAV_ITEM, VAULT_NAV_ITEM] : [VAULT_NAV_ITEM];
       // Our Group sits inside the Workspace section (after its last entry), not as a second "Workspace" heading at the very end.
       const withOurGroup = (list) => {
         if (!ourGroup.length) return list;
@@ -237,7 +238,7 @@ export default function AppLayout() {
       };
       if (!isGroupSuperadmin || isContractor) return [...withOurGroup(withEscalations(navBase.filter(unlocked))), ...viewer];
       // In group view the sidebar is the group's, not whichever company happens to be active underneath.
-      if (isGroupPath) return [GROUP_NAV_ITEM, OUR_GROUP_NAV_ITEM, { to: '/group-overview/settings', label: 'Settings', icon: Settings }, ...viewer];
+      if (isGroupPath) return [GROUP_NAV_ITEM, OUR_GROUP_NAV_ITEM, VAULT_NAV_ITEM, { to: '/group-overview/settings', label: 'Settings', icon: Settings }, ...viewer];
       return [GROUP_NAV_ITEM, ...withOurGroup(withEscalations(navBase.filter((item) => item.to !== '/group-overview'))), ...viewer];
     },
     [navBase, isGroupSuperadmin, isContractor, isGroupPath, user?.is_superadmin, user?.active_org?.is_customer_workspace, platformAdmin, lockedMenu, escalations]

@@ -69,12 +69,14 @@ function qrSvg(text) {
 
 export function cardHtml({ person, office, company, photo }) {
   const { d, c } = coloursOf(office?.color);
-  const legal = office?.legal_name || company.name;
+  // the card shows the trading name: "Delphic Global Private Limited" prints as "Delphic Global"
+  const legal = String(office?.legal_name || company.name).replace(/[\s,]+(private|pvt\.?)\s+(limited|ltd\.?)\s*$/i, '').replace(/[\s,]+(limited|ltd\.?|llp|llc|inc\.?)\s*$/i, '').trim() || company.name;
   // "Delphic Global Private Limited" reads as a large first word over the rest of the name
   const [first, ...rest] = String(legal).trim().split(/\s+/);
   const address = [office?.address, office?.city].filter(Boolean).join(', ');
   const codeLabel = person.holder_type === 'employee' ? 'Employee code' : 'ID number';
-  const qr = qrSvg([legal, person.name, person.code ? `${codeLabel}: ${person.code}` : null, office?.website, PORTAL_URL].filter(Boolean).join('\n'));
+  // the QR opens a public page with the office's contact details and email
+  const qr = qrSvg(office?.id ? `${window.location.origin}/contact/${office.id}` : PORTAL_URL);
   // long names and departments need smaller type to stay above the signature line
   const tight = String(person.name || '').length > 20 || String(person.department || '').length > 24;
   const note = office?.instructions

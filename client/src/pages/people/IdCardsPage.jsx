@@ -103,7 +103,7 @@ function CardForm({ person, offices, onClose, onSaved }) {
 function OfficeForm({ office, onClose, onSaved }) {
   const [color, setColor] = useState(office.color || DEFAULT_COLOR);
   const [instructions, setInstructions] = useState(office.instructions || '');
-  const [contact, setContact] = useState({ tagline: office.tagline || '', website: office.website || '', email: office.email || '' });
+  const [contact, setContact] = useState({ tagline: office.tagline || '', website: office.website || '', email: office.email || '', phone: office.phone || '' });
   const setC = (k) => (v) => setContact((c) => ({ ...c, [k]: v }));
   const [error, setError] = useState('');
   const submit = async (e) => {
@@ -130,6 +130,7 @@ function OfficeForm({ office, onClose, onSaved }) {
         <Field label="Line under the company name" value={contact.tagline} onChange={setC('tagline')} maxLength={60} placeholder="Learn | Grow | Achieve" />
         <Field label="Website printed on the back" value={contact.website} onChange={setC('website')} maxLength={80} placeholder="www.example.com" />
         <Field label="Email printed on the back" value={contact.email} onChange={setC('email')} maxLength={80} placeholder="info@example.com" />
+        <Field label="Phone shown on the page the QR opens" value={contact.phone} onChange={setC('phone')} maxLength={30} placeholder="+91 ..." />
         {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
         <div className="flex justify-end gap-2">
           <button type="button" className="btn-secondary" onClick={onClose}>Cancel</button>
