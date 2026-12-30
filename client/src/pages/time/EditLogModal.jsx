@@ -3,6 +3,7 @@ import apiClient from '../../lib/apiClient.js';
 import { useAlerts } from '../../lib/alerts/alertContext.jsx';
 import { apiErrorMessage } from '../../lib/alerts/apiErrorMessage.js';
 import Modal from '../../components/ui/Modal.jsx';
+import TaskTagSelect from '../../components/finance/TaskTagSelect.jsx';
 import { MarkupPreview } from '../../components/NoteText.jsx';
 
 const LABEL = 'mb-1.5 block text-[11px] font-semibold uppercase tracking-wide text-tertiary-500';
@@ -14,6 +15,7 @@ export default function EditLogModal({ entry, dayLabel, usesTickets, onClose, on
   const [hours, setHours] = useState(String(entry.hours));
   const [overtime, setOvertime] = useState(String(entry.overtime_hours || ''));
   const [notes, setNotes] = useState(entry.notes || '');
+  const [taskId, setTaskId] = useState(entry.pm_ticket?.id || '');
   const [saving, setSaving] = useState(false);
 
   async function save(event) {
@@ -24,6 +26,7 @@ export default function EditLogModal({ entry, dayLabel, usesTickets, onClose, on
         hours: Number(hours),
         ...(usesTickets ? {} : { overtime_hours: Number(overtime) || 0 }),
         notes: notes.trim() || null,
+        ...(taskId === (entry.pm_ticket?.id || '') ? {} : { pm_ticket_id: taskId || null }),
       });
       pushSuccess('Log updated');
       onSaved();
@@ -51,6 +54,7 @@ export default function EditLogModal({ entry, dayLabel, usesTickets, onClose, on
             </div>
           )}
         </div>
+        <TaskTagSelect accountId={entry.account?.id} date={entry.date} value={taskId} onChange={setTaskId} labelClass={LABEL} />
         <div>
           <label htmlFor="edit-notes" className={LABEL}>Description</label>
           <textarea id="edit-notes" rows={8} maxLength={5000} value={notes} onChange={(e) => setNotes(e.target.value)} className={`${FIELD} resize-y`} />

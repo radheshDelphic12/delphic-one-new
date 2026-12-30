@@ -83,6 +83,8 @@ router.get('/meta', asyncHandler(async (req, res) => ok(res, {
   statuses: await service.listStatuses(orgId(req), { includeInactive: actorOf(req).isManager }), is_manager: actorOf(req).isManager,
 })));
 router.get('/people', run((req) => service.listPeople(orgId(req))));
+// timesheet hours per project (admins: all; owners and leads: theirs)
+router.get('/reports/hours', run((req, a) => require('./pmHours.service').hoursReport(orgId(req), a, z.object({ from: z.coerce.date().optional(), to: z.coerce.date().optional() }).parse(req.query))));
 router.get('/my-tickets', run((req, a) => service.myTickets(orgId(req), a)));
 router.get('/contracts/linkable', manager, run((req) => service.listLinkableContracts(orgId(req))));
 

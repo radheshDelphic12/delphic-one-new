@@ -8,6 +8,8 @@ const createEntrySchema = z.object({
   date: requiredDate,
   account_id: z.string().uuid().optional(),
   requirement_id: z.string().uuid().optional(),
+  // Project Management task the hours were worked on (projects linked to a PM project).
+  pm_ticket_id: z.string().uuid().nullable().optional(),
   hours: z.coerce.number().positive().max(24),
   // Extra hours beyond the regular ones, claimed as overtime (project time only).
   overtime_hours: z.coerce.number().min(0).max(24).default(0),
@@ -23,6 +25,7 @@ const updateEntrySchema = z.object({
   overtime_hours: z.coerce.number().min(0).max(24).optional(),
   billable: z.boolean().optional(),
   notes: z.string().max(5000).nullable().optional(),
+  pm_ticket_id: z.string().uuid().nullable().optional(),
 });
 
 // Admin correction of any entry — any status, even on a locked day. The reason
@@ -36,15 +39,17 @@ const adminUpdateEntrySchema = z
     notes: z.string().max(4000).nullable().optional(),
     // Admin may also approve / reject / re-open an entry at any stage.
     status: z.enum(['submitted', 'approved', 'rejected']).optional(),
+    pm_ticket_id: z.string().uuid().nullable().optional(),
     reason: z.string().trim().min(3).max(500),
   })
-  .refine((v) => ['hours', 'overtime_hours', 'account_id', 'billable', 'notes', 'status'].some((k) => v[k] !== undefined), { message: 'Change at least one field' });
+  .refine((v) => ['hours', 'overtime_hours', 'account_id', 'billable', 'notes', 'status', 'pm_ticket_id'].some((k) => v[k] !== undefined), { message: 'Change at least one field' });
 
 // Admin: add an entry for any employee on any date (a locked week included).
 const adminCreateEntrySchema = z.object({
   org_membership_id: z.string().uuid(),
   date: requiredDate,
   account_id: z.string().uuid().nullable().optional(),
+  pm_ticket_id: z.string().uuid().nullable().optional(),
   hours: z.coerce.number().positive().max(24),
   overtime_hours: z.coerce.number().min(0).max(24).default(0),
   billable: z.boolean().optional(),

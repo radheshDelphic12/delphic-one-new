@@ -4,6 +4,9 @@ const { authenticate, authorize, requireOrgMembership } = require('../../middlew
 const { ok, created, fail } = require('../../utils/response');
 const asyncHandler = require('../../utils/asyncHandler');
 const service = require('./timesheets.service');
+const taskTag = require('./taskTag.service');
+const { z } = require('zod');
+const { optionalDate } = require('../../lib/zodDate');
 const workHours = require('./workHours.service');
 const prisma = require('../../config/db');
 const { todayIst } = require('../../lib/istDate');
@@ -54,6 +57,7 @@ router.use(authenticate, requireOrgMembership);
 router.use('/project-timesheet', require('./projectTimesheet.routes'));
 
 const ENTRY_ERRORS = {
+  ticket_not_on_project: [422, 'That task does not belong to this project'],
   day_locked: [409, 'That day is locked (weekly auto-lock) — submit a Timesheet Regularisation request instead'],
   change_window_closed: [409, 'You can edit or delete a log only within 7 days of its date — ask your admin to correct it'],
   project_required: [422, 'Select a project — timesheet entries are project time, logged against one of your assigned projects'],
@@ -86,6 +90,12 @@ function failFor(res, error, result) {
   const mapped = ENTRY_ERRORS[error];
   return mapped ? fail(res, mapped[0], mapped[1]) : fail(res, 500, 'Unexpected error');
 }
+
+// Project Management tasks that can be tagged on hours logged against this project (empty when it is not linked to one).
+router.get('/tasks-for-project', asyncHandler(async (req, res) => {
+  const query = z.object({ account_id: z.string().uuid(), date: optionalDate }).parse(req.query);
+  return ok(res, await taskTag.tasksForProject(req.user.org_id, req.user, query));
+}));
 
 router.post(
   '/entries',

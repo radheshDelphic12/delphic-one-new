@@ -16,6 +16,7 @@ import NoteText, { MarkupPreview } from '../../components/NoteText.jsx';
 import { monthWeeks } from '../../lib/timesheetWeeks.js';
 import { confirmAction } from '../../lib/confirmAction.js';
 import EditLogModal from './EditLogModal.jsx';
+import TaskTagSelect from '../../components/finance/TaskTagSelect.jsx';
 
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 const STATUS_LABEL = { submitted: 'Pending', approved: 'Approved', rejected: 'Rejected' };
@@ -229,6 +230,7 @@ export default function ItTimesheetPage() {
         await apiClient.post('/timesheets/entries', {
           date,
           account_id: row.account_id,
+          pm_ticket_id: row.pm_ticket_id || undefined,
           hours: Number(row.hours),
           overtime_hours: Number(row.overtime_hours) || 0,
           notes: row.notes.trim() || undefined,
@@ -353,7 +355,7 @@ export default function ItTimesheetPage() {
                 <div className="grid grid-cols-1 gap-4 p-4 pt-2 sm:grid-cols-[minmax(0,1.6fr)_minmax(0,0.55fr)_minmax(0,0.75fr)]">
                   <div className="flex flex-col gap-1.5">
                     <span className={FIELD_LABEL}>Project</span>
-                    <SearchableSelect value={row.account_id} onChange={(v) => setRow(row.key, 'account_id', v)} options={projectOptions} placeholder="Select a project" ariaLabel="Project" searchPlaceholder="Search your projects…" className="[&>button]:h-10 [&>button]:rounded-lg [&>button]:px-3" />
+                    <SearchableSelect value={row.account_id} onChange={(v) => setRows((current) => current.map((r) => (r.key === row.key ? { ...r, account_id: v, pm_ticket_id: '' } : r)))} options={projectOptions} placeholder="Select a project" ariaLabel="Project" searchPlaceholder="Search your projects…" className="[&>button]:h-10 [&>button]:rounded-lg [&>button]:px-3" />
                   </div>
                   <div className="flex flex-col gap-1.5">
                     <label htmlFor={`hrs-${row.key}`} className={FIELD_LABEL}>Hours</label>
@@ -369,6 +371,7 @@ export default function ItTimesheetPage() {
                       <input type="number" min="0" max="24" step="0.25" placeholder="0.0" aria-label="Overtime hours" title="Overtime beyond your regular hours — billed only on projects that pay overtime" value={row.overtime_hours} onChange={(e) => setRow(row.key, 'overtime_hours', e.target.value)} className={`${FIELD} tabular-nums`} />
                     )}
                   </div>
+                  <TaskTagSelect accountId={row.account_id} date={date} value={row.pm_ticket_id || ''} onChange={(v) => setRow(row.key, 'pm_ticket_id', v)} className="flex flex-col gap-1.5 sm:col-span-3" labelClass={FIELD_LABEL} />
                   <div className="flex flex-col gap-1.5 sm:col-span-3">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <label htmlFor={`desc-${row.key}`} className={FIELD_LABEL}>Description</label>
@@ -500,7 +503,10 @@ export default function ItTimesheetPage() {
                           )}
                         </td>
                         <td className="px-3 py-3.5 tabular-nums text-tertiary-800">{entry.hours}{entry.overtime_hours ? <span className="ml-1 text-xs text-warning-700">+{entry.overtime_hours} OT</span> : null}</td>
-                        <td className="px-3 py-3.5 text-tertiary-600"><NoteText text={entry.notes} /></td>
+                        <td className="px-3 py-3.5 text-tertiary-600">
+                          {entry.pm_ticket && <p className="mb-1 text-xs font-medium text-primary-700" data-testid="log-task">{entry.pm_ticket.project.code} #{entry.pm_ticket.number} · {entry.pm_ticket.title}</p>}
+                          <NoteText text={entry.notes} />
+                        </td>
                         <td className="px-5 py-3.5">
                           <div className="flex items-center justify-between gap-2">
                             <StatusBadge status={entry.status} label={STATUS_LABEL[entry.status]} size="xs" />

@@ -5,6 +5,7 @@ import { apiErrorMessage } from '../../lib/alerts/apiErrorMessage.js';
 import { useProjectOptions } from '../../lib/lookups.js';
 import Drawer from '../../components/ui/Drawer.jsx';
 import SearchableSelect from '../../components/ui/SearchableSelect.jsx';
+import TaskTagSelect from '../../components/finance/TaskTagSelect.jsx';
 import { promptAction } from '../../lib/confirmAction.js';
 
 // After an admin change: tell them when a finalized month now needs its
@@ -48,6 +49,7 @@ export default function AdminEntryDrawer({ entry, onClose, onSaved }) {
       account_id: entry.account_id || '',
       billable: Boolean(entry.billable),
       notes: entry.notes || '',
+      pm_ticket_id: entry.pm_ticket_id || '',
       reason: '',
     } : null);
   }, [entry]);
@@ -65,6 +67,7 @@ export default function AdminEntryDrawer({ entry, onClose, onSaved }) {
         account_id: form.account_id || null,
         billable: form.account_id ? form.billable : false,
         notes: form.notes.trim() || null,
+        ...(form.pm_ticket_id === (entry.pm_ticket_id || '') ? {} : { pm_ticket_id: form.pm_ticket_id || null }),
         reason: form.reason.trim(),
       });
       pushSuccess(`Entry updated.${financeNote(data.data?.flagged)}`);
@@ -99,8 +102,9 @@ export default function AdminEntryDrawer({ entry, onClose, onSaved }) {
         </p>
         <div className={`${label} sm:col-span-2`}>
           Project
-          <SearchableSelect value={form.account_id} onChange={(v) => set('account_id', v)} options={projects} allowClear className="mt-1" placeholder="General (no project)" searchPlaceholder="Search projects…" ariaLabel="Project" />
+          <SearchableSelect value={form.account_id} onChange={(v) => setForm((f) => ({ ...f, account_id: v, pm_ticket_id: v === entry.account_id ? entry.pm_ticket_id || '' : '' }))} options={projects} allowClear className="mt-1" placeholder="General (no project)" searchPlaceholder="Search projects…" ariaLabel="Project" />
         </div>
+        <TaskTagSelect accountId={form.account_id} date={String(entry.date).slice(0, 10)} value={form.pm_ticket_id} onChange={(v) => set('pm_ticket_id', v)} className="sm:col-span-2" labelClass={label} />
         <label className={label}>Hours<input type="number" min="0.25" max="24" step="0.25" required value={form.hours} onChange={(e) => set('hours', e.target.value)} className={input} /></label>
         <label className={label}>Overtime hours<input type="number" min="0" max="24" step="0.25" value={form.overtime_hours} onChange={(e) => set('overtime_hours', e.target.value)} disabled={!form.account_id} className={`${input} disabled:bg-tertiary-50`} /></label>
         <label className="flex items-center gap-2 text-sm text-tertiary-700 sm:col-span-2">

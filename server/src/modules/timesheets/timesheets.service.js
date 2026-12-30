@@ -16,6 +16,7 @@ const projectDayService = require('./projectDay.service');
 const monthLocks = require('./monthLocks.service');
 const lockAudit = require('../calculations/lockAudit.service');
 const overtimeTickets = require('./overtimeTickets.service');
+const taskTag = require('./taskTag.service');
 
 const ymd = (date) => date.toISOString().slice(0, 10);
 
@@ -103,7 +104,10 @@ async function employeeLogBlock(orgId, date, orgMembershipId) {
   return lock ? 'day_locked' : null;
 }
 
-async function createEntry(orgId, orgMembershipId, { date, account_id, requirement_id, hours, overtime_hours = 0, billable, notes }, actorUserId = null) {
+// The tagged Project Management task, as the screens show it.
+const TASK_REF = { select: { id: true, number: true, title: true, project: { select: { code: true } } } };
+
+async function createEntry(orgId, orgMembershipId, { date, account_id, requirement_id, pm_ticket_id, hours, overtime_hours = 0, billable, notes }, actorUserId = null) {
   const logBlock = await employeeLogBlock(orgId, date, orgMembershipId);
   if (logBlock) return { error: logBlock };
   // Attendance-paid people: overtime is a ticket approved by the manager, never timesheet hours.
@@ -129,6 +133,8 @@ async function createEntry(orgId, orgMembershipId, { date, account_id, requireme
     }
   }
 
+  if (pm_ticket_id && !(await taskTag.ticketOnProject(orgId, account_id, pm_ticket_id))) return { error: 'ticket_not_on_project' };
+
   // Timesheets follow the PROJECT's calendar (or the employee's own default
   // calendar when there is no project). A holiday no longer blocks the log —
   // it's allowed and flagged as overtime/holiday work for that entry only.
@@ -145,6 +151,7 @@ async function createEntry(orgId, orgMembershipId, { date, account_id, requireme
       date,
       account_id: account_id || null,
       requirement_id,
+      pm_ticket_id: pm_ticket_id || null,
       hours,
       // Overtime only means something against a project (it's billed per
       // project, and only where the project allows it).
@@ -189,7 +196,7 @@ async function listMine(orgMembershipId, { from, to, account_id, status, page, l
       orderBy: [{ date: 'desc' }],
       skip: (page - 1) * limit,
       take: limit,
-      include: { account: ACCOUNT_REF, requirement: { select: { id: true, title: true } } },
+      include: { account: ACCOUNT_REF, requirement: { select: { id: true, title: true } }, pm_ticket: TASK_REF },
     }),
     prisma.timesheetEntry.count({ where }),
   ]);
@@ -227,6 +234,7 @@ async function listTeam(orgId, { from, to, org_membership_id, account_id, status
         org_membership: { select: { id: true, person: { select: { id: true, name: true } } } },
         account: ACCOUNT_REF,
         requirement: { select: { id: true, title: true } },
+        pm_ticket: TASK_REF,
       },
     }),
     prisma.timesheetEntry.count({ where }),
@@ -249,7 +257,7 @@ async function monthlyGrouped(orgId, orgMembershipId, year, month, { includeRequ
   const entries = await prisma.timesheetEntry.findMany({
     where: { org_id: orgId, org_membership_id: orgMembershipId, date: { gte: from, lt: to } },
     orderBy: [{ date: 'asc' }, { created_at: 'asc' }],
-    include: { account: { select: { id: true, name: true, project_name: true, project_code: true } }, approver: { select: { id: true, name: true } } },
+    include: { account: { select: { id: true, name: true, project_name: true, project_code: true } }, approver: { select: { id: true, name: true } }, pm_ticket: TASK_REF },
   });
   const requests = includeRequests ? await prisma.timesheetRegularizationTicket.findMany({
     where: { org_membership_id: orgMembershipId, status: 'pending', timesheet_entry_id: null, date: { gte: from, lt: to } },
@@ -276,6 +284,7 @@ async function monthlyGrouped(orgId, orgMembershipId, year, month, { includeRequ
     day.entries.push({
       id: row.id,
       account: labelAccount(row.account),
+      pm_ticket: row.pm_ticket || null,
       hours: Number(row.hours),
       overtime_hours: Number(row.overtime_hours || 0),
       billable: row.billable,
@@ -328,6 +337,8 @@ async function updateEntry(orgId, orgMembershipId, entryId, patch) {
   if (blocked) return { error: blocked };
   if (patch.overtime_hours > 0 && (await overtimeTickets.usesTickets(orgMembershipId))) return { error: 'overtime_requires_ticket' };
 
+  if (patch.pm_ticket_id && !(await taskTag.ticketOnProject(orgId, existing.account_id, patch.pm_ticket_id))) return { error: 'ticket_not_on_project' };
+
   const data = { ...patch };
   if (!(await isItMember(orgMembershipId))) data.billable = false;
   const entry = await prisma.timesheetEntry.update({ where: { id: entryId }, data });
@@ -368,6 +379,10 @@ async function adminUpdateEntry(orgId, adminUserId, entryId, { reason, ...patch 
     if (!account) return { error: 'account_not_found' };
   }
   const data = { ...patch };
+  // The task tag must belong to the project the entry ends up on; moving an entry to another project drops an old tag.
+  const accountAfter = patch.account_id !== undefined ? patch.account_id : existing.account_id;
+  if (patch.pm_ticket_id && !(await taskTag.ticketOnProject(orgId, accountAfter, patch.pm_ticket_id))) return { error: 'ticket_not_on_project' };
+  if (patch.pm_ticket_id === undefined && existing.pm_ticket_id && accountAfter !== existing.account_id && !(await taskTag.ticketOnProject(orgId, accountAfter, existing.pm_ticket_id))) data.pm_ticket_id = null;
   if (data.account_id === null) { data.billable = false; data.overtime_hours = 0; }
   if (!(await isItMember(existing.org_membership_id))) data.billable = false;
   // Admin can also approve / reject (or re-open) any entry, locked or not.
@@ -1012,12 +1027,14 @@ async function adminCreateEntry(orgId, adminUserId, { org_membership_id, reason,
     const account = await prisma.account.findFirst({ where: { id: body.account_id, org_id: orgId }, select: { id: true } });
     if (!account) return { error: 'account_not_found' };
   }
+  if (body.pm_ticket_id && !(await taskTag.ticketOnProject(orgId, body.account_id, body.pm_ticket_id))) return { error: 'ticket_not_on_project' };
   const entry = await prisma.timesheetEntry.create({
     data: {
       org_id: orgId,
       org_membership_id,
       date: body.date,
       account_id: body.account_id || null,
+      pm_ticket_id: body.pm_ticket_id || null,
       hours: body.hours,
       overtime_hours: body.account_id ? body.overtime_hours || 0 : 0,
       billable: body.account_id && (await isItMember(org_membership_id)) ? body.billable !== false : false,

@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { Plus, Search } from 'lucide-react';
 import { useAlerts } from '../../lib/alerts/alertContext.jsx';
 import { pmApi, pmError, PROJECT_STATUS_OPTIONS, PRIORITY_TONE, CATEGORY_TONE } from '../../lib/pm/api.js';
+import HoursReport from './HoursReport.jsx';
 import { dateLabel } from '../../lib/format.js';
 import FormDrawer from '../../components/ui/FormDrawer.jsx';
 import Pill from '../../components/ui/Pill.jsx';
@@ -165,7 +166,7 @@ export default function PmProjectsPage() {
   useEffect(() => { loadMeta(); pmApi.people().then(setPeople).catch(() => setPeople([])); }, [loadMeta]);
 
   const personOptions = people.map((p) => ({ value: p.id, label: p.name }));
-  const tabs = [{ key: 'projects', label: 'Projects' }, { key: 'mine', label: 'My tickets' }, ...(meta?.is_manager ? [{ key: 'statuses', label: 'Ticket statuses' }] : [])];
+  const tabs = [{ key: 'projects', label: 'Projects' }, { key: 'mine', label: 'My tickets' }, { key: 'hours', label: 'Hours report' }, ...(meta?.is_manager ? [{ key: 'statuses', label: 'Ticket statuses' }] : [])];
 
   return (
     <div className="space-y-4">
@@ -181,6 +182,7 @@ export default function PmProjectsPage() {
         <>
           {tab === 'projects' && <ProjectsList reloadRef={refreshRef} />}
           {tab === 'mine' && <MyTickets />}
+          {tab === 'hours' && <HoursReport />}
           {tab === 'statuses' && meta.is_manager && <StatusSettings meta={meta} reload={loadMeta} />}
         </>
       )}

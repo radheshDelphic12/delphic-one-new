@@ -131,6 +131,9 @@ export default function TicketPanel({ open, ticketId, presetStatus, project, met
           {form.estimated_hours !== '' && form.actual_hours !== '' && Number(form.actual_hours) > Number(form.estimated_hours) && (
             <p className="text-xs font-medium text-amber-700">{Math.round((Number(form.actual_hours) - Number(form.estimated_hours)) * 100) / 100}h over the ideal hours.</p>
           )}
+          {!isNew && t && (
+            <p className="text-xs text-tertiary-600" data-testid="pm-logged-hours">Logged in timesheets on this task: <b>{t.logged_hours ?? 0}h</b></p>
+          )}
           <label className="block text-xs text-tertiary-500">Description<textarea className={INPUT} rows={4} value={form.description || ''} onChange={(e) => set('description', e.target.value)} disabled={!canEdit} /></label>
           {project.fields.filter((f) => f.is_active).length > 0 && (
             <div className="grid grid-cols-2 gap-3" data-testid="pm-custom-fields">
