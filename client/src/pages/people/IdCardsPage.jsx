@@ -128,9 +128,9 @@ function OfficeForm({ office, onClose, onSaved }) {
           <textarea rows={3} maxLength={400} value={instructions} onChange={(e) => setInstructions(e.target.value)} placeholder="This card is the property of the company. If found, please return it to the office." className={input} />
         </label>
         <Field label="Line under the company name" value={contact.tagline} onChange={setC('tagline')} maxLength={60} placeholder="Learn | Grow | Achieve" />
-        <Field label="Website printed on the back" value={contact.website} onChange={setC('website')} maxLength={80} placeholder="www.example.com" />
+        <Field label="Website printed on the back (the QR opens it)" value={contact.website} onChange={setC('website')} maxLength={80} placeholder="www.delphic.in" />
         <Field label="Email printed on the back" value={contact.email} onChange={setC('email')} maxLength={80} placeholder="info@example.com" />
-        <Field label="Phone shown on the page the QR opens" value={contact.phone} onChange={setC('phone')} maxLength={30} placeholder="+91 ..." />
+        <Field label="Phone on the contact page (cards printed earlier)" value={contact.phone} onChange={setC('phone')} maxLength={30} placeholder="+91 ..." />
         {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
         <div className="flex justify-end gap-2">
           <button type="button" className="btn-secondary" onClick={onClose}>Cancel</button>

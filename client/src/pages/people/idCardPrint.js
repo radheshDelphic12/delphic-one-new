@@ -9,9 +9,9 @@ export const DEFAULT_COLOR = '#1d4e89';
 
 const date = (v) => (v ? new Date(`${v}T00:00:00`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }) : '');
 
+// Where a scan of the QR goes when the office has no website of its own.
+const WEBSITE_URL = 'https://www.delphic.in/';
 // The two colours of the design. An office that picked its own card colour gets it as the accent, with a deep shade of it as the dark one.
-// printed in the QR, so a scan offers the link
-const PORTAL_URL = 'https://one.delphic.in';
 const NAVY = '#03244f';
 const ACCENT = '#2e86d1';
 const shade = (hex, f) => `#${[1, 3, 5].map((i) => Math.round(parseInt(hex.slice(i, i + 2), 16) * f).toString(16).padStart(2, '0')).join('')}`;
@@ -58,7 +58,7 @@ const MAIL = 'M3 5h18v14H3zM3 6l9 7 9-7';
 const row = (label, value) => (value ? `<div class="row"><span>${esc(label)}</span><i>:</i><b>${esc(value)}</b></div>` : '');
 const contact = (path, value) => (value ? `<div>${icon(path)}<span>${esc(value)}</span></div>` : '');
 
-/** A QR of the card's own facts (company, name, code) and the portal link, drawn as SVG so it prints sharp. */
+/** A QR drawn as SVG so it prints sharp. */
 function qrSvg(text) {
   const { modules } = QRCode.create(text, { errorCorrectionLevel: 'M' });
   const n = modules.size;
@@ -75,8 +75,9 @@ export function cardHtml({ person, office, company, photo }) {
   const [first, ...rest] = String(legal).trim().split(/\s+/);
   const address = [office?.address, office?.city].filter(Boolean).join(', ');
   const codeLabel = person.holder_type === 'employee' ? 'Employee code' : 'ID number';
-  // the QR opens a public page with the office's contact details and email
-  const qr = qrSvg(office?.id ? `${window.location.origin}/contact/${office.id}` : PORTAL_URL);
+  // a scan opens the website: the office's own if it has one
+  const site = String(office?.website || '').trim();
+  const qr = qrSvg(!site ? WEBSITE_URL : /^https?:\/\//i.test(site) ? site : `https://${site}`);
   // long names and departments need smaller type to stay above the signature line
   const tight = String(person.name || '').length > 20 || String(person.department || '').length > 24;
   const note = office?.instructions
