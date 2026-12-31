@@ -206,6 +206,15 @@ async function fieldCatalog(orgId) {
 
 async function searchRecipients(orgId, { type = 'employee', q = '' } = {}) {
   const term = String(q).trim();
+  if (type === 'candidate') {
+    const org = await prisma.org.findUnique({ where: { id: orgId }, select: { org_group_id: true } });
+    const groupOrgs = await prisma.org.findMany({ where: { org_group_id: org.org_group_id }, select: { id: true } });
+    const rows = await prisma.profile.findMany({
+      where: { deleted_at: null, org_id: { in: groupOrgs.map((o) => o.id) }, ...(term ? { name: { contains: term, mode: 'insensitive' } } : {}) },
+      select: { id: true, name: true, email: true, phone: true }, orderBy: { name: 'asc' }, take: 30,
+    });
+    return rows.map((p) => ({ type: 'candidate', profile_id: p.id, name: p.name, email: p.email, phone: p.phone }));
+  }
   if (type === 'vendor') {
     const rows = await prisma.account.findMany({ where: { org_id: orgId, type: 'vendor', ...(term ? { name: { contains: term, mode: 'insensitive' } } : {}) }, select: { id: true, name: true }, orderBy: { name: 'asc' }, take: 30 });
     return rows.map((a) => ({ type: 'vendor', account_id: a.id, name: a.name }));

@@ -46,8 +46,9 @@ function defaultHtml({ subject, text, kind }) {
 const people = (v) => (Array.isArray(v) ? v : v ? [v] : []).filter((p) => p?.email);
 
 // Mails that go outside the company (to a client, vendor or candidate). Our team list (Settings > Company) is always in CC on these, whoever
-// sends them and whatever the sender ticked: the team stays in the loop.
-const EXTERNAL_KINDS = new Set(['invoice_email', 'invoice_reminder', 'profile_shared', 'vendor_requirements', 'timesheet_email', 'letter_signed', 'fnf_documents', 'vendor_invoice', 'vendor_payment', 'candidate_feedback']);
+// sends them and whatever the sender ticked: the team stays in the loop. Letters are left out: they carry salary and a private signing
+// link, so only the CC the sender types receives a copy.
+const EXTERNAL_KINDS = new Set(['invoice_email', 'invoice_reminder', 'profile_shared', 'vendor_requirements', 'timesheet_email', 'fnf_documents', 'vendor_invoice', 'vendor_payment', 'candidate_feedback']);
 
 async function teamCc(client, orgId, kind) {
   if (!orgId || !EXTERNAL_KINDS.has(kind)) return [];

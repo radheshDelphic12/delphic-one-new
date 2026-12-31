@@ -27,6 +27,10 @@ export function entityLink({ entity_type, entity_id, metadata } = {}) {
     // asset tickets: the employee who raised it lands on My assets, the people who manage assets on Asset requests
     case 'asset_ticket':
       return metadata?.audience === 'raiser' ? '/people?section=my-assets' : '/people?section=asset-requests';
+    case 'vault_entry':
+      return '/password-vault';
+    case 'platform_wallet':
+      return '/finance?section=payments';
     case 'pay_queue':
       return '/payment-approvals';
     case 'escalation':

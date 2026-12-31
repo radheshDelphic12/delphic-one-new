@@ -2,7 +2,7 @@ import HubTabs from '../../components/layout/HubTabs.jsx';
 import HubHeading from '../../components/layout/HubHeading.jsx';
 import { useSearchParams } from 'react-router-dom';
 import { useEffect, useState } from 'react';
-import { Armchair, Briefcase, DoorOpen, LifeBuoy, Wrench, FilePenLine, FileText, FolderCheck, Gauge, Laptop, Megaphone, Network, Settings2, UserCog, UsersRound, IdCard, DoorClosed } from 'lucide-react';
+import { Armchair, Briefcase, DoorOpen, LifeBuoy, Wrench, FilePenLine, FileText, FolderCheck, Gauge, Laptop, Sparkles, Megaphone, Network, Settings2, UserCog, UsersRound, IdCard, DoorClosed } from 'lucide-react';
 import apiClient from '../../lib/apiClient.js';
 import { useAuth } from '../../lib/authContext.jsx';
 import { allowed, isAdminUser } from '../../lib/access.js';
@@ -22,6 +22,8 @@ import AnnouncementsCard from '../dashboard/AnnouncementsCard.jsx';
 import EmployeeProjectsPage from './EmployeeProjectsPage.jsx';
 import IdCardsPage from './IdCardsPage.jsx';
 import DoorAccessPage from './DoorAccessPage.jsx';
+import SubscriptionsPage from './SubscriptionsPage.jsx';
+import MySubscriptionsPage from './MySubscriptionsPage.jsx';
 
 const BASE_TABS = [
   { key: 'directory', label: 'Directory', icon: UsersRound, need: 'basic.people_directory' },
@@ -31,11 +33,15 @@ const BASE_TABS = [
   { key: 'rooms', label: 'Meeting rooms', icon: DoorOpen, need: 'basic.home' },
   // The assets issued to you; raise a ticket for a new asset or a problem with one (everyone).
   { key: 'my-assets', label: 'My assets', icon: LifeBuoy, need: 'basic.home' },
+  // The AI / tool subscriptions you use, and a request for a new one (everyone).
+  { key: 'my-subscriptions', label: 'My subscriptions', icon: Sparkles, need: 'basic.home' },
 ];
 const ADMIN_TABS = [
   { key: 'capacity', label: 'Capacity & Allocation', icon: Gauge, need: 'allocations.view' },
   { key: 'users', label: 'Users', icon: UserCog, need: 'users.view' },
   { key: 'assets', label: 'Assets', icon: Laptop, need: 'assets.view' },
+  // AI / tool subscriptions (Claude, Cursor, ...): categories, slots, who uses each, dates, reimbursement, and the requests to approve.
+  { key: 'subscriptions', label: 'Subscriptions', icon: Sparkles, need: 'assets.view' },
   // Tickets employees raised for a new asset or a problem; whoever edits assets works them.
   { key: 'asset-requests', label: 'Asset requests', icon: Wrench, need: 'assets.update' },
   { key: 'letters', label: 'Letters', icon: FilePenLine, need: 'letters.view' },
@@ -58,6 +64,8 @@ const TAB_HELP = {
   users: 'Sign-in accounts, roles and access.',
   assets: 'Laptops and other company assets issued to employees.',
   'my-assets': 'The assets issued to you. Raise a ticket to request a new asset or report a problem with one you hold, and follow it here.',
+  subscriptions: 'AI and tool subscriptions (Claude, Cursor and others): how many slots, who uses each, when it runs out, who paid and whether it was reimbursed. Employees ask for one here and HR approves.',
+  'my-subscriptions': 'The AI and tool subscriptions you use, with their dates and your reimbursement. Request a new one for approval.',
   'asset-requests': 'Tickets employees raised for a new asset or a problem with one: set them in progress, resolved or rejected with a note the employee sees.',
   letters: 'Offer, appointment and other HR letters.',
   documents: 'Agreements and other documents on file for every client, vendor and employee, documents to sign, and storage.',
@@ -106,7 +114,11 @@ export default function PeopleHubPage() {
   const showProjects = Boolean(projectsMeta?.can_view);
   const tabs = [...BASE_TABS.filter((t) => allowed(user, t.need, true)), ...ADMIN_TABS.filter((t) => allowed(user, t.need, isAdmin)), ...(showProjects ? [EMPLOYEE_PROJECTS_TAB] : []), ...(allowed(user, ANNOUNCEMENTS_TAB.need, true) ? [ANNOUNCEMENTS_TAB] : [])];
   const [params, setParams] = useSearchParams();
-  const requested = params.get('section') || 'directory';
+  // An admin who sees Subscriptions has My subscriptions inside it, so it is not a tab of its own for them.
+  const hasSubscriptions = tabs.some((t) => t.key === 'subscriptions');
+  const mineAt = tabs.findIndex((t) => t.key === 'my-subscriptions');
+  if (hasSubscriptions && mineAt >= 0) tabs.splice(mineAt, 1);
+  const requested = (params.get('section') === 'my-subscriptions' && hasSubscriptions ? 'subscriptions' : params.get('section')) || 'directory';
   const section = tabs.some((t) => t.key === requested) ? requested : (tabs[0]?.key || 'directory');
 
   return (
@@ -124,6 +136,8 @@ export default function PeopleHubPage() {
       {section === 'documents' && tabs.some((t) => t.key === 'documents') && <DocumentsPage />}
       {section === 'rooms' && <MeetingRoomsPage />}
       {section === 'my-assets' && <MyAssetsPage />}
+      {section === 'my-subscriptions' && <MySubscriptionsPage />}
+      {section === 'subscriptions' && tabs.some((t) => t.key === 'subscriptions') && <SubscriptionsPage />}
       {section === 'asset-requests' && tabs.some((t) => t.key === 'asset-requests') && <AssetRequestsPage />}
       {section === 'employee-projects' && showProjects && <EmployeeProjectsPage />}
       {section === 'id-cards' && tabs.some((t) => t.key === 'id-cards') && <IdCardsPage />}

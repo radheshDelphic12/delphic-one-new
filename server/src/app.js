@@ -186,6 +186,8 @@ app.use('/api/v1/whistleblower', whistleblowerRoutes);
 app.use('/api/v1/employee-feedback', employeeFeedbackRoutes);
 app.use('/api/v1/team-feedback', teamFeedbackRoutes);
 app.use('/api/v1/employee-projects', employeeProjectsRoutes);
+app.use('/api/v1/subscriptions', require('./modules/subscriptions/subscriptions.routes'));
+app.use('/api/v1/subscription-requests', require('./modules/subscriptions/subscriptionRequests.routes'));
 app.use('/api/v1/lead-suggestions', aiClientSuggestionsRoutes);
 app.use('/api/v1/leave', leaveRoutes);
 app.use('/api/v1/designations', designationsRoutes);

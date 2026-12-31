@@ -35,6 +35,8 @@ const ERRORS = {
   template_needs_columns: [422, 'Choose at least the columns for beneficiary name, account number and amount'],
   already_decided: [409, 'You have already decided on this payment'],
   cannot_cancel: [409, 'A paid or closed payment cannot be cancelled'],
+  paid_by_platform: [409, 'Delphic One makes these payments from your wallet'],
+  bad_receipt: [422, 'Attach the receipt as a PDF, PNG or JPG'],
   nothing_selected: [422, 'Choose at least one approved payment'],
   not_payable: [409, 'Only an approved payment can be marked paid'],
   tiers_need_open_top: [422, 'Exactly one level must have no upper limit (the highest level)'],
@@ -55,6 +57,9 @@ router.get('/me', asyncHandler(async (req, res) => ok(res, await service.roleOf(
 
 router.get('/eligible', admin, asyncHandler(async (req, res) => ok(res, await service.eligible(req.user.org_id, z.object({ month: z.string().optional() }).parse(req.query).month))));
 
+router.post('/requests/sync', admin, asyncHandler(async (req, res) => ok(res, await service.syncDue(req.user.org_id))));
+router.get('/due-unqueued', admin, asyncHandler(async (req, res) => ok(res, await service.dueUnqueued(req.user.org_id))));
+
 router.post('/requests', admin, asyncHandler(async (req, res) => {
   const { items, due_date: dueDate } = z.object({ items: z.array(itemSchema).min(1).max(300), due_date: day.optional() }).parse(req.body || {});
   return created(res, await service.enqueue(req.user.org_id, req.user, items, dueDate));
@@ -72,10 +77,18 @@ router.post('/requests/manual', admin, asyncHandler(async (req, res) => {
 }));
 
 router.get('/wallet', viewer, asyncHandler(async (req, res) => ok(res, await wallet.view(req.user.org_id))));
-router.post('/wallet/reloads', admin, asyncHandler(async (req, res) => {
-  const body = z.object({ amount: z.number().positive().max(9999999999999), reference: z.string().trim().min(4, 'Enter the bank reference (UTR)').max(60), paid_on: day.optional(), note: z.string().trim().max(300).optional() }).parse(req.body || {});
-  const r = await wallet.reportReload(req.user.org_id, req.user, body);
+const receiptUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 900 * 1024, files: 1 } });
+router.post('/wallet/reloads', admin, (req, res, next) => receiptUpload.single('receipt')(req, res, (err) => (err ? fail(res, 422, 'The receipt must be under 900 KB') : next())), asyncHandler(async (req, res) => {
+  const body = z.object({ amount: z.coerce.number().positive().max(9999999999999), reference: z.string().trim().min(4, 'Enter the bank reference (UTR)').max(60), paid_on: day.optional(), note: z.string().trim().max(300).optional() }).parse(req.body || {});
+  const r = await wallet.reportReload(req.user.org_id, req.user, body, req.file);
   return r.error ? failFor(res, r.error) : created(res, r.entry);
+}));
+router.get('/wallet/reloads/:id/receipt', admin, asyncHandler(async (req, res) => {
+  const file = await wallet.receipt(z.string().uuid().parse(req.params.id), req.user.org_id);
+  if (!file) return fail(res, 404, 'No receipt was attached');
+  res.setHeader('Content-Type', file.type);
+  res.setHeader('Content-Disposition', `inline; filename="${String(file.name).replace(/[^A-Za-z0-9._ -]/g, '_')}"`);
+  return res.send(file.buffer);
 }));
 
 router.patch('/requests/:id/due', admin, asyncHandler(async (req, res) => {
@@ -166,6 +179,7 @@ router.put('/settings', admin, asyncHandler(async (req, res) => {
     account_name: z.string().trim().max(120).optional().or(z.literal('')),
     account_number: z.string().trim().max(40).optional().or(z.literal('')),
     ifsc: z.string().trim().max(15).optional().or(z.literal('')),
+    auto_due: z.boolean().optional(), salary_due_day: z.number().int().min(1).max(28).optional(),
   }).parse(req.body || {});
   return ok(res, await service.setSettings(req.user.org_id, req.user, body));
 }));

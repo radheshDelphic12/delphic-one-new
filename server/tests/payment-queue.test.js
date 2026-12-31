@@ -85,11 +85,11 @@ describe('payment queue', () => {
 
     const file = await authed(request(app).post(`${Q}/export`), t1).send({ ids: [made.id] }).buffer(true).parse((res, cb) => { const chunks = []; res.on('data', (d) => chunks.push(d)); res.on('end', () => cb(null, Buffer.concat(chunks))); });
     expect(file.status).toBe(200);
-    expect(file.headers['content-type']).toMatch(/spreadsheetml/);
-    const ExcelJS = require('exceljs');
-    const wb = new ExcelJS.Workbook(); await wb.xlsx.load(file.body);
-    const row = wb.getWorksheet('Payments').getRow(2);
-    expect([row.getCell(2).value, row.getCell(3).value, row.getCell(4).value, row.getCell(7).value, row.getCell(10).value]).toEqual(['NEFT', 'Riya Employee', '123456789012', 2500, '920020000000']);
+    // an Axis paying account gets Axis's own bulk file; a payee with an Axis account is "I"
+    expect(file.headers['content-type']).toMatch(/text\/csv/);
+    const [head, line] = file.body.toString().split('\r\n');
+    expect(head).toBe('Payment Method Name,Payment Amount (Request),Activation Date,Beneficiary Name (Request),Account No,Email,Email Body,Debit Account No,CRN No,RECEIVER IFSC Code,RECEIVER Account Type,Remarks,Phone No');
+    expect(line).toMatch(/^I,2500,\d{1,2}-[A-Z][a-z]{2}-\d{4},Riya Employee,123456789012,,,920020000000,PB\d{9}L1,UTIB0000001,10,Client visit,$/);
     const after = await one(t1, made.id);
     expect(after).toMatchObject({ status: 'exported' });
     expect(after.batch_ref).toMatch(/^PB-\d{8}-1$/);
@@ -102,6 +102,17 @@ describe('payment queue', () => {
     const rec = await prisma.paymentRecord.findFirst({ where: { reference_id: c.id, deleted_at: null } });
     expect(rec.notes).toMatch(/AXISN123456/);
     expect((await act(t1, made.id, 'paid', { utr: 'AXISN123456' })).status).toBe(409); // not twice
+  });
+
+  test('Axis file: salary reference from the employee code, N for another bank, and the paying account is required', async () => {
+    const service = require('../src/modules/paymentQueue/paymentQueue.service');
+    await prisma.orgMembership.update({ where: { id: membershipId }, data: { employee_code: 'E0013', bank_ifsc: 'HDFC0000001' } });
+    const row = await prisma.payRequest.create({ data: { org_id: org.id, source_kind: 'salary', source_key: `${membershipId}:2026-10`, payee_name: 'Riya Employee', payee_account_number: '123456789012', payee_ifsc: 'HDFC0000001', amount: 79166, currency: 'INR', status: 'approved', created_by: a1.id } });
+    const blocked = await service.exportBatch(org.id, a1, [row.id]);
+    expect(blocked.problems).toEqual(['Add the paying account number under Approvals and account']);
+    await service.setSettings(org.id, a1, { bank_name: 'Axis Bank', account_number: '925020040140810' });
+    const made = await service.exportBatch(org.id, a1, [row.id]);
+    expect(made.buffer.toString().split('\r\n')[1]).toMatch(/^N,79166,[^,]+,Riya Employee,123456789012,,,925020040140810,E0013SalaryOct2026,HDFC0000001,10,Oct 2026 Salary,$/);
   });
 
   test('a payment with no bank details cannot go in the file; a payment can be cancelled before it is paid', async () => {
@@ -239,7 +250,7 @@ describe('bank template and subscription price', () => {
     await act(t2, made.id, 'approve');
     const file = await binary(authed(request(app).post(`${Q}/export`), t1).send({ ids: [made.id] }));
     expect(file.headers['content-disposition']).toMatch(/\.csv"/);
-    expect(file.body.toString()).toBe('Payment Type,Beneficiary Name,Beneficiary Account No,IFSC Code,Amount,Corp Code\r\nN,Riya Employee,123456789012,UTIB0000001,2500,DELPHIC');
+    expect(file.body.toString()).toBe('Payment Type,Beneficiary Name,Beneficiary Account No,IFSC Code,Amount,Corp Code\r\nI,Riya Employee,123456789012,UTIB0000001,2500,DELPHIC');
   });
 
   test('the platform sets the price and charges a month from the wallet once', async () => {
@@ -259,5 +270,107 @@ describe('bank template and subscription price', () => {
     expect((await authed(request(app).post(`${P}/charge`), tr)).status).toBe(200);
     expect((await authed(request(app).post(`${P}/charge`), tr)).status).toBe(409);
     expect((await mine()).balance).toBe(10000 - sub.amount);
+  });
+});
+
+describe('customer wallets switch', () => {
+  test('off by default for a company outside our groups; our own companies are not affected', async () => {
+    const root = await createUser({ role: 'admin', withOrg: false });
+    await createOrgMembership(root.id, org.id, { role: 'admin' });
+    await prisma.platformAdmin.create({ data: { user_id: root.id } });
+    const tr = (await loginAs(root)).access_token;
+    const switches = require('../src/modules/platform/switches.service');
+    await prisma.saasSetting.deleteMany({ where: { key: 'switch.customer_wallets' } });
+    switches.clearCache();
+    const wallet = () => authed(request(app).put(`/api/v1/platform-wallets/companies/${org.id}`), tr).send({ enabled: true });
+    const mine = async () => (await authed(request(app).get(`${Q}/wallet`), t1)).body.data.enabled;
+    const flip = (on) => authed(request(app).put('/api/v1/platform/switches/customer_wallets'), tr).send({ on, confirm: true });
+
+    const { org_group_id: groupId } = await prisma.org.findUnique({ where: { id: org.id } });
+    expect((await wallet()).status).toBe(200); // our own group needs no switch
+    await prisma.orgGroup.update({ where: { id: groupId }, data: { kind: 'customer' } });
+    expect(await mine()).toBe(false);
+    expect((await wallet()).status).toBe(409);
+    expect((await flip(true)).status).toBe(200);
+    expect((await wallet()).status).toBe(200);
+    expect(await mine()).toBe(true);
+    expect((await flip(false)).status).toBe(200);
+    expect(await mine()).toBe(false);
+    await prisma.orgGroup.update({ where: { id: groupId }, data: { kind: 'owner' } });
+  });
+});
+
+describe('due payments, receipts and payments made for a company', () => {
+  const service = () => require('../src/modules/paymentQueue/paymentQueue.service');
+  const settings = (body) => authed(request(app).put(`${Q}/settings`), t1).send({ bank_name: 'Axis Bank', ...body });
+  const sync = async () => (await authed(request(app).post(`${Q}/requests/sync`), t1)).body.data;
+
+  test('what is due is listed; with automatic adding on it enters the queue once, and any approver may approve it', async () => {
+    const c = await claim(1500);
+    const unqueued = (await authed(request(app).get(`${Q}/due-unqueued`), t1)).body.data;
+    expect(unqueued.map((e) => e.key)).toEqual([c.id]);
+    expect((await sync()).added).toBe(0); // off by default
+    expect((await settings({ auto_due: true })).status).toBe(200);
+    expect((await sync()).added).toBe(1);
+    expect((await sync()).added).toBe(0);
+    const [row] = (await authed(request(app).get(`${Q}/requests`), t1)).body.data.items;
+    expect(row).toMatchObject({ added_automatically: true, amount: 1500, status: 'pending_approval' });
+    expect((await act(t1, row.id, 'approve')).body.data.status).toBe('approved'); // no person queued it
+    // paid from the claim's own screen in the meantime: the queue line closes and never goes to the bank
+    await prisma.expenseClaim.update({ where: { id: c.id }, data: { status: 'reimbursed' } });
+    expect((await service().exportBatch(org.id, a1, [row.id])).error).toBe('cannot_export');
+    expect((await sync()).closed).toBe(1);
+  });
+
+  test('a full and final settlement falls due on its date and is settled when paid', async () => {
+    await prisma.orgMembership.update({ where: { id: membershipId }, data: { employment_status: 'terminated' } });
+    const record = await prisma.fnfRecord.create({ data: { org_id: org.id, org_membership_id: membershipId, amount: 45000, fnf_date: new Date('2026-01-10') } });
+    const ready = (await authed(request(app).get(`${Q}/eligible`), t1)).body.data;
+    expect(ready.fnf).toMatchObject([{ key: record.id, amount: 45000, due_date: '2026-01-10' }]);
+    const made = (await queue(t1, [{ kind: 'fnf', key: record.id }])).body.data.created[0];
+    await act(t2, made.id, 'approve');
+    expect((await act(t1, made.id, 'paid', { utr: 'AXISF100', paid_on: '2026-12-30' })).body.data.status).toBe('paid');
+    expect((await prisma.fnfRecord.findUnique({ where: { id: record.id } })).status).toBe('settled');
+  });
+
+  test('a customer attaches the receipt; the platform confirms, makes the bank file and enters the UTR', async () => {
+    const root = await createUser({ role: 'admin', withOrg: false });
+    await prisma.platformAdmin.create({ data: { user_id: root.id } });
+    const home = await createOrg({ name: 'Home Co', slug: 'home' });
+    await createOrgMembership(root.id, home.id, { role: 'admin' });
+    const tr = (await loginAs(root)).access_token;
+    const P = '/api/v1/platform-wallets';
+    const group = await prisma.orgGroup.create({ data: { name: 'Customer group', kind: 'customer' } });
+    await prisma.org.update({ where: { id: org.id }, data: { org_group_id: group.id } });
+    await authed(request(app).put('/api/v1/platform/switches/customer_wallets'), tr).send({ on: true, confirm: true });
+    expect((await authed(request(app).put(`${P}/companies/${org.id}`), tr).send({ enabled: true })).status).toBe(200);
+
+    const send = (content, name, reference) => authed(request(app).post(`${Q}/wallet/reloads`), t1).field('amount', '5000').field('reference', reference).attach('receipt', Buffer.from(content), name);
+    expect((await send('<html>', 'receipt.png', 'UTRBAD1')).status).toBe(422);
+    const sent = await send('%PDF-1.4 receipt', 'receipt.pdf', 'UTRGOOD1');
+    expect(sent.status).toBe(201);
+    expect(sent.body.data.receipt_name).toBe('receipt.pdf');
+    expect(await prisma.notification.count({ where: { type: 'wallet_reload_reported', user_id: root.id } })).toBe(1);
+    expect((await authed(request(app).get(`${P}/reloads/${sent.body.data.id}/receipt`), tr)).headers['content-type']).toMatch(/pdf/);
+    await authed(request(app).post(`${P}/reloads/${sent.body.data.id}/confirm`), tr);
+
+    const c = await claim(1200);
+    const made = (await queue(t1, [{ kind: 'reimbursement', key: c.id }])).body.data.created[0];
+    await act(t2, made.id, 'approve');
+    expect((await authed(request(app).post(`${Q}/export`), t1).send({ ids: [made.id] })).status).toBe(409); // Delphic pays it
+    expect((await act(t1, made.id, 'paid', { utr: 'AXISX1000' })).status).toBe(409);
+    expect((await authed(request(app).get(`${P}/payments`), t1)).status).toBe(403);
+    expect((await authed(request(app).get(`${P}/payments`), tr)).body.data.items).toMatchObject([{ id: made.id, company: 'Delphic Global', amount: 1200 }]);
+    expect((await authed(request(app).post(`${P}/payments/export`), tr).send({ ids: [made.id] })).status).toBe(422); // no account yet
+    await authed(request(app).put(`${P}/pay-account`), tr).send({ account_number: '925020040140810' });
+    const file = await authed(request(app).post(`${P}/payments/export`), tr).send({ ids: [made.id] });
+    expect(file.status).toBe(200);
+    expect(file.text).toContain('925020040140810');
+    const paid = await authed(request(app).post(`${P}/payments/${made.id}/paid`), tr).send({ utr: 'AXISP2000', paid_on: '2026-12-30' });
+    expect(paid.status).toBe(200);
+    expect((await prisma.expenseClaim.findUnique({ where: { id: c.id } })).status).toBe('reimbursed');
+    expect((await authed(request(app).get(`${Q}/wallet`), t1)).body.data.balance).toBe(3800);
+    await prisma.saasSetting.deleteMany({ where: { key: { in: ['switch.customer_wallets', 'payments.pay_account'] } } });
+    require('../src/modules/platform/switches.service').clearCache();
   });
 });

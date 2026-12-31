@@ -4,6 +4,7 @@ const prisma = require('../../config/db');
 const { enqueue } = require('../../lib/email/outbox');
 const { renderEmailHtml } = require('../../lib/email/template');
 const { todayIst } = require('../../lib/istDate');
+const { prefersPersonal } = require('../../lib/personalEmail');
 
 const KINDS = ['onboarding', 'offboarding', 'fnf'];
 const EXIT_STATUSES = ['notice_period', 'terminated'];
@@ -137,6 +138,12 @@ async function loadMember(orgId, membershipId, kind) {
 }
 
 /** The template filled with one person's details. A detail we do not have stays as {{placeholder}} and is listed in `missing`. */
+async function addressesOf(orgId, membershipId) {
+  const m = await prisma.orgMembership.findFirst({ where: { id: membershipId, org_id: orgId }, select: { id: true, employment_status: true, joined_at: true, person: { select: { email: true, personal_email: true } } } });
+  const company = m.person?.email || null;
+  return { membership_id: m.id, company, personal: m.person?.personal_email || null, prefer: m.person?.personal_email && prefersPersonal(m) ? 'personal' : 'company' };
+}
+
 async function draft(orgId, user, { org_membership_id, kind, fnf_date }) {
   const loaded = await loadMember(orgId, org_membership_id, kind);
   if (loaded.error) return loaded;
@@ -168,7 +175,8 @@ async function draft(orgId, user, { org_membership_id, kind, fnf_date }) {
     return raw;
   });
   const template = set.items.find((t) => t.kind === kind);
-  return { draft: { kind, to_email: member.person?.email || '', subject: fill(template.subject), body: fill(template.body), fnf_date: due, missing: [...missing] } };
+  const emails = await addressesOf(orgId, member.id);
+  return { draft: { kind, emails, to_email: emails[emails.prefer] || emails.company || '', subject: fill(template.subject), body: fill(template.body), fnf_date: due, missing: [...missing] } };
 }
 
 const preview = ({ subject, body }) => ({ html: renderEmailHtml({ subject, text: body }) });
@@ -178,16 +186,17 @@ async function send(orgId, user, { org_membership_id, kind, to_email, cc_email, 
   if (loaded.error) return loaded;
   if (`${subject}\n${body}`.match(PLACEHOLDER_RE)) return { error: 'unfilled' };
   const name = loaded.member.person?.name;
-  const row = await enqueue(prisma, { orgId, kind: `employee_${kind}`, to: { email: to_email, name }, cc: cc_email ? { email: cc_email } : undefined, subject, text: body });
+  const sentTo = to_email.join(', ');
+  const row = await enqueue(prisma, { orgId, kind: `employee_${kind}`, to: to_email.map((email) => ({ email, name })), cc: cc_email ? { email: cc_email } : undefined, subject, text: body });
   if (!row) return { error: 'not_queued' };
   await prisma.employeeEmailLog.create({
     data: {
-      org_id: orgId, org_membership_id, kind, to_email, cc_email: cc_email || null, subject, body,
+      org_id: orgId, org_membership_id, kind, to_email: sentTo, cc_email: cc_email || null, subject, body,
       fnf_date: kind !== 'onboarding' && fnf_date ? new Date(`${fnf_date}T00:00:00.000Z`) : null, outbox_id: row.id, sent_by: user.id,
     },
   });
-  await prisma.auditLog.create({ data: { org_id: orgId, actor_id: user.id, action: `employee_${kind}_email_sent`, entity_type: 'org_membership', entity_id: org_membership_id, reason: `${kind} email to ${to_email}`, snapshot: { to: to_email, cc: cc_email || null, subject } } });
-  return { queued: true, to: to_email };
+  await prisma.auditLog.create({ data: { org_id: orgId, actor_id: user.id, action: `employee_${kind}_email_sent`, entity_type: 'org_membership', entity_id: org_membership_id, reason: `${kind} email to ${sentTo}`, snapshot: { to: sentTo, cc: cc_email || null, subject } } });
+  return { queued: true, to: sentTo };
 }
 
 module.exports = { KINDS, templates, saveTemplate, resetTemplate, saveSettings, people, draft, preview, send };

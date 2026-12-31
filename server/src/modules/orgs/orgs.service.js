@@ -462,7 +462,7 @@ async function updateMembership(orgId, membershipId, patch, actorUserId = null) 
 // that read is open to every member of the org; this one is admin-or-self.
 const PERSONAL_SELECT = {
   id: true,
-  person: { select: { name: true } },
+  person: { select: { name: true, personal_email: true } },
   bank_account_holder: true,
   bank_name: true,
   bank_account_number: true,
@@ -483,9 +483,9 @@ const PERSONAL_SELECT = {
 /** The stored verifier id is shown as a name. */
 async function withVerifier(row) {
   if (!row) return row;
-  const { documents_verified_by: by, ...rest } = row;
+  const { documents_verified_by: by, person, ...rest } = row;
   const user = by ? await prisma.user.findUnique({ where: { id: by }, select: { name: true } }) : null;
-  return { ...rest, documents_verified_by_name: user?.name || null };
+  return { ...rest, person: { name: person?.name }, personal_email: person?.personal_email || null, documents_verified_by_name: user?.name || null };
 }
 
 async function getPersonalDetails(orgId, membershipId) {
@@ -505,13 +505,50 @@ async function setDocumentVerification(orgId, membershipId, verified, actorId) {
 }
 
 async function updatePersonalDetails(orgId, membershipId, patch) {
-  const existing = await prisma.orgMembership.findFirst({ where: { id: membershipId, org_id: orgId }, select: { id: true } });
+  const existing = await prisma.orgMembership.findFirst({ where: { id: membershipId, org_id: orgId }, select: { id: true, person_id: true } });
   if (!existing) return null;
-  const data = Object.fromEntries(Object.entries(patch).filter(([, v]) => v !== undefined));
+  const { personal_email: personalEmail, ...rest } = patch;
+  const data = Object.fromEntries(Object.entries(rest).filter(([, v]) => v !== undefined));
+  // the personal address belongs to the person, not to one company's membership
+  if (personalEmail !== undefined) await prisma.user.update({ where: { id: existing.person_id }, data: { personal_email: personalEmail } });
   return withVerifier(await prisma.orgMembership.update({ where: { id: membershipId }, data: { ...data, personal_details_updated_at: new Date() }, select: PERSONAL_SELECT }));
 }
 
+/**
+ * Personal addresses found on candidate profiles (Profiles) for people of this company who have none saved. The two records are not
+ * linked, so a match is only a suggestion: by phone number (last 10 digits), else by exactly the same name. HR confirms each one.
+ */
+async function personalEmailSuggestions(orgId, membershipId) {
+  const org = await prisma.org.findUnique({ where: { id: orgId }, select: { org_group_id: true, is_master_workspace: true } });
+  const members = await prisma.orgMembership.findMany({
+    where: { org_id: orgId, ...(membershipId ? { id: membershipId } : { employment_status: { not: 'terminated' } }), person: { personal_email: null } },
+    select: { id: true, employee_code: true, person: { select: { name: true, email: true, phone: true } } },
+  });
+  if (!members.length) return [];
+  const groupOrgs = await prisma.org.findMany({ where: { org_group_id: org.org_group_id }, select: { id: true } });
+  const inGroup = { org_id: { in: groupOrgs.map((o) => o.id) } };
+  const profiles = await prisma.profile.findMany({
+    where: { deleted_at: null, email: { not: null }, ...(org.is_master_workspace ? { OR: [inGroup, { org_id: null }] } : inGroup) },
+    select: { name: true, email: true, phone: true },
+  });
+  const digits = (v) => { const d = String(v || '').replace(/\D/g, ''); return d.length >= 10 ? d.slice(-10) : ''; };
+  const words = (v) => String(v || '').trim().toLowerCase().replace(/\s+/g, ' ');
+  return members.map((m) => {
+    const phone = digits(m.person.phone);
+    const found = new Map();
+    for (const p of profiles) {
+      const email = p.email.trim().toLowerCase();
+      if (!email || email === m.person.email.toLowerCase()) continue;
+      const match = phone && digits(p.phone) === phone ? 'phone' : words(p.name) === words(m.person.name) ? 'name' : null;
+      if (match && found.get(email)?.match !== 'phone') found.set(email, { email, match });
+    }
+    const suggestions = [...found.values()].sort((a, b) => Number(b.match === 'phone') - Number(a.match === 'phone')).slice(0, 3);
+    return { org_membership_id: m.id, name: m.person.name, employee_code: m.employee_code, suggestions };
+  }).filter((r) => r.suggestions.length).sort((a, b) => a.name.localeCompare(b.name));
+}
+
 module.exports = {
+  personalEmailSuggestions,
   removeWorkspace,
   removedWorkspaces,
   restoreWorkspace,

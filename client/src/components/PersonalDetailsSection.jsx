@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Landmark, Pencil, PhoneCall, ShieldCheck } from 'lucide-react';
+import { Landmark, Mail, Pencil, PhoneCall, ShieldCheck } from 'lucide-react';
 import apiClient from '../lib/apiClient.js';
 import { useAlerts } from '../lib/alerts/alertContext.jsx';
 import { apiErrorMessage } from '../lib/alerts/apiErrorMessage.js';
@@ -30,6 +30,7 @@ const EMERGENCY_FIELDS = [
   ['emergency_contact_phone', 'Phone', 'tel'],
   ['emergency_contact_email', 'Email', 'email'],
 ];
+const PERSONAL_EMAIL_FIELD = [['personal_email', 'Personal email', 'email']];
 const ALL_FIELDS = [...BANK_FIELDS, ...IDENTITY_FIELDS, ...EMERGENCY_FIELDS];
 
 // "XXXX XXXX 1234" — the full number only shows in the edit form.
@@ -83,7 +84,7 @@ export default function PersonalDetailsSection({ membershipId, self = false }) {
   if (!details) return null;
 
   function openEdit() {
-    setForm(Object.fromEntries(ALL_FIELDS.map(([key]) => [key, (key === 'date_of_birth' ? String(details[key] || '').slice(0, 10) : details[key]) || ''])));
+    setForm(Object.fromEntries([...ALL_FIELDS, ...(self ? PERSONAL_EMAIL_FIELD : [])].map(([key]) => [key, (key === 'date_of_birth' ? String(details[key] || '').slice(0, 10) : details[key]) || ''])));
   }
 
   async function save(event) {
@@ -149,6 +150,13 @@ export default function PersonalDetailsSection({ membershipId, self = false }) {
         )}
       </Card>
 
+      {self && (
+        <Card icon={Mail} title="Personal email" action={editButton}>
+          <p className="text-sm text-tertiary-900">{show('personal_email')}</p>
+          <p className="mt-1 text-xs text-tertiary-500">Letters such as your offer or relieving letter can be sent here.</p>
+        </Card>
+      )}
+
       <Card icon={PhoneCall} title="Emergency contact" action={editButton}>
         <dl className="grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
           {EMERGENCY_FIELDS.map(([key, label]) => <PeekField key={key} label={label}>{show(key)}</PeekField>)}
@@ -177,7 +185,7 @@ export default function PersonalDetailsSection({ membershipId, self = false }) {
       >
         {form && (
           <form id="personal-details-form" onSubmit={save} className="space-y-6">
-            {[['Bank details', BANK_FIELDS], ['Identity (for the payslip)', IDENTITY_FIELDS], ['Emergency contact', EMERGENCY_FIELDS]].map(([heading, fields]) => (
+            {[...(self ? [['Personal email', PERSONAL_EMAIL_FIELD]] : []), ['Bank details', BANK_FIELDS], ['Identity (for the payslip)', IDENTITY_FIELDS], ['Emergency contact', EMERGENCY_FIELDS]].map(([heading, fields]) => (
               <fieldset key={heading} className="grid gap-3 sm:grid-cols-2">
                 <legend className="mb-2 font-heading text-sm font-semibold text-tertiary-900">{heading}</legend>
                 {fields.map(([key, label, type]) => (

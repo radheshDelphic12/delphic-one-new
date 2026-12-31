@@ -8,6 +8,16 @@ import Pill from '../../../components/ui/Pill.jsx';
 import { FIELD_INPUT } from '../../../components/ui/formLayout.jsx';
 import { money, shortDay, today } from './format.js';
 
+// the receipt is fetched with the login, then opened from memory
+async function openReceipt(url, onFail) {
+  try {
+    const res = await apiClient.get(url, { responseType: 'blob' });
+    const link = URL.createObjectURL(res.data);
+    window.open(link, '_blank', 'noopener');
+    setTimeout(() => URL.revokeObjectURL(link), 60000);
+  } catch (err) { onFail(apiErrorMessage(err, 'Could not open the receipt')); }
+}
+
 const STATE = { pending: ['amber', 'Waiting for confirmation'], confirmed: ['green', 'Confirmed'], rejected: ['red', 'Rejected'] };
 const card = 'rounded-2xl border border-tertiary-100 bg-white p-4 shadow-card';
 
@@ -29,11 +39,20 @@ export function Balances({ wallet }) {
 export function CompanyWallet({ wallet, canReport, onChanged }) {
   const { pushError, pushSuccess } = useAlerts();
   const [form, setForm] = useState({ amount: '', reference: '', paid_on: today() });
+  const [file, setFile] = useState(null);
   const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }));
   async function report(e) {
     e.preventDefault();
+    const target = e.currentTarget;
+    const body = new FormData();
+    body.append('amount', form.amount);
+    body.append('reference', form.reference.trim());
+    body.append('paid_on', form.paid_on);
+    if (file) body.append('receipt', file);
     try {
-      await apiClient.post('/payment-queue/wallet/reloads', { amount: Number(form.amount), reference: form.reference.trim(), paid_on: form.paid_on });
+      await apiClient.post('/payment-queue/wallet/reloads', body);
+      setFile(null);
+      target.reset();
       setForm({ amount: '', reference: '', paid_on: today() });
       pushSuccess('Sent for confirmation. It is added to the wallet once it is seen in the bank');
       onChanged();
@@ -41,7 +60,7 @@ export function CompanyWallet({ wallet, canReport, onChanged }) {
   }
   const columns = [
     { key: 'date', header: 'Date', render: (e) => <span className="whitespace-nowrap text-xs">{shortDay(e.paid_on || e.created_at)}</span> },
-    { key: 'what', header: 'Entry', render: (e) => <span className="text-sm">{e.type === 'reload' ? 'Money added' : e.note}<span className="block text-xs text-tertiary-500">{e.reference ? `UTR ${e.reference}` : ''}{e.created_by_name ? ` · ${e.created_by_name}` : ''}</span></span> },
+    { key: 'what', header: 'Entry', render: (e) => <span className="text-sm">{e.type === 'reload' ? 'Money added' : e.note}<span className="block text-xs text-tertiary-500">{e.reference ? `UTR ${e.reference}` : ''}{e.created_by_name ? ` · ${e.created_by_name}` : ''}</span>{e.receipt_name && canReport && <button type="button" className="text-xs text-primary-700 underline" onClick={() => openReceipt(`/payment-queue/wallet/reloads/${e.id}/receipt`, (m) => pushError(m, 'Not opened'))}>Receipt</button>}</span> },
     { key: 'amount', header: 'Amount', render: (e) => <span className={`whitespace-nowrap tabular-nums font-medium ${e.amount > 0 ? 'text-emerald-700' : 'text-tertiary-900'}`}>{e.amount > 0 ? '+' : '-'}{money(Math.abs(e.amount))}</span> },
     { key: 'state', header: 'Status', render: (e) => <span><Pill tone={STATE[e.status][0]}>{STATE[e.status][1]}</Pill>{e.decision_reason && <span className="block text-[11px] text-tertiary-500">{e.decision_reason}</span>}</span> },
   ];
@@ -56,6 +75,7 @@ export function CompanyWallet({ wallet, canReport, onChanged }) {
             <label className="text-xs text-tertiary-600">Amount (₹)<input required inputMode="decimal" className={`${FIELD_INPUT} w-40`} value={form.amount} onChange={(e) => setForm((f) => ({ ...f, amount: e.target.value.replace(/[^\d.]/g, '') }))} /></label>
             <label className="text-xs text-tertiary-600">Bank reference (UTR)<input required minLength={4} className={`${FIELD_INPUT} w-56`} value={form.reference} onChange={set('reference')} /></label>
             <label className="text-xs text-tertiary-600">Transferred on<input type="date" max={today()} className={`${FIELD_INPUT} w-44`} value={form.paid_on} onChange={set('paid_on')} /></label>
+            <label className="text-xs text-tertiary-600">Receipt or screenshot (PDF, PNG, JPG)<input required type="file" accept=".pdf,.png,.jpg,.jpeg" className="mt-1 block text-xs" onChange={(e) => setFile(e.target.files?.[0] || null)} /></label>
             <button type="submit" className="btn-primary text-sm" disabled={!(Number(form.amount) > 0)}>Send for confirmation</button>
           </div>
         </form>
@@ -125,6 +145,7 @@ export function AllWallets() {
             <li key={p.id} className="flex flex-wrap items-center gap-3 py-2 text-sm">
               <span className="min-w-0 flex-1"><span className="font-medium text-tertiary-900">{p.company}</span><span className="block text-xs text-tertiary-500">UTR {p.reference} · {shortDay(p.paid_on || p.created_at)} · {p.created_by_name}</span></span>
               <span className="font-medium tabular-nums">{money(p.amount)}</span>
+              {p.receipt_name ? <button type="button" className="btn-secondary text-xs" onClick={() => openReceipt(`/platform-wallets/reloads/${p.id}/receipt`, (m) => pushError(m, 'Not opened'))}>Receipt</button> : <span className="text-xs text-warning-700">No receipt</span>}
               <button type="button" className="btn-ghost text-xs" onClick={() => reject(p)}>Reject</button>
               <button type="button" className="btn-primary text-xs" onClick={() => confirm(p)}>Confirm</button>
             </li>

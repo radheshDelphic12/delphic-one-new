@@ -55,8 +55,10 @@ const ROLE_EVENT_MATRIX = {
   pm_ticket_commented: { roles: TIMESHEET_ROLES, defaultInApp: true },
   pm_ticket_due_soon: { roles: TIMESHEET_ROLES, defaultInApp: true },
   payments_due_approval: { roles: TIMESHEET_ROLES, defaultInApp: true },
+  wallet_reload_reported: { roles: TIMESHEET_ROLES, defaultInApp: true },
   asset_ticket_raised: { roles: TIMESHEET_ROLES, defaultInApp: true },
   asset_ticket_updated: { roles: TIMESHEET_ROLES, defaultInApp: true },
+  vault_access_given: { roles: TIMESHEET_ROLES, defaultInApp: true },
   timesheet_submitted: { roles: TIMESHEET_ROLES, defaultInApp: true },
   timesheet_entry_decided: { roles: TIMESHEET_ROLES, defaultInApp: true },
   timesheet_regularization_requested: { roles: TIMESHEET_ROLES, defaultInApp: true },
@@ -118,6 +120,7 @@ const NOTIFICATION_LABELS = {
   pm_ticket_commented: ['Project ticket comment', 'Someone comments on a project ticket you raised or work on.'],
   pm_ticket_due_soon: ['Project ticket due soon', 'A project ticket assigned to you is due today or tomorrow.'],
   payments_due_approval: ['Payments due for approval', 'Payments waiting for your approval are due today or overdue.'],
+  wallet_reload_reported: ['Wallet transfer reported', 'A company says it has sent money for its payment wallet (platform administrators).'],
   timesheet_submitted: ['Timesheet submitted', 'A direct report submits timesheet hours for your approval.'],
   timesheet_entry_decided: ['Timesheet decision', 'Your manager approves or rejects a timesheet entry.'],
   timesheet_regularization_requested: ['Regularisation requested', 'A direct report asks to regularise a locked timesheet day.'],
@@ -319,6 +322,8 @@ function renderNotification(type, ctx = {}) {
     case 'escalation_updated':
     case 'escalation_overdue':
       return envelope(`[${ctx.priority}] ${ctx.escalationCode}: ${truncate(ctx.escalationTitle)}`, ctx.headline, 'escalation', ctx.escalationId, ctx);
+    case 'wallet_reload_reported':
+      return envelope('Wallet transfer to confirm', `${ctx.company || 'A company'} reports a transfer of INR ${Number(ctx.amount).toLocaleString('en-IN')}.`, 'platform_wallet', ctx.entryId, ctx);
     case 'payments_due_approval':
       return envelope('Payments due for approval', `${ctx.count} payment${ctx.count === 1 ? ' is' : 's are'} due and waiting for your approval.`, 'pay_queue', ctx.orgId, ctx);
     case 'pm_ticket_due_soon':
@@ -362,6 +367,12 @@ function renderNotification(type, ctx = {}) {
         `Asset ticket ${ctx.statusLabel || 'updated'}`,
         `AT-${ctx.number} "${truncate(ctx.title)}" is ${ctx.statusLabel || 'updated'}${ctx.note ? `: ${truncate(ctx.note)}` : '.'}`,
         'asset_ticket', ctx.ticketId, ctx
+      );
+    case 'vault_access_given':
+      return envelope(
+        'Login shared with you',
+        `${ctx.actorName || 'An admin'} gave you ${ctx.titles.length === 1 ? `the login "${truncate(ctx.titles[0])}"` : `${ctx.titles.length} logins`} in Password Logger.`,
+        'vault_entry', null, ctx
       );
     default:
       return envelope('Notification', 'You have a new notification.', null, null, ctx);

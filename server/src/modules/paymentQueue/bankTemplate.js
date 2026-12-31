@@ -125,4 +125,20 @@ async function fill(orgId, rows, values) {
   return { buffer: await wb.xlsx.writeBuffer(), ext: 'xlsx' };
 }
 
-module.exports = { view, save, setMap, remove, fill };
+// Axis Bank's bulk payment file, column for column. Used when the paying account is with Axis and no template of the company's own is uploaded.
+const AXIS_HEADINGS = ['Payment Method Name', 'Payment Amount (Request)', 'Activation Date', 'Beneficiary Name (Request)', 'Account No', 'Email', 'Email Body', 'Debit Account No', 'CRN No', 'RECEIVER IFSC Code', 'RECEIVER Account Type', 'Remarks', 'Phone No'];
+const AXIS_SAVINGS = 10;
+const isAxis = (bankName) => /axis/i.test(bankName || '');
+/** I = to another Axis account, N = NEFT to any other bank. */
+const axisMode = (ifsc) => (/^UTIB/i.test(ifsc || '') ? 'I' : 'N');
+const plain = (v, max) => String(v || '').replace(/[^A-Za-z0-9 .&-]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
+
+/** `lines`: { name, account, ifsc, amount, crn, remarks }. `date` is YYYY-MM-DD. */
+function axisFile(lines, { debitAccount, date }) {
+  const [y, m, d] = date.split('-').map(Number);
+  const day = `${d}-${['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][m - 1]}-${y}`;
+  const rows = lines.map((l) => [axisMode(l.ifsc), Number(l.amount), day, plain(l.name, 70), l.account, '', '', debitAccount, l.crn, String(l.ifsc).toUpperCase(), AXIS_SAVINGS, plain(l.remarks, 30), '']);
+  return { buffer: Buffer.from([AXIS_HEADINGS, ...rows].map((r) => r.map(csvCell).join(',')).join('\r\n'), 'utf8'), ext: 'csv' };
+}
+
+module.exports = { view, save, setMap, remove, fill, axisFile, axisMode, isAxis };

@@ -35,7 +35,7 @@ async function build(orgId, membershipId) {
     where: { id: membershipId, org_id: orgId },
     select: {
       id: true, employee_code: true, joined_at: true, left_at: true, notice_end_date: true, employment_status: true,
-      person: { select: { name: true, email: true } }, department: { select: { name: true } }, designation: { select: { name: true } },
+      person: { select: { name: true, email: true, personal_email: true } }, department: { select: { name: true } }, designation: { select: { name: true } },
     },
   });
   if (!member) return { error: 'not_found' };
@@ -89,7 +89,7 @@ async function build(orgId, membershipId) {
   return {
     org_membership_id: membershipId,
     employee: {
-      name: member.person?.name || null, email: member.person?.email || null, employee_code: member.employee_code, department: member.department?.name || null, designation: member.designation?.name || null,
+      membership_id: member.id, personal_email: member.person?.personal_email || null, name: member.person?.name || null, email: member.person?.email || null, employee_code: member.employee_code, department: member.department?.name || null, designation: member.designation?.name || null,
       joined_at: ymd(member.joined_at), last_working_day: ymd(last), service_text: serviceText(member.joined_at, last),
     },
     status: record?.status || 'not_started',
@@ -156,10 +156,11 @@ async function emailPackage(orgId, user, membershipId, { to_email, note, salutat
   fs.writeFileSync(file, pack.buffer);
   const org = await orgName(orgId);
   const text = applySalutation(`Dear ${pack.employee.name || 'colleague'},\n\nPlease find attached the documents of your employment with ${org}: your Full & Final Settlement statement and your salary slips${pack.employee.joined_at ? ` since you joined on ${pack.employee.joined_at}` : ''} (${pack.payslips} salary slip${pack.payslips === 1 ? '' : 's'}).${note ? `\n\n${note}` : ''}\n\nWe wish you all the best.\n\nRegards,\n${user.name || 'HR team'}\n${org}`, salutation);
-  const row = await enqueue(prisma, { orgId, kind: 'fnf_documents', to: { email: to_email, name: pack.employee.name }, subject: `Your Full & Final settlement documents - ${org}`, text, attachment: { path: file, name: pack.name } });
+  const sentTo = to_email.join(', ');
+  const row = await enqueue(prisma, { orgId, kind: 'fnf_documents', to: to_email.map((email) => ({ email, name: pack.employee.name })), subject: `Your Full & Final settlement documents - ${org}`, text, attachment: { path: file, name: pack.name } });
   if (!row) { fs.promises.unlink(file).catch(() => {}); return { error: 'not_queued' }; }
-  await prisma.auditLog.create({ data: { org_id: orgId, actor_id: user.id, action: 'fnf_documents_emailed', entity_type: 'fnf_record', entity_id: membershipId, reason: `Documents package emailed to ${to_email}`, snapshot: { to: to_email, payslips: pack.payslips, bytes: pack.buffer.length } } });
-  return { queued: true, to: to_email, payslips: pack.payslips, bytes: pack.buffer.length };
+  await prisma.auditLog.create({ data: { org_id: orgId, actor_id: user.id, action: 'fnf_documents_emailed', entity_type: 'fnf_record', entity_id: membershipId, reason: `Documents package emailed to ${sentTo}`, snapshot: { to: sentTo, payslips: pack.payslips, bytes: pack.buffer.length } } });
+  return { queued: true, to: sentTo, payslips: pack.payslips, bytes: pack.buffer.length };
 }
 
 module.exports = { build, setItems, statementPdf, packageZip, emailPackage };

@@ -90,7 +90,7 @@ function GenerateDrawer({ open, templates, catalog, onClose, onIssued, editing =
   }, [open, editing]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
-    if (!open || !['employee', 'vendor'].includes(type)) { setFound([]); return undefined; }
+    if (!open || !['employee', 'vendor', 'candidate'].includes(type)) { setFound([]); return undefined; }
     const timer = setTimeout(() => {
       apiClient.get('/letters/recipients', { params: { type, q: query } }).then(({ data }) => setFound(data.data || [])).catch(() => setFound([]));
     }, 250);
@@ -194,6 +194,22 @@ function GenerateDrawer({ open, templates, catalog, onClose, onIssued, editing =
                     </li>
                   ))}
                   {found.length === 0 && <li className="px-3 py-3 text-xs text-tertiary-500">No match.</li>}
+                </ul>
+              )}
+            </div>
+          )}
+          {type === 'candidate' && !editing && (
+            <div>
+              <input className={input} aria-label="Search profiles" placeholder="Search Profiles to fill name and email" value={query} onChange={(e) => setQuery(e.target.value)} />
+              {query.trim() && found.length > 0 && found[0].type === 'candidate' && (
+                <ul className="mt-1 max-h-44 overflow-auto rounded-xl border border-tertiary-100">
+                  {found.map((r) => (
+                    <li key={r.profile_id}>
+                      <button type="button" className="w-full px-3 py-2 text-left text-sm hover:bg-primary-50" onClick={() => { setFree((f) => ({ ...f, name: r.name, email: r.email || '' })); setQuery(''); }}>
+                        {r.name}<span className="block text-[11px] text-tertiary-500">{[r.email || 'no email', r.phone].filter(Boolean).join(' · ')}</span>
+                      </button>
+                    </li>
+                  ))}
                 </ul>
               )}
             </div>

@@ -34,7 +34,7 @@ export default function EmailTeamCcCard() {
     <section className="overflow-hidden rounded-2xl border border-tertiary-100 bg-white shadow-card" data-testid="email-team-cc">
       <div className="border-b border-tertiary-100 px-5 py-3.5">
         <h2 className="font-heading text-sm font-semibold text-tertiary-900">Team always in CC</h2>
-        <p className="mt-0.5 text-xs text-tertiary-500">These addresses are copied on every email {user?.active_org?.name || 'this company'} sends to a client, vendor or candidate (invoices, reminders, shared profiles, timesheets, letters, vendor requirements). The sender is always copied too, and so is the account owner on invoice and profile emails.</p>
+        <p className="mt-0.5 text-xs text-tertiary-500">These addresses are copied on every email {user?.active_org?.name || 'this company'} sends to a client, vendor or candidate (invoices, reminders, shared profiles, timesheets, vendor requirements). The sender is always copied too, and so is the account owner on invoice and profile emails. Letters are not copied to this list: they carry salary and private signing links.</p>
       </div>
       <form onSubmit={save} className="space-y-3 px-5 py-4">
         <label className="block text-xs font-medium text-tertiary-600">Email addresses (one per line)

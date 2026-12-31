@@ -13,6 +13,7 @@ import SearchableSelect from '../../components/ui/SearchableSelect.jsx';
 import { PeekField } from '../../components/ui/PeekFields.jsx';
 import CalendarMappingSection from './CalendarMappingSection.jsx';
 import PersonalDetailsSection from '../../components/PersonalDetailsSection.jsx';
+import PersonalEmailField from './PersonalEmailField.jsx';
 import ReportingSection from '../../components/ReportingSection.jsx';
 import { EMPLOYMENT_STATUS_OPTIONS, WORKER_TYPE_OPTIONS, WORK_MODE_OPTIONS, employmentStatusLabel } from '../../lib/employeeOptions.js';
 import EmailLink from '../../components/ui/EmailLink.jsx';
@@ -466,6 +467,7 @@ export default function EmployeeProfilePage() {
           </PeekField>
           <PeekField label="Appointment date (salary from)">{formatDate(row.appointment_date || row.joined_at)}</PeekField>
           <PeekField label="Probation ends">{row.probation_end_date ? formatDate(row.probation_end_date) : 'Not on probation'}</PeekField>
+          <PersonalEmailField membershipId={row.id} canEdit={canEdit || row.id === user?.org_membership_id} />
           {(row.employment_status === 'notice_period' || row.notice_end_date) && (
             <>
               <PeekField label="Notice given on">{formatDate(row.notice_start_date)}</PeekField>

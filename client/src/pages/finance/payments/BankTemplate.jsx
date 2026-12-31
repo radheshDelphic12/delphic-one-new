@@ -38,7 +38,7 @@ export default function BankTemplate() {
   return (
     <section className="rounded-2xl border border-tertiary-100 bg-white p-4 shadow-card lg:col-span-2" data-testid="pq-template">
       <h3 className="font-heading text-sm font-semibold text-tertiary-900">Bank payout template</h3>
-      <p className="mt-1 text-xs text-tertiary-500">Upload the file your bank accepts for bulk payments (.xlsx or .csv). The bank file is then made in exactly that format. Without one, the standard columns are used.</p>
+      <p className="mt-1 text-xs text-tertiary-500">Upload the file your bank accepts for bulk payments (.xlsx or .csv). The bank file is then made in exactly that format. Without one, an Axis Bank paying account gets the bulk payment CSV of Axis Bank, and other banks get the standard Excel columns.</p>
       <div className="mt-3 flex flex-wrap items-center gap-3">
         <label className="btn-secondary cursor-pointer text-xs"><Upload className="mr-1 inline h-3.5 w-3.5" aria-hidden />{t ? 'Upload a different template' : 'Upload template'}<input type="file" accept=".xlsx,.csv" className="sr-only" onChange={upload} /></label>
         {t && <span className="text-xs text-tertiary-600">In use: <strong>{t.name}</strong></span>}

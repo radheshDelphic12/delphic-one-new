@@ -38,6 +38,7 @@ const RULES = [
   [/^\/orgs\/me(\/|$)/, 'open'],
   [/^\/orgs\/announcements(\/wishes|\/gifs)?$/, 'basic.home'],
   [/^\/orgs\/locations(\/|$)/, { GET: 'basic.offices', '*': 'hr_settings.update' }],
+  [/^\/orgs\/personal-email-suggestions$/, 'people.update'],
   [/^\/orgs\/memberships\/[^/]+\/details$/, { GET: 'people.view', '*': 'people.update' }],
   [/^\/orgs\/memberships\/[^/]+\/document-verification$/, 'people.update'],
   [/^\/orgs\/memberships\/[^/]+\/reporting$/, 'open'],
@@ -60,6 +61,9 @@ const RULES = [
   [/^\/policies(\/|$)/, { GET: 'basic.policies', '*': 'hr_settings.update' }],
   [/^\/internal-jobs(\/|$)/, 'basic.internal_jobs'],
   [/^\/asset-tickets(\/|$)/, 'open'], // own tickets for everyone; working all tickets needs Assets > Edit (the service checks)
+  [/^\/subscription-requests\/mine(\/|$)/, 'basic.home'], // anyone asks for a subscription for themselves
+  [/^\/subscription-requests(\/|$)/, { GET: 'assets.view', '*': 'assets.update' }], // whoever edits Assets decides
+  [/^\/subscriptions(\/|$)/, { GET: 'assets.view', POST: 'assets.create', DELETE: 'assets.delete', '*': 'assets.update' }], // People > Subscriptions: same access as Assets
   [/^\/assets(\/|$)/, { GET: 'assets.view', POST: 'assets.create', DELETE: 'assets.delete', '*': 'assets.update' }],
   [/^\/allocations(\/|$)/, { GET: 'allocations.view', '*': 'allocations.manage' }],
 

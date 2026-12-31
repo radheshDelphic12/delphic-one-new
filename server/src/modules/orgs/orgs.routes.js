@@ -23,6 +23,8 @@ const {
   updateOrgSettingsSchema,
 } = require('./orgs.validation');
 
+const { z } = require('zod');
+
 const router = express.Router();
 
 const JOINED_AFTER_EXIT = 'The joining date cannot be after the last working day';
@@ -66,6 +68,16 @@ router.put(
   asyncHandler(async (req, res) => {
     const body = personalDetailsSchema.parse(req.body);
     return ok(res, await service.updatePersonalDetails(req.user.org_id, req.user.org_membership_id, body));
+  })
+);
+
+router.get(
+  '/personal-email-suggestions',
+  requireOrgMembership,
+  asyncHandler(async (req, res) => {
+    if (!adminPower(req.user, 'people.update')) return fail(res, 403, 'Only an admin can see these suggestions');
+    const id = z.string().uuid().optional().parse(req.query.membership_id);
+    return ok(res, await service.personalEmailSuggestions(req.user.org_id, id));
   })
 );
 

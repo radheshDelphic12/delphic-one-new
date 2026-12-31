@@ -133,6 +133,7 @@ const updateValuationSchema = z.object({
 const optionalText = (max) => z.string().trim().max(max).nullable().optional().transform((v) => (v === undefined ? undefined : v || null));
 const personalDetailsSchema = z
   .object({
+    personal_email: optionalText(200).transform((v) => (v ? v.toLowerCase() : v)).refine((v) => !v || z.string().email().safeParse(v).success, 'Enter a valid email'),
     bank_account_holder: optionalText(120),
     bank_name: optionalText(120),
     bank_account_number: optionalText(34).refine((v) => !v || /^[A-Za-z0-9 -]{4,34}$/.test(v), 'Enter a valid account number'),

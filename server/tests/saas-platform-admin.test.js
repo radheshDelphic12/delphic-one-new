@@ -144,7 +144,7 @@ describe('switches and audit trail', () => {
   test('the three switches default to off and are turned on and off from the platform screen, with a confirm step', async () => {
     const state = async () => Object.fromEntries((await api('get', '/switches', pTok)).body.data.map((x) => [x.name, x]));
     let st = await state();
-    expect(Object.keys(st).sort()).toEqual(['counter', 'enforce', 'provisioning']);
+    expect(Object.keys(st).sort()).toEqual(['counter', 'customer_wallets', 'enforce', 'provisioning']);
     expect(Object.values(st).every((x) => x.on === false && x.source === 'default (off)')).toBe(true);
     expect((await api('put', '/switches/enforce', cTok, { on: true, confirm: true })).status).toBe(403);
     expect((await api('put', '/switches/enforce', pTok, { on: true })).status).toBe(422); // no confirm

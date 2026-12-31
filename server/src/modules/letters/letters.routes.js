@@ -78,7 +78,7 @@ router.delete('/templates/:id', mayManage, asyncHandler(async (req, res) => {
 }));
 
 // ---- issuing (letters.create) and reading (letters.view) ---------------------------------------------------------------
-router.get('/recipients', mayIssue, asyncHandler(async (req, res) => ok(res, await service.searchRecipients(req.user.org_id, { type: req.query.type === 'vendor' ? 'vendor' : 'employee', q: req.query.q }))));
+router.get('/recipients', mayIssue, asyncHandler(async (req, res) => ok(res, await service.searchRecipients(req.user.org_id, { type: ['vendor', 'candidate'].includes(req.query.type) ? req.query.type : 'employee', q: req.query.q }))));
 router.post('/preview', mayIssue, asyncHandler(async (req, res) => {
   const r = await service.preview(req.user.org_id, service.letterInputSchema.parse(req.body || {}));
   return r.error ? problem(res, r) : ok(res, r.preview);

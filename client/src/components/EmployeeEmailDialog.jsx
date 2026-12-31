@@ -4,6 +4,7 @@ import apiClient from '../lib/apiClient.js';
 import { useAlerts } from '../lib/alerts/alertContext.jsx';
 import { apiErrorMessage } from '../lib/alerts/apiErrorMessage.js';
 import Modal from './ui/Modal.jsx';
+import RecipientEmails, { EMAIL, pickedEmails, startPick } from './RecipientEmails.jsx';
 
 export const MAIL_LABEL = { onboarding: 'Welcome email', offboarding: 'Offboarding email', fnf: 'FnF date email' };
 const input = 'mt-1 block w-full rounded-xl border border-tertiary-200 px-3 py-2 text-sm';
@@ -37,7 +38,7 @@ export default function EmployeeEmailDialog({ target, onClose, onSent }) {
   const load = useCallback((fnfDate) => {
     if (!target) return;
     apiClient.post('/employee-emails/draft', { org_membership_id: target.org_membership_id, kind: target.kind, ...(fnfDate ? { fnf_date: fnfDate } : {}) })
-      .then(({ data }) => setForm((old) => ({ ...data.data, cc_email: old?.cc_email || '', to_email: old?.to_email ?? data.data.to_email })))
+      .then(({ data }) => setForm((old) => ({ ...data.data, cc_email: old?.cc_email || '', emails: old?.emails || data.data.emails, pick: old?.pick || startPick(data.data.emails) })))
       .catch((err) => { pushError(apiErrorMessage(err, 'Could not prepare the email'), 'Something went wrong'); onClose(); });
   }, [target, pushError, onClose]);
   // only a new person / kind reloads the draft: a parent re-render must not overwrite what HR has typed
@@ -46,14 +47,15 @@ export default function EmployeeEmailDialog({ target, onClose, onSent }) {
 
   const set = (patch) => setForm((f) => ({ ...f, ...patch }));
   const unfilled = form ? [...new Set(`${form.subject}\n${form.body}`.match(/\{\{\s*[a-z_]+\s*\}\}/g) || [])] : [];
-  const ready = form && /^\S+@\S+\.\S+$/.test(form.to_email.trim()) && !unfilled.length && form.subject.trim().length >= 3 && form.body.trim().length >= 10;
+  const to = form ? pickedEmails(form.emails, form.pick) : [];
+  const ready = form && to.length > 0 && to.every((e) => EMAIL.test(e)) && !unfilled.length && form.subject.trim().length >= 3 && form.body.trim().length >= 10;
 
   async function submit() {
     setBusy(true);
     try {
       const { org_membership_id: id, kind } = target;
-      await apiClient.post('/employee-emails/send', { org_membership_id: id, kind, to_email: form.to_email.trim(), cc_email: form.cc_email.trim(), subject: form.subject, body: form.body, fnf_date: form.fnf_date || null });
-      pushSuccess(`The email is queued to ${form.to_email.trim()}.`, 'Done');
+      await apiClient.post('/employee-emails/send', { org_membership_id: id, kind, to_email: to, cc_email: form.cc_email.trim(), subject: form.subject, body: form.body, fnf_date: form.fnf_date || null });
+      pushSuccess(`The email is queued to ${to.join(', ')}.`, 'Done');
       onSent?.();
       onClose();
     } catch (err) {
@@ -82,13 +84,13 @@ export default function EmployeeEmailDialog({ target, onClose, onSent }) {
     >
       {!form || !target ? <p className="text-sm text-tertiary-500">Preparing the email…</p> : preview ? <MailPreview subject={form.subject} body={form.body} /> : (
         <div className="space-y-3">
-          <div className="grid gap-3 sm:grid-cols-2">
-            <label className={label}>To
-              <input type="email" className={input} value={form.to_email} onChange={(e) => set({ to_email: e.target.value })} />
-              {target.kind !== 'onboarding' && <span className="mt-1 block font-normal text-tertiary-400">Change to a personal address if the work mailbox is closed.</span>}
-            </label>
-            <label className={label}>CC (optional)<input type="email" className={input} value={form.cc_email} onChange={(e) => set({ cc_email: e.target.value })} /></label>
-          </div>
+          <RecipientEmails
+            emails={form.emails}
+            value={form.pick}
+            onChange={(pick) => set({ pick })}
+            onSaved={(personal) => setForm((old) => ({ ...old, emails: { ...old.emails, personal }, pick: { ...old.pick, personal: true } }))}
+          />
+          <label className={label}>CC (optional)<input type="email" className={input} value={form.cc_email} onChange={(e) => set({ cc_email: e.target.value })} /></label>
           {target.kind !== 'onboarding' && (
             <label className={label}>Full and final settlement date
               <input type="date" className={`${input} sm:w-60`} value={form.fnf_date || ''} onChange={(e) => { if (e.target.value) load(e.target.value); }} />

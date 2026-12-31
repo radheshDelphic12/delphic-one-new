@@ -11,6 +11,8 @@ import Modal from '../../components/ui/Modal.jsx';
 import MultiSelectDropdown from '../../components/ui/MultiSelectDropdown.jsx';
 import { FIELD_INPUT } from '../../components/ui/formLayout.jsx';
 import PaymentPanel from './payments/PaymentPanel.jsx';
+import DueNow, { TYPE } from './payments/DueNow.jsx';
+import PlatformPayments from './payments/PlatformPayments.jsx';
 import ManualPayment from './payments/ManualPayment.jsx';
 import BankTemplate from './payments/BankTemplate.jsx';
 import { AllWallets, Balances, CompanyWallet } from './payments/Wallet.jsx';
@@ -103,7 +105,7 @@ function Settings({ onSaved }) {
     } catch (err) { pushError(apiErrorMessage(err, 'Could not save the levels'), 'Not saved'); }
   }
   async function saveAccount() {
-    try { await apiClient.put('/payment-queue/settings', account); pushSuccess('Paying account saved'); } catch (err) { pushError(apiErrorMessage(err, 'Could not save the account'), 'Not saved'); }
+    try { await apiClient.put('/payment-queue/settings', { ...account, salary_due_day: Number(account.salary_due_day) || 7 }); pushSuccess('Paying account saved'); } catch (err) { pushError(apiErrorMessage(err, 'Could not save the account'), 'Not saved'); }
   }
   return (
     <div className="grid gap-4 lg:grid-cols-2">
@@ -138,6 +140,13 @@ function Settings({ onSaved }) {
               <input className={FIELD_INPUT} value={account[k] || ''} onChange={(e) => setAccount((a) => ({ ...a, [k]: e.target.value }))} />
             </label>
           ))}
+        </div>
+        <div className="mt-3 flex flex-wrap items-center gap-3 border-t border-tertiary-100 pt-3 text-xs text-tertiary-600">
+          <label>Salary and vendor payments fall due on day
+            <input className="mx-1 w-16 rounded-lg border px-2 py-1" inputMode="numeric" value={account.salary_due_day ?? 7} onChange={(e) => setAccount((a) => ({ ...a, salary_due_day: e.target.value.replace(/\D/g, '').slice(0, 2) }))} />
+            of the next month
+          </label>
+          <label className="flex items-center gap-2"><input type="checkbox" checked={Boolean(account.auto_due)} onChange={(e) => setAccount((a) => ({ ...a, auto_due: e.target.checked }))} data-testid="pq-auto-due" />Add payments to the queue by themselves when due</label>
         </div>
         <button type="button" className="btn-primary mt-3 text-xs" onClick={saveAccount}>Save account</button>
       </section>
@@ -191,7 +200,7 @@ export default function PaymentQueueTab({ approverOnly = false }) {
   const { pushError, pushSuccess } = useAlerts();
   const [view, setView] = useState('queue');
   const [filter, setFilter] = useState(approverOnly ? 'due' : 'open');
-  const [dueDate, setDueDate] = useState(today());
+  const [dueDate, setDueDate] = useState(''); // empty: each payment keeps the day it falls due
   const [data, setData] = useState(null);
   const [ready, setReady] = useState(null);
   const [month, setMonth] = useState(thisMonth());
@@ -205,6 +214,11 @@ export default function PaymentQueueTab({ approverOnly = false }) {
   const [reload, setReload] = useState(0);
   const refresh = useCallback(() => setReload((n) => n + 1), []);
 
+  // with automatic adding on, what has fallen due enters the queue when an admin opens the page
+  useEffect(() => {
+    if (approverOnly) return;
+    apiClient.post('/payment-queue/requests/sync').then(({ data: r }) => { if (r.data.added || r.data.closed) refresh(); }).catch(() => {});
+  }, [approverOnly, refresh, user?.active_org?.id]);
   useEffect(() => {
     let live = true;
     apiClient.get('/payment-queue/requests', { params: { status: filter } }).then(({ data: r }) => { if (live) setData(r.data); }).catch((e) => { if (live) { setData({ items: [], counts: {} }); pushError(apiErrorMessage(e, 'Could not load the payment queue'), 'Something went wrong'); } });
@@ -221,11 +235,11 @@ export default function PaymentQueueTab({ approverOnly = false }) {
     if (view !== 'ready') return undefined;
     let live = true;
     setReady(null);
-    apiClient.get('/payment-queue/eligible', { params: { month } }).then(({ data: r }) => { if (live) setReady(r.data); }).catch((e) => { if (live) { setReady({ reimbursements: [], vendor_payments: [], salaries: [] }); pushError(apiErrorMessage(e, 'Could not load what is ready to pay'), 'Something went wrong'); } });
+    apiClient.get('/payment-queue/eligible', { params: { month } }).then(({ data: r }) => { if (live) setReady(r.data); }).catch((e) => { if (live) { setReady({ reimbursements: [], vendor_payments: [], salaries: [], fnf: [] }); pushError(apiErrorMessage(e, 'Could not load what is ready to pay'), 'Something went wrong'); } });
     return () => { live = false; };
   }, [view, month, reload]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const readyRows = useMemo(() => (ready ? [...ready.reimbursements, ...ready.vendor_payments, ...ready.salaries].map((r) => ({ ...r, id: `${r.kind}|${r.key}` })) : []), [ready]);
+  const readyRows = useMemo(() => (ready ? [...ready.reimbursements, ...ready.vendor_payments, ...ready.salaries, ...(ready.fnf || [])].map((r) => ({ ...r, id: `${r.kind}|${r.key}` })) : []), [ready]);
   const counts = data?.counts || {};
   const sumOf = (...s) => s.reduce((t, k) => t + (counts[k]?.amount || 0), 0);
   const countOf = (...s) => s.reduce((t, k) => t + (counts[k]?.count || 0), 0);
@@ -235,7 +249,7 @@ export default function PaymentQueueTab({ approverOnly = false }) {
   }
   const queueSelected = () => run(async () => {
     const items = pick.map((id) => { const [kind, ...key] = id.split('|'); return { kind, key: key.join('|') }; });
-    const { data: r } = await apiClient.post('/payment-queue/requests', { items, due_date: dueDate });
+    const { data: r } = await apiClient.post('/payment-queue/requests', { items, ...(dueDate ? { due_date: dueDate } : {}) });
     setPick([]);
     if (r.data.skipped?.length) pushError(`${r.data.skipped.length} could not be queued: ${r.data.skipped[0].reason}`, 'Some were skipped');
   }, 'Added to the payment queue', 'Could not add to the queue');
@@ -263,7 +277,7 @@ export default function PaymentQueueTab({ approverOnly = false }) {
   }
 
   const queueColumns = [
-    { key: 'payee', header: 'Pay to', render: (r) => <span><span className="font-medium text-tertiary-900">{r.payee_name}</span><span className="block text-xs text-tertiary-500">{r.kind_label}{r.period_label ? ` · ${r.period_label}` : ''}</span>{r.bank_missing && <span className="block text-[11px] text-warning-700">Bank details missing</span>}</span> },
+    { key: 'payee', header: 'Pay to', render: (r) => <span><span className="font-medium text-tertiary-900">{r.payee_name}</span><span className="block text-xs text-tertiary-500">{r.kind_label}{r.period_label ? ` · ${r.period_label}` : ''}{r.added_automatically ? ' · added when due' : ''}</span>{r.bank_missing && <span className="block text-[11px] text-warning-700">Bank details missing</span>}</span> },
     { key: 'amount', header: 'Amount', render: (r) => <span className="whitespace-nowrap tabular-nums">{money(r.amount, r.currency)}</span> },
     {
       key: 'due', header: 'Due',
@@ -288,7 +302,8 @@ export default function PaymentQueueTab({ approverOnly = false }) {
   ];
   const readyColumns = [
     { key: 'payee', header: 'Pay to', render: (r) => <span><span className="font-medium text-tertiary-900">{r.payee_name}</span><span className="block text-xs text-tertiary-500">{r.narration}</span></span> },
-    { key: 'kind', header: 'Type', render: (r) => (r.kind === 'salary' ? 'Salary' : r.kind === 'vendor_payment' ? 'Vendor payment' : 'Reimbursement') },
+    { key: 'kind', header: 'Type', render: (r) => TYPE[r.kind] || r.kind },
+    { key: 'due', header: 'Due', render: (r) => <span className="whitespace-nowrap text-xs">{r.due_date ? shortDay(r.due_date) : '-'}</span> },
     { key: 'amount', header: 'Amount', render: (r) => <span className="whitespace-nowrap tabular-nums">{money(r.amount, r.currency)}</span> },
     { key: 'bank', header: 'Bank account', render: (r) => (r.payee_account_number ? <span className="text-xs">{r.payee_account_number}<span className="block text-tertiary-500">{r.payee_ifsc}</span></span> : <span className="text-xs text-warning-700">Missing</span>) },
   ];
@@ -313,6 +328,7 @@ export default function PaymentQueueTab({ approverOnly = false }) {
       {view === 'queue' && (
         <>
           {wallet?.enabled && <Balances wallet={wallet} />}
+          {!approverOnly && <DueNow reload={reload} onQueued={refresh} />}
           <div className="grid gap-3 sm:grid-cols-5">
             {[[AlarmClock, 'Due now', data?.due?.count || 0, data?.due?.amount || 0, 'due'], [Hourglass, 'Waiting for approval', countOf('pending_approval', 'pending_final'), sumOf('pending_approval', 'pending_final'), 'pending_approval'], [CheckCircle2, 'Approved, not paid', countOf('approved', 'exported'), sumOf('approved', 'exported'), 'approved'], [Download, 'In a bank file', countOf('exported'), sumOf('exported'), 'exported'], [Wallet, 'Paid', countOf('paid'), sumOf('paid'), 'paid']].map(([Icon, label, n, amt, key]) => (
               <button key={label} type="button" onClick={() => setFilter(key)} aria-pressed={filter === key} className={`rounded-2xl border bg-white p-3 text-left shadow-card transition-colors hover:border-primary-200 ${filter === key ? 'border-primary-300 ring-1 ring-primary-200' : 'border-tertiary-100'}`}>
@@ -342,11 +358,11 @@ export default function PaymentQueueTab({ approverOnly = false }) {
               <input type="month" className="mt-1 block rounded-xl border px-3 py-2 text-sm" value={month} onChange={(e) => setMonth(e.target.value || thisMonth())} />
             </label>
             <label className="text-xs font-medium text-tertiary-600">Due date
-              <input type="date" className="mt-1 block rounded-xl border px-3 py-2 text-sm" value={dueDate} onChange={(e) => setDueDate(e.target.value || today())} />
+              <input type="date" className="mt-1 block rounded-xl border px-3 py-2 text-sm" value={dueDate} onChange={(e) => setDueDate(e.target.value)} />
             </label>
             <button type="button" className="btn-primary text-sm" disabled={!pick.length} onClick={queueSelected} data-testid="pq-add">Add {pick.length || ''} to the payment queue</button>
             <button type="button" className="btn-secondary ml-auto text-sm" onClick={() => setAdding(true)}><Plus className="mr-1 inline h-4 w-4" aria-hidden />Expense or other payment</button>
-            <span className="w-full text-xs text-tertiary-500">Approved reimbursements, approved vendor payments and unpaid salaries of the chosen month.</span>
+            <span className="w-full text-xs text-tertiary-500">Approved reimbursements, approved vendor payments, unpaid salaries of the chosen month and full and final settlements. Leave Due date empty to keep the own date of each.</span>
           </div>
           <DataTable columns={readyColumns} rows={readyRows} loading={!ready} emptyLabel="Nothing is waiting to be paid."
             selectable selectedIds={pick} onSelectionChange={setPick} />
@@ -355,7 +371,7 @@ export default function PaymentQueueTab({ approverOnly = false }) {
 
       {view === 'wallet' && wallet?.enabled && <CompanyWallet wallet={wallet} canReport={!approverOnly} onChanged={refresh} />}
       {view === 'settings' && <><Settings onSaved={refresh} /><Approvers /><BankTemplate /></>}
-      {view === 'all' && platformAdmin && <AllWallets />}
+      {view === 'all' && platformAdmin && <><AllWallets /><PlatformPayments /></>}
       {openRequest && <PaymentPanel request={openRequest} userId={user?.id} adminActions={!approverOnly} onClose={() => setOpenId(null)} onApprove={approve} onReject={reject} onCancel={cancel} onDue={changeDue} onPaid={(r) => { setOpenId(null); setPaying(r); }} />}
       {adding && <ManualPayment onClose={() => setAdding(false)} onSaved={() => { setAdding(false); setView('queue'); setFilter('open'); pushSuccess('Added to the payment queue'); refresh(); }} />}
       {paying && <PaidDialog request={paying} onClose={() => setPaying(null)} onPaid={(r) => { setPaying(null); pushSuccess(r?.payee_emailed ? 'Marked paid and the payee has been emailed' : 'Marked paid. No email on record for the payee'); refresh(); }} />}

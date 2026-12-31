@@ -387,6 +387,7 @@ enum NotificationType {
   vendor_bank_details_submitted
   asset_ticket_raised
   asset_ticket_updated
+  vault_access_given
   escalation_raised
   escalation_updated
   escalation_overdue
@@ -394,6 +395,7 @@ enum NotificationType {
   dox_lead_active
   dox_meeting_scheduled
   payments_due_approval
+  wallet_reload_reported
 }
 
 enum NotificationEntityType {
@@ -411,6 +413,8 @@ enum NotificationEntityType {
   escalation
   dox_lead
   pay_queue
+  platform_wallet
+  vault_entry
 }
 
 enum HistoryEntityType {
@@ -453,6 +457,7 @@ enum CommentEntityType {
 model User {
   id                  String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   name                String
+  personal_email      String? // their own address, outside the company mailbox
   email               String   @unique
   password_hash       String
   role                UserRole
@@ -9111,6 +9116,9 @@ model PaySetting {
   // monthly subscription: per_employee | fixed
   sub_basis String?
   sub_rate  Decimal? @db.Decimal(12, 2)
+  // add due payments to the queue by itself; salaries and vendor payments fall due on this day of the next month
+  auto_due       Boolean @default(false)
+  salary_due_day Int     @default(7)
 
   @@map("pay_settings")
 }
@@ -12166,6 +12174,7 @@ model VaultEntry {
   notes               String?
   password_changed_at DateTime?
   created_by          String    @db.Uuid
+  owner_id            String?   @db.Uuid // set when someone who is not a manager added it: they may edit and remove it
   archived_at         DateTime?
   created_at          DateTime  @default(now())
   updated_at          DateTime  @default(now()) @updatedAt
@@ -12184,6 +12193,7 @@ model VaultGrant {
   user_id       String     @db.Uuid
   granted_by    String     @db.Uuid
   granted_at    DateTime   @default(now())
+  level         String     @default("view") // view | edit
   expires_at    DateTime?
   revoked_at    DateTime?
   revoked_by    String?    @db.Uuid
@@ -12192,6 +12202,19 @@ model VaultGrant {
   @@index([entry_id])
   @@index([user_id])
   @@map("vault_grants")
+}
+
+// People an admin named to manage a company's logins (add, edit, remove, share) without being its admin.
+model VaultManager {
+  id         String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  org_id     String   @db.Uuid
+  user_id    String   @db.Uuid
+  added_by   String   @db.Uuid
+  created_at DateTime @default(now())
+
+  @@unique([org_id, user_id])
+  @@index([user_id])
+  @@map("vault_managers")
 }
 
 // Who did what with a login, including every time its password was opened.
@@ -12224,6 +12247,10 @@ model PayWalletEntry {
   decided_by      String?   @db.Uuid
   decided_at      DateTime?
   decision_reason String?
+  // the transfer receipt or screenshot the company attached
+  receipt_file Bytes?
+  receipt_name String?
+  receipt_type String?
 
   @@index([org_id, status])
   @@map("pay_wallet_entries")
@@ -12239,4 +12266,70 @@ model PayApprover {
 
   @@unique([org_id, user_id, stage])
   @@map("pay_approvers")
+}
+
+// People > Subscriptions: the AI / tool subscriptions (Claude, Cursor, ...) grouped by category, with slots, who uses each, dates and reimbursement.
+model SubscriptionCategory {
+  id         String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  org_id     String   @db.Uuid
+  name       String
+  created_at DateTime @default(now())
+
+  subscriptions ToolSubscription[]
+
+  @@unique([org_id, name])
+  @@map("subscription_categories")
+}
+
+model ToolSubscription {
+  id              String               @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  org_id          String               @db.Uuid
+  category_id     String               @db.Uuid
+  category        SubscriptionCategory @relation(fields: [category_id], references: [id], onDelete: Restrict)
+  name            String
+  account_ref     String?
+  slots           Int                  @default(1)
+  used_by_ids     String[]             @default([]) @db.Uuid
+  // 'company' paid it, or 'employee' paid and claims it back (purchased_by_id = that person's membership)
+  paid_by         String               @default("company")
+  purchased_by_id String?              @db.Uuid
+  start_date      DateTime             @db.Date
+  end_date        DateTime?            @db.Date
+  cost            Decimal?             @db.Decimal(14, 2)
+  currency        String               @default("INR")
+  // not_needed | pending (not claimed yet) | claimed | reimbursed
+  reimbursement_status String          @default("not_needed")
+  reimbursed_on   DateTime?            @db.Date
+  notes           String?
+  created_at      DateTime             @default(now())
+  updated_at      DateTime             @default(now()) @updatedAt
+
+  @@index([org_id])
+  @@index([category_id])
+  @@map("tool_subscriptions")
+}
+
+// A request for a tool subscription: pending -> approved (a subscription now exists / the person got a slot) | rejected | cancelled.
+model SubscriptionRequest {
+  id              String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  org_id          String    @db.Uuid
+  requester_id    String    @db.Uuid
+  category_id     String    @db.Uuid
+  tool_name       String
+  reason          String
+  needed_from     DateTime  @db.Date
+  needed_until    DateTime  @db.Date
+  will_claim      Boolean
+  est_cost        Decimal?  @db.Decimal(14, 2)
+  currency        String    @default("INR")
+  status          String    @default("pending")
+  decided_by      String?   @db.Uuid
+  decided_at      DateTime?
+  decision_note   String?
+  subscription_id String?   @db.Uuid
+  created_at      DateTime  @default(now())
+
+  @@index([org_id, status])
+  @@index([requester_id])
+  @@map("subscription_requests")
 }

@@ -5,6 +5,7 @@ const { authenticate, requireOrgMembership } = require('../../middleware/auth');
 const { ok, fail } = require('../../utils/response');
 const asyncHandler = require('../../utils/asyncHandler');
 const service = require('./employeeEmails.service');
+const { emailList } = require('../../lib/personalEmail');
 
 const router = express.Router();
 router.use(authenticate, requireOrgMembership, can('people.update', 'admin'));
@@ -18,7 +19,7 @@ const email = z.string().trim().email().max(200);
 const templateSchema = z.object({ subject, body });
 const settingsSchema = z.object({ fnf_days_after_lwd: z.coerce.number().int().min(0).max(180) });
 const draftSchema = z.object({ org_membership_id: z.string().uuid(), kind, fnf_date: date.optional() });
-const sendSchema = z.object({ org_membership_id: z.string().uuid(), kind, to_email: email, cc_email: z.union([email, z.literal('')]).optional(), subject, body, fnf_date: date.nullable().optional() });
+const sendSchema = z.object({ org_membership_id: z.string().uuid(), kind, to_email: emailList, cc_email: z.union([email, z.literal('')]).optional(), subject, body, fnf_date: date.nullable().optional() });
 
 const ERRORS = {
   not_found: [404, 'Employee not found'],

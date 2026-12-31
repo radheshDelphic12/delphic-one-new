@@ -6,6 +6,8 @@ const salaryPayments = require('../payroll/salaryPayments.service');
 const payments = require('../payments/payments.service');
 const wallet = require('./wallet.service');
 const bankTemplate = require('./bankTemplate');
+const orgContext = require('../../lib/orgContext');
+const fnf = require('../payroll/fnf.service');
 const { adminPower } = require('../../lib/access/guard');
 const { isWorking } = require('../../lib/employmentStatus');
 const { enqueue: sendMail } = require('../../lib/email/outbox');
@@ -15,8 +17,9 @@ const { enqueue: sendMail } = require('../../lib/email/outbox');
 // when the bank has paid, the bank reference (UTR) is entered and the item is paid through the module's OWN payment code, so wallets,
 // payment records and accounts update exactly as when it is paid from the module's screen.
 
-const KINDS = ['reimbursement', 'vendor_payment', 'salary']; // queued from their modules; 'expense' is entered here by hand
-const KIND_LABEL = { reimbursement: 'Reimbursement', vendor_payment: 'Vendor payment', salary: 'Salary', expense: 'Expense / other' };
+const KINDS = ['reimbursement', 'vendor_payment', 'salary', 'fnf']; // queued from their modules; 'expense' is entered here by hand
+const SYSTEM_MAKER = '00000000-0000-0000-0000-000000000000'; // added when it fell due: no person queued it, so any approver may approve
+const KIND_LABEL = { reimbursement: 'Reimbursement', vendor_payment: 'Vendor payment', salary: 'Salary', fnf: 'Full and final', expense: 'Expense / other' };
 const WAITING = ['pending_approval', 'pending_final'];
 const OPEN = [...WAITING, 'approved', 'exported'];
 // calendar day in India, as YYYY-MM-DD
@@ -58,10 +61,12 @@ function approversFor(tiers, amount, currency) {
 
 const getSettings = async (orgId) => {
   const s = await prisma.paySetting.findUnique({ where: { org_id: orgId } });
-  return { bank_name: s?.bank_name || 'Axis Bank', account_name: s?.account_name || '', account_number: s?.account_number || '', ifsc: s?.ifsc || '' };
+  return { bank_name: s?.bank_name || 'Axis Bank', account_name: s?.account_name || '', account_number: s?.account_number || '', ifsc: s?.ifsc || '', auto_due: Boolean(s?.auto_due), salary_due_day: s?.salary_due_day || 7 };
 };
 async function setSettings(orgId, user, body) {
   const data = { bank_name: body.bank_name, account_name: body.account_name || null, account_number: body.account_number || null, ifsc: body.ifsc ? body.ifsc.toUpperCase() : null, updated_by: user.id };
+  if (body.auto_due !== undefined) data.auto_due = body.auto_due;
+  if (body.salary_due_day !== undefined) data.salary_due_day = body.salary_due_day;
   await prisma.paySetting.upsert({ where: { org_id: orgId }, create: { org_id: orgId, ...data }, update: data });
   return getSettings(orgId);
 }
@@ -127,9 +132,31 @@ async function queuedKeys(orgId) {
   return new Set(rows.map((r) => `${r.source_kind}:${r.source_key}`));
 }
 
-/** Items ready to be paid and not yet in the queue. `month` (YYYY-MM) picks the salary month. */
-async function eligible(orgId, month) {
+const ymd = (d) => (d ? new Date(d).toISOString().slice(0, 10) : null);
+// a month's salary (and vendor payment) falls due on the company's chosen day of the month after it
+const dueAfter = (year, month, day) => new Date(Date.UTC(year, month, day)).toISOString().slice(0, 10);
+const shiftMonth = (key, by) => new Date(Date.UTC(Number(key.slice(0, 4)), Number(key.slice(5)) - 1 + by, 1)).toISOString().slice(0, 7);
+
+// Full and final settlements with an amount and a date. One already placed in a payroll month is paid with that salary, never twice.
+async function fnfDue(orgId) {
+  const records = await prisma.fnfRecord.findMany({
+    where: { org_id: orgId, status: { not: 'settled' }, amount: { gt: 0 }, fnf_date: { not: null } },
+    include: { org_membership: { select: { bank_name: true, bank_account_number: true, bank_ifsc: true, person: { select: { name: true } } } } },
+  });
+  if (!records.length) return [];
+  const inPayroll = await prisma.salaryAdjustment.findMany({ where: { org_id: orgId, kind: 'fnf', org_membership_id: { in: records.map((r) => r.org_membership_id) } }, select: { org_membership_id: true } });
+  const skip = new Set(inPayroll.map((r) => r.org_membership_id));
+  return records.filter((r) => !skip.has(r.org_membership_id)).map((r) => ({
+    kind: 'fnf', key: r.id, payee_name: r.org_membership?.person?.name || 'Employee', amount: Number(r.amount), currency: 'INR',
+    narration: 'Full and final settlement', period_label: null, due_date: ymd(r.fnf_date), ...bankOf(r.org_membership),
+  }));
+}
+
+/** Items ready to be paid and not yet in the queue, each with the day it falls due. `month` (YYYY-MM) picks the salary month; `from` widens it. */
+async function eligible(orgId, month, from) {
   const queued = await queuedKeys(orgId);
+  const { salary_due_day: dueDay } = await getSettings(orgId);
+  const fnfRows = (await fnfDue(orgId)).filter((r) => !queued.has(`fnf:${r.key}`));
   const [claims, vendorPayments] = await Promise.all([
     prisma.expenseClaim.findMany({
       where: { org_id: orgId, status: 'approved' }, orderBy: { created_at: 'asc' },
@@ -146,7 +173,7 @@ async function eligible(orgId, month) {
 
   const reimbursements = claims.filter((c) => !queued.has(`reimbursement:${c.id}`)).map((c) => ({
     kind: 'reimbursement', key: c.id, payee_name: c.org_membership?.person?.name || 'Employee', amount: Number(c.amount), currency: c.currency,
-    narration: c.description || c.category || 'Reimbursement', period_label: null, ...bankOf(c.org_membership),
+    narration: c.description || c.category || 'Reimbursement', period_label: null, due_date: ymd(c.decided_at || c.created_at), ...bankOf(c.org_membership),
   }));
   const vendors = vendorPayments.filter((v) => !queued.has(`vendor_payment:${v.id}`)).flatMap((v) => {
     const paid = vendorTotals.get(v.id)?.paid || 0;
@@ -155,14 +182,14 @@ async function eligible(orgId, month) {
     const a = vendorBank.get(v.vendor_account_id);
     return [{
       kind: 'vendor_payment', key: v.id, payee_name: v.vendor_name, amount: pending, currency: v.currency, narration: `Vendor payment ${MONTHS[v.period_month - 1]} ${v.period_year}`,
-      period_label: `${MONTHS[v.period_month - 1]} ${v.period_year}`,
+      period_label: `${MONTHS[v.period_month - 1]} ${v.period_year}`, due_date: dueAfter(v.period_year, v.period_month, dueDay),
       payee_bank_name: a?.vendor_bank_name || null, payee_account_number: a?.vendor_bank_account_number || null, payee_ifsc: a?.vendor_bank_ifsc || null,
     }];
   });
 
   const now = new Date();
   const key = /^\d{4}-\d{2}$/.test(month || '') ? month : `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
-  const dash = await salaryPayments.dashboard(orgId, { from: key, to: key, status: 'not_paid' });
+  const dash = await salaryPayments.dashboard(orgId, { from: from || key, to: key, status: 'not_paid' });
   const salaryRows = dash.error ? [] : dash.rows.filter((r) => r.payable > 0 && !queued.has(`salary:${r.org_membership_id}:${r.month}`));
   const members = salaryRows.length
     ? await prisma.orgMembership.findMany({ where: { id: { in: salaryRows.map((r) => r.org_membership_id) }, org_id: orgId }, select: { id: true, bank_name: true, bank_account_number: true, bank_ifsc: true } })
@@ -170,10 +197,64 @@ async function eligible(orgId, month) {
   const memberBank = new Map(members.map((m) => [m.id, m]));
   const salaries = salaryRows.map((r) => ({
     kind: 'salary', key: `${r.org_membership_id}:${r.month}`, payee_name: r.employee, amount: r.payable, currency: 'INR',
-    narration: `Salary ${MONTHS[r.period_month - 1]} ${r.period_year}`, period_label: `${MONTHS[r.period_month - 1]} ${r.period_year}`, ...bankOf(memberBank.get(r.org_membership_id)),
+    narration: `Salary ${MONTHS[r.period_month - 1]} ${r.period_year}`, period_label: `${MONTHS[r.period_month - 1]} ${r.period_year}`, due_date: dueAfter(r.period_year, r.period_month, dueDay), figures: r.figures, ...bankOf(memberBank.get(r.org_membership_id)),
   }));
-  return { month: key, reimbursements, vendor_payments: vendors, salaries };
+  return { month: key, reimbursements, vendor_payments: vendors, salaries, fnf: fnfRows };
 }
+
+const allOf = (e) => [...e.reimbursements, ...e.vendor_payments, ...e.salaries, ...e.fnf];
+
+/** Due today or earlier and not in the queue yet (salaries of this month and the two before it). */
+async function dueUnqueued(orgId) {
+  const today = istToday();
+  const month = today.slice(0, 7);
+  const found = allOf(await eligible(orgId, month, shiftMonth(month, -2)));
+  return found.filter((e) => e.due_date && e.due_date <= today).sort((a, b) => a.due_date.localeCompare(b.due_date));
+}
+
+/** Is what this queue line pays still unpaid? It may have been paid from its own screen in the meantime. */
+async function stillOwed(orgId, r) {
+  if (r.source_kind === 'reimbursement') return Boolean(await prisma.expenseClaim.findFirst({ where: { id: r.source_key, org_id: orgId, status: 'approved' }, select: { id: true } }));
+  if (r.source_kind === 'vendor_payment') return Boolean(await prisma.vendorPayment.findFirst({ where: { id: r.source_key, org_id: orgId, status: 'approved' }, select: { id: true } }));
+  if (r.source_kind === 'fnf') return Boolean(await prisma.fnfRecord.findFirst({ where: { id: r.source_key, org_id: orgId, status: { not: 'settled' } }, select: { id: true } }));
+  if (r.source_kind === 'salary') {
+    const [membershipId, month] = r.source_key.split(':');
+    return !(await prisma.salaryPayment.findFirst({ where: { org_id: orgId, org_membership_id: membershipId, period_year: Number(month.slice(0, 4)), period_month: Number(month.slice(5)) }, select: { id: true } }));
+  }
+  return true;
+}
+
+/**
+ * With "add due payments automatically" on: what has fallen due goes into the queue for approval. A salary only once its payroll is
+ * processed (the figure is then final). Anything that was ever queued, also if rejected or cancelled, is not added again.
+ */
+async function syncDue(orgId) {
+  if (!(await getSettings(orgId)).auto_due) return { added: 0, closed: 0 };
+  let closed = 0;
+  const open = await prisma.payRequest.findMany({ where: { org_id: orgId, created_by: SYSTEM_MAKER, status: { in: [...WAITING, 'approved'] } } });
+  for (const r of open) {
+    if (await stillOwed(orgId, r)) continue;
+    await prisma.payRequest.update({ where: { id: r.id }, data: { status: 'cancelled', closed_reason: 'Already paid from its own screen' } });
+    closed += 1;
+  }
+  const due = (await dueUnqueued(orgId)).filter((e) => e.kind !== 'salary' || e.figures === 'locked');
+  if (!due.length) return { added: 0, closed };
+  const { tiers } = await getTiers(orgId);
+  const added = await prisma.$transaction(async (tx) => {
+    await wallet.lock(tx, orgId); // two people opening the page at once must not add a payment twice
+    const before = await tx.payRequest.findMany({ where: { org_id: orgId, source_key: { in: due.map((e) => e.key) } }, select: { source_kind: true, source_key: true } });
+    const known = new Set(before.map((r) => `${r.source_kind}:${r.source_key}`));
+    const fresh = due.filter((e) => !known.has(`${e.kind}:${e.key}`));
+    for (const e of fresh) await tx.payRequest.create({ data: requestData(orgId, e, tiers, e.due_date, SYSTEM_MAKER) });
+    return fresh.length;
+  });
+  return { added, closed };
+}
+
+const requestData = (orgId, e, tiers, dueDate, maker) => ({
+  org_id: orgId, source_kind: e.kind, source_key: e.key, payee_name: e.payee_name, payee_bank_name: e.payee_bank_name, payee_account_number: e.payee_account_number, payee_ifsc: e.payee_ifsc,
+  amount: e.amount, currency: e.currency, narration: e.narration, period_label: e.period_label, due_date: asDate(dueDate), approvals_required: approversFor(tiers, e.amount, e.currency), created_by: maker,
+});
 
 const missingBank = (r) => !r.payee_account_number || !r.payee_ifsc;
 
@@ -181,7 +262,7 @@ async function enqueue(orgId, user, items, dueDate) {
   const wanted = await eligible(orgId, undefined);
   const months = [...new Set(items.filter((i) => i.kind === 'salary').map((i) => i.key.split(':')[1]))];
   const pool = new Map();
-  for (const list of [wanted.reimbursements, wanted.vendor_payments, wanted.salaries]) for (const e of list) pool.set(`${e.kind}:${e.key}`, e);
+  for (const e of allOf(wanted)) pool.set(`${e.kind}:${e.key}`, e);
   for (const m of months) { const extra = await eligible(orgId, m); for (const e of extra.salaries) pool.set(`${e.kind}:${e.key}`, e); }
   const { tiers } = await getTiers(orgId);
   const made = [];
@@ -189,12 +270,7 @@ async function enqueue(orgId, user, items, dueDate) {
   for (const i of items) {
     const e = pool.get(`${i.kind}:${i.key}`);
     if (!e) { skipped.push({ ...i, reason: 'Not ready to pay, or already in the queue' }); continue; }
-    made.push(await prisma.payRequest.create({
-      data: {
-        org_id: orgId, source_kind: e.kind, source_key: e.key, payee_name: e.payee_name, payee_bank_name: e.payee_bank_name, payee_account_number: e.payee_account_number, payee_ifsc: e.payee_ifsc,
-        amount: e.amount, currency: e.currency, narration: e.narration, period_label: e.period_label, due_date: asDate(dueDate || istToday()), approvals_required: approversFor(tiers, e.amount, e.currency), created_by: user.id,
-      },
-    }));
+    made.push(await prisma.payRequest.create({ data: requestData(orgId, e, tiers, dueDate || e.due_date || istToday(), user.id) }));
   }
   return { created: made.map(serialize), skipped };
 }
@@ -222,6 +298,7 @@ function dueState(r) {
   return due === today ? 'today' : null;
 }
 const serialize = (r) => ({
+  added_automatically: r.created_by === SYSTEM_MAKER,
   id: r.id, source_kind: r.source_kind, kind_label: KIND_LABEL[r.source_kind] || r.source_kind, source_key: r.source_key, payee_name: r.payee_name,
   payee_bank_name: r.payee_bank_name, payee_account_number: r.payee_account_number, payee_ifsc: r.payee_ifsc, bank_missing: missingBank(r),
   amount: Number(r.amount), currency: r.currency, narration: r.narration, period_label: r.period_label, status: r.status, approvals_required: r.approvals_required,
@@ -309,6 +386,8 @@ async function setDueDate(orgId, user, id, dueDate) {
 // ---- Alerts: due today or overdue and still waiting for an approval
 async function notifyDue() {
   const { notify } = require('../../lib/notifications');
+  const auto = await prisma.paySetting.findMany({ where: { auto_due: true, org_id: { not: undefined } }, select: { org_id: true } });
+  for (const { org_id: id } of auto) await orgContext.runAs('Nightly job: add due payments', async () => syncDue(id), { org_id: id });
   const rows = await prisma.payRequest.findMany({ where: { status: { in: WAITING }, due_date: { lte: asDate(istToday()) } }, select: { org_id: true, status: true, amount: true, currency: true } });
   const startOfDay = new Date(asDate(istToday()).getTime() - 5.5 * 3600 * 1000);
   let sent = 0;
@@ -346,6 +425,7 @@ async function mailPaid(orgId, r, utr, paidOn) {
     payee = r.payee_email;
   } else {
     let membershipId = r.source_key.split(':')[0];
+    if (r.source_kind === 'fnf') membershipId = (await prisma.fnfRecord.findFirst({ where: { id: r.source_key, org_id: orgId }, select: { org_membership_id: true } }))?.org_membership_id;
     if (r.source_kind === 'reimbursement') membershipId = (await prisma.expenseClaim.findFirst({ where: { id: r.source_key, org_id: orgId }, select: { org_membership_id: true } }))?.org_membership_id;
     const member = membershipId ? await prisma.orgMembership.findFirst({ where: { id: membershipId, org_id: orgId }, select: { person: { select: { email: true } } } }) : null;
     payee = member?.person?.email || null;
@@ -365,17 +445,46 @@ async function mailPaid(orgId, r, utr, paidOn) {
 }
 
 // ---- Bank upload file
+// A company outside our own groups that uses a wallet has its payments made by Delphic: it does not make the file or enter the UTR.
+async function paidByPlatform(orgId) {
+  if (!(await wallet.isEnabled(orgId))) return false;
+  const org = await prisma.org.findUnique({ where: { id: orgId }, select: { org_group: { select: { kind: true } } } });
+  return org?.org_group?.kind !== 'owner';
+}
+
 const modeFor = (amount) => (Number(amount) >= RTGS_FROM ? 'RTGS' : 'NEFT');
+
+// The reference the bank carries on each line: the employee code and month for a salary (E0013SalaryOct2026), else the batch and line.
+async function axisLines(rows, batchRef) {
+  const salaryIds = rows.filter((r) => r.source_kind === 'salary').map((r) => r.source_key.split(':')[0]);
+  const members = salaryIds.length ? await prisma.orgMembership.findMany({ where: { id: { in: salaryIds }, org_id: { in: [...new Set(rows.map((r) => r.org_id))] } }, select: { id: true, employee_code: true } }) : [];
+  const codes = new Map(members.map((m) => [m.id, String(m.employee_code || '').replace(/[^A-Za-z0-9]/g, '')]));
+  const batch = batchRef.replace(/[^A-Za-z0-9]/g, '');
+  const used = new Set(); // two companies can have the same employee code: a repeated reference gets the line number
+  return rows.map((r, i) => {
+    const line = { name: r.payee_name, account: r.payee_account_number, ifsc: r.payee_ifsc, amount: r.amount, crn: `${batch}L${i + 1}`, remarks: r.narration || KIND_LABEL[r.source_kind] };
+    if (r.source_kind !== 'salary') return line;
+    const [membershipId, month] = r.source_key.split(':');
+    const mon = MONTHS[Number(month.slice(5)) - 1];
+    const year = month.slice(0, 4);
+    let crn = codes.get(membershipId) ? `${codes.get(membershipId)}Salary${mon}${year}` : line.crn;
+    if (used.has(crn)) crn = `${crn}L${i + 1}`;
+    used.add(crn);
+    return { ...line, crn, remarks: `${mon} ${year} Salary` };
+  });
+}
 
 async function buildFile(orgId, rows, batchRef) {
   const setting = await getSettings(orgId);
   const day = istToday().split('-').reverse().join('/');
+  const axis = bankTemplate.isAxis(setting.bank_name);
   const own = await bankTemplate.fill(orgId, rows, (r, i) => ({
     serial: i + 1, name: r.payee_name, account: r.payee_account_number, ifsc: r.payee_ifsc, bank: r.payee_bank_name || '', amount: Number(r.amount),
-    mode: modeFor(r.amount), mode_code: modeFor(r.amount) === 'RTGS' ? 'R' : 'N', narration: r.narration || '', reference: `${batchRef}-${i + 1}`,
+    mode: modeFor(r.amount), mode_code: axis ? bankTemplate.axisMode(r.payee_ifsc) : modeFor(r.amount) === 'RTGS' ? 'R' : 'N', narration: r.narration || '', reference: `${batchRef}-${i + 1}`,
     date: day, email: r.payee_email || '', debit_account: setting.account_number || '', debit_bank: setting.bank_name,
   }));
   if (own) return own;
+  if (axis) return bankTemplate.axisFile(await axisLines(rows, batchRef), { debitAccount: setting.account_number, date: istToday() });
   const wb = new ExcelJS.Workbook();
   const ws = wb.addWorksheet('Payments');
   ws.columns = [
@@ -397,6 +506,7 @@ async function buildFile(orgId, rows, batchRef) {
 
 /** Approved INR payments with bank details go into one batch file. Anything that cannot go in is named, and nothing is exported. */
 async function exportBatch(orgId, user, ids) {
+  if (await paidByPlatform(orgId)) return { error: 'paid_by_platform' };
   const rows = await prisma.payRequest.findMany({ where: { org_id: orgId, id: { in: ids } }, orderBy: { created_at: 'asc' } });
   if (!rows.length) return { error: 'nothing_selected' };
   const problems = [];
@@ -404,7 +514,12 @@ async function exportBatch(orgId, user, ids) {
     if (r.status !== 'approved') problems.push(`${r.payee_name}: not approved yet`);
     else if (r.currency !== 'INR') problems.push(`${r.payee_name}: the bank file is INR only (${r.currency}); pay it outside the file`);
     else if (missingBank(r)) problems.push(`${r.payee_name}: bank account number or IFSC is missing`);
+    else if (!(await stillOwed(orgId, r))) problems.push(`${r.payee_name}: already paid from its own screen, cancel it here`);
   }
+  // Axis's file carries the debit account on every line: without it the bank rejects the upload
+  const setting = await getSettings(orgId);
+  const own = await prisma.paySetting.findUnique({ where: { org_id: orgId }, select: { template_name: true } });
+  if (bankTemplate.isAxis(setting.bank_name) && !own?.template_name && !setting.account_number) problems.push('Add the paying account number under Approvals and account');
   if (problems.length) return { error: 'cannot_export', problems };
   const day = new Date().toISOString().slice(0, 10).replace(/-/g, '');
   const sameDay = await prisma.payRequest.findMany({ where: { org_id: orgId, batch_ref: { startsWith: `PB-${day}-` } }, distinct: ['batch_ref'], select: { batch_ref: true } });
@@ -421,7 +536,8 @@ async function batchFile(orgId, batchRef) {
 }
 
 // ---- Paid: the bank reference is kept, and the module's own payment code does the rest
-async function markPaid(orgId, user, id, body) {
+async function markPaid(orgId, user, id, body, { platform = false } = {}) {
+  if (!platform && (await paidByPlatform(orgId))) return { error: 'paid_by_platform' };
   const r = await prisma.payRequest.findFirst({ where: { id, org_id: orgId } });
   if (!r) return { error: 'not_found' };
   if (!['approved', 'exported'].includes(r.status)) return { error: 'not_payable' };
@@ -437,7 +553,11 @@ async function markPaid(orgId, user, id, body) {
   if (r.source_kind === 'expense') result = {};
   else if (r.source_kind === 'reimbursement') result = await expenses.reimburseClaim(orgId, r.source_key, { user, input });
   else if (r.source_kind === 'vendor_payment') result = await expenses.markVendorPaymentPaid(orgId, r.source_key, { user, input });
-  else {
+  else if (r.source_kind === 'fnf') {
+    const record = await prisma.fnfRecord.findFirst({ where: { id: r.source_key, org_id: orgId }, select: { org_membership_id: true, status: true } });
+    if (!record || record.status === 'settled') result = { error: 'already_paid' };
+    else result = await fnf.upsert(orgId, user.id, record.org_membership_id, { status: 'settled', notes: note });
+  } else {
     const [membershipId, month] = r.source_key.split(':');
     result = await salaryPayments.save(orgId, user, {
       org_membership_id: membershipId, period_year: Number(month.slice(0, 4)), period_month: Number(month.slice(5)), status: 'paid', paid_on: paidOn,
@@ -454,4 +574,4 @@ async function markPaid(orgId, user, id, body) {
   return { request: { ...serialize(row), payee_emailed: payeeEmailed } };
 }
 
-module.exports = { KINDS, DEFAULT_TIERS, getTiers, setTiers, approversFor, getSettings, setSettings, eligible, enqueue, addManual, list, decide, cancel, setDueDate, getApprovers, setApprovers, approverPeople, roleOf, notifyDue, exportBatch, batchFile, markPaid };
+module.exports = { KINDS, SYSTEM_MAKER, serialize, missingBank, stillOwed, axisLines, dueUnqueued, syncDue, DEFAULT_TIERS, getTiers, setTiers, approversFor, getSettings, setSettings, eligible, enqueue, addManual, list, decide, cancel, setDueDate, getApprovers, setApprovers, approverPeople, roleOf, notifyDue, exportBatch, batchFile, markPaid };

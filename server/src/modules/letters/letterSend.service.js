@@ -3,6 +3,7 @@ const path = require('path');
 const crypto = require('crypto');
 const { z } = require('zod');
 const prisma = require('../../config/db');
+const { prefersPersonal } = require('../../lib/personalEmail');
 const env = require('../../config/env');
 const logger = require('../../config/logger');
 const { enqueue } = require('../../lib/email/outbox');
@@ -81,13 +82,20 @@ async function orgOf(orgId) {
   return prisma.org.findUnique({ where: { id: orgId }, select: { name: true, logo_url: true, is_master_workspace: true } });
 }
 
-/** Who the letter is for, by email: an employee's company (login) email first, then the email saved on the letter. */
-async function recipientEmail(orgId, letter) {
-  if (letter.org_membership_id) {
-    const m = await prisma.orgMembership.findFirst({ where: { id: letter.org_membership_id, org_id: orgId }, select: { person: { select: { email: true } } } });
-    if (m?.person?.email) return m.person.email;
-  }
-  return letter.recipient_email || null;
+/**
+ * Where a letter can go. For an employee: their company (login) email and their personal one, and which is ticked first: personal for
+ * an offer, someone not joined yet or someone who has left; else company. For anyone else: the email saved on the letter.
+ */
+async function recipientEmails(orgId, letter) {
+  const m = letter.org_membership_id
+    ? await prisma.orgMembership.findFirst({ where: { id: letter.org_membership_id, org_id: orgId }, select: { id: true, employment_status: true, joined_at: true, person: { select: { email: true, personal_email: true } } } })
+    : null;
+  if (!m) return { emails: null, to: letter.recipient_email ? [letter.recipient_email] : [] };
+  const company = m.person?.email?.toLowerCase() || null;
+  const personal = m.person?.personal_email && m.person.personal_email.toLowerCase() !== company ? m.person.personal_email.toLowerCase() : null;
+  const prefer = letter.kind === 'offer' || prefersPersonal(m) ? 'personal' : 'company';
+  const first = (prefer === 'personal' ? personal || company : company || personal) || letter.recipient_email;
+  return { emails: { membership_id: m.id, company, personal, prefer }, to: first ? [first] : [] };
 }
 
 async function signers(orgId) {
@@ -130,7 +138,7 @@ async function latestRequest(orgId, letterId) {
 async function preview(orgId, user, letterId) {
   const l = await prisma.letter.findFirst({ where: { id: letterId, org_id: orgId } });
   if (!l) return { error: 'not_found' };
-  const [list, stamp, to, org, me] = await Promise.all([signers(orgId), hasStamp(orgId), recipientEmail(orgId, l), orgOf(orgId), prisma.user.findUnique({ where: { id: user.id }, select: { email: true } })]);
+  const [list, stamp, { emails, to }, org, me] = await Promise.all([signers(orgId), hasStamp(orgId), recipientEmails(orgId, l), orgOf(orgId), prisma.user.findUnique({ where: { id: user.id }, select: { email: true } })]);
   // the signatory named on the letter is the only choice when they have a login; else anyone with a saved signature
   const namedIds = await namedSignatoryIds(orgId, l);
   const choices = namedIds.length ? list.filter((s) => namedIds.includes(s.id)) : list;
@@ -141,7 +149,7 @@ async function preview(orgId, user, letterId) {
     named_signatory: namedIds.length ? l.signatory_name : null,
     recipient_sign_default: ACCEPTED_KINDS.includes(l.kind),
     signed_by_both: Boolean(await signedByBoth(orgId, l.id)),
-    to: to ? [to] : [], cc: me?.email ? [me.email] : [],
+    to, emails, cc: me?.email ? [me.email] : [],
     subject: `${l.template_name} - ${l.recipient_name}${company ? ` | ${company}` : ''}`,
     message: `Please find attached your ${KIND_WORD(l.template_name).toLowerCase()} (ref. ${l.serial_number}), signed by the company.`,
     file_name: fileName(l),

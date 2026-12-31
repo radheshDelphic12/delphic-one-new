@@ -6,18 +6,17 @@ import { useAlerts } from '../../lib/alerts/alertContext.jsx';
 import { apiErrorMessage } from '../../lib/alerts/apiErrorMessage.js';
 import { confirmAction } from '../../lib/confirmAction.js';
 import Drawer from '../../components/ui/Drawer.jsx';
+import RecipientEmails, { EMAIL, emailsIn as list, pickedEmails, startPick } from '../../components/RecipientEmails.jsx';
 import SalutationField, { salutationPayload } from '../../components/SalutationField.jsx';
 
 const input = 'mt-1 w-full rounded-xl border border-tertiary-200 px-3 py-2 text-sm focus:border-primary-500 focus:outline-none focus:ring-2 focus:ring-primary-100';
 const label = 'block text-xs font-medium text-tertiary-600';
-const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-const list = (text) => String(text || '').split(/[,;\s]+/).map((s) => s.trim().toLowerCase()).filter(Boolean);
 const when = (v) => (v ? new Date(v).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '');
 
 /**
  * People > Letters > "Sign & send": one step instead of download - sign - download - email. The letter goes to the signatory; when they
  * press "Sign & send" (Documents > Sign documents) it is signed with their saved signature (and the company stamp) and emailed to the
- * person (company email by default; a personal address can be typed instead), and a signed copy is saved on their file. If you are the signatory, it is signed and sent straight away.
+ * person (company email, personal email or both, as ticked), and a signed copy is saved on their file. If you are the signatory, it is signed and sent straight away.
  * With "they sign it too", the email carries a private link where the person signs; then it shows as signed by both parties.
  */
 export default function SendLetterDrawer({ letter, onClose, onDone }) {
@@ -37,14 +36,14 @@ export default function SendLetterDrawer({ letter, onClose, onDone }) {
         const d = res.data;
         setData(d);
         const standard = `Dear ${d.letter.recipient_name},`;
-        setV({ signer: d.default_signer_id || '', to: d.to.join(', '), cc: d.cc.join(', '), subject: d.subject, message: d.message, stamp: d.has_stamp, recipientSign: d.recipient_sign_default, greeting: { on: true, text: standard, standard } });
+        setV({ signer: d.default_signer_id || '', pick: startPick(d.emails, d.to.join(', ')), cc: d.cc.join(', '), subject: d.subject, message: d.message, stamp: d.has_stamp, recipientSign: d.recipient_sign_default, greeting: { on: true, text: standard, standard } });
       })
       .catch((err) => { if (live) { pushError(apiErrorMessage(err, 'Could not open'), 'Something went wrong'); onClose(); } });
     return () => { live = false; };
   }, [letter]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const set = (k) => (e) => setV((c) => ({ ...c, [k]: e.target.type === 'checkbox' ? e.target.checked : e.target.value }));
-  const toList = v ? list(v.to) : [];
+  const toList = v ? pickedEmails(data.emails, v.pick) : [];
   const ccList = v ? list(v.cc) : [];
   const badEmail = [...toList, ...ccList].find((e) => !EMAIL.test(e));
   const iSign = v && v.signer === user?.id;
@@ -52,12 +51,12 @@ export default function SendLetterDrawer({ letter, onClose, onDone }) {
   const signerName = data?.signers.find((s) => s.id === v?.signer)?.name || 'the signatory';
   const canSend = Boolean(v) && !busy && !waiting && v.signer && toList.length > 0 && !badEmail && v.subject.trim();
 
-  // the address looks wrong: not the one on the person's record, or the signatory's own
-  const onRecord = data?.to?.[0]?.toLowerCase();
+  // the address looks wrong: the signatory's own, or none of the addresses on the person's record
+  const onRecord = [...new Set([data?.emails?.personal, data?.emails?.company, data?.to?.[0]].filter(Boolean).map((e) => e.toLowerCase()))];
   const signerEmail = data?.signers.find((s) => s.id === v?.signer)?.email?.toLowerCase();
-  const wrongTo = !v || !toList.length ? '' : signerEmail && signerEmail !== onRecord && toList.includes(signerEmail)
+  const wrongTo = !v || !toList.length ? '' : signerEmail && !onRecord.includes(signerEmail) && toList.includes(signerEmail)
     ? `${signerEmail} is the signatory's own email, so ${data.letter.recipient_name} may not receive the letter.`
-    : onRecord && !toList.includes(onRecord) ? `${data.letter.recipient_name}'s email on record is ${onRecord}, but it is not in "Send to".` : '';
+    : onRecord.length && !toList.some((e) => onRecord.includes(e)) ? `None of ${data.letter.recipient_name}'s emails on record (${onRecord.join(', ')}) is selected.` : '';
   const confirmed = async () => !wrongTo || confirmAction(`${wrongTo} Send to ${toList.join(', ')} anyway?`);
   const signedAlready = data?.request?.status === 'signed';
 
@@ -78,7 +77,7 @@ export default function SendLetterDrawer({ letter, onClose, onDone }) {
   }
 
   async function resend() {
-    if (!toList.length || badEmail) { pushError('Check the "Send to" email address', 'Not sent'); return; }
+    if (!toList.length || badEmail) { pushError('Check who it is sent to', 'Not sent'); return; }
     if (!await confirmed()) return;
     setBusy(true);
     try {
@@ -151,9 +150,12 @@ export default function SendLetterDrawer({ letter, onClose, onDone }) {
             Put the company stamp beside the signature {!data.has_stamp && <span className="text-xs">(no stamp uploaded yet)</span>}
           </label>
 
-          <label className={label}>Send to <span className="font-normal text-tertiary-400">(company or personal email; separate several with commas)</span>
-            <input className={input} value={v.to} onChange={set('to')} data-testid="letter-send-to" />
-          </label>
+          <RecipientEmails
+            emails={data.emails}
+            value={v.pick}
+            onChange={(pick) => setV((cur) => ({ ...cur, pick }))}
+            onSaved={(personal) => { setData((cur) => ({ ...cur, emails: { ...cur.emails, personal } })); setV((cur) => ({ ...cur, pick: { ...cur.pick, personal: true, company: cur.pick.company && data.emails.prefer !== 'personal' } })); }}
+          />
           <label className={label}>CC <span className="font-normal text-tertiary-400">(optional)</span>
             <input className={input} value={v.cc} onChange={set('cc')} />
           </label>
@@ -161,7 +163,7 @@ export default function SendLetterDrawer({ letter, onClose, onDone }) {
           {wrongTo && !badEmail && <p className="rounded-xl bg-amber-50 px-3 py-2 text-xs text-amber-800" data-testid="letter-wrong-to">{wrongTo}</p>}
           {signedAlready && (
             <div className="rounded-xl border border-primary-100 bg-primary-50 px-3 py-2.5 text-xs text-tertiary-700">
-              <p>Already signed. {data.request.waiting_recipient ? 'Send the signing link to the address above' : 'Email this signed copy to the address above'} without asking for a new signature.</p>
+              <p>Already signed. {data.request.waiting_recipient ? 'Send the signing link to the addresses above' : 'Email this signed copy to the addresses above'} without asking for a new signature.</p>
               <button type="button" className="btn-secondary mt-2 inline-flex items-center gap-1.5 text-xs" disabled={busy || !toList.length || Boolean(badEmail)} onClick={resend} data-testid="letter-resend-link"><Mail className="h-3.5 w-3.5" />{data.request.waiting_recipient ? 'Send the link again' : 'Send the signed copy'}</button>
             </div>
           )}

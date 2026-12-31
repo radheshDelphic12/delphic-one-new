@@ -6,6 +6,7 @@ import DataTable from '../../components/ui/DataTable.jsx';
 import Modal from '../../components/ui/Modal.jsx';
 import Drawer from '../../components/ui/Drawer.jsx';
 import Pill from '../../components/ui/Pill.jsx';
+import RecipientEmails, { EMAIL, pickedEmails, startPick } from '../../components/RecipientEmails.jsx';
 import SalutationField, { salutationPayload } from '../../components/SalutationField.jsx';
 import EmployeeEmailDialog from '../../components/EmployeeEmailDialog.jsx';
 import { useAuth } from '../../lib/authContext.jsx';
@@ -72,7 +73,7 @@ function FnfStatementDrawer({ row, onClose, onChanged }) {
   const { pushError, pushSuccess } = useAlerts();
   const [data, setData] = useState(null);
   const [items, setItems] = useState([]);
-  const [email, setEmail] = useState('');
+  const [pick, setPick] = useState(null); // who the FnF documents go to; null = the default
   const [note, setNote] = useState('');
   const [greeting, setGreeting] = useState({ on: true, text: '', standard: '' });
   const [busy, setBusy] = useState('');
@@ -83,7 +84,7 @@ function FnfStatementDrawer({ row, onClose, onChanged }) {
     if (!base) return Promise.resolve();
     return apiClient.get(`${base}/statement`).then(({ data: res }) => { setData(res.data); setItems(res.data.items || []); }).catch((err) => pushError(apiErrorMessage(err, 'Could not build the statement'), 'Something went wrong'));
   }, [base, pushError]);
-  useEffect(() => { setData(null); setEmail(''); setNote(''); setPayForm({}); load(); }, [load]);
+  useEffect(() => { setData(null); setPick(null); setNote(''); setPayForm({}); load(); }, [load]);
   // the mail opens "Dear <name>," (optional, editable)
   const employeeName = data?.employee?.name;
   useEffect(() => { const standard = `Dear ${employeeName || 'colleague'},`; setGreeting({ on: true, text: standard, standard }); }, [employeeName]);
@@ -193,11 +194,19 @@ function FnfStatementDrawer({ row, onClose, onChanged }) {
 
           <section className="rounded-xl border border-tertiary-100 p-3">
             <h3 className="text-xs font-semibold uppercase tracking-wide text-tertiary-500">Send the documents</h3>
-            <p className="mt-1 text-xs text-tertiary-500">The package holds this FnF statement and {data.payslips.length} salary slip{data.payslips.length === 1 ? '' : 's'} since joining. Email it to their personal address (the work mailbox is usually closed after exit), or download it above and share it yourself.</p>
-            <div className="mt-2 grid gap-2 sm:grid-cols-[1fr_auto]">
-              <input type="email" className="rounded-xl border border-tertiary-200 px-3 py-2 text-sm" placeholder="Personal email address" aria-label="Email to" value={email} onChange={(e) => setEmail(e.target.value)} />
-              <button type="button" className="btn-primary" data-testid="fnf-email" disabled={busy === 'mail' || !/^\S+@\S+\.\S+$/.test(email)} onClick={() => run('mail', () => apiClient.post(`${base}/email`, { to_email: email.trim(), ...(note.trim() ? { note: note.trim() } : {}), ...salutationPayload(greeting) }), `The documents are queued to ${email.trim()}.`)}>{busy === 'mail' ? 'Queuing…' : 'Email documents'}</button>
-            </div>
+            <p className="mt-1 text-xs text-tertiary-500">The package holds this FnF statement and {data.payslips.length} salary slip{data.payslips.length === 1 ? '' : 's'} since joining. Send it to their personal address (the work mailbox is usually closed after exit), or download it above and share it yourself.</p>
+            {(() => {
+              const emails = { membership_id: data.employee.membership_id, company: data.employee.email, personal: data.employee.personal_email, prefer: 'personal' };
+              // the work mailbox is usually closed: without a personal email, nothing is ticked and HR chooses
+              const value = pick || { ...startPick(emails), company: false };
+              const to = pickedEmails(emails, value);
+              return (
+                <div className="mt-2 space-y-2">
+                  <RecipientEmails emails={emails} value={value} onChange={setPick} onSaved={(personal) => { setData((d) => ({ ...d, employee: { ...d.employee, personal_email: personal } })); setPick({ ...value, personal: true }); }} />
+                  <button type="button" className="btn-primary" data-testid="fnf-email" disabled={busy === 'mail' || !to.length || !to.every((a) => EMAIL.test(a))} onClick={() => run('mail', () => apiClient.post(`${base}/email`, { to_email: to, ...(note.trim() ? { note: note.trim() } : {}), ...salutationPayload(greeting) }), `The documents are queued to ${to.join(', ')}.`)}>{busy === 'mail' ? 'Queuing…' : 'Email documents'}</button>
+                </div>
+              );
+            })()}
             <textarea rows={2} className="mt-2 w-full rounded-xl border border-tertiary-200 px-3 py-2 text-sm" placeholder="A line for the mail (optional)" maxLength={500} value={note} onChange={(e) => setNote(e.target.value)} />
             <SalutationField className="mt-2" value={greeting} onChange={setGreeting} />
           </section>

@@ -207,7 +207,7 @@ export function headerSubtitleForPath(pathname, user) {
   if (/^\/people\/[^/]+$/.test(pathname)) return 'Employee directory, organization details, and reporting context.';
   if (pathname.startsWith('/sign-documents')) return 'Documents sent to you to sign or read.';
   if (pathname.startsWith('/our-group')) return 'The companies of our group and the documents shared with you.';
-  if (pathname.startsWith('/password-vault')) return 'Company and client platform logins, and who has access to them.';
+  if (pathname.startsWith('/password-vault')) return 'Company and client platform logins: your own and the ones shared with you.';
   if (pathname.startsWith('/payment-approvals')) return 'Payments waiting for your approval.';
   if (pathname.startsWith('/people')) {
     return 'Directory, org chart, users, and HR settings in one place.';

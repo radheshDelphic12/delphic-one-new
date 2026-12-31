@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { Search, SlidersHorizontal, Trash2, X } from 'lucide-react';
 import apiClient from '../../lib/apiClient.js';
@@ -13,6 +13,7 @@ import DataTable from '../../components/ui/DataTable.jsx';
 import Drawer from '../../components/ui/Drawer.jsx';
 import { PeekActions, PeekField } from '../../components/ui/PeekFields.jsx';
 import EmailLink from '../../components/ui/EmailLink.jsx';
+import PersonalEmailsModal from './PersonalEmailsModal.jsx';
 
 function formatDate(value) {
   return value ? new Date(value).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }) : 'Not set';
@@ -178,6 +179,9 @@ export default function PeopleListPage() {
   const [rows, setRows] = useState([]);
   const [search, setSearch] = useState('');
   const [includeTerminated, setIncludeTerminated] = useState(false);
+  const { user: viewer } = useAuth();
+  const [emailsOpen, setEmailsOpen] = useState(false);
+  const closeEmails = useCallback(() => setEmailsOpen(false), []);
   const [searchParams] = useSearchParams(); // the dashboard's Employees number: ?userType=full_time_employee
   const [filters, setFilters] = useState(() => ({ ...EMPTY_FILTERS, userType: searchParams.get('userType') || EMPTY_FILTERS.userType }));
   // Exited people are terminated memberships, which the list leaves out unless asked: choosing Status = Exited asks for them by itself.
@@ -328,6 +332,9 @@ export default function PeopleListPage() {
             />
           </label>
           <div className="flex flex-wrap items-center gap-3">
+            {allowed(viewer, 'people.update', isAdminUser(viewer)) && (
+              <button type="button" className="inline-flex h-9 items-center rounded-lg border border-tertiary-200 bg-white px-3 text-sm font-medium text-tertiary-700 hover:bg-tertiary-50" onClick={() => setEmailsOpen(true)} data-testid="personal-emails-from-profiles">Personal emails from Profiles</button>
+            )}
             <label className="flex items-center gap-2 text-sm text-tertiary-700">
               <input type="checkbox" checked={withTerminated} disabled={exitedChosen} onChange={(event) => setIncludeTerminated(event.target.checked)} />
               <span title={exitedChosen ? 'Always on while Status is Exited' : undefined}>Include terminated</span>
@@ -409,6 +416,7 @@ export default function PeopleListPage() {
       <Drawer open={Boolean(peek)} title={peek?.person?.name || 'Employee'} onClose={() => setPeek(null)} size="md" tone="info">
         {peek && <EmployeePeek row={peek} onClose={() => setPeek(null)} onDeleted={(gone) => { setRows((prev) => prev.filter((r) => r.id !== gone.id)); setPeek(null); }} />}
       </Drawer>
+      <PersonalEmailsModal open={emailsOpen} onClose={closeEmails} />
     </div>
   );
 }
