@@ -17,7 +17,7 @@ export default function BenchCard({ className = '' }) {
   if (!rows || rows.length === 0) return null;
   return (
     <DashCard className={className}>
-      <DashCardHeader icon={Armchair} title="On the bench" hint={`${rows.length} ${rows.length === 1 ? 'person' : 'people'} not on any project today`} />
+      <DashCardHeader tone="amber" icon={Armchair} title="On the bench" hint={`${rows.length} ${rows.length === 1 ? 'person' : 'people'} not on any project today`} />
       <ul className="max-h-96 divide-y divide-tertiary-100 overflow-y-auto">
         {rows.map((r) => (
           <li key={r.org_membership_id}>

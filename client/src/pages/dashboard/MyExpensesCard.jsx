@@ -30,7 +30,7 @@ export default function MyExpensesCard() {
 
   return (
     <DashCard testId="my-expenses-card">
-      <DashCardHeader icon={Receipt} title="My expenses" hint={`${approved} approved, waiting to be cleared · ${pending} waiting for approval`}>
+      <DashCardHeader tone="teal" icon={Receipt} title="My expenses" hint={`${approved} approved, waiting to be cleared · ${pending} waiting for approval`}>
         <Link to="/finance?section=expenses&view=mine" className="text-xs font-medium text-primary-700 hover:underline">All my claims</Link>
       </DashCardHeader>
       {shown.length === 0 ? (

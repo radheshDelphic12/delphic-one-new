@@ -1,8 +1,8 @@
-import { Fragment, Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, Suspense, useEffect, useMemo, useState } from 'react';
 import { FestiveStripe, useFestive } from '../../pages/dashboard/ChristmasDecor.jsx';
 import { Link, Navigate, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
-import { ArrowLeft, ChevronDown, ChevronLeft, ChevronRight, LayoutDashboard, LogOut, Menu, MoreVertical, Network, Settings, UserPlus, X, Building2, KeyRound, ClipboardCheck } from 'lucide-react';
+import { ArrowLeft, ChevronDown, ChevronLeft, ChevronRight, LayoutDashboard, Settings, Menu, Network, UserPlus, X, Building2, KeyRound, ClipboardCheck } from 'lucide-react';
 import RouteFallback from '../ui/RouteFallback.jsx';
 import { useAuth } from '../../lib/authContext.jsx';
 import { useAlerts } from '../../lib/alerts/alertContext.jsx';
@@ -14,9 +14,9 @@ import { usePermissions } from '../../lib/permissions.js';
 import { allowed, hasNeed, isAdminUser, isPermissionMode } from '../../lib/access.js';
 import useSignDocuments from '../../pages/documents/useSignDocuments.js';
 import { usePlatformAccess, useLockedMenu } from '../../lib/platform/usePlatformAccess.js';
-import Avatar from '../ui/Avatar.jsx';
 import NotificationBell from '../notifications/NotificationBell.jsx';
 import ThemeSwitch from './ThemeSwitch.jsx';
+import ProfileMenu from './ProfileMenu.jsx';
 import { headerSubtitleForPath, headerTitleForPath } from './headerTitle.js';
 import { DB_SNAPSHOTS_NAV_ITEM, NAV_ITEMS, navSectionOf } from './navItems.js';
 import { useSpeakUpSummary } from '../../pages/speakup/speakUp.js';
@@ -249,7 +249,10 @@ export default function AppLayout() {
     [navBase, isGroupSuperadmin, isContractor, isGroupPath, user?.is_superadmin, user?.active_org?.is_customer_workspace, platformAdmin, lockedMenu, escalations, approvesPayments]
   );
 
-  const showNavSections = !isGroupPath && new Set(navItems.map((item) => navSectionOf(item.to)).filter(Boolean)).size > 1;
+  // Settings is opened from the picture at the top right, so the sidebar does not repeat it.
+  const settingsTo = isGroupPath ? '/group-overview/settings' : '/settings';
+  const menuItems = navItems.filter((item) => item.to !== settingsTo);
+  const showNavSections = !isGroupPath && new Set(menuItems.map((item) => navSectionOf(item.to)).filter(Boolean)).size > 1;
 
   // Tab strips that scroll sideways on a phone show a soft fade where there is more.
   useEffect(() => watchScrollFades(), []);
@@ -316,21 +319,11 @@ export default function AppLayout() {
   const [foldedSections, setFoldedSections] = useState(() => { try { return JSON.parse(localStorage.getItem(NAV_FOLD_KEY) || "[]"); } catch { return []; } });
   const toggleSection = (name) => setFoldedSections((cur) => { const next = cur.includes(name) ? cur.filter((x) => x !== name) : [...cur, name]; try { localStorage.setItem(NAV_FOLD_KEY, JSON.stringify(next)); } catch { /* storage blocked */ } return next; });
   const [mobileOpen, setMobileOpen] = useState(false);
-  const [sidebarMenuOpen, setSidebarMenuOpen] = useState(false);
   const [orgCreateOpen, setOrgCreateOpen] = useState(false);
-  const sidebarMenuRef = useRef(null);
 
   useEffect(() => {
     localStorage.setItem(SIDEBAR_KEY, collapsedPref ? '1' : '0');
   }, [collapsedPref]);
-
-  useEffect(() => {
-    function onDocClick(event) {
-      if (!sidebarMenuRef.current?.contains(event.target)) setSidebarMenuOpen(false);
-    }
-    document.addEventListener('mousedown', onDocClick);
-    return () => document.removeEventListener('mousedown', onDocClick);
-  }, []);
 
   function toggleCollapsed() {
     setCollapsed((v) => !v);
@@ -353,7 +346,7 @@ export default function AppLayout() {
   // The phone drawer is always the full menu (labels shown); only the desktop sidebar can be folded to icons.
   const renderNav = (collapsed, inDrawer = false) => (
     <>
-      <div className={inDrawer ? "mb-1 border-b border-tertiary-100 bg-gradient-to-b from-white/70 to-transparent px-3 pb-3 pt-4 pr-12" : "px-2 py-3"}>
+      <div className={inDrawer ? "mb-1 border-b border-tertiary-100 bg-gradient-to-b from-white/70 to-transparent px-3 pb-3 pt-4 pr-12" : `border-b border-tertiary-200/60 py-3 ${collapsed ? "px-2" : "px-2.5"}`}>
         <WorkspaceSwitcher collapsed={collapsed} onCreate={() => setOrgCreateOpen(true)} />
       </div>
       {isZephyr && !isGroupPath && !collapsed && (
@@ -461,12 +454,12 @@ export default function AppLayout() {
           <div className="h-0.5 bg-[rgb(var(--gx-copper))]" />
         </Link>
       )}
-      <nav className={`space-y-1 overflow-y-auto px-2 ${inDrawer ? 'px-3 pb-3' : ''} ${isGroupSuperadmin && isGroupPath && !collapsed && memberships?.length > 0 ? 'pb-2' : 'flex-1'}`}>
-        {navItems.map((item, navIndex) => {
+      <nav className={`sidebar-scroll space-y-0.5 overflow-y-auto px-2 py-2 ${inDrawer ? 'px-3 pb-3' : ''} ${isGroupSuperadmin && isGroupPath && !collapsed && memberships?.length > 0 ? 'pb-2' : 'flex-1'}`}>
+        {menuItems.map((item, navIndex) => {
           const section = showNavSections ? navSectionOf(item.to) : null;
-          const showHeading = Boolean(section) && section !== navSectionOf(navItems[navIndex - 1]?.to);
-          const sectionFolded = !collapsed && Boolean(section) && foldedSections.includes(section) && !navItems.some((x) => navSectionOf(x.to) === section && (x.to !== "/" && (pathname === x.to || pathname.startsWith(x.to + "/"))));
-          const heading = showHeading ? (collapsed ? <div key={`h-${item.to}`} className="mx-3 my-2 border-t border-tertiary-100" aria-hidden /> : <button key={`h-${item.to}`} type="button" onClick={() => toggleSection(section)} aria-expanded={!sectionFolded} className={`flex w-full items-center justify-between rounded-md px-3 pb-1.5 pt-5 text-[10.5px] font-bold uppercase tracking-[0.14em] text-tertiary-400 transition-colors hover:text-primary-700 ${inDrawer ? "!pt-3 tracking-[0.14em]" : ""}`}>{section}<ChevronDown className={`h-3.5 w-3.5 transition-transform ${sectionFolded ? "-rotate-90" : ""}`} aria-hidden /></button>) : null;
+          const showHeading = Boolean(section) && section !== navSectionOf(menuItems[navIndex - 1]?.to);
+          const sectionFolded = !collapsed && Boolean(section) && foldedSections.includes(section) && !menuItems.some((x) => navSectionOf(x.to) === section && (x.to !== "/" && (pathname === x.to || pathname.startsWith(x.to + "/"))));
+          const heading = showHeading ? (collapsed ? <div key={`h-${item.to}`} className="mx-3 my-2 border-t border-tertiary-100" aria-hidden /> : <button key={`h-${item.to}`} type="button" onClick={() => toggleSection(section)} aria-expanded={!sectionFolded} className={`flex w-full items-center gap-2 rounded-md px-2.5 pb-1.5 pt-4 text-[10px] font-bold uppercase tracking-[0.16em] text-tertiary-400 transition-colors hover:text-primary-700 ${inDrawer ? "!pt-3" : ""}`}><span className="whitespace-nowrap">{section}</span><span className="h-px flex-1 bg-tertiary-200/70" aria-hidden /><ChevronDown className={`h-3.5 w-3.5 transition-transform ${sectionFolded ? "-rotate-90" : ""}`} aria-hidden /></button>) : null;
           const renderItem = () => {
           const Icon = item.icon;
           const showInterviewDot = item.to === '/calendar' && interviewUnread > 0;
@@ -493,16 +486,16 @@ export default function AppLayout() {
               title={collapsed ? item.label : undefined}
               onClick={() => setMobileOpen(false)}
               className={({ isActive }) =>
-                `group relative flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition-all duration-150 ${
+                `group relative flex items-center gap-3 rounded-xl px-2.5 py-1.5 text-[13.5px] font-medium transition-all duration-150 ${
                   isActive
                     ? 'bg-gradient-to-r from-primary-600 to-primary-700 text-white shadow-md shadow-primary-700/25'
-                    : 'text-tertiary-600 hover:bg-white hover:text-tertiary-900 hover:shadow-soft'
+                    : 'text-tertiary-700 hover:bg-white hover:text-primary-800 hover:shadow-soft'
                 } ${collapsed ? 'justify-center px-2' : ''} ${inDrawer ? 'rounded-xl !py-1.5 text-[15px] active:scale-[0.99]' : ''}`
               }
             >
               {({ isActive }) => (<>
               {isActive && !inDrawer && <span className="absolute -left-2 top-1/2 h-5 w-1 -translate-y-1/2 rounded-r-full bg-primary-300" aria-hidden="true" />}
-              <span className={`relative shrink-0 ${inDrawer ? `flex h-8 w-8 items-center justify-center rounded-lg ${isActive ? 'bg-white/20' : 'bg-white text-primary-700 shadow-soft ring-1 ring-tertiary-100'}` : `flex h-7 w-7 items-center justify-center rounded-lg transition-colors ${isActive ? 'bg-white/15' : 'bg-tertiary-50 text-tertiary-500 group-hover:bg-primary-50 group-hover:text-primary-700'}`}`}>
+              <span className={`relative shrink-0 ${inDrawer ? `flex h-8 w-8 items-center justify-center rounded-lg ${isActive ? 'bg-white/20' : 'bg-white text-primary-700 shadow-soft ring-1 ring-tertiary-100'}` : `flex h-8 w-8 items-center justify-center rounded-lg transition-colors ${isActive ? 'bg-white/20' : 'bg-white text-primary-700 shadow-soft ring-1 ring-tertiary-200/60 group-hover:bg-primary-50 group-hover:ring-primary-200'}`}`}>
                 <Icon className="h-4 w-4" />
                 {showInterviewDot && collapsed && (
                   <span className="absolute -right-1 -top-1 h-2 w-2 rounded-full bg-danger-600 ring-2 ring-canvas-sidebar" />
@@ -539,80 +532,6 @@ export default function AppLayout() {
           }}
         />
       )}
-      <div className={`mt-auto space-y-2 border-t border-tertiary-100 p-2 ${inDrawer ? "p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]" : ""}`}>
-        {!inDrawer && (
-        <button
-          type="button"
-          className="btn-ghost hidden w-full items-center justify-center gap-2 rounded-xl px-3 py-2 md:flex"
-          onClick={toggleCollapsed}
-          aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-        >
-          {collapsed ? <ChevronRight className="h-4 w-4" /> : <ChevronLeft className="h-4 w-4" />}
-          {!collapsed && <span className="text-xs">Collapse</span>}
-        </button>
-        )}
-        {user && !collapsed && (
-          <div className="relative" ref={sidebarMenuRef}>
-            <div className="flex items-center gap-2 rounded-xl border border-tertiary-100 bg-white/70 px-2.5 py-2 shadow-soft">
-              <Avatar name={user.name} size="sm" userId={user.id} />
-              <div className="min-w-0 flex-1">
-                <div className="truncate text-sm font-medium text-tertiary-900">{user.name}</div>
-                <div className="truncate text-xs text-tertiary-500">{user.email}</div>
-              </div>
-              <button
-                type="button"
-                className={`rounded-lg p-1 text-tertiary-400 transition-colors hover:bg-tertiary-50 hover:text-tertiary-700 ${inDrawer ? 'hidden' : ''}`}
-                aria-label="Account options"
-                aria-expanded={sidebarMenuOpen}
-                aria-haspopup="menu"
-                onClick={() => setSidebarMenuOpen((open) => !open)}
-              >
-                <MoreVertical className="h-4 w-4" />
-              </button>
-            </div>
-            {inDrawer && (
-              (() => { const hasSettings = navItems.some((x) => x.to === '/settings'); return (<div className={`mt-2 grid gap-2 ${hasSettings ? '' : 'grid-cols-2'}`}>
-                {!hasSettings && <Link to="/settings" onClick={() => setMobileOpen(false)} className="flex items-center justify-center gap-2 rounded-xl border border-tertiary-200 bg-white py-2.5 text-sm font-medium text-tertiary-700 shadow-soft active:bg-tertiary-50"><Settings className="h-4 w-4" aria-hidden="true" />Settings</Link>}
-                <button type="button" onClick={() => { setMobileOpen(false); logout(); }} className="flex items-center justify-center gap-2 rounded-xl border border-red-100 bg-red-50/60 py-2.5 text-sm font-medium text-red-700 active:bg-red-50"><LogOut className="h-4 w-4" aria-hidden="true" />Log out</button>
-              </div>); })()
-            )}
-            <AnimatePresence>
-              {sidebarMenuOpen && !inDrawer && (
-                <motion.div
-                  role="menu"
-                  className="absolute bottom-full left-0 right-0 z-20 mb-1 overflow-hidden rounded-xl border border-tertiary-200 bg-white py-1 shadow-card"
-                  initial={{ opacity: 0, y: 4 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0, y: 4 }}
-                  transition={{ duration: 0.15 }}
-                >
-                  <Link
-                    to="/settings"
-                    role="menuitem"
-                    className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-tertiary-700 transition-colors hover:bg-tertiary-50"
-                    onClick={() => setSidebarMenuOpen(false)}
-                  >
-                    <Settings className="h-3.5 w-3.5" />
-                    Settings
-                  </Link>
-                  <button
-                    type="button"
-                    role="menuitem"
-                    className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-tertiary-700 transition-colors hover:bg-tertiary-50"
-                    onClick={() => {
-                      setSidebarMenuOpen(false);
-                      logout();
-                    }}
-                  >
-                    <LogOut className="h-3.5 w-3.5" />
-                    Logout
-                  </button>
-                </motion.div>
-              )}
-            </AnimatePresence>
-          </div>
-        )}
-      </div>
     </>
   );
 
@@ -627,6 +546,16 @@ export default function AppLayout() {
         initial={false}
       >
         {renderNav(collapsedPref)}
+        {/* folds the menu to icons; a small handle on the panel's edge, so the foot of the menu stays clean */}
+        <button
+          type="button"
+          className="absolute -right-3 top-[3.35rem] z-30 flex h-6 w-6 items-center justify-center rounded-full border border-tertiary-200 bg-white text-tertiary-500 shadow-soft transition-colors hover:border-primary-300 hover:bg-primary-50 hover:text-primary-700"
+          onClick={toggleCollapsed}
+          aria-label={collapsedPref ? 'Expand sidebar' : 'Collapse sidebar'}
+          title={collapsedPref ? 'Expand menu' : 'Collapse menu'}
+        >
+          {collapsedPref ? <ChevronRight className="h-3.5 w-3.5" /> : <ChevronLeft className="h-3.5 w-3.5" />}
+        </button>
       </motion.aside>
 
       {/* Mobile overlay sidebar */}
@@ -688,6 +617,7 @@ export default function AppLayout() {
               <div className="flex shrink-0 items-center gap-1">
                 {user?.active_org?.is_master_workspace && !isGroupPath && <ThemeSwitch />}
                 <NotificationBell />
+                <ProfileMenu user={user} settingsTo={settingsTo} onLogout={logout} />
               </div>
             </div>
           </header>

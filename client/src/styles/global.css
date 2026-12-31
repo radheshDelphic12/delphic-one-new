@@ -644,3 +644,7 @@ main tbody tr { transition: background-color 0.15s ease; }
   html.app-dark .org-tree ul::before { border-color: #46536a; }
   html.app-dark main .overflow-x-auto.bg-white { background-image: none; }
 }
+
+/* A slim scrollbar for the side menu, shown clearly only while the pointer is over it. */
+.sidebar-scroll { scrollbar-width: thin; scrollbar-color: transparent transparent; }
+.sidebar-scroll:hover { scrollbar-color: rgb(148 163 184 / 0.5) transparent; }

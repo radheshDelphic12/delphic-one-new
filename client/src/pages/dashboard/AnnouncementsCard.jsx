@@ -206,6 +206,39 @@ function MilestoneRow({ item }) {
   );
 }
 
+/** The next day off on the person's own holiday calendar (this year, else next year); null when there is none. */
+function useNextHoliday() {
+  const [holiday, setHoliday] = useState(null);
+  useEffect(() => {
+    let live = true;
+    const today = new Date().toLocaleDateString('en-CA');
+    const find = async (year) => {
+      const { data } = await apiClient.get('/calendars/me', { params: { year } });
+      return (data.data?.standard_calendar?.holidays || []).map((h) => ({ ...h, day: String(h.date).slice(0, 10) }))
+        .filter((h) => !h.is_working_day && h.day >= today).sort((a, b) => a.day.localeCompare(b.day))[0] || null;
+    };
+    const year = Number(today.slice(0, 4));
+    find(year).then((h) => h || find(year + 1)).then((h) => { if (live) setHoliday(h); }).catch(() => {});
+    return () => { live = false; };
+  }, []);
+  return holiday;
+}
+
+function HolidayRow({ holiday }) {
+  const when = new Date(`${holiday.day}T00:00:00`);
+  const days = Math.round((when - new Date(new Date().toDateString())) / 86400000);
+  return (
+    <li className="flex items-center gap-3 bg-amber-500/5 px-5 py-3 text-sm" data-testid="next-holiday">
+      <span className="flex w-11 shrink-0 flex-col overflow-hidden rounded-lg text-center ring-1 ring-tertiary-200" aria-hidden="true"><span className="bg-amber-600 py-0.5 text-[9px] font-bold uppercase tracking-wider text-white">{when.toLocaleDateString('en-IN', { month: 'short' })}</span><span className="bg-white py-0.5 font-heading text-base font-bold leading-tight text-tertiary-900">{when.getDate()}</span></span>
+      <span className="min-w-0 flex-1">
+        <span className="block break-words font-medium text-tertiary-900">{holiday.label}</span>
+        <span className="mt-0.5 block text-xs text-tertiary-500">Next holiday · {when.toLocaleDateString('en-IN', { weekday: 'long' })}</span>
+      </span>
+      <span className="shrink-0 rounded-full bg-amber-50 px-2.5 py-0.5 text-xs font-medium text-amber-700">{days === 0 ? 'Today' : days === 1 ? 'Tomorrow' : `In ${days} days`}</span>
+    </li>
+  );
+}
+
 /** Announced milestones, then birthdays and work anniversaries in the next 14 days (day and month only; no birth year). Hidden when there are none. */
 export default function AnnouncementsCard({ days = 14, showEmpty = false, className = '' }) {
   const [data, setData] = useState(null);
@@ -214,22 +247,24 @@ export default function AnnouncementsCard({ days = 14, showEmpty = false, classN
   }, [days]);
   useEffect(() => { load(); }, [load]);
   const [milestones, setMilestones] = useState([]);
+  const holiday = useNextHoliday();
   useEffect(() => {
     apiClient.get('/our-group/announcements').then(({ data: body }) => setMilestones(body.data?.items || [])).catch(() => {});
   }, []);
   if (!data) return null;
-  if (milestones.length === 0 && data.birthdays.length === 0 && data.anniversaries.length === 0) {
+  if (!holiday && milestones.length === 0 && data.birthdays.length === 0 && data.anniversaries.length === 0) {
     return showEmpty ? (
       <DashCard id="announcements" className={className}>
-        <DashCardHeader icon={Megaphone} title="Announcements" hint={`Next ${data.days} days`} />
+        <DashCardHeader tone="amber" icon={Megaphone} title="Announcements" hint={`Next ${data.days} days`} />
         <p className="flex flex-1 items-center justify-center px-5 py-8 text-center text-sm text-tertiary-500">No birthdays or work anniversaries in the next {data.days} days.</p>
       </DashCard>
     ) : null;
   }
   return (
     <DashCard id="announcements" className={className}>
-      <DashCardHeader icon={Megaphone} title="Announcements" hint={`Next ${data.days} days`} />
+      <DashCardHeader tone="amber" icon={Megaphone} title="Announcements" hint={`Next ${data.days} days`} />
       <ul className="divide-y divide-tertiary-100">
+        {holiday && <HolidayRow holiday={holiday} />}
         {milestones.map((m) => <MilestoneRow key={`m-${m.id}`} item={m} />)}
         {data.birthdays.map((b) => <Row key={`b-${b.org_membership_id}`} icon={Cake} tone="bg-pink-50 text-pink-600" item={b} text="Birthday" kind="birthday" onWished={load} />)}
         {data.anniversaries.map((a) => <Row key={`a-${a.org_membership_id}`} icon={PartyPopper} tone="bg-primary-50 text-primary-600" item={a} text={`${a.years} year${a.years === 1 ? '' : 's'} with the company`} kind="anniversary" onWished={load} />)}

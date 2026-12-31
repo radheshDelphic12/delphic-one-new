@@ -459,7 +459,7 @@ export default function DashboardPage() {
             <MyWorkCard />
           </motion.div>
 
-          <motion.div {...cardMotion} className="grid grid-cols-1 items-start gap-6 xl:grid-cols-3">
+          <motion.div {...cardMotion} className="grid grid-cols-1 items-stretch gap-6 xl:grid-cols-3">
             <MyTeamsCard className="xl:col-span-2" />
             <AnnouncementsCard showEmpty />
           </motion.div>

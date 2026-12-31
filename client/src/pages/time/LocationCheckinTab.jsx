@@ -63,7 +63,10 @@ function getPosition() {
 
 // A card anchored above the check-in buttons (right-aligned, with a small arrow pointing at them). It closes on Escape or a click
 // outside it, and never moves the page underneath.
-function CheckinPopover({ onClose, children }) {
+// Check in is the day's main action, so it stands out a little more than an ordinary button.
+const MAIN = 'inline-flex items-center justify-center gap-2 rounded-full bg-gradient-to-r from-primary-600 to-primary-800 px-5 py-2.5 text-sm font-semibold text-white shadow-md shadow-primary-700/30 ring-4 ring-primary-600/10 transition hover:-translate-y-0.5 hover:shadow-lg hover:ring-primary-600/20 disabled:pointer-events-none disabled:opacity-60 max-sm:flex-1';
+
+function CheckinPopover({ onClose, below = false, children }) {
   const ref = useRef(null);
   useEffect(() => {
     const onKey = (e) => { if (e.key === 'Escape') onClose(); };
@@ -73,9 +76,9 @@ function CheckinPopover({ onClose, children }) {
     return () => { clearTimeout(t); document.removeEventListener('keydown', onKey); document.removeEventListener('mousedown', onDown); };
   }, [onClose]);
   return (
-    <div ref={ref} role="dialog" aria-modal="false" className="absolute bottom-full right-0 z-40 mb-3 w-[min(22rem,calc(100vw-2rem))] max-sm:fixed max-sm:inset-x-4 max-sm:bottom-24 max-sm:mb-0 max-sm:w-auto rounded-2xl border border-tertiary-200 bg-white p-4 shadow-[0_18px_50px_-12px_rgba(15,23,42,0.35)]" data-testid="checkin-popover">
+    <div ref={ref} role="dialog" aria-modal="false" className={`absolute right-0 z-40 ${below ? 'top-full mt-3' : 'bottom-full mb-3'} w-[min(22rem,calc(100vw-2rem))] max-sm:fixed max-sm:inset-x-4 max-sm:bottom-24 max-sm:mb-0 max-sm:w-auto rounded-2xl border border-tertiary-200 bg-white p-4 shadow-[0_18px_50px_-12px_rgba(15,23,42,0.35)]`} data-testid="checkin-popover">
       {children}
-      <span className="absolute -bottom-1.5 right-8 h-3 w-3 rotate-45 max-sm:hidden border-b border-r border-tertiary-200 bg-white" aria-hidden="true" />
+      <span className={`absolute right-8 h-3 w-3 rotate-45 max-sm:hidden border-tertiary-200 bg-white ${below ? '-top-1.5 border-l border-t' : '-bottom-1.5 border-b border-r'}`} aria-hidden="true" />
     </div>
   );
 }
@@ -200,7 +203,7 @@ function MyCheckin({ showHistory = true, bare = false }) {
   const at = new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: false, timeZone: 'Asia/Kolkata' });
   const actions = (
     <>
-      {(!rec || !rec.currently_in) && <button type="button" disabled={busy} className="btn-primary inline-flex items-center gap-2" onClick={() => ask('in')}><LogIn className="h-4 w-4" /> {rec ? 'Check in again' : 'Check in'}</button>}
+      {(!rec || !rec.currently_in) && <button type="button" disabled={busy} className={MAIN} onClick={() => ask('in')}><LogIn className="h-4 w-4" /> {rec ? 'Check in again' : 'Check in'}</button>}
       {(!rec || !rec.currently_in) && today.selfie_mode === 'optional' && <button type="button" disabled={busy} className="btn-secondary inline-flex items-center gap-2" onClick={() => ask('in', true)}><Camera className="h-4 w-4" /> {rec ? 'Check in again with a selfie' : 'Check in with a selfie'}</button>}
       {rec?.currently_in && <button type="button" disabled={busy} className="btn-secondary inline-flex items-center gap-2" onClick={() => ask('out')}><LogOut className="h-4 w-4" /> Check out</button>}
       {busy && <span className="text-sm text-tertiary-500">Getting your location…</span>}
@@ -210,7 +213,7 @@ function MyCheckin({ showHistory = true, bare = false }) {
   const popOpen = Boolean(confirm) || camera;
   const closePop = () => { setConfirm(null); setCamera(false); };
   const popover = popOpen && (
-    <CheckinPopover onClose={closePop}>
+    <CheckinPopover below={bare} onClose={closePop}>
       {camera ? (
         <SelfieCapture onCancel={() => setCamera(false)} onCapture={(blob) => send('/location-checkin/check-in', blob)} />
       ) : (
@@ -242,15 +245,13 @@ function MyCheckin({ showHistory = true, bare = false }) {
   );
   const awayFromBase = today.place && today.place.kind !== 'base';
   return (
-    <div className="space-y-4">
+    <div className={bare ? '' : 'space-y-4'}>
       {bare ? (
-        <div className="space-y-4">
-          <dl className="grid grid-cols-1 divide-tertiary-100 overflow-hidden rounded-xl border border-tertiary-100 sm:grid-cols-3 sm:divide-x max-sm:divide-y">
-            <div className="px-4 py-3"><dt className="text-[11px] font-medium uppercase tracking-wider text-tertiary-500">Today</dt><dd className="mt-1 text-sm font-semibold text-tertiary-900">{PLACE[today.planned_place]}</dd></div>
-            <div className="px-4 py-3"><dt className="text-[11px] font-medium uppercase tracking-wider text-tertiary-500">{awayFromBase ? 'Checked against' : 'Office'}</dt><dd className="mt-1 truncate text-sm font-semibold text-tertiary-900">{today.office_name || 'Not set'}{awayFromBase ? <span className="ml-1 text-xs font-normal text-tertiary-500">({today.place.kind === 'site' ? 'work site' : 'other office'}{today.place.purpose ? `, ${today.place.purpose}` : ''})</span> : null}</dd></div>
-            <div className="px-4 py-3"><dt className="text-[11px] font-medium uppercase tracking-wider text-tertiary-500">Late after</dt><dd className="mt-1 text-sm font-semibold text-tertiary-900">{minutesToTime(today.late_after_minutes)}{today.shift ? <span className="ml-1 text-xs font-normal text-tertiary-500">{today.shift.name}</span> : null}</dd></div>
-          </dl>
-          {today.planned_place === 'office' && !today.office_configured && <p className="text-xs text-amber-700">Your office has no map point yet, so your location cannot be compared. Ask an admin to set it.</p>}
+        <>
+        <DashCardHeader icon={MapPin} title="Workplace check-in" hint="Your location is recorded with each check-in and check-out">
+          <div className="relative flex flex-wrap items-center gap-2 max-sm:w-full">{actions}{popover}</div>
+        </DashCardHeader>
+        <div className="space-y-4 px-4 py-4 sm:px-5">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="min-w-0">
               {rec ? (
@@ -264,9 +265,15 @@ function MyCheckin({ showHistory = true, bare = false }) {
               {rec && !rec.currently_in && <p className="mt-1 text-xs text-tertiary-500">You are checked out. Tap “Check in again” if that was a mistake or you are back.</p>}
               <SessionsLine rec={rec} />
             </div>
-            <div className="relative flex flex-wrap items-center gap-2">{actions}{popover}</div>
           </div>
+          <dl className="grid grid-cols-1 divide-tertiary-100 overflow-hidden rounded-xl border border-tertiary-100 sm:grid-cols-3 sm:divide-x max-sm:divide-y">
+            <div className="px-4 py-3"><dt className="text-[11px] font-medium uppercase tracking-wider text-tertiary-500">Today</dt><dd className="mt-1 text-sm font-semibold text-tertiary-900">{PLACE[today.planned_place]}</dd></div>
+            <div className="px-4 py-3"><dt className="text-[11px] font-medium uppercase tracking-wider text-tertiary-500">{awayFromBase ? 'Checked against' : 'Office'}</dt><dd className="mt-1 truncate text-sm font-semibold text-tertiary-900">{today.office_name || 'Not set'}{awayFromBase ? <span className="ml-1 text-xs font-normal text-tertiary-500">({today.place.kind === 'site' ? 'work site' : 'other office'}{today.place.purpose ? `, ${today.place.purpose}` : ''})</span> : null}</dd></div>
+            <div className="px-4 py-3"><dt className="text-[11px] font-medium uppercase tracking-wider text-tertiary-500">Late after</dt><dd className="mt-1 text-sm font-semibold text-tertiary-900">{minutesToTime(today.late_after_minutes)}{today.shift ? <span className="ml-1 text-xs font-normal text-tertiary-500">{today.shift.name}</span> : null}</dd></div>
+          </dl>
+          {today.planned_place === 'office' && !today.office_configured && <p className="text-xs text-amber-700">Your office has no map point yet, so your location cannot be compared. Ask an admin to set it.</p>}
         </div>
+        </>
       ) : (
       <div className="rounded-2xl border border-tertiary-100 bg-white p-4 shadow-card">
         <div className="flex flex-wrap items-center gap-x-6 gap-y-1 text-sm text-tertiary-600">
@@ -327,8 +334,7 @@ export function DashboardCheckinCard({ className = '' }) {
   if (!isMaster || !eligible) return null;
   return (
     <DashCard id="workplace-checkin" className={className} clip={false}>
-      <DashCardHeader icon={MapPin} title="Workplace check-in" hint="Your location is recorded with each check-in and check-out" />
-      <div className="flex-1 px-5 py-4"><MyCheckin showHistory={false} bare /></div>
+      <MyCheckin showHistory={false} bare />
     </DashCard>
   );
 }

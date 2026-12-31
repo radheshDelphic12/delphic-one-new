@@ -83,7 +83,7 @@ export default function SharedCampaignsCard() {
   if (!rows || rows.length === 0) return null;
   return (
     <DashCard testId="shared-campaigns-card">
-      <DashCardHeader icon={Megaphone} title="Campaigns shared with me" hint={`${rows.length} campaign${rows.length === 1 ? '' : 's'} · ${rows.filter((r) => r.access_level === 'edit').length} you can update`} />
+      <DashCardHeader tone="teal" icon={Megaphone} title="Campaigns shared with me" hint={`${rows.length} campaign${rows.length === 1 ? '' : 's'} · ${rows.filter((r) => r.access_level === 'edit').length} you can update`} />
       <div className="overflow-x-auto">
         <table className="w-full min-w-[36rem] text-sm">
           <thead className="border-b border-tertiary-100 text-[11px] uppercase tracking-wide text-tertiary-500"><tr><th className="px-4 py-2.5 text-left font-semibold sm:px-5">Campaign</th><th className="px-3 py-2.5 text-left font-semibold">Status</th><th className="px-3 py-2.5 text-right font-semibold">Spent / budget</th><th className="px-3 py-2.5 text-right font-semibold">Leads</th><th className="px-4 py-2.5 text-left font-semibold sm:px-5">Access</th></tr></thead>

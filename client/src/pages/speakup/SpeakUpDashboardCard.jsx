@@ -23,7 +23,7 @@ export default function SpeakUpDashboardCard({ className = '' }) {
 
   return (
     <DashCard id="speak-up" testId="speakup-card" className={className}>
-      <DashCardHeader icon={Megaphone} title="Speak Up" hint="Confidential reporting" />
+      <DashCardHeader tone="rose" icon={Megaphone} title="Speak Up" hint="Confidential reporting" />
       <div className="flex flex-1 flex-col gap-4 px-5 py-4">
         <p className="text-sm leading-relaxed text-tertiary-600">{summary.enabled ? 'Something wrong at work? Raise it in confidence, or anonymously. Only the people who handle it will see it.' : 'It is switched off. Set the handlers for each category, then switch it on.'}</p>
       {summary.enabled && (summary.my_open > 0 || summary.handling) && (

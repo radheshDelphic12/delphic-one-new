@@ -21,9 +21,11 @@ export default function MyTimingsCard() {
     return () => { live = false; };
   }, []);
   if (!data) return null;
+  const timed = data.projects.filter((p) => p.start && p.end);
+  const untimed = data.projects.filter((p) => !(p.start && p.end));
   return (
     <DashCard testId="my-timings-card">
-      <DashCardHeader icon={Clock} title="My timings" hint="Your work timing and the timing of your projects today" />
+      <DashCardHeader tone="emerald" icon={Clock} title="My timings" hint="Your work timing and the timing of your projects today" />
       <div className="grid gap-4 px-4 py-4 sm:px-5 md:grid-cols-3">
         <div>
           <p className={HEADING}>Work timing</p>
@@ -40,17 +42,19 @@ export default function MyTimingsCard() {
           <p className={HEADING}>Project timing</p>
           {data.projects.length === 0 ? <p className="mt-1.5 text-sm text-tertiary-500">You are not allocated to a project today.</p> : (
             <ul className="mt-1 divide-y divide-tertiary-100">
-              {data.projects.map((p) => (
+              {timed.map((p) => (
                 <li key={p.id} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-0.5 py-2 text-sm">
                   <span className="min-w-0">
                     <span className="font-medium text-tertiary-900">{p.name}</span>
                     {p.client && <span className="ml-2 text-xs text-tertiary-500">{p.client}</span>}
                   </span>
-                  <span className={`tabular-nums ${p.start && p.end ? 'font-semibold text-tertiary-900' : 'text-tertiary-500'}`}>{p.start && p.end ? range(p.start, p.end) : 'Timing not set'}</span>
+                  <span className="font-semibold tabular-nums text-tertiary-900">{range(p.start, p.end)}</span>
                 </li>
               ))}
             </ul>
           )}
+          {/* projects without hours are named together instead of one "Timing not set" row each */}
+          {untimed.length > 0 && <p className="mt-2 text-xs leading-relaxed text-tertiary-500">Timing not set: {untimed.map((p) => p.name).join(', ')}</p>}
         </div>
       </div>
     </DashCard>

@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
-import { ChevronLeft, ChevronRight, FolderKanban } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { ChevronLeft, ChevronRight, FolderKanban, Plus } from 'lucide-react';
 import apiClient from '../../lib/apiClient.js';
 import useSavedState from '../../lib/useSavedState.js';
-import DashCard, { DashCardHeader, initialsOf, toneFor } from './DashCard.jsx';
+import DashCard, { DashCardHeader, initialsOf, toneFor, segment, SEGMENT_TRACK } from './DashCard.jsx';
 
 const PERIODS = [['week', 'Week'], ['month', 'Month'], ['quarter', 'Quarter'], ['year', 'Year']];
 const fmt = (h) => (h ? Number(h).toLocaleString(undefined, { maximumFractionDigits: 2 }) : '');
@@ -26,19 +27,33 @@ export default function MyWorkCard() {
   if (hidden || (data && data.projects.length === 0 && !date && period === 'week' && data.total_hours === 0 && data.projects.every((p) => !p.allocated))) return null;
   return (
     <DashCard testId="my-work-card">
-      <DashCardHeader icon={FolderKanban} title="My projects" hint="Projects you are allocated to and the hours you logged">
+      <DashCardHeader tone="violet" icon={FolderKanban} title="My projects" hint="Projects you are allocated to and the hours you logged">
         <div className="flex flex-wrap items-center gap-2">
-          <div className="inline-flex rounded-lg border border-tertiary-200 p-0.5 max-sm:w-full">
-            {PERIODS.map(([k, l]) => <button key={k} type="button" onClick={() => { setPeriod(k); setDate(''); }} data-testid={`my-work-${k}`} className={`rounded-md px-2 py-0.5 text-xs max-sm:flex-1 max-sm:py-1.5 ${period === k ? 'bg-primary-600 text-white' : 'text-tertiary-600'}`}>{l}</button>)}
+          <div className={SEGMENT_TRACK}>
+            {PERIODS.map(([k, l]) => <button key={k} type="button" onClick={() => { setPeriod(k); setDate(''); }} data-testid={`my-work-${k}`} className={segment(period === k)}>{l}</button>)}
           </div>
-          <span className="inline-flex items-center gap-1 text-xs text-tertiary-700 max-sm:w-full max-sm:justify-between">
-            <button type="button" aria-label="Previous" className="rounded border border-tertiary-200 p-0.5 max-sm:p-1.5" disabled={!data} onClick={() => setDate(data.previous)}><ChevronLeft className="h-3.5 w-3.5" /></button>
+          <span className="inline-flex items-center gap-0.5 rounded-lg bg-tertiary-100/80 p-0.5 text-xs text-tertiary-700 max-sm:w-full max-sm:justify-between">
+            <button type="button" aria-label="Previous" className="rounded-md p-1 text-tertiary-500 transition-colors hover:bg-white hover:text-primary-700 max-sm:p-1.5" disabled={!data} onClick={() => setDate(data.previous)}><ChevronLeft className="h-3.5 w-3.5" /></button>
             <span className="min-w-[7rem] text-center font-medium" data-testid="my-work-label">{data?.label || '…'}</span>
-            <button type="button" aria-label="Next" className="rounded border border-tertiary-200 p-0.5 max-sm:p-1.5" disabled={!data} onClick={() => setDate(data.next)}><ChevronRight className="h-3.5 w-3.5" /></button>
+            <button type="button" aria-label="Next" className="rounded-md p-1 text-tertiary-500 transition-colors hover:bg-white hover:text-primary-700 max-sm:p-1.5" disabled={!data} onClick={() => setDate(data.next)}><ChevronRight className="h-3.5 w-3.5" /></button>
           </span>
         </div>
       </DashCardHeader>
-      {!data ? <p className="px-4 py-4 text-sm text-tertiary-500 sm:px-5">Loading...</p> : data.projects.length === 0 ? <p className="px-4 py-4 text-sm text-tertiary-500 sm:px-5">No projects in this period.</p> : (
+      {!data ? <p className="px-4 py-4 text-sm text-tertiary-500 sm:px-5">Loading...</p> : data.projects.length === 0 ? <p className="px-4 py-4 text-sm text-tertiary-500 sm:px-5">No projects in this period.</p> : !data.total_hours ? (
+        <div className="flex flex-wrap items-center justify-between gap-4 px-4 py-4 sm:px-5" data-testid="my-work-empty">
+          <div className="min-w-0">
+            <p className="text-sm font-medium text-tertiary-900">No hours logged in this period yet.</p>
+            <ul className="mt-2 flex flex-wrap gap-2">
+              {data.projects.map((r) => (
+                <li key={r.id} className="inline-flex items-center gap-2 rounded-full border border-tertiary-100 bg-tertiary-50/60 py-1 pl-1 pr-3 text-xs font-medium text-tertiary-700">
+                  <span className={`flex h-6 w-6 items-center justify-center rounded-full text-[10px] font-bold ${toneFor(r.name)}`} aria-hidden="true">{initialsOf(r.name)}</span>{r.name}
+                </li>
+              ))}
+            </ul>
+          </div>
+          <Link to="/attendance?section=log" className="btn-primary inline-flex items-center gap-2 text-sm"><Plus className="h-4 w-4" aria-hidden="true" />Log time</Link>
+        </div>
+      ) : (
         <>
         <div className="lg:hidden" data-testid="my-work-cards">
           <ul className="divide-y divide-tertiary-100">

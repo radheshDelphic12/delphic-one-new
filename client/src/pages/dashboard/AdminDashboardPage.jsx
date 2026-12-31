@@ -221,7 +221,7 @@ export default function AdminDashboardPage() {
 
       {isGroupSuperadmin && <GroupSummary />}
 
-      <div className="grid grid-cols-1 items-start gap-6 xl:grid-cols-3">
+      <div className="grid grid-cols-1 items-stretch gap-6 xl:grid-cols-3">
         <MyTeamsCard className="xl:col-span-2" />
         <AnnouncementsCard showEmpty />
       </div>
