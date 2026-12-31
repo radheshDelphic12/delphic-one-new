@@ -53,6 +53,16 @@ test('the wording can be corrected by hand and is remembered, and a switched off
   expect((await patch(`/${letter.id}`, { ...form.input, body: '   ' })).status).toBe(422);
 });
 
+test('the heading can be changed by hand together with the text', async () => {
+  const form = (await get(`/${letter.id}/edit`)).body.data;
+  expect(form.subject).toBe('Offer');
+  const res = await patch(`/${letter.id}`, { ...form.input, body: 'Dear Hardi,\n\nSecond correction.', subject: 'Revised offer of employment' });
+  expect(res.status).toBe(200);
+  expect(res.body.data.subject).toBe('Revised offer of employment');
+  expect((await patch(`/${letter.id}`, { ...form.input, body: 'Dear Hardi', subject: 'Offer for {{employee_name}}' })).status).toBe(422);
+  expect((await get(`/${letter.id}/edit`)).body.data.subject).toBe('Revised offer of employment');
+});
+
 test('the person, template and serial are the letter\'s own whatever is sent', async () => {
   const other = await createUser({ role: 'employee', name: 'Somebody Else', withOrg: false });
   const m = await createOrgMembership(other.id, org.id, { role: 'employee' });

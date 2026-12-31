@@ -59,6 +59,7 @@ function GenerateDrawer({ open, templates, catalog, onClose, onIssued, editing =
   const [saved, setSaved] = useState(null); // editing: what the letter was made from (GET /letters/:id/edit)
   const [ownWording, setOwnWording] = useState(false); // editing: HR changes the wording itself
   const [wording, setWording] = useState('');
+  const [subjectText, setSubjectText] = useState(''); // editing: the heading, when the wording is changed by hand
   const [wordingKey, setWordingKey] = useState(0);
 
   // the company's offices: the letter is issued for one of them (the default one is picked first)
@@ -82,7 +83,8 @@ function GenerateDrawer({ open, templates, catalog, onClose, onIssued, editing =
       const { input: was } = data.data;
       setSaved(data.data);
       setTemplateId(was.template_id); setTyped(was.fields || {}); setIssuedOn(was.issued_on); setJoiningDate(was.joining_date || ''); setOfficeId(was.location_id || '');
-      if (data.data.own_wording) { setOwnWording(true); setWording(data.data.body); setWordingKey((k) => k + 1); }
+      // the letter opens as plain text HR can change, heading included; the boxes rebuild it from the template instead
+      setOwnWording(true); setWording(data.data.body); setSubjectText(data.data.subject || ''); setWordingKey((k) => k + 1);
     }).catch((err) => { if (live) { pushError(apiErrorMessage(err, 'This letter cannot be edited'), 'Not editable'); onClose(); } });
     return () => { live = false; };
   }, [open, editing]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -119,7 +121,7 @@ function GenerateDrawer({ open, templates, catalog, onClose, onIssued, editing =
     setBusy(true);
     try {
       const { data } = editing
-        ? await apiClient.patch(`/letters/${editing.id}`, { ...body, ...(ownWording ? { body: wording } : {}) })
+        ? await apiClient.patch(`/letters/${editing.id}`, { ...body, ...(ownWording ? { body: wording, subject: subjectText } : {}) })
         : await apiClient.post('/letters', body);
       pushSuccess(`Letter ${data.data.serial_number} ${editing ? 'updated' : 'issued'}`);
       onIssued(data.data);
@@ -135,9 +137,11 @@ function GenerateDrawer({ open, templates, catalog, onClose, onIssued, editing =
   const asks = catalog && template ? template.fields.filter((k) => !selfFilled.has(k)).map((k) => template.custom_fields.find((f) => f.key === k)?.label || k.replace(/_/g, ' ')) : [];
   const toType = preview?.field_info || (preview?.fields_to_type || []).map((k) => ({ key: k, label: k.replace(/_/g, ' '), hint: null }));
   const isHtmlWording = /<[a-z][^>]*>/i.test(wording);
-  const editWording = (on) => {
+  const editWording = async (on) => {
+    if (!on && (wording !== saved?.body || subjectText !== (saved?.subject || ''))
+      && !(await confirmAction('The changes you typed in the heading and text are dropped, and the letter is built again from the template and the boxes.', { title: 'Build the letter from the template again?', confirmLabel: 'Build again' }))) return;
     setOwnWording(on);
-    if (on) { setWording(preview?.body || saved?.body || ''); setWordingKey((k) => k + 1); }
+    if (on) { setWording(preview?.body || saved?.body || ''); setSubjectText(preview?.subject ?? saved?.subject ?? ''); setWordingKey((k) => k + 1); }
   };
   return (
     <Drawer open={open} onClose={onClose} size="xl" tone={editing ? 'edit' : 'create'} title={editing ? `Edit ${editing.serial_number}` : 'New letter'} footer={
@@ -211,14 +215,14 @@ function GenerateDrawer({ open, templates, catalog, onClose, onIssued, editing =
             </label>
           )}
           <label className={label}>Date of the letter<input type="date" className={input} value={issuedOn} onChange={(e) => setIssuedOn(e.target.value)} /></label>
-          {preview?.uses_joining_date && (
+          {!ownWording && preview?.uses_joining_date && (
             <label className={label}>Date of joining
               <input type="date" className={input} aria-label="Date of joining" data-testid="letter-joining-date" value={joiningDate} onChange={(e) => setJoiningDate(e.target.value)} />
               <span className="mt-0.5 block text-[11px] text-tertiary-500">{preview.record_joining_date ? (joiningDate && joiningDate !== preview.record_joining_date ? `Differs from the record (${preview.record_joining_date}); only this letter uses it.` : 'Taken from the employee record. Change it if this letter has a different date of joining.') : 'Goes into the letter wherever it says joining date.'}</span>
             </label>
           )}
 
-          {preview?.fields_needed?.includes('office_name') && (
+          {!ownWording && preview?.fields_needed?.includes('office_name') && (
             <label className={label}>Work location <span className="font-normal text-tertiary-400">(optional)</span>
               <input className={input} aria-label="Work location" data-testid="type-field-office_name" placeholder={preview.office?.name || 'e.g. Pune'} value={typed.office_name || ''} onChange={(e) => setTyped((t) => ({ ...t, office_name: e.target.value }))} />
               <span className="mt-0.5 block text-[11px] text-tertiary-500">The letter says the work location is the issuing office{preview.office?.name ? " (" + preview.office.name + ")" : ""}. Type another place here, for example Pune, to use it in this letter only.</span>
@@ -228,14 +232,15 @@ function GenerateDrawer({ open, templates, catalog, onClose, onIssued, editing =
           {editing && saved && (
             <label className="flex items-start gap-2 rounded-xl border border-tertiary-200 px-3 py-2 text-xs text-tertiary-700">
               <input type="checkbox" className="mt-0.5" checked={ownWording} onChange={(e) => editWording(e.target.checked)} data-testid="letter-own-wording" />
-              <span><b>Edit the letter text</b><span className="block text-tertiary-500">To correct a word or a line. While this is on, the boxes above do not change the text.</span></span>
+              <span><b>Type the letter yourself (heading and text)</b><span className="block text-tertiary-500">On: change any word, line or the heading directly. Off: the letter is built again from the template and the boxes, and the typed changes are dropped.</span></span>
             </label>
           )}
+          {ownWording && <label className={label}>Heading<input className={input} aria-label="Letter heading" data-testid="letter-heading" maxLength={200} value={subjectText} onChange={(e) => setSubjectText(e.target.value)} /></label>}
           {ownWording && (isHtmlWording
             ? <RichTextEditor value={wording} onChange={setWording} resetKey={wordingKey} minHeight="16rem" />
             : <textarea className={`${input} min-h-[16rem] leading-relaxed`} aria-label="Letter text" value={wording} onChange={(e) => setWording(e.target.value)} />)}
 
-          {toType.length > 0 && (
+          {!ownWording && toType.length > 0 && (
             <div className="space-y-2 rounded-xl border border-primary-100 bg-primary-50/30 p-3">
               <p className="text-xs font-semibold text-tertiary-700">Fill these in <span className="font-normal text-tertiary-500">(typed by you; they go into the letter and the PDF)</span></p>
               {toType.map((fld) => (
@@ -250,7 +255,7 @@ function GenerateDrawer({ open, templates, catalog, onClose, onIssued, editing =
           {!preview ? <p className="text-sm text-tertiary-500">{editing ? 'Loading the letter…' : 'Choose a template and who it is for to see the letter.'}</p> : (
             <div className="space-y-2 text-sm" data-testid="letter-preview">
               <p className="text-xs text-tertiary-500">Ref {preview.example_serial} · {preview.issued_on}{preview.office ? ` · ${preview.office.name}${preview.office.legal_name ? ` (${preview.office.legal_name})` : ''}` : ''}</p>
-              {preview.subject && <p className="font-semibold">{preview.subject}</p>}
+              {(ownWording ? subjectText : preview.subject) && <p className="font-semibold">{ownWording ? subjectText : preview.subject}</p>}
               <RichTextView value={ownWording ? wording : preview.body} className="leading-relaxed" />
               {!ownWording && preview.missing.length > 0 && <p className="text-xs text-warning-700">Still to fill: {preview.missing.join(', ')}</p>}
             </div>

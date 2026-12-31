@@ -431,7 +431,7 @@ async function editForm(orgId, id) {
     form: {
       id: l.id, serial_number: l.serial_number, template_name: l.template_name, recipient_name: l.recipient_name, input,
       // the wording differs from what the form produces (changed by hand before, or the template has changed since): keep it unless HR says otherwise
-      body: l.body, own_wording: again.body !== l.body,
+      body: l.body, subject: l.subject, own_wording: again.body !== l.body || (l.subject || '') !== (again.subject || ''),
     },
   };
 }
@@ -445,19 +445,22 @@ async function previewEdit(orgId, id, input) {
   return preview(orgId, lockedInput(found.letter, input), { serial: found.letter.serial_number, existing: true });
 }
 
-async function update(orgId, user, id, input, { body: ownBody } = {}) {
+async function update(orgId, user, id, input, { body: ownBody, subject: ownSubject } = {}) {
   const found = await editableLetter(orgId, id);
   if (found.error) return found;
   const l = found.letter;
   const c = await compose(orgId, lockedInput(l, input), { serial: l.serial_number, existing: true });
   if (c.error) return { error: c.error };
   let body = c.body;
+  let subject = c.subject;
   let missing = c.missing;
+  if (ownSubject !== undefined) subject = String(ownSubject || '').trim();
+  if (ownBody !== undefined || ownSubject !== undefined) missing = render.fieldsIn(subject, body);
   if (ownBody !== undefined) {
     const cleaned = cleanBody({ body: ownBody });
     if (cleaned.error || !cleaned.body.trim()) return { error: 'empty_letter' };
     body = cleaned.body;
-    missing = render.fieldsIn(c.subject, body); // wording typed by hand must not keep a {{blank}}
+    missing = render.fieldsIn(subject, body); // wording typed by hand must not keep a {{blank}}
   }
   if (missing.length) return { error: 'missing_fields', missing };
   const [, row] = await prisma.$transaction([
@@ -468,7 +471,7 @@ async function update(orgId, user, id, input, { body: ownBody } = {}) {
       data: {
         recipient_name: c.recipient.name, recipient_email: c.recipient.email || null, recipient_address: c.recipient.address || null,
         letterhead: c.letterhead, fields: Object.fromEntries(Object.entries(c.values).filter(([, v]) => v !== undefined && v !== null)),
-        subject: c.subject || null, body, issued_on: toDate(c.issuedOn),
+        subject: subject || null, body, issued_on: toDate(c.issuedOn),
       },
     }),
     prisma.auditLog.create({

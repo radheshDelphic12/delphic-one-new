@@ -113,8 +113,8 @@ router.post('/:id/preview', mayIssue, asyncHandler(async (req, res) => {
   return r.error ? problem(res, r) : ok(res, r.preview);
 }));
 router.patch('/:id', mayIssue, asyncHandler(async (req, res) => {
-  const { body } = z.object({ body: z.string().max(2000000).optional() }).parse(req.body || {});
-  const r = await service.update(req.user.org_id, req.user, uuid.parse(req.params.id), service.letterInputSchema.parse(req.body || {}), { body });
+  const { body, subject } = z.object({ body: z.string().max(2000000).optional(), subject: z.string().max(200).optional() }).parse(req.body || {});
+  const r = await service.update(req.user.org_id, req.user, uuid.parse(req.params.id), service.letterInputSchema.parse(req.body || {}), { body, subject });
   return r.error ? problem(res, r) : ok(res, r.letter);
 }));
 router.get('/:id/send', mayIssue, asyncHandler(async (req, res) => {
