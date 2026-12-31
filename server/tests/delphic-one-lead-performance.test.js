@@ -165,7 +165,9 @@ describe('Performance report', () => {
     expect(thisMonth.people.find((p) => p.id === sales.id)).toMatchObject({ meetings_held: 1, became_active: 1 });
     expect(thisMonth.totals).toMatchObject({ leads_added: 3, meetings_held: 1, became_active: 1 });
     expect(thisMonth.from).toBe(`${thisMonth.month}-01`);
-    expect(thisMonth.partial).toBe(true); // the month is still running
+    // partial until the month's last day, when the range covers the whole month
+    const lastDay = new Date(Date.parse(todayIst()) + 86400000).getUTCDate() === 1;
+    expect(thisMonth.partial).toBe(!lastDay);
     const year = (await get('/performance', { from: `${todayIst().slice(0, 4)}-01-01`, to: todayIst() })).body.data;
     expect(year.months).toHaveLength(Number(todayIst().slice(5, 7)));
     expect(year.months.reduce((n, m) => n + m.totals.leads_added, 0)).toBe(year.totals.leads_added);
