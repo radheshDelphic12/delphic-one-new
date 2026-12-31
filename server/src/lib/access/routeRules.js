@@ -221,6 +221,12 @@ const RULES = [
   // Tracking a company payment in a wallet (POST /payments/track): open here, and the route itself lets in the Admin, the group admin,
   // people holding a finance / billing / payroll permission, and a company workspace's admin / manager / finance role (payments.routes.js).
   [/^\/payments(\/|$)/, 'open'],
+  // named payment approvers need not be admins: they see the queue and decide (the routes check who they are)
+  [/^\/payment-queue\/me$/, 'open'],
+  [/^\/payment-queue\/wallet$/, { GET: 'open', '*': 'admin' }],
+  [/^\/platform-wallets(\/|$)/, 'open'], // platform administrators only: the router checks
+  [/^\/payment-queue\/requests$/, { GET: 'open', '*': 'admin' }],
+  [/^\/payment-queue\/requests\/[^/]+\/(approve|reject)$/, 'open'],
   [/^\/payment-queue(\/|$)/, 'admin'], // the payment queue: approvals by amount, bank file, UTR (payments queue routes also check admin)
 
   // ---- Reports

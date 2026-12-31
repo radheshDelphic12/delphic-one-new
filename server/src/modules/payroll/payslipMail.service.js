@@ -61,7 +61,7 @@ async function status(orgId, runId) {
 function creditText(name, org, run, pay) {
   const period = `${MONTHS[run.period_month - 1]} ${run.period_year}`;
   const how = [pay.payment_mode ? `by ${MODES[pay.payment_mode] || pay.payment_mode}` : null, pay.bank_name ? `to your account with ${pay.bank_name}` : null].filter(Boolean).join(' ');
-  return `Dear ${name || 'colleague'},\n\nYour salary for ${period} has been credited.\n\nAmount: ${inr(pay.amount_paid)}\nDate: ${ymd(pay.paid_on)}${how ? `\nPaid ${how}` : ''}${pay.transaction_id ? `\nReference: ${pay.transaction_id}` : ''}\n\nYour salary slip for ${period} is available under Payroll > My Payslips. If the amount does not match what you expected, please reply to HR.\n\nRegards,\n${org}`;
+  return `Dear ${name || 'colleague'},\n\nYour salary for ${period} has been credited.\n\nAmount: ${inr(pay.amount_paid)}\nDate: ${ymd(pay.paid_on)}${how ? `\nPaid ${how}` : ''}${pay.transaction_id ? `\nReference: ${pay.transaction_id}` : ''}\n\nYour salary slip for ${period} is available under Payroll > My Payslips. If the amount does not match what you expected, please reply to HR.\n\nRegards,\n${org}\n\nPaid by ${org} using Delphic One.`;
 }
 
 /**
@@ -103,7 +103,7 @@ async function send(orgId, user, runId, { kind, membership_ids = [], resend = fa
       fs.mkdirSync(env.uploadDir, { recursive: true });
       file = path.join(env.uploadDir, `payslip-${s.id}-${Date.now()}.pdf`);
       fs.writeFileSync(file, await payslipPdf(full.payslip, orgName));
-      const text = `Dear ${name},\n\nPlease find attached your salary slip for ${period}.\n\nIf anything looks wrong, please reply to HR before the next payroll.\n\nRegards,\n${orgName}`;
+      const text = `Dear ${name},\n\nPlease find attached your salary slip for ${period}.\n\nIf anything looks wrong, please reply to HR before the next payroll.\n\nRegards,\n${orgName}\n\nSent by ${orgName} using Delphic One.`;
       row = await enqueue(prisma, { orgId, kind: 'payslip', to: { email: person.email, name }, subject: `Your salary slip for ${period} - ${orgName}`, text, attachment: { path: file, name: `Salary-Slip-${run.period_year}-${String(run.period_month).padStart(2, '0')}.pdf` } });
     } else {
       const pay = pays.get(s.org_membership_id);

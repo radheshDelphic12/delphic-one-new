@@ -393,6 +393,7 @@ enum NotificationType {
   dox_lead_assigned
   dox_lead_active
   dox_meeting_scheduled
+  payments_due_approval
 }
 
 enum NotificationEntityType {
@@ -409,6 +410,7 @@ enum NotificationEntityType {
   asset_ticket
   escalation
   dox_lead
+  pay_queue
 }
 
 enum HistoryEntityType {
@@ -9040,7 +9042,9 @@ model PayRequest {
   currency              Currency  @default(INR)
   narration             String?
   period_label          String?
-  status                String    @default("pending_approval") // pending_approval | approved | exported | paid | rejected | cancelled
+  due_date              DateTime? @db.Date
+  payee_email           String?
+  status                String    @default("pending_approval") // pending_approval | pending_final | approved | exported | paid | rejected | cancelled
   approvals_required    Int       @default(1)
   created_by            String    @db.Uuid
   created_at            DateTime  @default(now())
@@ -9069,6 +9073,7 @@ model PayApproval {
   decision   String // approve | reject
   comment    String?
   created_at DateTime   @default(now())
+  stage      String   @default("approver") // approver | final
 
   @@unique([request_id, user_id])
   @@map("pay_approvals")
@@ -9095,6 +9100,17 @@ model PaySetting {
   ifsc           String?
   updated_by     String?  @db.Uuid
   updated_at     DateTime @default(now()) @updatedAt
+  management_above Decimal? @db.Decimal(16, 2)
+  wallet_enabled   Boolean  @default(false)
+  wallet_note      String?
+  // the bank's own payout template for the bank file
+  template_file       Bytes?
+  template_name       String?
+  template_header_row Int?
+  template_map        Json?
+  // monthly subscription: per_employee | fixed
+  sub_basis String?
+  sub_rate  Decimal? @db.Decimal(12, 2)
 
   @@map("pay_settings")
 }
@@ -12190,4 +12206,37 @@ model VaultEvent {
 
   @@index([entry_id])
   @@map("vault_events")
+}
+
+// Company payment wallet ledger: reloads (+, counted once confirmed) and payments (-).
+model PayWalletEntry {
+  id              String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  org_id          String    @db.Uuid
+  type            String // reload | payment
+  amount          Decimal   @db.Decimal(16, 2)
+  status          String    @default("pending") // pending | confirmed | rejected
+  reference       String?
+  note            String?
+  paid_on         DateTime? @db.Date
+  request_id      String?   @unique @db.Uuid
+  created_by      String    @db.Uuid
+  created_at      DateTime  @default(now())
+  decided_by      String?   @db.Uuid
+  decided_at      DateTime?
+  decision_reason String?
+
+  @@index([org_id, status])
+  @@map("pay_wallet_entries")
+}
+
+// Named payment approvers of a company (none = any admin). stage: approver | final (management).
+model PayApprover {
+  id         String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  org_id     String   @db.Uuid
+  user_id    String   @db.Uuid
+  stage      String
+  created_at DateTime @default(now())
+
+  @@unique([org_id, user_id, stage])
+  @@map("pay_approvers")
 }

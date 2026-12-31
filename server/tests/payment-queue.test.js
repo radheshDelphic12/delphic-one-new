@@ -8,6 +8,8 @@ let org; let a1; let a2; let a3; let t1; let t2; let t3; let employee; let membe
 const Q = '/api/v1/payment-queue';
 
 beforeEach(async () => {
+  // these tables have no link to orgs, so cleanDatabase() leaves them
+  await Promise.all(['payRequest', 'payTier', 'paySetting', 'payApprover', 'payWalletEntry'].map((m) => prisma[m].deleteMany()));
   await cleanDatabase();
   org = await createOrg({ name: 'Delphic Global', slug: 'delphic' });
   const mkAdmin = async () => { const u = await createUser({ role: 'admin', withOrg: false }); await createOrgMembership(u.id, org.id, { role: 'admin' }); return u; };
@@ -129,5 +131,133 @@ describe('payment queue', () => {
   test('only admins use the queue', async () => {
     const t = (await loginAs(employee)).access_token;
     expect((await authed(request(app).get(`${Q}/requests`), t)).status).toBe(403);
+  });
+});
+
+describe('named approvers, management approval, due dates and mails', () => {
+  const approversPut = (body) => authed(request(app).put(`${Q}/approvers`), t1).send(body);
+
+  test('a named approver who is not an admin approves; an admin who is not named cannot; management approves above the amount', async () => {
+    const approver = await createUser({ role: 'employee', withOrg: false, name: 'Asha Approver' });
+    await createOrgMembership(approver.id, org.id, { role: 'employee' });
+    const ta = (await loginAs(approver)).access_token;
+    expect((await authed(request(app).get(`${Q}/requests`), ta)).status).toBe(403);
+    expect((await approversPut({ approvers: [approver.id], final: [], management_above: null })).status).toBe(422); // the top level needs two
+    expect((await approversPut({ approvers: [approver.id, a2.id], final: [], management_above: 1000 })).status).toBe(422); // nobody named for management
+    expect((await approversPut({ approvers: [approver.id, a2.id], final: [a3.id], management_above: 1000 })).status).toBe(200);
+
+    const c = await claim(5000);
+    const made = (await queue(t1, [{ kind: 'reimbursement', key: c.id }])).body.data.created[0];
+    expect((await authed(request(app).get(`${Q}/me`), ta)).body.data).toMatchObject({ is_admin: false, approver: true, can_view: true });
+    expect((await one(ta, made.id)).can_decide).toBe(true);
+    expect((await queue(ta, [{ kind: 'reimbursement', key: c.id }])).status).toBe(403);
+    expect((await act(ta, made.id, 'paid', { utr: 'AXIS0000' })).status).toBe(403);
+    expect((await act(t3, made.id, 'approve')).status).toBe(403); // an admin, but not a payment approver
+    expect((await act(ta, made.id, 'approve')).body.data.status).toBe('pending_final');
+    expect((await act(t2, made.id, 'approve')).status).toBe(403); // a payment approver, but not for management
+    const done = await act(t3, made.id, 'approve');
+    expect(done.body.data).toMatchObject({ status: 'approved', approvals_given: 1 });
+    expect(done.body.data.approvals.map((a) => a.stage)).toEqual(['approver', 'final']);
+  });
+
+  test('due dates show what is due, approvers are told once a day, and the payee is mailed when paid', async () => {
+    const c = await claim(700);
+    const later = await claim(800);
+    const made = (await authed(request(app).post(`${Q}/requests`), t1).send({ items: [{ kind: 'reimbursement', key: c.id }], due_date: '2020-01-01' })).body.data.created[0];
+    await authed(request(app).post(`${Q}/requests`), t1).send({ items: [{ kind: 'reimbursement', key: later.id }], due_date: '2099-01-01' });
+    expect(made.due_state).toBe('overdue');
+    const due = (await authed(request(app).get(`${Q}/requests?status=due`), t2)).body.data;
+    expect(due.items.map((r) => r.id)).toEqual([made.id]);
+    expect(due.due).toEqual({ count: 1, amount: 700 });
+
+    const service = require('../src/modules/paymentQueue/paymentQueue.service');
+    expect((await service.notifyDue()).sent).toBe(3); // the three admins (nobody is named)
+    expect((await service.notifyDue()).sent).toBe(0);
+    expect(await prisma.notification.count({ where: { type: 'payments_due_approval', user_id: a2.id } })).toBe(1);
+
+    await act(t2, made.id, 'approve');
+    const paid = await act(t1, made.id, 'paid', { utr: 'AXISN555555', paid_on: '2026-12-30' });
+    expect(paid.body.data.payee_emailed).toBe(true);
+    const mail = await prisma.emailOutbox.findFirst({ where: { kind: 'payment_sent', to_email: employee.email } });
+    expect(mail.body_text).toContain('Paid by Delphic Global using Delphic One.');
+    expect(mail.body_text).toContain('AXISN555555');
+    expect(mail.body_text).toContain('account ending 9012');
+    expect(mail.body_text).not.toContain('123456789012');
+
+    const moved = await authed(request(app).patch(`${Q}/requests/${made.id}/due`), t1).send({ due_date: '2027-01-05' });
+    expect(moved.status).toBe(409); // paid: the date stays
+  });
+});
+
+describe('company wallet and hand-entered payments', () => {
+  test('off by default; a reported transfer counts only after the platform confirms it; approval needs money and holds it', async () => {
+    const root = await createUser({ role: 'admin', withOrg: false });
+    await createOrgMembership(root.id, org.id, { role: 'admin' });
+    await prisma.platformAdmin.create({ data: { user_id: root.id } });
+    const tr = (await loginAs(root)).access_token;
+    const P = '/api/v1/platform-wallets';
+    const reload = (amount, reference) => authed(request(app).post(`${Q}/wallet/reloads`), t1).send({ amount, reference });
+    expect((await reload(1000, 'UTR0001')).status).toBe(409); // wallet not switched on
+    expect((await authed(request(app).get(P), t1)).status).toBe(403); // a company admin is not the platform
+    expect((await authed(request(app).put(`${P}/companies/${org.id}`), tr).send({ enabled: true, note: 'Transfer to the paying account' })).status).toBe(200);
+
+    const manual = await authed(request(app).post(`${Q}/requests/manual`), t1).send({ payee_name: 'City Power', amount: 3000, narration: 'Electricity bill', payee_account_number: '99887766', payee_ifsc: 'utib0000002', payee_email: 'bills@citypower.test' });
+    expect(manual.status).toBe(201);
+    const id = manual.body.data.id;
+    const short = await act(t2, id, 'approve');
+    expect(short.status).toBe(409);
+    expect((await one(t1, id)).approvals).toHaveLength(0); // nothing recorded
+
+    const sent = await reload(5000, 'UTR0002');
+    expect((await reload(5000, 'utr0002')).status).toBe(409); // the same transfer once only
+    expect((await authed(request(app).get(`${Q}/wallet`), t1)).body.data.balance).toBe(0);
+    expect((await authed(request(app).post(`${P}/reloads/${sent.body.data.id}/confirm`), t1)).status).toBe(403);
+    expect((await authed(request(app).post(`${P}/reloads/${sent.body.data.id}/confirm`), tr)).status).toBe(200);
+    expect((await act(t2, id, 'approve')).body.data.status).toBe('approved');
+    expect((await authed(request(app).get(`${Q}/wallet`), t1)).body.data).toMatchObject({ balance: 5000, held: 3000, available: 2000 });
+
+    const paid = await act(t1, id, 'paid', { utr: 'AXISE100', paid_on: '2026-12-30' });
+    expect(paid.body.data).toMatchObject({ status: 'paid', payee_emailed: true });
+    expect((await authed(request(app).get(`${Q}/wallet`), t1)).body.data).toMatchObject({ balance: 2000, held: 0, available: 2000 });
+  });
+});
+
+describe('bank template and subscription price', () => {
+  const binary = (req) => req.buffer(true).parse((res, cb) => { const chunks = []; res.on('data', (d) => chunks.push(d)); res.on('end', () => cb(null, Buffer.concat(chunks))); });
+
+  test('the bank file is written into the uploaded template', async () => {
+    const template = Buffer.from('Payment Type,Beneficiary Name,Beneficiary Account No,IFSC Code,Amount,Corp Code\nN,sample,000,XXXX0000000,1,ABC\n');
+    const up = await authed(request(app).post(`${Q}/template`), t1).attach('file', template, 'axis.csv');
+    expect(up.status).toBe(200);
+    const map = up.body.data.template.map;
+    expect(map.map((m) => m.field)).toEqual(['mode', 'name', 'account', 'ifsc', 'amount', '']);
+    map[0] = { field: 'mode_code' }; map[5] = { field: 'fixed', value: 'DELPHIC' };
+    expect((await authed(request(app).put(`${Q}/template`), t1).send({ map: map.map(() => ({ field: '' })) })).status).toBe(422);
+    expect((await authed(request(app).put(`${Q}/template`), t1).send({ map })).status).toBe(200);
+    const c = await claim(2500);
+    const made = (await queue(t1, [{ kind: 'reimbursement', key: c.id }])).body.data.created[0];
+    await act(t2, made.id, 'approve');
+    const file = await binary(authed(request(app).post(`${Q}/export`), t1).send({ ids: [made.id] }));
+    expect(file.headers['content-disposition']).toMatch(/\.csv"/);
+    expect(file.body.toString()).toBe('Payment Type,Beneficiary Name,Beneficiary Account No,IFSC Code,Amount,Corp Code\r\nN,Riya Employee,123456789012,UTIB0000001,2500,DELPHIC');
+  });
+
+  test('the platform sets the price and charges a month from the wallet once', async () => {
+    const root = await createUser({ role: 'admin', withOrg: false });
+    await createOrgMembership(root.id, org.id, { role: 'admin' });
+    await prisma.platformAdmin.create({ data: { user_id: root.id } });
+    const tr = (await loginAs(root)).access_token;
+    const P = `/api/v1/platform-wallets/companies/${org.id}`;
+    const mine = async () => (await authed(request(app).get('/api/v1/platform-wallets'), tr)).body.data.companies.find((x) => x.id === org.id);
+    expect((await authed(request(app).put(`${P}/subscription`), t1).send({ basis: 'per_employee', rate: 100 })).status).toBe(403);
+    expect((await authed(request(app).put(`${P}/subscription`), tr).send({ basis: 'per_employee', rate: 100 })).status).toBe(200);
+    const sub = (await mine()).subscription;
+    expect(sub.amount).toBe(sub.employees * 100);
+    await authed(request(app).put(P), tr).send({ enabled: true });
+    expect((await authed(request(app).post(`${P}/charge`), tr)).status).toBe(409); // empty wallet
+    await prisma.payWalletEntry.create({ data: { org_id: org.id, type: 'reload', amount: 10000, status: 'confirmed', reference: 'UTRSUB1', created_by: a1.id } });
+    expect((await authed(request(app).post(`${P}/charge`), tr)).status).toBe(200);
+    expect((await authed(request(app).post(`${P}/charge`), tr)).status).toBe(409);
+    expect((await mine()).balance).toBe(10000 - sub.amount);
   });
 });

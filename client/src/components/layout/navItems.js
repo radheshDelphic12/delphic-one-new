@@ -95,7 +95,7 @@ export const DB_SNAPSHOTS_NAV_ITEM = { to: '/dbviewer/', label: 'Database snapsh
 const NAV_SECTION_BY_PATH = {
   '/accounts': 'Recruitment', '/pipeline': 'Recruitment', '/requirements': 'Recruitment', '/hiring-setup': 'Recruitment',
   '/profiles': 'Recruitment', '/submissions': 'Recruitment', '/rejected-candidates': 'Recruitment',
-  '/calendar': 'Workspace', '/sign-documents': 'Workspace', '/our-group': 'Workspace', '/password-vault': 'Workspace', '/offices': 'Workspace', '/internal-jobs': 'Workspace', '/speak-up': 'Workspace', '/escalations': 'Workspace',
+  '/calendar': 'Workspace', '/sign-documents': 'Workspace', '/our-group': 'Workspace', '/password-vault': 'Workspace', '/payment-approvals': 'Workspace', '/offices': 'Workspace', '/internal-jobs': 'Workspace', '/speak-up': 'Workspace', '/escalations': 'Workspace',
   '/interview-feedback': 'Workspace', '/employee-feedback': 'Workspace',
   '/people': 'People & Finance', '/attendance': 'People & Finance', '/finance': 'People & Finance', '/payroll': 'People & Finance',
   '/analytics': 'People & Finance', '/financials': 'People & Finance',

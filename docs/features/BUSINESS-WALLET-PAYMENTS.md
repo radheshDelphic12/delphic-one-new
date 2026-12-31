@@ -63,6 +63,19 @@ is considered.
 
 All payments go out of Delphic Global's Axis account (decision 2026-12-30). Each phase ends with tests, a staging check and a deploy; migrations are additive; nothing goes live for customers before the "Open decisions" below are answered.
 
+### Step 1b: due dates, named approvers, alerts and mails (built locally, 2026-12-31)
+- **Due date** on every queued payment (chosen when queueing, admin can move it while open). "Due now" view and card; Overdue / Due today marks.
+- **Named approvers** (Payments > Levels and account > Who approves): they need not be admins and use the Payment Approvals menu. With nobody named, any admin approves as before.
+- **Management approval** above a chosen INR amount (and for any foreign currency while it is on): a second stage, `pending_final`, by the people named for it.
+- **Alerts:** 09:00 IST each day, approvers get one notice for what is due or overdue and still waiting.
+- **Paid mail:** the payee and the person who queued it are mailed, ending "Paid by <company> using Delphic One". Vendors are mailed at the account's contact email. Salary credited mails from Payroll still exist, so a salary paid from the queue should not be mailed again from there.
+- **Expense or other payment:** entered by hand under Ready to queue (payee, bank details, due date), approved like the rest. It is recorded in the queue only, not under Finance > Expenses.
+- **Company wallet (INR), off by default:** a platform administrator switches it on per company and writes where to transfer. The company reports a transfer (amount + UTR); it counts only after a platform administrator (not the reporter) confirms it. The approval that releases a payment needs enough available balance and holds it; marking paid deducts it. **Turning it on for a customer's money needs the legal and bank approval in section 1.**
+- **Screen:** clickable summary cards, a side panel with the payment's timeline, Wallet and All company wallets tabs.
+- **Subscription:** no new billing; prices are set in the existing Platform price book.
+- **Not included:** Axis template and API, virtual account numbers, office expense requests feeding the queue by themselves.
+- Migrations 20261231980000, 981000, 982000, 983000 (additive).
+
 ### Phase 2: bank statement import and matching
 - **Goal:** the bank statement proves what was paid. Every queue item marked paid is matched to a statement line; what does not match is listed.
 - **Build:** upload a statement (Excel/CSV, Axis format) on Payments > Reconciliation; new tables `bank_statements` and `bank_statement_lines` (date, narration, debit, credit, balance, reference, matched payment id); match by UTR first, then by amount + date window + payee name; manual match and "ignore" with a reason; unmatched debits and unmatched paid items shown with counts that open the list; a paid item with no statement line after N days is flagged.
@@ -95,3 +108,9 @@ All payments go out of Delphic Global's Axis account (decision 2026-12-30). Each
 2. Default approval levels for customers (now: up to INR 50,000 one approver, above that two).
 3. Who may approve besides company admins.
 4. Price of the module in the plans and packs.
+
+### Bank payout template and subscription price
+
+- Admins upload the bank's bulk payment file (.xlsx or .csv) under Payments > Approvals and account and match its columns. The bank file is then produced in that format.
+- The platform admin sets each company's subscription (per employee per month, or fixed) under All company wallets, and can charge it from the wallet once per month.
+- Migration: 20261231984000_payment_template_subscription (additive).

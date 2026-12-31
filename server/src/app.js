@@ -224,6 +224,7 @@ app.use('/api/v1/org-chart', orgChartRoutes);
 app.use('/api/v1/group-offices', groupOfficesRoutes);
 app.use('/api/v1/group-companies', groupCompaniesRoutes);
 app.use('/api/v1/our-group', require('./modules/groupShare/groupShare.routes'));
+app.use('/api/v1/platform-wallets', require('./modules/paymentQueue/walletAdmin.routes'));
 app.use('/api/v1/vault', require('./modules/vault/vault.routes'));
 app.use('/api/v1/id-cards', require('./modules/idCards/idCards.routes'));
 app.use('/api/v1/profile-photo', require('./modules/profilePhoto/profilePhoto.routes'));

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { CheckCircle2, Download, Hourglass, ListPlus, Settings2, Wallet } from 'lucide-react';
+import { AlarmClock, Building2, CheckCircle2, Download, Hourglass, ListPlus, Plus, Settings2, Wallet } from 'lucide-react';
 import apiClient from '../../lib/apiClient.js';
 import { useAuth } from '../../lib/authContext.jsx';
 import { useAlerts } from '../../lib/alerts/alertContext.jsx';
@@ -8,17 +8,18 @@ import { promptAction } from '../../lib/confirmAction.js';
 import DataTable from '../../components/ui/DataTable.jsx';
 import Pill from '../../components/ui/Pill.jsx';
 import Modal from '../../components/ui/Modal.jsx';
+import MultiSelectDropdown from '../../components/ui/MultiSelectDropdown.jsx';
 import { FIELD_INPUT } from '../../components/ui/formLayout.jsx';
+import PaymentPanel from './payments/PaymentPanel.jsx';
+import ManualPayment from './payments/ManualPayment.jsx';
+import BankTemplate from './payments/BankTemplate.jsx';
+import { AllWallets, Balances, CompanyWallet } from './payments/Wallet.jsx';
+import { money, today, shortDay, STATUS } from './payments/format.js';
 
-const money = (n, c = 'INR') => `${c} ${Number(n || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`;
-const today = () => new Date().toISOString().slice(0, 10);
 const thisMonth = () => today().slice(0, 7);
-const STATUS = {
-  pending_approval: ['amber', 'Waiting for approval'], approved: ['blue', 'Approved'], exported: ['purple', 'In bank file'],
-  paid: ['green', 'Paid'], rejected: ['red', 'Rejected'], cancelled: ['gray', 'Cancelled'],
-};
-const FILTERS = [['open', 'Open'], ['pending_approval', 'Waiting for approval'], ['approved', 'Approved'], ['exported', 'In bank file'], ['paid', 'Paid'], ['rejected', 'Rejected'], ['cancelled', 'Cancelled'], ['all', 'All']];
-const VIEWS = [['queue', 'Queue', Hourglass], ['ready', 'Ready to queue', ListPlus], ['settings', 'Levels and account', Settings2]];
+const FILTERS = [['open', 'Open'], ['due', 'Due now'], ['pending_approval', 'Waiting for approval'], ['pending_final', 'Waiting for management'], ['approved', 'Approved'], ['exported', 'In bank file'], ['paid', 'Paid'], ['rejected', 'Rejected'], ['cancelled', 'Cancelled'], ['all', 'All']];
+const VIEWS = [['queue', 'Queue', Hourglass], ['ready', 'Ready to queue', ListPlus], ['wallet', 'Wallet', Wallet], ['settings', 'Approvals and account', Settings2], ['all', 'All company wallets', Building2]];
+const STEPS = ['Added with a due date', 'Approved by approvers', 'Management approval (large amounts)', 'Bank file', 'Paid and emailed'];
 
 /** A failed file download comes back as a blob: read the reason out of it. */
 async function downloadError(err, fallback) {
@@ -55,8 +56,8 @@ function PaidDialog({ request, onClose, onPaid }) {
   async function save() {
     setBusy(true);
     try {
-      await apiClient.post(`/payment-queue/requests/${request.id}/paid`, { utr: utr.trim(), paid_on: date, ...(track ? { wallet_payment: { wallet_id: walletId, mode: request.amount >= 200000 ? 'rtgs' : 'neft', date } } : {}) });
-      onPaid();
+      const { data } = await apiClient.post(`/payment-queue/requests/${request.id}/paid`, { utr: utr.trim(), paid_on: date, ...(track ? { wallet_payment: { wallet_id: walletId, mode: request.amount >= 200000 ? 'rtgs' : 'neft', date } } : {}) });
+      onPaid(data.data);
     } catch (err) { pushError(apiErrorMessage(err, 'Could not mark it paid'), 'Not saved'); } finally { setBusy(false); }
   }
   return (
@@ -108,7 +109,7 @@ function Settings({ onSaved }) {
     <div className="grid gap-4 lg:grid-cols-2">
       <section className="rounded-2xl border border-tertiary-100 bg-white p-4 shadow-card" data-testid="pq-tiers">
         <h3 className="font-heading text-sm font-semibold text-tertiary-900">Approval levels</h3>
-        <p className="mt-1 text-xs text-tertiary-500">How many different admins must approve a payment, by its amount in INR. The person who queued a payment can never approve it. A payment in another currency takes the highest level.{!custom && ' These are the default levels; save to make them your own.'}</p>
+        <p className="mt-1 text-xs text-tertiary-500">How many different approvers a payment needs, by its amount in INR. The person who queued a payment can never approve it. A payment in another currency takes the highest level.{!custom && ' These are the default levels; save to make them your own.'}</p>
         <div className="mt-3 space-y-2">
           {tiers.map((t, i) => (
             <div key={i} className="flex flex-wrap items-end gap-2">
@@ -144,21 +145,63 @@ function Settings({ onSaved }) {
   );
 }
 
+function Approvers() {
+  const { pushError, pushSuccess } = useAlerts();
+  const [form, setForm] = useState(null);
+  const [people, setPeople] = useState([]);
+  const load = (d) => setForm({ approvers: d.approvers, final: d.final, above: d.management_above === null ? '' : String(d.management_above) });
+  useEffect(() => {
+    apiClient.get('/payment-queue/approvers').then(({ data }) => { setPeople(data.data.people); load(data.data); }).catch((e) => pushError(apiErrorMessage(e, 'Could not load the approvers'), 'Something went wrong'));
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  if (!form) return null;
+  const options = people.map((p) => ({ id: p.id, label: p.name }));
+  async function save() {
+    try {
+      const { data } = await apiClient.put('/payment-queue/approvers', { approvers: form.approvers, final: form.final, management_above: form.above === '' ? null : Number(form.above) });
+      load(data.data); pushSuccess('Approvers saved');
+    } catch (err) { pushError(apiErrorMessage(err, 'Could not save the approvers'), 'Not saved'); }
+  }
+  return (
+    <section className="rounded-2xl border border-tertiary-100 bg-white p-4 shadow-card lg:col-span-2" data-testid="pq-approvers">
+      <h3 className="font-heading text-sm font-semibold text-tertiary-900">Who approves</h3>
+      <p className="mt-1 text-xs text-tertiary-500">Payment approvers approve by the levels above; they need not be admins. With nobody named, any admin of the company approves. Above the amount below, a management approver gives the final approval.</p>
+      <div className="mt-3 grid gap-3 md:grid-cols-3">
+        <div className="text-xs text-tertiary-600">Payment approvers
+          <MultiSelectDropdown value={form.approvers} onChange={(v) => setForm((f) => ({ ...f, approvers: v }))} options={options} placeholder="Any admin" searchPlaceholder="Search by name" />
+        </div>
+        <label className="text-xs text-tertiary-600">Management approval above (INR)
+          <input className={FIELD_INPUT} inputMode="numeric" value={form.above} placeholder="Not needed" onChange={(e) => setForm((f) => ({ ...f, above: e.target.value.replace(/[^\d.]/g, '') }))} />
+        </label>
+        <div className="text-xs text-tertiary-600">Management approvers
+          <MultiSelectDropdown value={form.final} onChange={(v) => setForm((f) => ({ ...f, final: v }))} options={options} placeholder="Choose people" searchPlaceholder="Search by name" />
+        </div>
+      </div>
+      <button type="button" className="btn-primary mt-3 text-xs" onClick={save}>Save approvers</button>
+    </section>
+  );
+}
+
 /**
  * Finance > Payments: one queue for everything due to be paid (reimbursements, vendor payments, salaries). Approved payments go into a bank
  * upload file; when the bank has paid, the bank reference (UTR) is entered and the payment is recorded on the item itself.
  */
-export default function PaymentQueueTab() {
+// approverOnly: a named approver who is not an admin sees the queue and decides, nothing else.
+export default function PaymentQueueTab({ approverOnly = false }) {
   const { user } = useAuth();
   const { pushError, pushSuccess } = useAlerts();
   const [view, setView] = useState('queue');
-  const [filter, setFilter] = useState('open');
+  const [filter, setFilter] = useState(approverOnly ? 'due' : 'open');
+  const [dueDate, setDueDate] = useState(today());
   const [data, setData] = useState(null);
   const [ready, setReady] = useState(null);
   const [month, setMonth] = useState(thisMonth());
   const [pick, setPick] = useState([]);
   const [fileIds, setFileIds] = useState([]);
   const [paying, setPaying] = useState(null);
+  const [openId, setOpenId] = useState(null);
+  const [adding, setAdding] = useState(false);
+  const [wallet, setWallet] = useState(null);
+  const [platformAdmin, setPlatformAdmin] = useState(false);
   const [reload, setReload] = useState(0);
   const refresh = useCallback(() => setReload((n) => n + 1), []);
 
@@ -167,6 +210,13 @@ export default function PaymentQueueTab() {
     apiClient.get('/payment-queue/requests', { params: { status: filter } }).then(({ data: r }) => { if (live) setData(r.data); }).catch((e) => { if (live) { setData({ items: [], counts: {} }); pushError(apiErrorMessage(e, 'Could not load the payment queue'), 'Something went wrong'); } });
     return () => { live = false; };
   }, [filter, reload]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    apiClient.get('/payment-queue/wallet').then(({ data: r }) => setWallet(r.data)).catch(() => setWallet(null));
+  }, [reload, user?.active_org?.id]);
+  useEffect(() => {
+    if (approverOnly) return;
+    apiClient.get('/platform/access').then(({ data: r }) => setPlatformAdmin(Boolean(r.data.platform_admin))).catch(() => setPlatformAdmin(false));
+  }, [approverOnly]);
   useEffect(() => {
     if (view !== 'ready') return undefined;
     let live = true;
@@ -185,7 +235,7 @@ export default function PaymentQueueTab() {
   }
   const queueSelected = () => run(async () => {
     const items = pick.map((id) => { const [kind, ...key] = id.split('|'); return { kind, key: key.join('|') }; });
-    const { data: r } = await apiClient.post('/payment-queue/requests', { items });
+    const { data: r } = await apiClient.post('/payment-queue/requests', { items, due_date: dueDate });
     setPick([]);
     if (r.data.skipped?.length) pushError(`${r.data.skipped.length} could not be queued: ${r.data.skipped[0].reason}`, 'Some were skipped');
   }, 'Added to the payment queue', 'Could not add to the queue');
@@ -198,6 +248,9 @@ export default function PaymentQueueTab() {
     const reason = await promptAction(`Why is the payment to ${r.payee_name} cancelled?`, '');
     if (reason && reason.trim().length >= 3) await run(() => apiClient.post(`/payment-queue/requests/${r.id}/cancel`, { reason: reason.trim() }), 'Cancelled', 'Could not cancel');
   }
+  const openRequest = (data?.items || []).find((r) => r.id === openId);
+  const views = VIEWS.filter(([key]) => (key !== 'wallet' || wallet?.enabled) && (key !== 'all' || platformAdmin));
+  const changeDue = (r, value) => { if (value && value !== r.due_date) run(() => apiClient.patch(`/payment-queue/requests/${r.id}/due`, { due_date: value }), 'Due date changed', 'Could not change the date'); };
   async function exportFile() {
     try {
       const res = await apiClient.post('/payment-queue/export', { ids: fileIds }, { responseType: 'blob' });
@@ -212,19 +265,23 @@ export default function PaymentQueueTab() {
   const queueColumns = [
     { key: 'payee', header: 'Pay to', render: (r) => <span><span className="font-medium text-tertiary-900">{r.payee_name}</span><span className="block text-xs text-tertiary-500">{r.kind_label}{r.period_label ? ` · ${r.period_label}` : ''}</span>{r.bank_missing && <span className="block text-[11px] text-warning-700">Bank details missing</span>}</span> },
     { key: 'amount', header: 'Amount', render: (r) => <span className="whitespace-nowrap tabular-nums">{money(r.amount, r.currency)}</span> },
-    { key: 'status', header: 'Status', render: (r) => <span><Pill tone={STATUS[r.status]?.[0]}>{STATUS[r.status]?.[1] || r.status}</Pill>{r.status === 'pending_approval' && <span className="block text-[11px] text-tertiary-500">{r.approvals_given} of {r.approvals_required} approvals</span>}{r.closed_reason && <span className="block max-w-[14rem] text-[11px] text-tertiary-500">{r.closed_reason}</span>}</span> },
-    { key: 'who', header: 'Approvals', render: (r) => <span className="text-xs text-tertiary-600">Queued by {r.created_by_name || 'an admin'}{r.approvals.map((a) => <span key={a.user_id} className="block">{a.decision === 'approve' ? 'Approved' : 'Rejected'} by {a.user_name || 'an admin'}</span>)}</span> },
-    { key: 'ref', header: 'Bank', render: (r) => <span className="text-xs text-tertiary-600">{r.batch_ref ? <button type="button" className="text-primary-700 underline" onClick={() => again(r.batch_ref)}>{r.batch_ref}</button> : '—'}{r.utr && <span className="block">UTR {r.utr}</span>}{r.paid_on && <span className="block">Paid {r.paid_on}</span>}</span> },
+    {
+      key: 'due', header: 'Due',
+      render: (r) => (
+        <span className="whitespace-nowrap text-xs">{r.due_date ? shortDay(r.due_date) : '-'}
+          {r.due_state && <span className={`block font-medium ${r.due_state === 'overdue' ? 'text-danger-600' : 'text-warning-700'}`}>{r.due_state === 'overdue' ? 'Overdue' : 'Due today'}</span>}
+        </span>
+      ),
+    },
+    { key: 'status', header: 'Status', render: (r) => <span><Pill tone={STATUS[r.status]?.[0]}>{STATUS[r.status]?.[1] || r.status}</Pill>{r.status === 'pending_approval' && <span className="block text-[11px] text-tertiary-500">{r.approvals_given} of {r.approvals_required} approvals</span>}</span> },
+    { key: 'ref', header: 'Bank', render: (r) => <span className="text-xs text-tertiary-600">{r.batch_ref ? (approverOnly ? r.batch_ref : <button type="button" className="text-primary-700 underline" onClick={(e) => { e.stopPropagation(); again(r.batch_ref); }}>{r.batch_ref}</button>) : '-'}{r.utr && <span className="block">UTR {r.utr}</span>}</span> },
     {
       key: 'act', header: '',
       render: (r) => (
-        <span className="flex flex-wrap items-center gap-1">
-          {r.status === 'pending_approval' && r.created_by !== user?.id && !r.approvals.some((a) => a.user_id === user?.id) && (
-            <><button type="button" className="btn-primary text-xs" onClick={() => approve(r)} data-testid="pq-approve">Approve</button><button type="button" className="btn-ghost text-xs" onClick={() => reject(r)}>Reject</button></>
-          )}
-          {r.status === 'pending_approval' && r.created_by === user?.id && <span className="text-[11px] text-tertiary-500">Another admin approves</span>}
-          {['approved', 'exported'].includes(r.status) && <button type="button" className="btn-primary text-xs" onClick={() => setPaying(r)} data-testid="pq-paid">Mark paid</button>}
-          {['pending_approval', 'approved', 'exported'].includes(r.status) && <button type="button" className="btn-ghost text-xs" onClick={() => cancel(r)}>Cancel</button>}
+        <span className="flex flex-wrap items-center justify-end gap-1">
+          {r.can_decide && <button type="button" className="btn-primary text-xs" onClick={(e) => { e.stopPropagation(); approve(r); }} data-testid="pq-approve">Approve</button>}
+          {!approverOnly && ['approved', 'exported'].includes(r.status) && <button type="button" className="btn-secondary text-xs" onClick={(e) => { e.stopPropagation(); setPaying(r); }} data-testid="pq-paid">Mark paid</button>}
+          <button type="button" className="btn-ghost text-xs" onClick={(e) => { e.stopPropagation(); setOpenId(r.id); }}>Details</button>
         </span>
       ),
     },
@@ -241,10 +298,13 @@ export default function PaymentQueueTab() {
     <div className="space-y-4" data-testid="payment-queue">
       <div className="rounded-2xl border border-tertiary-100 bg-white p-4 shadow-card">
         <p className="text-xs font-semibold uppercase tracking-wide text-primary-700">Finance</p>
-        <h2 className="mt-1 font-heading text-xl font-semibold text-tertiary-900">Payments</h2>
-        <p className="mt-1 text-sm text-tertiary-500">Reimbursements, vendor payments and salaries in one queue: approved by the right number of admins, sent to the bank in one file, then marked paid with the bank reference (UTR).</p>
+        <h2 className="mt-1 font-heading text-xl font-semibold text-tertiary-900">{approverOnly ? 'Waiting for your approval' : 'Payments'}</h2>
+        <p className="mt-1 text-sm text-tertiary-500">Salaries, vendor payments, reimbursements and expenses in one place, from due date to bank reference.</p>
+        <ol className="mt-3 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-tertiary-500">
+          {STEPS.map((label, i) => <li key={label} className="flex items-center gap-1.5"><span className="flex h-4 w-4 items-center justify-center rounded-full bg-primary-50 text-[10px] font-semibold text-primary-700">{i + 1}</span>{label}{i < STEPS.length - 1 && <span aria-hidden className="text-tertiary-300">›</span>}</li>)}
+        </ol>
         <div className="mt-3 flex flex-wrap gap-2">
-          {VIEWS.map(([key, label, Icon]) => (
+          {!approverOnly && views.map(([key, label, Icon]) => (
             <button key={key} type="button" onClick={() => setView(key)} className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-sm ${view === key ? 'border-primary-300 bg-primary-50 text-primary-800' : 'border-tertiary-200 text-tertiary-600 hover:bg-tertiary-50'}`}><Icon className="h-4 w-4" aria-hidden />{label}</button>
           ))}
         </div>
@@ -252,23 +312,26 @@ export default function PaymentQueueTab() {
 
       {view === 'queue' && (
         <>
-          <div className="grid gap-3 sm:grid-cols-4">
-            {[[Hourglass, 'Waiting for approval', countOf('pending_approval'), sumOf('pending_approval')], [CheckCircle2, 'Approved, not paid', countOf('approved', 'exported'), sumOf('approved', 'exported')], [Download, 'In a bank file', countOf('exported'), sumOf('exported')], [Wallet, 'Paid', countOf('paid'), sumOf('paid')]].map(([Icon, label, n, amt]) => (
-              <div key={label} className="rounded-2xl border border-tertiary-100 bg-white p-3 shadow-card">
-                <p className="flex items-center gap-1.5 text-xs text-tertiary-500"><Icon className="h-3.5 w-3.5" aria-hidden />{label}</p>
-                <p className="font-heading text-xl font-semibold tabular-nums">{n}</p>
-                <p className="text-[11px] text-tertiary-500">{money(amt)}</p>
-              </div>
+          {wallet?.enabled && <Balances wallet={wallet} />}
+          <div className="grid gap-3 sm:grid-cols-5">
+            {[[AlarmClock, 'Due now', data?.due?.count || 0, data?.due?.amount || 0, 'due'], [Hourglass, 'Waiting for approval', countOf('pending_approval', 'pending_final'), sumOf('pending_approval', 'pending_final'), 'pending_approval'], [CheckCircle2, 'Approved, not paid', countOf('approved', 'exported'), sumOf('approved', 'exported'), 'approved'], [Download, 'In a bank file', countOf('exported'), sumOf('exported'), 'exported'], [Wallet, 'Paid', countOf('paid'), sumOf('paid'), 'paid']].map(([Icon, label, n, amt, key]) => (
+              <button key={label} type="button" onClick={() => setFilter(key)} aria-pressed={filter === key} className={`rounded-2xl border bg-white p-3 text-left shadow-card transition-colors hover:border-primary-200 ${filter === key ? 'border-primary-300 ring-1 ring-primary-200' : 'border-tertiary-100'}`}>
+                <span className="flex items-center gap-1.5 text-xs text-tertiary-500"><Icon className="h-3.5 w-3.5" aria-hidden />{label}</span>
+                <span className="block font-heading text-xl font-semibold tabular-nums">{n}</span>
+                <span className="block text-[11px] text-tertiary-500">{money(amt)}</span>
+              </button>
             ))}
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <select className="rounded-xl border px-3 py-2 text-sm" value={filter} onChange={(e) => setFilter(e.target.value)} aria-label="Status">{FILTERS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
+            {!approverOnly && (<>
             <button type="button" className="btn-primary text-sm" disabled={!fileIds.length} onClick={exportFile} data-testid="pq-export"><Download className="mr-1 inline h-4 w-4" aria-hidden />Bank file for {fileIds.length || 'selected'} payment{fileIds.length === 1 ? '' : 's'}</button>
             <span className="text-xs text-tertiary-500">Tick approved payments to put them in a bank file (INR, with bank details).</span>
+            </>)}
           </div>
-          <DataTable columns={queueColumns} rows={data?.items || []} loading={!data} emptyLabel="Nothing in the payment queue. Use Ready to queue to add what is due."
-            selectable selectedIds={fileIds} onSelectionChange={setFileIds} rowSelectable={(r) => r.status === 'approved'} />
-          {approvedRows.length > 0 && !fileIds.length && <p className="text-xs text-tertiary-500">{approvedRows.length} approved payment{approvedRows.length === 1 ? ' is' : 's are'} waiting to go into a bank file.</p>}
+          <DataTable columns={queueColumns} rows={data?.items || []} loading={!data} emptyLabel={filter === 'due' ? 'Nothing is due now.' : 'No payment here.'}
+            onRowClick={(r) => setOpenId(r.id)} selectable={!approverOnly} selectedIds={fileIds} onSelectionChange={setFileIds} rowSelectable={(r) => r.status === 'approved'} />
+          {!approverOnly && approvedRows.length > 0 && !fileIds.length && <p className="text-xs text-tertiary-500">{approvedRows.length} approved payment{approvedRows.length === 1 ? ' is' : 's are'} waiting to go into a bank file.</p>}
         </>
       )}
 
@@ -278,16 +341,24 @@ export default function PaymentQueueTab() {
             <label className="text-xs font-medium text-tertiary-600">Salary month
               <input type="month" className="mt-1 block rounded-xl border px-3 py-2 text-sm" value={month} onChange={(e) => setMonth(e.target.value || thisMonth())} />
             </label>
+            <label className="text-xs font-medium text-tertiary-600">Due date
+              <input type="date" className="mt-1 block rounded-xl border px-3 py-2 text-sm" value={dueDate} onChange={(e) => setDueDate(e.target.value || today())} />
+            </label>
             <button type="button" className="btn-primary text-sm" disabled={!pick.length} onClick={queueSelected} data-testid="pq-add">Add {pick.length || ''} to the payment queue</button>
-            <span className="text-xs text-tertiary-500">Approved reimbursements, approved vendor payments and unpaid salaries of the chosen month.</span>
+            <button type="button" className="btn-secondary ml-auto text-sm" onClick={() => setAdding(true)}><Plus className="mr-1 inline h-4 w-4" aria-hidden />Expense or other payment</button>
+            <span className="w-full text-xs text-tertiary-500">Approved reimbursements, approved vendor payments and unpaid salaries of the chosen month.</span>
           </div>
           <DataTable columns={readyColumns} rows={readyRows} loading={!ready} emptyLabel="Nothing is waiting to be paid."
             selectable selectedIds={pick} onSelectionChange={setPick} />
         </>
       )}
 
-      {view === 'settings' && <Settings onSaved={refresh} />}
-      {paying && <PaidDialog request={paying} onClose={() => setPaying(null)} onPaid={() => { setPaying(null); pushSuccess('Marked paid'); refresh(); }} />}
+      {view === 'wallet' && wallet?.enabled && <CompanyWallet wallet={wallet} canReport={!approverOnly} onChanged={refresh} />}
+      {view === 'settings' && <><Settings onSaved={refresh} /><Approvers /><BankTemplate /></>}
+      {view === 'all' && platformAdmin && <AllWallets />}
+      {openRequest && <PaymentPanel request={openRequest} userId={user?.id} adminActions={!approverOnly} onClose={() => setOpenId(null)} onApprove={approve} onReject={reject} onCancel={cancel} onDue={changeDue} onPaid={(r) => { setOpenId(null); setPaying(r); }} />}
+      {adding && <ManualPayment onClose={() => setAdding(false)} onSaved={() => { setAdding(false); setView('queue'); setFilter('open'); pushSuccess('Added to the payment queue'); refresh(); }} />}
+      {paying && <PaidDialog request={paying} onClose={() => setPaying(null)} onPaid={(r) => { setPaying(null); pushSuccess(r?.payee_emailed ? 'Marked paid and the payee has been emailed' : 'Marked paid. No email on record for the payee'); refresh(); }} />}
     </div>
   );
 }

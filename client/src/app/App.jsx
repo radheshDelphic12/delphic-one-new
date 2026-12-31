@@ -14,6 +14,7 @@ import AdminDashboardPage from '../pages/dashboard/AdminDashboardPage.jsx';
 const ContractorPortalPage = lazyPage(() => import('../pages/contractor/ContractorPortalPage.jsx'));
 const OurGroupPage = lazyPage(() => import('../pages/ourGroup/OurGroupPage.jsx'));
 const PasswordVaultPage = lazyPage(() => import('../pages/vault/PasswordVaultPage.jsx'));
+const PaymentApprovalsPage = lazyPage(() => import('../pages/finance/PaymentApprovalsPage.jsx'));
 const SignDocumentsPage = lazyPage(() => import('../pages/documents/SignTab.jsx'));
 const AccountsListPage = lazyPage(() => import('../pages/accounts/AccountsListPage.jsx'));
 const AiClientSuggestionsPage = lazyPage(() => import('../pages/accounts/AiClientSuggestionsPage.jsx'));
@@ -629,6 +630,7 @@ export default function App() {
         <Route path="sign-documents" element={<SignDocumentsPage />} />
         <Route path="our-group" element={<OurGroupPage />} />
         <Route path="password-vault" element={<PasswordVaultPage />} />
+        <Route path="payment-approvals" element={<PaymentApprovalsPage />} />
         <Route path="hiring" element={<HiringPage />} />
         <Route path="people" element={<RequireAccess need={['basic.people_directory', 'basic.org_chart', 'basic.policies', 'people.view', 'users.view', 'allocations.view', 'assets.view', 'hr_settings.view']}><PeopleHubPage /></RequireAccess>} />
         <Route path="offices" element={<RequireGroupSuperadmin><OfficesPage /></RequireGroupSuperadmin>} />
